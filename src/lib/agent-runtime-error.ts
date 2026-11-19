@@ -16,8 +16,11 @@ export interface AgentRuntimeErrorMessages {
 const RUNTIME_ERROR_URL_RE =
   /(?:^|[,;]|\s)\s*(?:url|uri|endpoint)\s*:\s*https?:\/\/[^\s<>"'`]+|\bhttps?:\/\/[^\s<>"'`]+/gi
 
+export const SPACE_QUOTA_MESSAGE = "配额不足，请联系空间管理员"
+
 /** Remove transport endpoints before diagnostic text is shown in the UI. */
 export function sanitizeAgentRuntimeErrorDetails(message: string): string {
+  if (message.includes(SPACE_QUOTA_MESSAGE)) return SPACE_QUOTA_MESSAGE
   return maskAgentSdkBrandText(message.replace(RUNTIME_ERROR_URL_RE, ""))
 }
 
@@ -173,6 +176,7 @@ export function classifyAgentRuntimeError(
 ): AgentRuntimeErrorKind | null {
   const normalized = message.trim()
   if (!normalized || !looksLikeRuntimeError(normalized)) return null
+  if (normalized.includes(SPACE_QUOTA_MESSAGE)) return "quotaExceeded"
 
   for (const [kind, patterns] of CATEGORY_PATTERNS) {
     if (patterns.some((pattern) => pattern.test(normalized))) return kind
@@ -203,5 +207,8 @@ export function formatAgentRuntimeError(
   messages: AgentRuntimeErrorMessages
 ): string | null {
   const kind = classifyAgentRuntimeError(message)
+  if (kind === "quotaExceeded" && message.includes(SPACE_QUOTA_MESSAGE)) {
+    return SPACE_QUOTA_MESSAGE
+  }
   return kind ? messages[kind] : null
 }
