@@ -10,6 +10,7 @@ import {
   type RefCallback,
 } from "react"
 import dynamic from "next/dynamic"
+import { usePathname } from "next/navigation"
 import type { ImperativePanelGroupHandle } from "react-resizable-panels"
 import { FolderTitleBar } from "@/components/layout/folder-title-bar"
 import { NetworkStatusBar } from "@/components/layout/network-status-bar"
@@ -90,7 +91,6 @@ import { usePanelSlideOnToggle } from "@/hooks/use-panel-slide-on-toggle"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { IywAccountProvider } from "@/contexts/iyw-account-context"
 import { StartupLoginGate } from "@/components/account/startup-login-gate"
-import { StartupCodexGate } from "@/components/account/startup-codex-gate"
 import { groupOfTab } from "@/stores/tab-store"
 import type { LayoutNode } from "@/lib/tab-group-layout"
 
@@ -1039,10 +1039,14 @@ function FolderWorkspaceShell({
 }
 
 function FolderLayoutShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname()
   const isMobile = useIsMobile()
   const [auxSlot, setAuxSlot] = useState<HTMLDivElement | null>(null)
   const [auxRailSlot, setAuxRailSlot] = useState<HTMLDivElement | null>(null)
   useNewConversationBrowser()
+
+  if (pathname?.replace(/\/$/, "") === "/workspace/panel")
+    return <main className="fixed inset-0 overflow-auto">{children}<AppToaster /></main>
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-background text-foreground pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
@@ -1107,64 +1111,62 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
     <IywAccountProvider>
       <ModelCatalogBootstrap />
       <StartupLoginGate>
-        <StartupCodexGate>
-          <AppWorkspaceProvider>
-            <AlertProvider>
-              <GitCredentialProvider>
-                <TaskProvider>
-                  <AcpConnectionsProvider>
-                    <DelegationProvider>
-                      <ConversationStatusEventBridge />
-                      <ConversationRuntimeProvider>
-                        <WorkspaceProvider>
-                          <BrowserProvider>
-                            <InteractivePageProvider>
-                              <BrowserFileMutualExclusion />
-                              <TabProvider>
-                                <WorkspaceDocumentTitle />
-                                <TabKeysSync />
-                                <DeepLinkBootstrap />
-                                <NativeShareInbox />
-                                <SidebarViewOptionsProvider>
-                                  <WebSettingsDialog />
-                                  {/* Always mounted: external-change conflicts must be
-                            resolvable even with the aux file tree closed. */}
-                                  <ExternalConflictDialog />
-                                  <SessionStatsProvider>
-                                    <SidebarProvider>
-                                      <AuxPanelProvider>
-                                        <TerminalProvider>
-                                          <SearchDialogProvider>
-                                            <AutomationsViewProvider>
-                                              <WorkbenchRouteProvider>
-                                                <WorkbenchRouteConversationSync />
-                                                <ConversationFocusBridge />
-                                                <TrayActionBridge />
-                                                <PluginPresentationProvider>
-                                                  <FolderLayoutShell>
-                                                    {children}
-                                                  </FolderLayoutShell>
-                                                </PluginPresentationProvider>
-                                              </WorkbenchRouteProvider>
-                                            </AutomationsViewProvider>
-                                          </SearchDialogProvider>
-                                        </TerminalProvider>
-                                      </AuxPanelProvider>
-                                    </SidebarProvider>
-                                  </SessionStatsProvider>
-                                </SidebarViewOptionsProvider>
-                              </TabProvider>
-                            </InteractivePageProvider>
-                          </BrowserProvider>
-                        </WorkspaceProvider>
-                      </ConversationRuntimeProvider>
-                    </DelegationProvider>
-                  </AcpConnectionsProvider>
-                </TaskProvider>
-              </GitCredentialProvider>
-            </AlertProvider>
-          </AppWorkspaceProvider>
-        </StartupCodexGate>
+        <AppWorkspaceProvider>
+          <AlertProvider>
+            <GitCredentialProvider>
+              <TaskProvider>
+                <AcpConnectionsProvider>
+                  <DelegationProvider>
+                    <ConversationStatusEventBridge />
+                    <ConversationRuntimeProvider>
+                      <WorkspaceProvider>
+                        <BrowserProvider>
+                          <InteractivePageProvider>
+                            <BrowserFileMutualExclusion />
+                            <TabProvider>
+                              <WorkspaceDocumentTitle />
+                              <TabKeysSync />
+                              <DeepLinkBootstrap />
+                              <NativeShareInbox />
+                              <SidebarViewOptionsProvider>
+                                <WebSettingsDialog />
+                                {/* Always mounted: external-change conflicts must be
+                          resolvable even with the aux file tree closed. */}
+                                <ExternalConflictDialog />
+                                <SessionStatsProvider>
+                                  <SidebarProvider>
+                                    <AuxPanelProvider>
+                                      <TerminalProvider>
+                                        <SearchDialogProvider>
+                                          <AutomationsViewProvider>
+                                            <WorkbenchRouteProvider>
+                                              <WorkbenchRouteConversationSync />
+                                              <ConversationFocusBridge />
+                                              <TrayActionBridge />
+                                              <PluginPresentationProvider>
+                                                <FolderLayoutShell>
+                                                  {children}
+                                                </FolderLayoutShell>
+                                              </PluginPresentationProvider>
+                                            </WorkbenchRouteProvider>
+                                          </AutomationsViewProvider>
+                                        </SearchDialogProvider>
+                                      </TerminalProvider>
+                                    </AuxPanelProvider>
+                                  </SidebarProvider>
+                                </SessionStatsProvider>
+                              </SidebarViewOptionsProvider>
+                            </TabProvider>
+                          </InteractivePageProvider>
+                        </BrowserProvider>
+                      </WorkspaceProvider>
+                    </ConversationRuntimeProvider>
+                  </DelegationProvider>
+                </AcpConnectionsProvider>
+              </TaskProvider>
+            </GitCredentialProvider>
+          </AlertProvider>
+        </AppWorkspaceProvider>
       </StartupLoginGate>
     </IywAccountProvider>
   )

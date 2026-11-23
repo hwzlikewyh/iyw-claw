@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useSyncExternalStore } from "react"
+import { useSyncExternalStore } from "react"
 import { toErrorMessage } from "@/lib/app-error"
 import { getTransport, onTransportChange } from "@/lib/transport"
 import type { Transport } from "@/lib/transport/types"
@@ -139,8 +139,5 @@ export function useRuntimeEnvironment() {
     controller.snapshot,
     () => INITIAL
   )
-  useEffect(() => {
-    void controller.refresh()
-  }, [controller])
   return { ...state, refresh: controller.refresh, repair: controller.repair }
 }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   BarChart3,
   BriefcaseBusiness,
@@ -111,6 +111,20 @@ export function QuickActions({ onSelect, refreshKey }: QuickActionsProps) {
   const { catalog, error } = useOfficialScenarioCatalog(refreshKey)
   const { preferences } = useScenarioPreferences()
   const [categoryKey, setCategoryKey] = useState<string | null>(null)
+  const consumedScenario = useRef(false)
+  useEffect(() => {
+    if (!catalog || consumedScenario.current) return
+    const url = new URL(window.location.href)
+    const requested = url.searchParams.get("scenario")
+    if (!requested) return
+    const item = catalog.scenarios.find((entry) => entry.id === requested)
+    if (!item || preferences[item.id]?.hidden) return
+    consumedScenario.current = true
+    setCategoryKey(item.categoryKey)
+    onSelect(scenarioContent(item, preferences[item.id]?.promptOverride || item.promptTemplate))
+    url.searchParams.delete("scenario")
+    window.history.replaceState(window.history.state, "", url)
+  }, [catalog, onSelect, preferences])
   const categories = catalog?.categories ?? []
   const activeCategory =
     categoryKey ??

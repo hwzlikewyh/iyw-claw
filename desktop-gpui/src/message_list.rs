@@ -1,0 +1,147 @@
+use crate::{transcript::History, workspace::Workspace};
+use gpui_kit::{
+    component::{button::Button, button::ButtonVariants, v_flex},
+    *,
+};
+
+const ROW_GAP: f32 = 16.;
+const COLUMN_WIDTH: f32 = 866.;
+
+impl Workspace {
+    pub(super) fn message_list(&self, cx: &Context<Self>) -> impl IntoElement {
+        let owner = cx.weak_entity();
+        let state = self.history.layout.clone();
+        let observer = owner.clone();
+        state.set_scroll_handler(move |event, _, cx| {
+            let _ = observer.update(cx, |s, cx| {
+                if s.reading_history == event.is_following_tail {
+                    s.reading_history = !event.is_following_tail;
+                    cx.notify();
+                }
+            });
+        });
+        let list = list(state, move |index, w, cx| {
+            let Some(owner) = owner.upgrade() else {
+                return div().into_any_element();
+            };
+            if index == 0 {
+                return history_button(&owner, cx);
+            }
+            owner.update(cx, |workspace, cx| {
+                let (key, content) = if index <= workspace.history.len() {
+                    let session = workspace
+                        .selected
+                        .as_ref()
+                        .map(|c| c.id)
+                        .unwrap_or_default();
+                    let (key, turn) = workspace.history.row(index - 1);
+                    let label = format!("消息 {}", workspace.history.first() + index);
+                    let row = turn
+                        .render(format!("{session}:{key}"), w, cx)
+                        .id(("turn", index))
+                        .role(Role::Article)
+                        .aria_label(label);
+                    (key.to_owned(), row.into_any_element())
+                } else {
+                    (
+                        "live".to_owned(),
+                        workspace.live_tail(w, cx).into_any_element(),
+                    )
+                };
+                div()
+                    .id(SharedString::from(key))
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(COLUMN_WIDTH))
+                            .px(px(16.))
+                            .pb(px(ROW_GAP))
+                            .child(content),
+                    )
+                    .into_any_element()
+            })
+        })
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        let mut area = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(list);
+        if self.reading_history && !self.streaming {
+            let control = Button::new("return-latest")
+                .outline()
+                .rounded_full()
+                .accessibility_label("查看最新回复")
+                .label("查看最新回复")
+                .icon(gpui_kit::component::IconName::ArrowDown)
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.history.layout.set_follow_mode(FollowMode::Tail);
+                    s.reading_history = false;
+                    cx.notify();
+                }));
+            area = area.child(
+                div()
+                    .absolute()
+                    .bottom_3()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(control),
+            );
+        }
+        area
+    }
+
+    fn live_tail(&self, w: &mut Window, cx: &mut App) -> Div {
+        let mut live = v_flex().gap_3();
+        if let Some((key, turn)) = self.history.pending_row() {
+            live = live.child(
+                turn.render(key.to_owned(), w, cx)
+                    .id("pending-user-message")
+                    .role(Role::Article)
+                    .aria_label("本轮发送的消息"),
+            );
+        }
+        if self.draw_activity_border {
+            live = live.child(crate::working_mark::header(&self.activity_label, w, cx));
+        }
+        if let Some(process) = &self.live_process {
+            live = live.child(process.clone());
+        }
+        live.child(self.tail.render(self.streaming, w, cx))
+    }
+}
+
+fn history_button(owner: &Entity<Workspace>, cx: &App) -> AnyElement {
+    let container = div().w_full().pt(px(ROW_GAP)).flex().justify_center();
+    if owner.read(cx).before == 0 {
+        return container.into_any_element();
+    }
+    let view = owner.downgrade();
+    container
+        .child(
+            Button::new("previous")
+                .ghost()
+                .label("加载更早的消息")
+                .accessibility_label("加载更早的消息")
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |s, cx| s.load_history(true, cx));
+                }),
+        )
+        .into_any_element()
+}
+
+impl History {
+    pub(super) fn tail_changed(&self) {
+        let tail = self.len() + 1;
+        self.layout.remeasure_items(tail..tail + 1);
+    }
+}

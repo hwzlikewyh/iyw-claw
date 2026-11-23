@@ -1,0 +1,249 @@
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{io::Read, sync::Arc, time::Duration};
+
+const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+pub struct Service {
+    client: ureq::Agent,
+    pub origin: String,
+    token: Arc<str>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Project {
+    pub id: i32,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Conversation {
+    #[serde(default)]
+    pub status: String,
+    pub id: i32,
+    pub folder_id: i32,
+    pub title: Option<String>,
+    pub agent_type: String,
+    pub external_id: Option<String>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Agent {
+    pub name: String,
+    pub agent_type: String,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Page {
+    pub items: Vec<Conversation>,
+    pub next_cursor: Option<Value>,
+}
+
+pub struct Catalog {
+    pub projects: Vec<Project>,
+    pub agents: Vec<Agent>,
+}
+
+impl Service {
+    pub fn web_login(&self) -> Result<String, String> {
+        let origin = serde_json::to_string(&self.origin).map_err(|e| e.to_string())?;
+        let token = serde_json::to_string(&*self.token).map_err(|e| e.to_string())?;
+        Ok(format!("if(window===window.top && location.origin==={origin} && (location.pathname==='/workspace'||location.pathname==='/workspace/panel'||location.pathname==='/native-market'||location.pathname.startsWith('/settings/')))localStorage.setItem('iyw-claw_token',{token});"))
+    }
+    pub fn local() -> Result<Self, String> {
+        let port = std::env::var("IYW_GPUI_SERVICE_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|v| *v > 0)
+            .ok_or("请通过工作台启动器连接本地后端")?;
+        let token = std::env::var("IYW_GPUI_SERVICE_TOKEN")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or("缺少本地服务凭据")?;
+        let config = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(45)))
+            .build();
+        Ok(Self {
+            client: config.into(),
+            origin: format!("http://127.0.0.1:{port}"),
+            token: token.into(),
+        })
+    }
+
+    pub fn call<T: DeserializeOwned>(
+        &self,
+        command: &'static str,
+        data: Value,
+    ) -> Result<T, String> {
+        let bytes = self.request_bytes(command, data)?;
+        serde_json::from_slice(&bytes).map_err(|_| format!("{command}：后端返回了无法读取的数据"))
+    }
+
+    pub(crate) fn request_bytes(
+        &self,
+        command: &'static str,
+        data: Value,
+    ) -> Result<Vec<u8>, String> {
+        let (status, bytes) = self.response_bytes(command, data)?;
+        if !(200..300).contains(&status) {
+            let error = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("服务请求失败");
+            if command.starts_with("iyw_account_") {
+                return Err(message.chars().take(250).collect());
+            }
+            return Err(format!(
+                "{command} · {status} · {}",
+                message.chars().take(250).collect::<String>()
+            ));
+        }
+        Ok(bytes)
+    }
+
+    pub(crate) fn response_bytes(
+        &self,
+        command: &'static str,
+        data: Value,
+    ) -> Result<(u16, Vec<u8>), String> {
+        let request = self
+            .client
+            .post(format!("{}/api/{}", self.origin, command))
+            .header("Authorization", format!("Bearer {}", self.token));
+        let request = match command {
+            "bootstrap_init_status" => request
+                .config()
+                .timeout_global(Some(Duration::from_secs(120)))
+                .build(),
+            "bootstrap_initialize" | "skill_market_install" => request
+                .config()
+                .timeout_global(Some(Duration::from_secs(1800)))
+                .build(),
+            _ => request,
+        };
+        let mut response = request
+            .send_json(&data)
+            .map_err(|e| format!("{command}：{e}"))?;
+        let status = response.status().as_u16();
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(MAX_RESPONSE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| format!("{command}：读取响应失败"))?;
+        if bytes.len() as u64 > MAX_RESPONSE {
+            return Err("数据较大，请缩小选择范围".into());
+        }
+        Ok((status, bytes))
+    }
+
+    pub fn catalog(&self) -> Result<Catalog, String> {
+        let projects = self.call("list_open_folders", json!({}))?;
+        let mut agents: Vec<Agent> = self.call("acp_list_agents", json!({}))?;
+        agents.retain(|agent| agent.enabled);
+        Ok(Catalog { projects, agents })
+    }
+
+    pub fn page(
+        &self,
+        project: i32,
+        cursor: Option<Value>,
+        status: Option<String>,
+    ) -> Result<Page, String> {
+        self.call(
+            "list_conversations_page",
+            json!({"params":{"folderIds":[project],"pageSize":40,"cursor":cursor,"status":status}}),
+        )
+    }
+
+    pub fn history(&self, id: i32, page: (Option<usize>, bool)) -> Result<Value, String> {
+        self.call(
+            "get_folder_conversation",
+            json!({"conversationId":id,"before":page.0,"forceRefresh":page.1}),
+        )
+    }
+
+    pub fn find(&self, conversation: &Conversation) -> Result<Option<String>, String> {
+        let binding: Option<Value> = self.call("acp_find_connection_for_conversation",json!({
+            "conversationId":conversation.id, "agentType":conversation.agent_type,"sessionId":conversation.external_id
+        }))?;
+        Ok(binding.and_then(|v| v["connection_id"].as_str().map(str::to_string)))
+    }
+
+    pub fn connect(
+        &self,
+        project: &Project,
+        conversation: &Conversation,
+    ) -> Result<String, String> {
+        if project.id != conversation.folder_id {
+            return Err("工作区已切换，请重新选择会话".into());
+        }
+        if let Some(binding) = self.find(conversation)? {
+            return Ok(binding);
+        }
+        self.call(
+            "acp_connect",
+            json!({"agentType":conversation.agent_type,"workingDir":project.path,
+            "conversationId":conversation.id,"sessionId":conversation.external_id}),
+        )
+    }
+}
+
+impl Service {
+    pub fn require_account(&self) -> Result<(), String> {
+        let profile: Value = self.call("iyw_account_get_profile", json!({}))?;
+        if profile["logged_in"] != true {
+            return Err("请点击左下角账户登录，再发送消息".into());
+        }
+        if profile["workspace_pending"] == true {
+            return Err("请先完成账户工作空间选择".into());
+        }
+        Ok(())
+    }
+
+    pub fn prepare_conversation(
+        &self,
+        project: Option<Project>,
+        session: Option<Conversation>,
+        agent: String,
+    ) -> Result<(Project, Conversation), String> {
+        if let Some(item) = session {
+            let folder = project.ok_or("请重新选择会话")?;
+            return Ok((folder, item));
+        }
+        let (folder, id) = if let Some(folder) = project {
+            let id = self.call(
+                "create_conversation",
+                json!({"folderId":folder.id,"agentType":agent}),
+            )?;
+            (folder, id)
+        } else {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Chat {
+                conversation_id: i32,
+                folder: Project,
+            }
+            let chat: Chat = self.call("create_chat_conversation", json!({"agentType":agent}))?;
+            (chat.folder, chat.conversation_id)
+        };
+        let item = Conversation {
+            id,
+            folder_id: folder.id,
+            title: None,
+            agent_type: agent,
+            external_id: None,
+            status: String::new(),
+        };
+        Ok((folder, item))
+    }
+}

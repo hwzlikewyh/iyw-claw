@@ -1,0 +1,178 @@
+use crate::workspace::Workspace;
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use gpui_webview::WebView;
+
+const TOOLS: &[(&str, &str)] = &[
+    ("定时任务", "/workspace/panel?section=automations"),
+    ("能力市场", "/native-market"),
+    ("资源区", "/workspace/panel?section=resources"),
+    ("知识库", "/workspace/panel?section=library"),
+];
+
+impl Workspace {
+    pub fn navigation(&self, rail: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = crate::appearance::Colors::get(cx);
+        use crate::{dialog_controls::text, sidebar_controls as controls};
+        let mut menu = v_flex()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(colors.border.opacity(0.6));
+        menu = if rail {
+            menu.py(px(8.)).items_center()
+        } else {
+            menu.px(px(8.)).pb(px(12.))
+        };
+        if !rail {
+            let glyph =
+                controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 12.).transform(
+                    Transformation::rotate(percentage(if self.home.folded { 0. } else { 0.25 })),
+                );
+            menu = menu.child(
+                gpui_kit::base::Button::new("workbench-group")
+                    .accessibility_label("工作台")
+                    .tab_stop(!self.home.collapsed)
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .w_full()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .rounded(px(8.))
+                    .text_size(px(12.))
+                    .text_color(colors.muted_fg)
+                    .child(glyph)
+                    .child(text("工作台"))
+                    .hover(move |s| s.bg(colors.muted))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.home.folded = !s.home.folded;
+                        cx.notify();
+                    })),
+            );
+        }
+        if rail || !self.home.folded {
+            let mut entries = v_flex().gap(px(if rail { 6. } else { 2. }));
+            for (index, (&(label, path), data)) in
+                TOOLS.iter().zip(crate::chrome::TOOL_ICONS).enumerate()
+            {
+                let active = self
+                    .page_view
+                    .as_ref()
+                    .is_some_and(|(name, _)| name == label);
+                let glyph = controls::icon(data, 14.).text_color(if active {
+                    colors.primary
+                } else {
+                    colors.muted_fg
+                });
+                entries = entries.child(
+                    colors
+                        .nav(("tool", index), label, (glyph, rail, false))
+                        .tab_stop(rail == self.home.collapsed)
+                        .when(active, |s| {
+                            s.bg(colors.primary.opacity(0.08)).when(!rail, |s| {
+                                s.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top(px(8.))
+                                        .bottom(px(8.))
+                                        .w(px(2.))
+                                        .bg(colors.primary),
+                                )
+                            })
+                        })
+                        .on_click(cx.listener(move |s, _, w, cx| s.open_page(label, path, w, cx))),
+                );
+            }
+            menu = menu.child(entries);
+        }
+        menu
+    }
+
+    pub fn open_page(
+        &mut self,
+        title: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.as_ref() else { return };
+        self.file_task.take();
+        self.preview.take();
+        let url = format!("{}{path}", api.origin);
+        let builder = match api.panel_builder(&url, crate::appearance::Appearance::selected(cx)) {
+            Ok(builder) => builder,
+            Err(error) => {
+                self.status = error;
+                cx.notify();
+                return;
+            }
+        };
+        let marker = cx.new(|_| ());
+        let pending = marker.downgrade();
+        self.page_request = Some(marker);
+        let owner = cx.weak_entity();
+        let title = title.to_owned();
+        crate::web_mount::mount(builder, window, cx, move |result, _, cx| {
+            if pending.upgrade().is_none() {
+                return;
+            }
+            let _ = owner.update(cx, |this, cx| {
+                this.page_request.take();
+                match result {
+                    Ok(mut view) => {
+                        if this.dialog_count > 0 {
+                            view.hide();
+                        }
+                        this.page_view = Some((title, cx.new(|_| view)));
+                        this.status.clear();
+                    }
+                    Err(error) => this.status = format!("打开{title}失败：{error}"),
+                }
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    pub fn web_panel(
+        &self,
+        title: &str,
+        panel: &Entity<WebView>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let _ = (title, cx);
+        div()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
+            .child(panel.clone())
+    }
+}
+
+impl crate::service::Service {
+    pub(crate) fn panel_builder(
+        &self,
+        url: &str,
+        theme: crate::appearance::Appearance,
+    ) -> Result<wry::WebViewBuilder<'static>, String> {
+        let origin = self.origin.clone();
+        let script = self.web_login()?;
+        let theme = theme.web_key();
+        let theme_origin = serde_json::to_string(&origin).expect("loopback origin");
+        let script=format!("{script} if(window===window.top && location.origin==={theme_origin})localStorage.setItem('theme','{theme}');");
+        Ok(wry::WebViewBuilder::new()
+            .with_url(url)
+            .with_incognito(true)
+            .with_devtools(false)
+            .with_initialization_script_for_main_only(script, true)
+            .with_navigation_handler(move |url| {
+                url.strip_prefix(&origin)
+                    .is_some_and(|path| path.starts_with('/'))
+            })
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny))
+    }
+}

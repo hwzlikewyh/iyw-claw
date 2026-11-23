@@ -1,0 +1,216 @@
+use crate::{motion::DialogLayout, workspace::Workspace};
+use gpui_kit::base::{motion::Easing, Dialog, DialogPopup};
+use gpui_kit::*;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+const DURATION: Duration = Duration::from_millis(100);
+type Body = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type CanClose = Rc<dyn Fn(&App) -> bool>;
+
+pub struct NativeDialog {
+    owner: WeakEntity<Workspace>,
+    pub scale: Rc<std::cell::Cell<f32>>,
+    pub body: Body,
+    pub can_close: CanClose,
+    layout: DialogLayout,
+    title: &'static str,
+    focus: FocusHandle,
+    restore: Option<FocusHandle>,
+    opened: Instant,
+    leaving: Option<(Instant, f32)>,
+    id: usize,
+}
+
+impl Workspace {
+    pub fn open_native_dialog(
+        &mut self,
+        request: (DialogLayout, &'static str, Body, CanClose),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<NativeDialog> {
+        let (layout, title, body, can_close) = request;
+        let owner = cx.weak_entity();
+        let focus = cx.focus_handle();
+        let restore = window.focused(cx);
+        let id = self.native_dialogs.len();
+        let dialog = cx.new(|_| NativeDialog {
+            owner,
+            scale: Rc::new(std::cell::Cell::new(0.95)),
+            body,
+            can_close,
+            layout,
+            title,
+            focus: focus.clone(),
+            restore,
+            opened: Instant::now(),
+            leaving: None,
+            id,
+        });
+        self.native_dialogs.push(dialog.clone());
+        self.dialog_count += 1;
+        self.show_web_layers(false, cx);
+        window.focus(&focus, cx);
+        cx.notify();
+        dialog
+    }
+
+    fn remove_native_dialog(&mut self, id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.native_dialogs.iter().position(|d| d.entity_id() == id) else {
+            return;
+        };
+        let dialog = self.native_dialogs.remove(index);
+        if index == self.native_dialogs.len() {
+            if let Some(focus) = dialog.read(cx).restore.clone() {
+                window.focus(&focus, cx);
+            }
+        }
+        self.dialog_count -= 1;
+        if self.dialog_count == 0 {
+            self.show_web_layers(true, cx);
+        }
+        cx.notify();
+    }
+}
+
+impl NativeDialog {
+    pub fn set_layout(&mut self, layout: DialogLayout, cx: &mut Context<Self>) {
+        self.layout = layout;
+        cx.notify();
+    }
+
+    pub(crate) fn replace_search(
+        &mut self,
+        body: Body,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_search() || self.is_closing() {
+            return false;
+        }
+        self.layout = DialogLayout::Artifact;
+        self.title = "成果预览";
+        self.body = body;
+        self.opened = Instant::now();
+        w.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
+    pub fn is_search(&self) -> bool {
+        matches!(self.layout, DialogLayout::Search)
+    }
+    pub fn is_login_gate(&self) -> bool {
+        matches!(self.layout, DialogLayout::LoginGate) && !self.is_closing()
+    }
+    pub fn is_closing(&self) -> bool {
+        self.leaving.is_some()
+    }
+    fn visibility(&self) -> f32 {
+        if let Some((start, from)) = self.leaving {
+            from * (1.
+                - Easing::Ease
+                    .sample((start.elapsed().as_secs_f32() / DURATION.as_secs_f32()).min(1.)))
+        } else {
+            Easing::Ease
+                .sample((self.opened.elapsed().as_secs_f32() / DURATION.as_secs_f32()).min(1.))
+        }
+    }
+
+    pub fn dismiss(dialog: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
+        let dialog = dialog.clone();
+        // 表单的点击处理先结束，再读取它的关闭条件。
+        window.defer(cx, move |window, cx| {
+            let _ = dialog.update(cx, |state, cx| state.leave(window, cx));
+        });
+    }
+
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leaving.is_some() || !(self.can_close)(cx) {
+            return;
+        }
+        self.leaving = Some((Instant::now(), self.visibility()));
+        let owner = self.owner.clone();
+        let id = cx.entity_id();
+        let duration = if cx.reduce_motion() {
+            Duration::ZERO
+        } else {
+            DURATION
+        };
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(duration).await;
+            let _ = owner.update_in(cx, |s, w, cx| s.remove_native_dialog(id, w, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+impl Render for NativeDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = crate::appearance::Colors::get(cx);
+        let visibility = if cx.reduce_motion() {
+            1.
+        } else {
+            self.visibility()
+        };
+        if visibility > 0. && visibility < 1. {
+            window.request_animation_frame();
+        }
+        let scale = 0.95 + visibility * 0.05;
+        self.scale.set(scale);
+        let width = self
+            .layout
+            .width(f32::from(window.viewport_size().width))
+            .min((f32::from(window.viewport_size().width) - 32.).max(0.));
+        let radius = match self.layout {
+            DialogLayout::Project | DialogLayout::Manager => 10.,
+            DialogLayout::Account
+            | DialogLayout::LoginGate
+            | DialogLayout::Logout
+            | DialogLayout::Search => 18.,
+            _ => 26.,
+        };
+        let shadow = vec![
+            BoxShadow::new(px(0.), px(0.), colors.border).spread_radius(px(scale)),
+            BoxShadow::new(px(0.), px(25. * scale), black().opacity(0.25))
+                .blur_radius(px(50. * scale))
+                .spread_radius(px(-12. * scale)),
+        ];
+        let body = (self.body)(window, cx);
+        let surface = DialogPopup::new()
+            .relative()
+            .w(px(width * scale))
+            .max_h(window.viewport_size().height - px(32.))
+            .rounded(px(radius * scale))
+            .bg(colors.background)
+            .text_color(colors.foreground)
+            .shadow(shadow)
+            .opacity(visibility)
+            .child(body);
+        let weak = cx.weak_entity();
+        let cancel = self.can_close.clone();
+        let leaving = self.leaving.is_some();
+        let dialog = Dialog::new(cx)
+            .layer(self.id, true)
+            .focus_handle(self.focus.clone())
+            .accessibility_label(self.title)
+            .on_ok(|_, _, _| false)
+            .on_cancel(move |_, _, cx| !leaving && cancel(cx))
+            .on_close(move |_, w, cx| Self::dismiss(&weak, w, cx))
+            .backdrop(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(black().opacity(0.8 * visibility)),
+            )
+            .popup(surface);
+        if matches!(self.layout, DialogLayout::LoginGate) {
+            dialog.child(crate::account::window_controls())
+        } else {
+            dialog
+        }
+    }
+}

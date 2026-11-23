@@ -1,6 +1,5 @@
 "use client"
 
-import { Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useEffect, useRef, type ReactNode } from "react"
 
@@ -19,7 +18,7 @@ import { useIywAccount } from "@/contexts/iyw-account-context"
 export function StartupLoginGate({ children }: { children: ReactNode }) {
   const t = useTranslations("StartupLogin")
   const { status, error, refreshProfile } = useIywAccount()
-  const blocked = status !== "authenticated"
+  const blocked = status === "login_required"
   const workspaceRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -33,6 +32,23 @@ export function StartupLoginGate({ children }: { children: ReactNode }) {
   return (
     <>
       <div ref={workspaceRef} inert={blocked ? true : undefined}>
+        {status === "error" && (
+          <div
+            role="status"
+            className="m-4 flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+          >
+            <span>
+              {t("errorTitle")}：{error || t("errorDescription")}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void refreshProfile()}
+            >
+              {t("retry")}
+            </Button>
+          </div>
+        )}
         {children}
       </div>
       {/* The workspace title bar sits inside the inert subtree above, so without
@@ -47,68 +63,17 @@ export function StartupLoginGate({ children }: { children: ReactNode }) {
           onPointerDownOutside={(event) => event.preventDefault()}
           onInteractOutside={(event) => event.preventDefault()}
         >
-          {status === "checking" ? (
-            <GateStatus
-              title={t("checkingTitle")}
-              description={t("checkingDescription")}
-              loading
-            />
-          ) : status === "error" ? (
-            <GateStatus
-              title={t("errorTitle")}
-              description={t("errorDescription")}
-              detail={error}
-              action={
-                <Button size="sm" onClick={() => void refreshProfile()}>
-                  {t("retry")}
-                </Button>
-              }
-            />
-          ) : (
-            <>
-              <DialogHeader className="border-b bg-muted/15 px-5 py-5 sm:px-6">
-                <DialogTitle>{t("title")}</DialogTitle>
-                <DialogDescription>{t("description")}</DialogDescription>
-              </DialogHeader>
-              <div className="min-h-[24rem]">
-                <AccountLoginPanel />
-              </div>
-            </>
-          )}
+          <>
+            <DialogHeader className="border-b bg-muted/15 px-5 py-5 sm:px-6">
+              <DialogTitle>{t("title")}</DialogTitle>
+              <DialogDescription>{t("description")}</DialogDescription>
+            </DialogHeader>
+            <div className="min-h-[24rem]">
+              <AccountLoginPanel />
+            </div>
+          </>
         </DialogContent>
       </Dialog>
     </>
-  )
-}
-
-function GateStatus({
-  title,
-  description,
-  detail,
-  loading = false,
-  action,
-}: {
-  title: string
-  description: string
-  detail?: string | null
-  loading?: boolean
-  action?: ReactNode
-}) {
-  return (
-    <div className="grid min-h-64 place-items-center p-6 text-center">
-      <DialogHeader className="max-w-sm">
-        {loading ? (
-          <Loader2 className="mx-auto mb-3 h-7 w-7 animate-spin text-muted-foreground" />
-        ) : null}
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-        {detail ? (
-          <p className="pt-2 text-xs text-destructive">{detail}</p>
-        ) : null}
-        {action ? (
-          <div className="flex justify-center pt-3">{action}</div>
-        ) : null}
-      </DialogHeader>
-    </div>
   )
 }

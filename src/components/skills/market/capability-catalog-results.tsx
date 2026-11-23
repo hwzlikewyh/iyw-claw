@@ -34,16 +34,17 @@ export function CapabilityCatalogResults({
   const visible = items.slice((page - 1) * pageSize, page * pageSize)
   return (
     <>
-      {catalog.error ? (
+      {catalog.error && (
         <div role="alert" className="py-8">
           <p>{catalog.error}</p>
           <Button variant="outline" onClick={catalog.refresh}>
             {market("list.retry")}
           </Button>
         </div>
-      ) : (
+      )}
+      {(!catalog.error || visible.length > 0 || catalog.loading) && (
         <div data-market-grid className={CAPABILITY_GRID_CLASS}>
-          {catalog.loading
+          {catalog.loading && !catalog.items.length
             ? Array.from({ length: pageSize }, (_, index) => (
                 <Skeleton
                   data-market-skeleton

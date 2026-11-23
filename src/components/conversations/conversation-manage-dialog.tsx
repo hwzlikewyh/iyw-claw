@@ -16,7 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { STATUS_ORDER } from "@/lib/types"
+import { STATUS_ORDER, type DbConversationSummary } from "@/lib/types"
 import {
   Dialog,
   DialogContent,
@@ -50,6 +50,7 @@ interface ConversationManageDialogProps {
   onOpenChange: (open: boolean) => void
   folderId?: number
   folderName?: string
+  onOpenConversation?: (row: DbConversationSummary) => void
 }
 
 export function ConversationManageDialog(props: ConversationManageDialogProps) {
@@ -110,6 +111,10 @@ export function ConversationManageDialog(props: ConversationManageDialogProps) {
         <ConversationManagerTable
           manager={manager}
           onOpen={async (row) => {
+            if (props.onOpenConversation) {
+              props.onOpenConversation(row)
+              return
+            }
             if (!(await manager.navigate(row))) return
             props.onOpenChange(false)
             if (mobile && sidebar.isOpen) sidebar.toggle()

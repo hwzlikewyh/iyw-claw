@@ -1,0 +1,78 @@
+use crate::workspace::Workspace;
+use gpui_kit::component::{
+    button::Button, button::ButtonVariants, h_flex, Icon, IconName, Sizable, TitleBar,
+};
+use gpui_kit::*;
+use std::sync::{Arc, OnceLock};
+
+pub const PEN: &[u8] = include_bytes!("../assets/sidebar/SquarePen.svg");
+pub const FOLDER_PLUS: &[u8] = include_bytes!("../assets/sidebar/FolderPlus.svg");
+pub const TOOL_ICONS: [&[u8]; 4] = [
+    include_bytes!("../assets/sidebar/CalendarClock.svg"),
+    include_bytes!("../assets/sidebar/PackageCheck.svg"),
+    include_bytes!("../assets/sidebar/LibraryBig.svg"),
+    include_bytes!("../assets/sidebar/BookOpenText.svg"),
+];
+
+pub fn glyph(data: &[u8]) -> Icon {
+    Icon::new(IconName::Square).data(data).small()
+}
+
+fn logo() -> Arc<Image> {
+    static IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
+    IMAGE
+        .get_or_init(|| {
+            Arc::new(Image::from_bytes(
+                ImageFormat::Svg,
+                include_bytes!("../../public/icon.svg").to_vec(),
+            ))
+        })
+        .clone()
+}
+
+pub(crate) fn brand() -> &'static str {
+    static TITLE: OnceLock<String> = OnceLock::new();
+    TITLE.get_or_init(|| {
+        let package: serde_json::Value = serde_json::from_str(include_str!("../../package.json"))
+            .expect("valid package metadata");
+        format!(
+            "原助理 v{}",
+            package["version"].as_str().expect("package version")
+        )
+    })
+}
+
+impl Workspace {
+    pub fn chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        TitleBar::new().h(px(32.)).child(
+            h_flex()
+                .flex_1()
+                .gap_2()
+                .child(img(logo()).size(px(16.)))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(brand()),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("aux-panel")
+                        .ghost()
+                        .small()
+                        .icon(IconName::PanelRight)
+                        .tooltip("文件预览")
+                        .on_click(cx.listener(|s, _, w, cx| s.pick_file(w, cx))),
+                )
+                .child(
+                    Button::new("search")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Search)
+                        .accessibility_label("搜索会话")
+                        .tooltip("搜索会话")
+                        .on_click(cx.listener(|s, _, w, cx| s.search_dialog(w, cx))),
+                ),
+        )
+    }
+}

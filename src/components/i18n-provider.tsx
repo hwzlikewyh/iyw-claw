@@ -23,6 +23,10 @@ import {
   toIntlLocale,
   type IntlLocale,
 } from "@/lib/i18n"
+import {
+  persistLanguageSettings,
+  readLocalLanguageSettings,
+} from "./i18n-local-settings"
 import { getSystemLanguageSettings } from "@/lib/api"
 import { toErrorMessage } from "@/lib/app-error"
 import { disposeTauriListener } from "@/lib/tauri-listener"
@@ -54,19 +58,6 @@ function getSystemLocaleSnapshot(): string {
 
 function getSystemLocaleServerSnapshot(): string {
   return ""
-}
-
-function persistLanguageSettings(settings: SystemLanguageSettings) {
-  if (typeof window === "undefined") return
-
-  try {
-    window.localStorage.setItem(
-      LANGUAGE_SETTINGS_STORAGE_KEY,
-      JSON.stringify(settings)
-    )
-  } catch {
-    // Ignore write failures (e.g. disabled storage).
-  }
 }
 
 function persistLanguageCookies(
@@ -106,6 +97,8 @@ export function AppI18nProvider({
       language: initialAppLocale,
     })
   const [languageSettingsLoaded, setLanguageSettingsLoaded] = useState(false)
+  const [localLanguageReady, setLocalLanguageReady] = useState(false)
+  const languageRevision = useRef(0)
   const [messages, setMessages] = useState<AbstractIntlMessages>(
     initialMessages ?? getFallbackMessages()
   )
@@ -125,6 +118,7 @@ export function AppI18nProvider({
 
   const setLanguageSettings = useCallback(
     (settings: SystemLanguageSettings) => {
+      languageRevision.current += 1
       const normalized = normalizeLanguageSettings(settings)
       setLanguageSettingsState(normalized)
       persistLanguageSettings(normalized)
@@ -142,6 +136,7 @@ export function AppI18nProvider({
         const next = normalizeLanguageSettings(
           JSON.parse(event.newValue) as SystemLanguageSettings
         )
+        languageRevision.current += 1
         setLanguageSettingsState(next)
       } catch {
         // Ignore malformed storage payloads.
@@ -184,9 +179,12 @@ export function AppI18nProvider({
   useEffect(() => {
     let cancelled = false
 
+    setLanguageSettingsState(readLocalLanguageSettings())
+    setLocalLanguageReady(true)
+    const revision = languageRevision.current
     getSystemLanguageSettings()
       .then((settings) => {
-        if (cancelled) return
+        if (cancelled || revision !== languageRevision.current) return
         setLanguageSettings(settings)
       })
       .catch((err) => {
@@ -260,7 +258,7 @@ export function AppI18nProvider({
   }, [appLocale, messagesLocale])
 
   const localeReady = appLocale === messagesLocale
-  const appReady = languageSettingsLoaded && localeReady
+  const appReady = localLanguageReady && localeReady
   const hasBootedRef = useRef(false)
   useEffect(() => {
     if (appReady) hasBootedRef.current = true

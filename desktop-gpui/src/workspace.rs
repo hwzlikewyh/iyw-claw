@@ -1,0 +1,272 @@
+use crate::preview::Preview;
+use crate::service::{Agent, Catalog, Conversation, Page, Project, Service};
+use gpui_kit::component::input::TextareaState;
+use gpui_kit::*;
+use serde_json::Value;
+use std::collections::HashMap;
+
+pub struct Workspace {
+    pub(crate) runtime_settings: Option<Entity<crate::workspace_settings::RuntimeEnvironment>>,
+    pub(crate) settings_window: Option<crate::workspace_settings::SettingsWindow>,
+    pub api: Option<Service>,
+    pub projects: Vec<Project>,
+    pub project: Option<Project>,
+    pub agents: Vec<Agent>,
+    pub agent: String,
+    pub sessions: Vec<Conversation>,
+    pub selected: Option<Conversation>,
+    pub cursor: Option<Value>,
+    pub draft: Entity<TextareaState>,
+    pub home: crate::home::Home,
+    pub resize_focus: FocusHandle,
+    pub history: crate::transcript::History,
+    pub tail: crate::live_markdown::LiveMarkdown,
+    pub live_process: Option<Entity<crate::process_surface::ProcessSurface>>,
+    pub before: usize,
+    pub reading_history: bool,
+    older_pending: bool,
+    latest_request: u64,
+    pub status: String,
+    pub(crate) failure: crate::chat_failure::ChatFailure,
+    pub pending: bool,
+    pub busy: bool,
+    pub streaming: bool,
+    pub connection: Option<String>,
+    pub(crate) snapshot_after: Option<u64>,
+    pub cards: crate::workspace_permission::Cards,
+    pub draw_activity_border: bool,
+    pub can_send_draft: bool,
+    pub activity_label: String,
+    pub visible: bool,
+    pub watch: Option<Task<()>>,
+    pub badge_clock: std::rc::Rc<crate::running_badge::BadgeClock>,
+    pub preview: Option<Preview>,
+    pub picking_agent: bool,
+    pub page_request: Option<Entity<()>>,
+    pub page_view: Option<(String, Entity<gpui_webview::WebView>)>,
+    pub dialog_count: usize,
+    pub native_dialogs: Vec<Entity<crate::native_dialog::NativeDialog>>,
+    pub file_task: Option<Task<()>>,
+    drafts: HashMap<i32, gpui_kit::component::input::InputContent>,
+    epoch: u64,
+}
+
+impl Workspace {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mode = crate::appearance::Appearance::load();
+        mode.apply(window, cx);
+        cx.observe_window_appearance(window, |_, w, cx| {
+            let mode = crate::appearance::Appearance::selected(cx);
+            if mode == crate::appearance::Appearance::System {
+                mode.apply(w, cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        let service = Service::local();
+        let status = service
+            .as_ref()
+            .err()
+            .cloned()
+            .unwrap_or_else(|| "正在加载工作区…".into());
+        let mut this = Self {
+            runtime_settings: None,
+            settings_window: None,
+            api: service.ok(),
+            projects: vec![],
+            project: None,
+            agents: vec![],
+            agent: String::new(),
+            sessions: vec![],
+            selected: None,
+            cursor: None,
+            draft: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .submit_on_enter(true)
+                    .placeholder("今天帮你做些什么？@ 引用对话文件，/ 调用技能与指令")
+            }),
+            home: crate::home::Home::restore_sidebar(window),
+            resize_focus: cx.focus_handle(),
+            draw_activity_border: false,
+            can_send_draft: false,
+            activity_label: String::new(),
+            visible: window.is_visible(),
+            history: Default::default(),
+            tail: Default::default(),
+            live_process: None,
+            before: 0,
+            reading_history: false,
+            older_pending: false,
+            latest_request: 0,
+            status,
+            failure: Default::default(),
+            pending: false,
+            busy: false,
+            streaming: false,
+            connection: None,
+            snapshot_after: None,
+            cards: Default::default(),
+            watch: None,
+            badge_clock: Default::default(),
+            preview: None,
+            picking_agent: false,
+            page_request: None,
+            page_view: None,
+            dialog_count: 0,
+            native_dialogs: Vec::new(),
+            file_task: None,
+            drafts: HashMap::new(),
+            epoch: 0,
+        };
+        cx.subscribe(
+            &this.draft,
+            |s, draft, event: &gpui_kit::component::input::InputEvent, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    let enabled = !draft.read(cx).value().trim().is_empty();
+                    if s.can_send_draft != enabled {
+                        s.can_send_draft = enabled;
+                        cx.notify();
+                    }
+                } else if matches!(
+                    event,
+                    gpui_kit::component::input::InputEvent::Focus
+                        | gpui_kit::component::input::InputEvent::Blur
+                ) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        this.reload(cx);
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::motion::sync_system_preference(cx);
+            }
+        })
+        .detach();
+        cx.observe_window_visibility(window, |this, visibility, _, cx| {
+            this.visible = visibility.is_visible();
+            if !this.visible {
+                this.watch.take();
+            } else if let (Some(id), Some(binding)) = (
+                this.selected.as_ref().map(|s| s.id),
+                this.connection.clone(),
+            ) {
+                this.observe(id, binding, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        this.load_home(cx);
+        this.setup_account(window, cx);
+        this
+    }
+
+    pub fn run<T: Send + 'static>(
+        &self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(Service) -> Result<T, String> + Send + 'static,
+        apply: impl FnOnce(&mut Self, Result<T, String>, &mut Context<Self>) + 'static,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { work(api) })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                apply(this, result, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn remove_managed_conversation(
+        &mut self,
+        id: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active(id) {
+            self.clear_selection(window, cx);
+        }
+        self.sessions.retain(|row| row.id != id);
+        self.drafts.remove(&id);
+        cx.notify();
+    }
+
+    pub fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page_request.take();
+        self.page_view.take();
+        if let Some(old) = self.selected.take() {
+            self.drafts.insert(old.id, self.draft.read(cx).content());
+        }
+        self.epoch += 1;
+        self.watch.take();
+        self.connection = None;
+        self.snapshot_after = None;
+        self.cards = Default::default();
+        self.failure = Default::default();
+        self.status.clear();
+        self.streaming = false;
+        self.draw_activity_border = false;
+        self.live_process = None;
+        self.before = 0;
+        self.reading_history = false;
+        self.older_pending = false;
+        self.draft
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.history.clear();
+        self.tail.clear();
+    }
+
+    pub fn select_project(
+        &mut self,
+        project: Project,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pending || self.busy {
+            return;
+        }
+        self.home.independent = false;
+        self.clear_selection(window, cx);
+        self.project = Some(project);
+        self.sessions.clear();
+        self.cursor = None;
+        self.more(false, cx);
+        cx.notify();
+    }
+
+    pub fn select(&mut self, item: Conversation, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending || self.busy {
+            return;
+        }
+        self.clear_selection(window, cx);
+        let draft = self.drafts.remove(&item.id).unwrap_or_else(|| "".into());
+        self.draft
+            .update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.selected = Some(item.clone());
+        self.status = "正在打开会话…".into();
+        self.load_history(false, cx);
+        self.run(
+            cx,
+            move |api| api.find(&item).map(|v| (item.id, v)),
+            |this, result, cx| {
+                if let Ok((id, Some(binding))) = result {
+                    if this.active(id) {
+                        this.observe(id, binding, cx);
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+}
+
+#[path = "workspace_catalog.rs"]
+mod catalog_view;
+
+#[path = "workspace_history.rs"]
+mod history_view;

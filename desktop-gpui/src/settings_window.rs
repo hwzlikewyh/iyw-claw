@@ -1,0 +1,108 @@
+use super::*;
+
+const WIDTH: f32 = 1120.;
+const HEIGHT: f32 = 760.;
+pub(crate) struct SettingsWindow {
+    window: AnyWindowHandle,
+    page: WeakEntity<Settings>,
+}
+
+impl Workspace {
+    pub fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_section("appearance", w, cx);
+    }
+    pub(crate) fn open_settings_section(
+        &mut self,
+        key: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone() else { return };
+        let section = Section::from_key(key);
+        let owner = cx.weak_entity();
+        let main = w.window_handle();
+        let display = w.display(cx).map(|d| d.id());
+        // 窗口创建和激活均在工作台借用结束后进行。
+        w.defer(cx, move |_, cx| {
+            let Some(workspace) = owner.upgrade() else {
+                return;
+            };
+            let existing = workspace
+                .read(cx)
+                .settings_window
+                .as_ref()
+                .map(|s| (s.window, s.page.clone()));
+            if let Some((handle, page)) = existing {
+                if handle
+                    .update(cx, |_, w, cx| {
+                        let ok = page
+                            .update(cx, |s, cx| {
+                                if s.section.key != section.key {
+                                    s.activate(section, w, cx);
+                                }
+                            })
+                            .is_ok();
+                        #[cfg(windows)]
+                        restore(w);
+                        w.activate_window();
+                        ok
+                    })
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+            }
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    display,
+                    size(px(WIDTH), px(HEIGHT)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(720.), px(540.))),
+                display_id: display,
+                ..gpui_kit::component::TitleBar::window_options()
+            };
+            let window = gpui_kit::open_window(options, cx, |w, cx| {
+                w.set_window_title("设置");
+                cx.new(|cx| Settings::new(owner, api, section, w, cx))
+            });
+            workspace.update(cx, |s, cx| match window {
+                Ok((window, page)) => {
+                    s.settings_window = Some(SettingsWindow {
+                        window,
+                        page: page.downgrade(),
+                    });
+                    cx.observe_release(&page, move |s, _, cx| {
+                        if s.settings_window
+                            .as_ref()
+                            .is_some_and(|active| active.window == window)
+                        {
+                            s.settings_window = None;
+                            let _ = main.update(cx, |_, w, _| w.activate_window());
+                        }
+                    })
+                    .detach();
+                }
+                Err(error) => {
+                    s.status = format!("打开设置窗口失败：{error}");
+                    cx.notify();
+                }
+            });
+        });
+    }
+}
+#[cfg(windows)]
+fn restore(w: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_RESTORE};
+    if let Ok(handle) = HasWindowHandle::window_handle(w) {
+        if let RawWindowHandle::Win32(native) = handle.as_raw() {
+            let hwnd = native.hwnd.get() as _;
+            unsafe {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
+            }
+        }
+    }
+}

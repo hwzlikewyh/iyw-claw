@@ -58,7 +58,9 @@ export function CapabilityCatalogView() {
           {c("empty")}
         </p>
       )}
-      {!catalog.error && <MarketPagination {...pagination} />}
+      {(!catalog.error || items.length > 0) && (
+        <MarketPagination {...pagination} />
+      )}
       <CatalogInstall
         active={active}
         tasks={tasks}
@@ -97,8 +99,8 @@ function useCatalogPosition(catalog: ReturnType<typeof useCapabilityCatalog>) {
         value.pageSize === size ? value : { page: 1, pageSize: size }
       ),
     total: items.length,
-    loading: catalog.loading,
-    unavailable: Boolean(catalog.error),
+    loading: catalog.loading && !catalog.items.length,
+    unavailable: Boolean(catalog.error) && !catalog.items.length,
     onPageChange: (next: number) =>
       setPosition((value) => ({ ...value, page: next })),
     onPageSizeChange: (size: number) => {

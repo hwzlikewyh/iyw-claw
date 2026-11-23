@@ -59,7 +59,9 @@ function RuntimeRepairSection({ state }: { state: EnvironmentState }) {
     >
       <SettingSectionBody>
         <div className="grid gap-3">
-          <RuntimeEnvironmentSummary state={state} />
+          {(state.report || state.busy || state.error) && (
+            <RuntimeEnvironmentSummary state={state} />
+          )}
           {state.report?.writerBusy && (
             <p className="text-xs text-muted-foreground">{t("writerBusy")}</p>
           )}

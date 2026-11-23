@@ -1,0 +1,144 @@
+use crate::preview::{Document, Preview};
+use crate::service::Project;
+use crate::workspace::Workspace;
+use gpui_kit::*;
+use serde_json::json;
+
+impl Workspace {
+    pub fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.pending {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("打开项目".into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let path = match picker.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) => return,
+                _ => None,
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let path = path.ok_or("未能读取项目路径")?;
+                    api.call::<Project>("open_folder", json!({"path":path}))
+                })
+                .await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(project) => {
+                        if !this.projects.iter().any(|p| p.id == project.id) {
+                            this.projects.push(project.clone());
+                        }
+                        this.select_project(project, window, cx);
+                    }
+                    Err(message) => this.status = message,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.project.clone();
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("文件预览".into()),
+        });
+        self.file_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let path = match picker.await {
+                Ok(Ok(Some(mut paths))) => paths.pop(),
+                Ok(Ok(None)) => return,
+                _ => None,
+            };
+            let Some(path) = path else { return };
+            if let Some(folder) = project.filter(|p| path.starts_with(&p.path)) {
+                let _ = view.update_in(cx, |this, window, cx| {
+                    this.open_project_file(&folder, &path.to_string_lossy(), window, cx)
+                });
+                return;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move { Document::read(path) })
+                .await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                match result.and_then(|doc| doc.mount(window, cx)) {
+                    Ok(preview) => this.mount_preview(preview, cx),
+                    Err(message) => this.status = message,
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn open_project_file(
+        &mut self,
+        project: &Project,
+        path: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = std::path::Path::new(&project.path);
+        let selected = root.join(path);
+        let Ok(relative) = selected.strip_prefix(root) else {
+            self.status = "文件不在项目内".into();
+            cx.notify();
+            return;
+        };
+        if relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            self.status = "文件路径无效".into();
+            cx.notify();
+            return;
+        }
+        let extension = relative
+            .extension()
+            .and_then(|v| v.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(extension.as_str(), "md" | "txt" | "html" | "htm") {
+            self.file_task = Some(cx.spawn_in(w, async move |view, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { Document::read(selected) })
+                    .await;
+                let _ = view.update_in(cx, |this, w, cx| {
+                    match result.and_then(|doc| doc.mount(w, cx)) {
+                        Ok(p) => {
+                            this.page_view.take();
+                            this.mount_preview(p, cx);
+                        }
+                        Err(e) => this.status = e,
+                    };
+                    cx.notify();
+                });
+            }));
+        } else {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("section", "file")
+                .append_pair("folder", &project.id.to_string())
+                .append_pair("file", &relative.to_string_lossy())
+                .finish();
+            let name = relative.file_name().unwrap_or_default().to_string_lossy();
+            self.open_page(&name, &format!("/workspace/panel?{query}"), w, cx);
+        }
+    }
+
+    fn mount_preview(&mut self, preview: Preview, cx: &mut Context<Self>) {
+        if self.dialog_count > 0 {
+            preview.visible(false, cx);
+        }
+        self.preview = Some(preview);
+    }
+}

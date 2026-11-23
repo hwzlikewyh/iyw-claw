@@ -1,0 +1,152 @@
+use crate::workspace::Workspace;
+use gpui_kit::component::{
+    input::{InputEvent, Textarea, TextareaState},
+    ActiveTheme,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use std::time::Duration;
+
+const SHIMMER_PERIOD: Duration = Duration::from_millis(1800);
+const WELCOME_HINT: &str = "今天帮你做些什么？@ 引用对话文件，/ 调用技能与指令";
+const CHAT_HINT: &str = "请开始输入...";
+
+struct ComposerField {
+    native_hint: Option<&'static str>,
+    input: Entity<TextareaState>,
+    hint: &'static str,
+    active: bool,
+    welcome: bool,
+}
+
+impl Workspace {
+    pub fn composer_field(
+        &self,
+        welcome: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = self.pending || self.streaming || self.busy;
+        let hint = if self.pending {
+            "正在发起对话..."
+        } else if active {
+            "原助理正在工作..."
+        } else if welcome {
+            WELCOME_HINT
+        } else {
+            CHAT_HINT
+        };
+        let input = self.draft.clone();
+        let owner = cx.weak_entity();
+        let field = window.use_keyed_state("native-composer-field", cx, |window, cx| {
+            cx.subscribe_in(
+                &input,
+                window,
+                move |_, input, event: &InputEvent, w, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => {
+                        if input.update(cx, |field, cx| field.marked_text_range(w, cx).is_none()) {
+                            let _ = owner.update(cx, |owner, cx| owner.send(w, cx));
+                        }
+                    }
+                    _ => {}
+                },
+            )
+            .detach();
+            cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())
+                .detach();
+            ComposerField {
+                input,
+                hint,
+                active,
+                welcome,
+                native_hint: None,
+            }
+        });
+        let current = field.read(cx);
+        if (current.hint, current.welcome) != (hint, welcome) {
+            field.update(cx, |field, cx| {
+                field.hint = hint;
+                field.welcome = welcome;
+                field.active = active;
+                cx.notify();
+            });
+        }
+        field.into_any_element()
+    }
+}
+
+fn painted_hint(text: &'static str, phase: f32, muted: Hsla, foreground: Hsla) -> StyledText {
+    let count = text.chars().count() as f32;
+    let position = 1.2 * (1.0 - 2.0 * phase);
+    let highlights = text.char_indices().enumerate().map(|(index, (start, ch))| {
+        let location = ((index as f32 + 0.5) / count + 1.2 * position) / 2.2;
+        let light = ((location - 0.2) / 0.3)
+            .min((0.8 - location) / 0.3)
+            .clamp(0.0, 1.0);
+        let style = HighlightStyle {
+            color: Some(muted.blend(foreground.opacity(light))),
+            ..Default::default()
+        };
+        (start..start + ch.len_utf8(), style)
+    });
+    StyledText::new(text).with_highlights(highlights)
+}
+
+impl Render for ComposerField {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let hint = self.hint;
+        let height = if self.welcome { 88. } else { 72. };
+        let native_hint = if self.active { "" } else { hint };
+        if self.native_hint != Some(native_hint) {
+            self.input.update(cx, |input, cx| {
+                input.set_placeholder(native_hint, window, cx)
+            });
+            self.native_hint = Some(native_hint);
+        }
+        let draft = self.input.clone();
+        let variables = self
+            .input
+            .read(cx)
+            .tokens()
+            .iter()
+            .any(|span| crate::scenario_content::Variable::from_token(span.token()).is_some());
+        let mut input = div().relative().w_full().h(px(height)).child(
+            Textarea::new(&self.input)
+                .token(move |token, w, cx| crate::scenario_variable::render(token, &draft, w, cx))
+                .when(variables, |field| field.line_height(px(56.)))
+                .aria_label(hint)
+                .appearance(false)
+                .bordered(false)
+                .h(px(height)),
+        );
+        if self.active && self.input.read(cx).text().len() == 0 {
+            let muted = cx.theme().muted_foreground;
+            let foreground = cx.theme().foreground;
+            let label = div()
+                .absolute()
+                .top(px(4.))
+                .left(px(8.))
+                .text_sm()
+                .text_color(muted);
+            let label = if window.is_visible() && !cx.reduce_motion() {
+                label
+                    .with_animation(
+                        "placeholder-shimmer",
+                        Animation::new(SHIMMER_PERIOD).repeat(),
+                        move |label, phase| {
+                            label.child(painted_hint(hint, phase, muted, foreground))
+                        },
+                    )
+                    .into_any_element()
+            } else {
+                label.child(hint).into_any_element()
+            };
+            input = input.child(label);
+        }
+        input
+    }
+}

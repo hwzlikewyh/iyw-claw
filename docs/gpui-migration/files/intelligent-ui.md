@@ -1,0 +1,29 @@
+# intelligent-ui
+
+| 源文件 | 子组件 | 状态与副作用 | 交互 | 直接命令或订阅 |
+| --- | --- | --- | --- | --- |
+| [src/components/intelligent-ui/actions.tsx](../../../src/components/intelligent-ui/actions.tsx) | `Conversation.Provider`、`Context.Provider` | `useContext` | — | — |
+| [src/components/intelligent-ui/ask.tsx](../../../src/components/intelligent-ui/ask.tsx) | `Button` | `useTranslations`、`useDraft`、`useAskAction`、`useUiScope`、`useRef`、`useState` | `onChange`、`onClick` | — |
+| [src/components/intelligent-ui/block-frame.tsx](../../../src/components/intelligent-ui/block-frame.tsx) | `Button`、`StateNotice`、`BlockToolbar`、`SourceView`、`Dialog`、`DialogContent`、`DialogTitle`、`UiExportButton` | `useTranslations`、`useState` | `onClick`、`onOpenChange` | — |
+| [src/components/intelligent-ui/block.tsx](../../../src/components/intelligent-ui/block.tsx) | `Widget`、`StructuredBlock`、`BlockFrame`、`UiRenderContext.Provider`、`UiNode` | `useUiScope`、`useMemo`、`useTranslations`、`useStructuredModel`、`useBlockState` | — | — |
+| [src/components/intelligent-ui/catalog.tsx](../../../src/components/intelligent-ui/catalog.tsx) | `Component` | `useTranslations` | — | — |
+| [src/components/intelligent-ui/chart-cartesian.tsx](../../../src/components/intelligent-ui/chart-cartesian.tsx) | `HorizontalBars`、`Axes`、`CartesianSeries`、`SeriesBars`、`LineAreas`、`BarLabel` | — | — | — |
+| [src/components/intelligent-ui/chart-special.tsx](../../../src/components/intelligent-ui/chart-special.tsx) | `Radar`、`Funnel`、`Radial`、`Pie`、`RadarLabels` | — | — | — |
+| [src/components/intelligent-ui/chart.tsx](../../../src/components/intelligent-ui/chart.tsx) | `SpecialChart`、`CartesianChart` | `useTranslations`、`useViewState` | `onClick` | — |
+| [src/components/intelligent-ui/chat-toggle.tsx](../../../src/components/intelligent-ui/chat-toggle.tsx) | `Tooltip`、`TooltipTrigger`、`Button`、`Loader2`、`LayoutDashboard`、`TooltipContent` | `useTranslations`、`useUiSettings`、`useToggleAction`、`useState` | `onClick` | — |
+| [src/components/intelligent-ui/context.tsx](../../../src/components/intelligent-ui/context.tsx) | — | `useContext`、`useUiRender` | — | — |
+| [src/components/intelligent-ui/control-field.tsx](../../../src/components/intelligent-ui/control-field.tsx) | `TextInput`、`SelectControl`、`Input`、`Segmented`、`Button` | `useUiRender` | `onChange`、`onClick` | — |
+| [src/components/intelligent-ui/controls.tsx](../../../src/components/intelligent-ui/controls.tsx) | `ActionButton`、`ControlField`、`Ask`、`CopyButton`、`Button` | `useUiRender`、`useTranslations`、`useId`、`useState` | `onClick` | — |
+| [src/components/intelligent-ui/data-table.tsx](../../../src/components/intelligent-ui/data-table.tsx) | `TableToolbar`、`TableHead`、`TableBody`、`TablePagination`、`Input`、`UiExportButton`、`Button` | `useTranslations`、`useViewState` | `onClick`、`onChange` | — |
+| [src/components/intelligent-ui/export-button.tsx](../../../src/components/intelligent-ui/export-button.tsx) | `Button`、`Loader2` | `useTranslations`、`useExportAction`、`useRef`、`useState` | `onClick` | — |
+| [src/components/intelligent-ui/function-plot.tsx](../../../src/components/intelligent-ui/function-plot.tsx) | `ExpressionInputs`、`PlotToolbar`、`Chart`、`Input`、`Button` | `useTranslations`、`useViewState`、`useMemo` | `onChange`、`onClick` | — |
+| [src/components/intelligent-ui/gantt.tsx](../../../src/components/intelligent-ui/gantt.tsx) | `TaskRow`、`Milestones` | `useTranslations` | — | — |
+| [src/components/intelligent-ui/grids.tsx](../../../src/components/intelligent-ui/grids.tsx) | `TagFilter`、`CardItem`、`MarkdownLink` | `useViewState`、`useTranslations` | `onClick` | — |
+| [src/components/intelligent-ui/node.tsx](../../../src/components/intelligent-ui/node.tsx) | `NodePathContext.Provider`、`NodeBoundary`、`NodeBody`、`Control`、`Container`、`Primitive`、`Scene`、`Formula`、`CatalogNode`、`CatalogComponent`、`Tabs`、`Collapse` | `useTranslations`、`useUiRender`、`useViewState` | `onToggle`、`onClick` | — |
+| [src/components/intelligent-ui/pre.tsx](../../../src/components/intelligent-ui/pre.tsx) | `Boundary`、`Suspense`、`UiBlock` | `useUiScope` | — | — |
+| [src/components/intelligent-ui/primitives.tsx](../../../src/components/intelligent-ui/primitives.tsx) | — | — | — | — |
+| [src/components/intelligent-ui/scope.tsx](../../../src/components/intelligent-ui/scope.tsx) | `IntelligentUiScope`、`Scope.Provider` | `useContext`、`useUiActions`、`useUiConversation`、`useUiSettings`、`useMemo`、`useEffect` | — | — |
+| [src/components/intelligent-ui/specialized.tsx](../../../src/components/intelligent-ui/specialized.tsx) | `QuizQuestion`、`Button` | `useTranslations`、`useViewState`、`useId` | `onClick`、`onChange` | — |
+| [src/components/intelligent-ui/ui-diff.tsx](../../../src/components/intelligent-ui/ui-diff.tsx) | `UnifiedDiffPreview` | — | — | — |
+| [src/components/intelligent-ui/visuals.tsx](../../../src/components/intelligent-ui/visuals.tsx) | `Shape`、`Rectangle`、`Circle`、`Line`、`MessageResponse` | `useId`、`useUiRender` | — | — |
+| [src/components/intelligent-ui/widget.tsx](../../../src/components/intelligent-ui/widget.tsx) | `WidgetState`、`Button`、`WidgetSurface`、`WidgetFallback`、`Ask`、`StateNotice`、`WidgetToolbar`、`SourceView` | `useTranslations`、`useBlockState`、`useState`、`useRef`、`useWidgetBridge` | `onClick` | — |

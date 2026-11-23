@@ -28,7 +28,8 @@ import {
   Wrench,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { usePathname } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
+import { NativeSettingsContent } from "./native-settings-content"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -250,7 +251,13 @@ interface SettingsShellProps {
 
 // ─── Shell ────────────────────────────────────────────────────────────────────
 
-export function SettingsShell({
+export function SettingsShell(props: SettingsShellProps) {
+  const view = useSearchParams().get("nativePane")
+  if (view && !props.activePath) return <NativeSettingsContent view={view}>{props.children}</NativeSettingsContent>
+  return <FullSettingsShell {...props} />
+}
+
+function FullSettingsShell({
   children,
   activePath,
   className,

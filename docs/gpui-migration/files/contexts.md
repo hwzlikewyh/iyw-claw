@@ -1,0 +1,27 @@
+# contexts
+
+| 源文件 | 子组件 | 状态与副作用 | 交互 | 直接命令或订阅 |
+| --- | --- | --- | --- | --- |
+| [src/contexts/acp-connections-context.tsx](../../../src/contexts/acp-connections-context.tsx) | `AcpActionsContext.Provider`、`ConnectionStoreContext.Provider`、`AcpEventSubscriberContext.Provider` | `useContext`、`useRef`、`useEffect`、`useTranslations`、`useIywAccount`、`useMemo`、`useAlertContext`、`useActiveFolder`、`useCallback` | — | `acp://event` |
+| [src/contexts/active-folder-context.tsx](../../../src/contexts/active-folder-context.tsx) | — | `useAppWorkspaceStore`、`useShallow` | — | — |
+| [src/contexts/alert-context.tsx](../../../src/contexts/alert-context.tsx) | `AlertContext.Provider` | `useContext`、`useReducer`、`useCallback`、`useMemo` | — | — |
+| [src/contexts/app-workspace-context.tsx](../../../src/contexts/app-workspace-context.tsx) | — | `useEffect`、`useAppWorkspaceStore`、`useAcpEvent` | — | — |
+| [src/contexts/automations-view-context.tsx](../../../src/contexts/automations-view-context.tsx) | `AutomationsViewContext.Provider` | `useContext`、`useState`、`useRef`、`useCallback`、`useEffect`、`useMemo` | — | — |
+| [src/contexts/aux-panel-context.tsx](../../../src/contexts/aux-panel-context.tsx) | `AuxPanelContext.Provider` | `useContext`、`useActiveFolder`、`useState`、`useCallback`、`useEffect`、`useMemo` | — | — |
+| [src/contexts/browser-context.tsx](../../../src/contexts/browser-context.tsx) | `BrowserContext.Provider` | `useBrowserVisibility`、`useState`、`useRef`、`useCallback`、`useEffect`、`useBrowserWindowRequests`、`useMemo`、`useContext` | — | `browser://engine-settings-changed` |
+| [src/contexts/conversation-display-context.tsx](../../../src/contexts/conversation-display-context.tsx) | `ConversationDisplayContext.Provider` | `useSyncExternalStore`、`useMemo`、`useCallback`、`useContext` | — | — |
+| [src/contexts/conversation-runtime-context.tsx](../../../src/contexts/conversation-runtime-context.tsx) | — | `useConversationRuntimeStore`、`useConversationRuntimeActions`、`useMemo` | — | — |
+| [src/contexts/delegation-context.tsx](../../../src/contexts/delegation-context.tsx) | `DelegationContext.Provider` | `useContext`、`useAcpActions`、`useState`、`useRef`、`useEffect`、`useCallback`、`useAcpEvent` | — | — |
+| [src/contexts/git-credential-context.tsx](../../../src/contexts/git-credential-context.tsx) | `GitCredentialContext.Provider`、`Dialog`、`DialogContent`、`DialogHeader`、`DialogTitle`、`Github`、`KeyRound`、`DialogDescription`、`Button`、`ExternalLink`、`Input`、`EyeOff`、`Eye`、`DialogFooter`、`Loader2` | `useContext`、`useTranslations`、`useState`、`useCallback`、`useRef`、`useEffect` | `onOpenChange`、`onClick`、`onChange`、`onKeyDown` | — |
+| [src/contexts/interactive-page-context.tsx](../../../src/contexts/interactive-page-context.tsx) | `PreviewOpenerContext.Provider`、`PageContext.Provider` | `useContext`、`useTabStore`、`useConnection`、`usePageSelection`、`useCallback`、`useState` | — | — |
+| [src/contexts/iyw-account-context.tsx](../../../src/contexts/iyw-account-context.tsx) | `IywAccountContext.Provider` | `useState`、`useRef`、`useProfileRequest`、`useCallback`、`useEffect`、`usePeriodicProfileRefresh`、`useMemo`、`useContext` | — | — |
+| [src/contexts/remote-connection-context.tsx](../../../src/contexts/remote-connection-context.tsx) | `Loader2`、`RemoteConnectionContext.Provider` | `useContext`、`useRef`、`useEffect`、`useTranslations`、`useSearchParams`、`useMemo`、`useState`、`useResetBackendScopedStoresOnIdentityChange` | — | — |
+| [src/contexts/search-dialog-context.tsx](../../../src/contexts/search-dialog-context.tsx) | `SearchDialogContext.Provider` | `useContext`、`useState`、`useMemo` | — | — |
+| [src/contexts/session-stats-context.tsx](../../../src/contexts/session-stats-context.tsx) | `SessionStatsContext.Provider` | `useState`、`useCallback`、`useContext` | — | — |
+| [src/contexts/sidebar-context.tsx](../../../src/contexts/sidebar-context.tsx) | `SidebarContext.Provider` | `useContext`、`useState`、`useCallback`、`useEffect`、`useMemo` | — | — |
+| [src/contexts/sidebar-view-options-context.tsx](../../../src/contexts/sidebar-view-options-context.tsx) | `SidebarViewOptionsContext.Provider` | `useState`、`useCallback`、`useContext` | — | — |
+| [src/contexts/tab-context.tsx](../../../src/contexts/tab-context.tsx) | `ConversationWindowGate` | `useBrowserSessionBridge`、`useTranslations`、`useWorkspaceActions`、`useAcpActions`、`useSortedAvailableAgents`、`useAppWorkspaceStore`、`useTabStore`、`useEffect`、`useShallow` | — | — |
+| [src/contexts/task-context.tsx](../../../src/contexts/task-context.tsx) | `TaskContext.Provider` | `useContext`、`useReducer`、`useCallback`、`useMemo` | — | — |
+| [src/contexts/terminal-context.tsx](../../../src/contexts/terminal-context.tsx) | `TerminalContext.Provider` | `useContext`、`useActiveFolder`、`useState`、`useRef`、`useEffect`、`useCallback`、`useMemo` | — | — |
+| [src/contexts/workbench-route-context.tsx](../../../src/contexts/workbench-route-context.tsx) | `WorkbenchRouteContext.Provider` | `useContext`、`useState`、`useRef`、`useCallback`、`useMemo` | — | — |
+| [src/contexts/workspace-context.tsx](../../../src/contexts/workspace-context.tsx) | `WorkspaceActionsContext.Provider`、`WorkspaceViewContext.Provider`、`WorkspaceExternalConflictContext.Provider`、`WorkspaceFileTabsContext.Provider` | `useTranslations`、`useActiveFolder`、`useAppWorkspaceStore`、`useState`、`useWorkspaceUpdateBlocker`、`useRef`、`useEffect`、`useCallback`、`useOfficeAutoPreview`、`useWorkspaceStateStore`、`useMemo`、`useOpenFileTabsWatch`、`useContext`、`useWorkspaceActions`、`useWorkspaceView`、`useWorkspaceFileTabs` | — | — |

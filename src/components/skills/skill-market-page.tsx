@@ -22,7 +22,9 @@ import {
 } from "@/components/ui/dialog"
 import { useTranslations } from "next-intl"
 
-export function SkillMarketPage() {
+type MarketProps = { initialSection?: CapabilityMarketSection }
+
+export function SkillMarketPage({ initialSection = "all" }: MarketProps = {}) {
   const { profile, status } = useIywAccount()
   const [transportRevision, setTransportRevision] = useState(0)
   useEffect(
@@ -31,6 +33,7 @@ export function SkillMarketPage() {
   )
   return (
     <SkillMarketContent
+      initialSection={initialSection}
       key={JSON.stringify([
         profile?.user_id,
         profile?.org_code,
@@ -42,7 +45,7 @@ export function SkillMarketPage() {
   )
 }
 
-function SkillMarketContent() {
+function SkillMarketContent({ initialSection = "all" }: MarketProps) {
   const t = useTranslations("CapabilityMarket")
   const {
     skillMarketTarget,
@@ -52,7 +55,8 @@ function SkillMarketContent() {
     pluginMarketRequested,
     consumePluginMarket,
   } = useWorkbenchRoute()
-  const [section, setSection] = useState<CapabilityMarketSection>("all")
+  const [section, setSection] =
+    useState<CapabilityMarketSection>(initialSection)
   const [chooseAction, setChooseAction] = useState<
     MarketViewAction["kind"] | null
   >(null)
@@ -61,7 +65,7 @@ function SkillMarketContent() {
     Partial<Record<CapabilityMarketSection, MarketViewAction>>
   >({})
   const [visited, setVisited] = useState<Set<CapabilityMarketSection>>(
-    () => new Set(["all", "skills"])
+    () => new Set([initialSection])
   )
 
   const openSection = useCallback((next: CapabilityMarketSection) => {
@@ -118,9 +122,11 @@ function SkillMarketContent() {
           }))
         }}
       >
-        <div className={cn(section !== "all" && "hidden")}>
-          <CapabilityCatalogView />
-        </div>
+        {visited.has("all") && (
+          <div className={cn(section !== "all" && "hidden")}>
+            <CapabilityCatalogView />
+          </div>
+        )}
         <Dialog
           open={chooseAction != null}
           onOpenChange={(open) => {
@@ -152,18 +158,20 @@ function SkillMarketContent() {
             </div>
           </DialogContent>
         </Dialog>
-        <div className={cn(section !== "skills" && "hidden")}>
-          <SkillMarketView
-            action={actions.skills}
-            navigationTarget={
-              skillMarketTarget?.packageType === "plugin"
-                ? null
-                : skillMarketTarget
-            }
-            onNavigationTargetConsumed={consumeSkillMarketTarget}
-            onOpenConnectors={() => openSection("connectors")}
-          />
-        </div>
+        {visited.has("skills") && (
+          <div className={cn(section !== "skills" && "hidden")}>
+            <SkillMarketView
+              action={actions.skills}
+              navigationTarget={
+                skillMarketTarget?.packageType === "plugin"
+                  ? null
+                  : skillMarketTarget
+              }
+              onNavigationTargetConsumed={consumeSkillMarketTarget}
+              onOpenConnectors={() => openSection("connectors")}
+            />
+          </div>
+        )}
         {visited.has("connectors") ? (
           <div className={cn(section !== "connectors" && "hidden")}>
             <ConnectorMarketView action={actions.connectors} />

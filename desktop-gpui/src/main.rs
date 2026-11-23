@@ -1,0 +1,152 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod account;
+mod account_data;
+mod account_puzzle;
+mod account_sidebar;
+mod activity_border;
+mod agent_glyph;
+mod appearance;
+mod artifact_dialog;
+mod chat_failure;
+mod chrome;
+mod composer_content;
+mod composer_field;
+mod dialog_controls;
+mod directory_browser;
+mod home;
+mod live_markdown;
+mod message_list;
+mod motion;
+mod native_dialog;
+mod preview;
+mod process_data;
+mod process_fold;
+mod process_surface;
+mod project_dialog;
+mod project_menu;
+mod quick_message_menu;
+mod running_badge;
+mod scenario_card;
+mod scenario_content;
+mod scenario_images;
+mod scenario_package;
+mod scenario_variable;
+mod search;
+mod service;
+mod session_manager;
+mod shell;
+mod sidebar;
+mod sidebar_controls;
+mod sidebar_filter;
+mod sidebar_resize;
+mod sidebar_sessions;
+mod transcript;
+#[cfg(target_os = "windows")]
+mod tray;
+mod update_dialog;
+mod web_mount;
+mod working_mark;
+mod workspace;
+mod workspace_files;
+mod workspace_pages;
+mod workspace_permission;
+mod workspace_settings;
+mod workspace_turn;
+mod workspace_ui;
+
+use gpui_kit::*;
+use std::path::PathBuf;
+
+fn main() {
+    #[cfg(target_os = "windows")]
+    std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true");
+    #[cfg(target_os = "linux")]
+    let app = gpui_kit::platform::linux(WindowingModes::X11);
+    #[cfg(not(target_os = "linux"))]
+    let app = gpui_kit::application();
+
+    let argument = std::env::args_os().nth(1);
+    let replay = argument.as_deref() == Some(std::ffi::OsStr::new("--replay"));
+    let initial = argument.filter(|_| !replay).map(PathBuf::from);
+    app.with_assets(gpui_kit::assets::Assets).run(move |cx| {
+        gpui_kit::init(cx);
+        dialog_controls::init(cx);
+        motion::sync_system_preference(cx);
+        motion::configure_dialogs(cx);
+        let shortcut = if cfg!(target_os = "macos") {
+            "cmd-b"
+        } else {
+            "ctrl-b"
+        };
+        cx.bind_keys([KeyBinding::new(
+            shortcut,
+            sidebar::ToggleSidebar,
+            Some("NativeWorkspace"),
+        )]);
+        let search_key = if cfg!(target_os = "macos") {
+            "cmd-k"
+        } else {
+            "ctrl-k"
+        };
+        let settings_key = if cfg!(target_os = "macos") {
+            "cmd-,"
+        } else {
+            "ctrl-,"
+        };
+        cx.bind_keys([
+            KeyBinding::new(
+                settings_key,
+                workspace_settings::OpenSettings,
+                Some("NativeWorkspace"),
+            ),
+            KeyBinding::new(search_key, search::ToggleSearch, Some("NativeWorkspace")),
+            KeyBinding::new(search_key, search::ToggleSearch, Some("NativeSearch")),
+        ]);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let result = if !replay && initial.is_none() {
+            gpui_kit::open_window(
+                gpui_kit::component::TitleBar::window_options(),
+                cx,
+                |window, cx| {
+                    window.set_window_title("原助理 · 原生工作台");
+                    cx.new(|cx| workspace::Workspace::new(window, cx))
+                },
+            )
+            .map(|(window, _)| window)
+        } else {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                window.set_window_title("原助理 · GPUI");
+                cx.new(|cx| {
+                    let mut shell = shell::Shell::open(window, cx);
+                    if replay {
+                        shell.replay(cx);
+                    }
+                    if let Some(path) = initial {
+                        shell.load(path, window, cx);
+                    }
+                    shell
+                })
+            })
+            .map(|(window, _)| window)
+        };
+        match result {
+            Ok(_window) =>
+            {
+                #[cfg(target_os = "windows")]
+                if let Err(error) = tray::install(_window, cx) {
+                    eprintln!("系统托盘创建失败：{error}");
+                }
+            }
+            Err(error) => {
+                eprintln!("原生窗口启动失败：{error}");
+                cx.quit();
+            }
+        }
+    });
+}
