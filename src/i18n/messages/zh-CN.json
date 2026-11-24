@@ -225,6 +225,7 @@
     "openedApps": "已打开的插件",
     "moveFailed": "未能移到新窗口，原页面已保留。请确认插件已保存后重试。",
     "closeConfirm": "关闭这个插件页面？请先保存修改，未保存的内容可能丢失。",
+    "forceCloseConfirm": "插件未能完成关闭或保存。仍要强制关闭此页面吗？未保存的修改可能丢失。选择取消可保留页面。",
     "closeFailed": "插件尚未完成保存或关闭。已保留当前页面，请检查保存状态后重试。",
     "state": {
       "available": "已安装，可在当前对话打开",
@@ -1378,7 +1379,27 @@
       "up_to_date": "系统技能已是最新版本",
       "error": "系统技能更新发生错误"
     },
+    "updateTasks": {
+      "afterTasks": "任务完成后自动更新",
+      "force": "强制重启更新",
+      "forceHint": "强制更新会先保存并暂停可恢复的任务，重启后在原会话继续执行。",
+      "waiting": "已预约更新，任务完成后将自动安装并重启。",
+      "cancel": "取消本次自动更新",
+      "saving": "正在保存并暂停任务，准备重启更新…",
+      "agentActive": "仍有任务正在执行，请等待完成，或选择强制重启更新。",
+      "automationActive": "自动化任务正在执行，请等待完成后更新。",
+      "voiceActive": "语音会话仍在进行，请先结束语音会话。",
+      "terminalOpen": "终端仍在运行，请关闭终端后更新。",
+      "interactionPending": "任务正在等待确认，请先处理会话中的确认请求。",
+      "unrecoverable": "存在暂不支持重启后自动恢复的任务，请等待这些任务完成后更新。",
+      "pauseTimeout": "任务尚未完成暂停，本次更新已中止；请查看原会话后重试。",
+      "recoveryPending": "上次更新的任务尚未恢复，请先处理任务恢复。",
+      "recoveryFailed": "部分任务未能自动恢复，恢复记录已保留。",
+      "retryRecovery": "重试恢复任务",
+      "details": "查看恢复详情"
+    },
     "updateErrors": {
+      "tasksActive": "仍有任务正在执行，请等待任务完成后更新。",
       "sourceUnavailable": "无法连接更新源，请检查网络或代理设置后重试。",
       "network": "网络连接异常，请检查网络或代理设置后重试。",
       "downloadFailed": "下载更新包失败，请稍后重试。",
@@ -3993,7 +4014,7 @@
           "quotaExceeded": "可用额度已用完，请调整额度后重试。",
           "modelUnavailable": "当前模型不可用，请开通或更换模型后重试。",
           "requestTimeout": "请求超时，请稍后重试。",
-          "networkError": "网络连接失败，请检查网络后重试。",
+          "networkError": "未能收到服务的完整响应。请稍后重试。",
           "serviceUnavailable": "服务暂时不可用，请稍后重试。",
           "requestFailed": "请求失败，请稍后重试。",
           "modelStreamInterrupted": "模型服务中途断开，这一轮没有完成。连接仍可使用，可以重试或继续；如果反复出现，请换个模型或稍后再试。",
@@ -4037,10 +4058,9 @@
           "continuePrompt": "继续完成当前任务。"
         },
         "modelNetwork": {
-          "retrying": "模型连接出现波动，正在重试…",
-          "retryingSevere": "模型网络波动较为严重，正在重试…",
-          "attempts": "已连续重试 {count} 次",
-          "disconnected": "模型网络波动，连接异常断开。本轮回复未完成，请稍后继续或更换模型。"
+          "retrying": "已收到你的消息，正在自动重试模型请求。",
+          "attempts": "第 {count} 次重试",
+          "disconnected": "本轮模型回复未完成。你可以在当前对话中重试。"
         },
         "claudeApiRetry": {
           "fallbackError": "authentication_failed",
@@ -4716,7 +4736,7 @@
           "streamDisconnected": "模型服务中途断开",
           "rateLimited": "模型服务繁忙（限流）",
           "serverError": "模型服务暂时不可用",
-          "networkError": "网络连接失败"
+          "networkError": "模型请求中断"
         },
         "waitingProcess": "命令执行中",
         "waitingOutput": "工作中",

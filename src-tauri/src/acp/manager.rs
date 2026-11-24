@@ -478,6 +478,15 @@ impl ConnectionManager {
         }
         Ok(claim)
     }
+
+    #[cfg(feature = "tauri-runtime")]
+    pub(crate) fn claim_update_pause(&self) -> Result<RelaunchClaim, AcpError> {
+        self.operation_gate.try_claim_relaunch()
+    }
+
+    pub(crate) fn is_relaunching(&self) -> bool {
+        self.operation_gate.is_relaunching()
+    }
     pub fn new() -> Self {
         Self {
             connections: Arc::new(Mutex::new(HashMap::new())),
@@ -566,7 +575,22 @@ impl ConnectionManager {
         &self,
         agent_type: AgentType,
     ) -> Result<(), AcpError> {
-        self.require_agent_launch_policy(agent_type, true).await
+        let conn = self
+            .version_center_db
+            .get()
+            .ok_or_else(|| AcpError::protocol("Agent platform authorization is not initialized"))?;
+        let store = self
+            .capability_policy
+            .get()
+            .ok_or_else(|| AcpError::protocol("Agent capability policy is not initialized"))?;
+        crate::acp::capability_policy::CapabilityEnforcer::new(conn.clone(), store.clone())
+            .require_agent_install(agent_type)
+            .await
+            .map_err(|error| {
+                let mapped = AcpError::from_capability_error(error);
+                tracing::warn!(agent = %agent_type, error = %mapped, "[capability-policy] Agent version management denied");
+                mapped
+            })
     }
 
     async fn require_agent_launch_policy(
@@ -2652,6 +2676,7 @@ impl ConnectionManager {
     }
 
     pub async fn cancel(&self, db: &DatabaseConnection, conn_id: &str) -> Result<(), AcpError> {
+        let _operation_guard = self.acquire_operation_read().await?;
         let (cmd_tx, state_arc, emitter) = {
             let connections = self.connections.lock().await;
             let conn = connections
@@ -2677,6 +2702,9 @@ impl ConnectionManager {
         // status if the turn happened to end just before the user clicked.
         let conversation_id = state_arc.read().await.conversation_id;
         if let Some(cid) = conversation_id {
+            #[cfg(feature = "tauri-runtime")]
+            crate::update::task_recovery::discard_user_cancelled(db, cid)
+                .await.map_err(AcpError::protocol)?;
             match conversation_service::update_status_if(
                 db,
                 cid,

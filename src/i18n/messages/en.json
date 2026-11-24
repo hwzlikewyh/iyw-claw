@@ -225,6 +225,7 @@
     "openedApps": "Open plugins",
     "moveFailed": "Could not move the plugin. The original page is still open. Save and retry.",
     "closeConfirm": "Close this plugin page? Save any changes first. Unsaved content may be lost.",
+    "forceCloseConfirm": "The plugin did not finish closing or saving. Force close this page? Unsaved changes may be lost. Cancel to keep the page open.",
     "closeFailed": "The plugin has not finished saving or closing. This page has been kept open. Check its save status and retry.",
     "state": {
       "available": "Installed · open in this conversation",
@@ -1378,7 +1379,27 @@
       "up_to_date": "System skills are up to date",
       "error": "The system skills update failed"
     },
+    "updateTasks": {
+      "afterTasks": "Update after tasks finish",
+      "force": "Restart and update now",
+      "forceHint": "Saves and pauses resumable tasks, then continues them in their original conversations after restarting.",
+      "waiting": "Update scheduled. The app will install and restart after tasks finish.",
+      "cancel": "Cancel scheduled update",
+      "saving": "Saving and pausing tasks before updating…",
+      "agentActive": "Tasks are still running. Wait for completion or restart and update now.",
+      "automationActive": "An automation is running. Wait for it to finish before updating.",
+      "voiceActive": "End the active voice session before updating.",
+      "terminalOpen": "Close the running terminals before updating.",
+      "interactionPending": "A task is waiting for your confirmation. Resolve it in the conversation first.",
+      "unrecoverable": "Some active tasks do not support automatic recovery after restart. Wait for them to finish.",
+      "pauseTimeout": "A task could not finish pausing. The update was stopped; check the original conversation before retrying.",
+      "recoveryPending": "Tasks from an earlier update still need recovery. Resolve them first.",
+      "recoveryFailed": "Some tasks could not resume automatically. Their recovery records were retained.",
+      "retryRecovery": "Retry task recovery",
+      "details": "Recovery details"
+    },
     "updateErrors": {
+      "tasksActive": "Tasks are still running. Wait for them to finish before updating.",
       "sourceUnavailable": "Cannot reach the update source. Check your network or proxy and try again.",
       "network": "Network connection failed. Check your network or proxy and try again.",
       "downloadFailed": "Failed to download update package. Please try again later.",
@@ -3993,7 +4014,7 @@
           "quotaExceeded": "The available quota has been used. Adjust it and try again.",
           "modelUnavailable": "This model is unavailable. Activate it or choose another model.",
           "requestTimeout": "The request timed out. Try again later.",
-          "networkError": "Network connection failed. Check your connection and try again.",
+          "networkError": "No complete response was received from the service. Try again later.",
           "serviceUnavailable": "The service is temporarily unavailable. Try again later.",
           "requestFailed": "The request failed. Try again later.",
           "modelStreamInterrupted": "The model service disconnected mid-response, so this turn didn't finish. The connection is still usable, so you can retry or continue. If it keeps happening, try another model or try again later.",
@@ -4037,10 +4058,9 @@
           "continuePrompt": "Continue completing the current task."
         },
         "modelNetwork": {
-          "retrying": "The model connection is unstable. Retrying…",
-          "retryingSevere": "The model connection is experiencing severe instability. Retrying…",
-          "attempts": "Consecutive retries: {count}",
-          "disconnected": "The model connection was interrupted by network instability. This reply did not finish. Continue later or try another model."
+          "retrying": "Your message was received. Retrying the model request automatically.",
+          "attempts": "Retry {count}",
+          "disconnected": "The model didn’t finish this reply. You can try again in this conversation."
         },
         "claudeApiRetry": {
           "fallbackError": "authentication_failed",
@@ -4716,7 +4736,7 @@
           "streamDisconnected": "Model service disconnected mid-response",
           "rateLimited": "Model service is busy (rate limited)",
           "serverError": "Model service temporarily unavailable",
-          "networkError": "Network connection failed"
+          "networkError": "Model request interrupted"
         },
         "waitingProcess": "Command running",
         "waitingOutput": "Working",

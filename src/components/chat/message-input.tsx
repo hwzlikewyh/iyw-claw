@@ -5,7 +5,6 @@ import { useComposerSendGuard } from "@/hooks/use-composer-send-guard"
 import { reportSendEvent } from "@/lib/send-diagnostics"
 import { AccountPointsNotice } from "@/components/account/account-points-status"
 import { ConversationConnectorMenu } from "@/components/chat/conversation-connectors"
-import { ConversationConnectorComposerChips } from "@/components/chat/conversation-connector-composer-chips"
 import { ConversationPluginMenu } from "@/components/chat/conversation-plugins"
 import { getInstalledMarketInfo } from "@/lib/skill-market"
 import { ComposerSkillIcon } from "./composer-skill-icon"
@@ -41,6 +40,10 @@ import {
   type SetStateAction,
 } from "react"
 import { isDesktop, openFileDialog } from "@/lib/platform"
+import {
+  attachmentPickerDirectory,
+  rememberAttachmentDirectory,
+} from "./attachment-picker-directory"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { IntelligentUiChatToggle } from "@/components/intelligent-ui/chat-toggle"
@@ -2807,13 +2810,15 @@ export function MessageInput({
       const selected = await open({
         multiple: true,
         directory: false,
-        defaultPath:
-          getActiveRemoteConnectionId() === null ? defaultPath : undefined,
+        defaultPath: attachmentPickerDirectory(
+          getActiveRemoteConnectionId() === null ? defaultPath : undefined
+        ),
       })
       if (!selected) return
       picked = (Array.isArray(selected) ? selected : [selected]).filter(
         (item): item is string => !!item
       )
+      if (picked[0]) rememberAttachmentDirectory(picked[0])
       await appendNativePickedPaths(picked)
     } catch (error) {
       console.error("[MessageInput] pick files failed:", error)
@@ -2833,7 +2838,9 @@ export function MessageInput({
         directory: true,
         multiple: false,
         title: localPicker ? t("referenceFolder") : t("folderReferencePrompt"),
-        defaultPath: localPicker ? defaultPath : undefined,
+        defaultPath: localPicker
+          ? attachmentPickerDirectory(defaultPath)
+          : undefined,
       })
       if (!selected || Array.isArray(selected)) return
       const path = selected.trim()
@@ -2841,6 +2848,7 @@ export function MessageInput({
         toast.error(t("folderReferenceInvalid"))
         return
       }
+      if (localPicker) rememberAttachmentDirectory(path, true)
       insertFileReferences(
         [
           {
@@ -4099,6 +4107,9 @@ export function MessageInput({
   // textarea, instead of always jumping to the end.
   const handleChromeMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      // Portal 菜单的事件仍会冒泡到输入框，不能抢走菜单焦点。
+      if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target))
+        return
       // Not gated on `disabled`: the editor stays editable while connecting (see
       // `handleSend`), so chrome clicks must focus too — else only the existing
       // text line is clickable and the blank area below it is dead until ready.
@@ -4619,7 +4630,6 @@ export function MessageInput({
                   tabId={attachmentTabId}
                   onOpen={() => setKnowledgeOpen(true)}
                 />
-                <ConversationConnectorComposerChips tabId={attachmentTabId} />
               </div>
               {visibleTask && (
                 <TaskModeRail
