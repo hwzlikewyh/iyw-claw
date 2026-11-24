@@ -5,7 +5,7 @@ use gpui_kit::{
     component::{tooltip::Tooltip, Icon},
 };
 
-fn control(id: &'static str, label: &'static str, icon: IconName) -> Button {
+pub(super) fn control(id: &'static str, label: &'static str, icon: IconName) -> Button {
     Button::new(id)
         .accessibility_label(label)
         .flex()
@@ -14,6 +14,7 @@ fn control(id: &'static str, label: &'static str, icon: IconName) -> Button {
         .size(px(36.))
         .rounded(px(crate::message_image::CARD_RADIUS))
         .text_color(white().opacity(0.7))
+        .styles(|s| s.disabled(|s| s.opacity(0.4)))
         .hover(|s| s.bg(white().opacity(0.1)).text_color(white()))
         .focus_visible(|s| s.bg(white().opacity(0.18)).text_color(white()))
         .child(Icon::from(icon).size(px(16.)))
@@ -21,8 +22,8 @@ fn control(id: &'static str, label: &'static str, icon: IconName) -> Button {
 }
 
 impl ImageViewer {
-    pub(super) fn header(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.rotating.is_some() || self.saving;
+    pub(super) fn header(&self, wide: bool, cx: &mut Context<Self>) -> Div {
+        let busy = self.rotating.is_some() || self.saving || !self.gallery.ready();
         h_flex()
             .h(px(56.))
             .flex_shrink_0()
@@ -35,33 +36,51 @@ impl ImageViewer {
                     .min_w_0()
                     .flex_1()
                     .truncate()
+                    .id("image-preview-title")
+                    .role(Role::Heading)
+                    .aria_label(self.title.clone())
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .child(self.title.clone()),
             )
-            .child(
-                control("rotate-left", "向左旋转", IconName::RotateCcw)
-                    .disabled(busy)
-                    .on_click(cx.listener(|v, _, _, cx| v.rotate(-90, cx))),
-            )
-            .child(
-                control("rotate-right", "向右旋转", IconName::RotateCw)
-                    .disabled(busy)
-                    .on_click(cx.listener(|v, _, _, cx| v.rotate(90, cx))),
-            )
+            .when_some(self.gallery.counter(), |s, label| {
+                s.child(
+                    div()
+                        .id("gallery-position")
+                        .role(Role::Status)
+                        .aria_label(label.clone())
+                        .text_xs()
+                        .text_color(white().opacity(0.45))
+                        .child(label),
+                )
+            })
+            .child(self.modes(wide, cx))
+            .when(!self.editor.active, |s| {
+                s.child(
+                    control("rotate-left", "向左旋转", IconName::RotateCcw)
+                        .disabled(busy || self.editor.active)
+                        .on_click(cx.listener(|v, _, _, cx| v.rotate(-90, cx))),
+                )
+                .child(
+                    control("rotate-right", "向右旋转", IconName::RotateCw)
+                        .disabled(busy || self.editor.active)
+                        .on_click(cx.listener(|v, _, _, cx| v.rotate(90, cx))),
+                )
+            })
             .child(
                 control("viewer-download", "下载图片", IconName::Download)
                     .disabled(busy)
-                    .on_click(cx.listener(|v, _, _, cx| v.download(cx))),
+                    .on_click(cx.listener(|v, _, w, cx| v.export_edit(false, w, cx))),
             )
             .child(
                 control("viewer-close", "关闭图片预览", IconName::X)
+                    .disabled(self.saving || self.rotating.is_some())
                     .on_click(cx.listener(|v, _, w, cx| v.close(w, cx))),
             )
     }
 
     pub(super) fn footer(&self, cx: &mut Context<Self>) -> Div {
-        let disabled = self.saving || self.rotating.is_some();
+        let disabled = self.saving || self.rotating.is_some() || !self.gallery.ready();
         let toolbar = h_flex()
             .h(px(40.))
             .w(px(184.))
@@ -105,4 +124,19 @@ impl ImageViewer {
             .border_color(white().opacity(0.08))
             .child(toolbar)
     }
+}
+pub(super) fn error_notice(error: String) -> impl IntoElement {
+    div()
+        .id("image-action-error")
+        .role(Role::Alert)
+        .aria_label(error.clone())
+        .absolute()
+        .bottom(px(60.))
+        .left_3()
+        .right_3()
+        .p_2()
+        .rounded(px(crate::message_image::CARD_RADIUS))
+        .bg(rgb(0x7f1d1d))
+        .text_sm()
+        .child(error)
 }

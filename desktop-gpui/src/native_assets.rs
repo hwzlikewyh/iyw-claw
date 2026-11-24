@@ -63,7 +63,21 @@ gpui_kit::assets::icon_assets!(
         Wrench,
         X,
         ZoomIn,
-        ZoomOut
+        ZoomOut,
+        Eye,
+        PencilLine,
+        MousePointer2,
+        Crop,
+        Circle,
+        ArrowUpRight,
+        Pencil,
+        Type,
+        Undo2,
+        Redo2,
+        Trash,
+        Eraser,
+        SlidersHorizontal,
+        MessageSquarePlus
     ]
 );
 
@@ -71,6 +85,11 @@ pub struct WorkspaceAssets;
 
 impl AssetSource for WorkspaceAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == "fonts/InterVariable.ttf" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/fonts/InterVariable.ttf"
+            ))));
+        }
         match WorkspaceIcons.load(path)? {
             Some(bytes) => Ok(Some(bytes)),
             None => gpui_kit::assets::Assets.load(path),
@@ -80,6 +99,9 @@ impl AssetSource for WorkspaceAssets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut paths = gpui_kit::assets::Assets.list(path)?;
         paths.extend(WorkspaceIcons.list(path)?);
+        if "fonts/InterVariable.ttf".starts_with(path) {
+            paths.push("fonts/InterVariable.ttf".into());
+        }
         paths.sort();
         paths.dedup();
         Ok(paths)

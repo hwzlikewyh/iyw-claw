@@ -76,6 +76,10 @@ impl Workspace {
 }
 
 impl NativeDialog {
+    pub(crate) fn return_focus_to(&mut self, focus: FocusHandle) {
+        self.restore = Some(focus);
+    }
+
     pub fn set_layout(&mut self, layout: DialogLayout, cx: &mut Context<Self>) {
         self.layout = layout;
         cx.notify();

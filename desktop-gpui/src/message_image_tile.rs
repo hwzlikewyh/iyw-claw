@@ -16,6 +16,7 @@ mod controls;
 pub(crate) struct PictureHost {
     pub api: Option<Service>,
     pub workspace: WeakEntity<Workspace>,
+    pub gallery: Arc<[Arc<Picture>]>,
 }
 
 struct PictureTile {
@@ -37,7 +38,7 @@ pub(crate) fn picture_tile(
     cx: &mut App,
 ) -> impl IntoElement {
     let (picture, host, role) = input;
-    w.use_keyed_state(key, cx, |window, cx| {
+    let tile = w.use_keyed_state(key, cx, |window, cx| {
         cx.observe_window_visibility(window, |tile: &mut PictureTile, visibility, _, cx| {
             if !visibility.is_visible() {
                 tile.visibility((false, tile.wide), cx);
@@ -63,7 +64,9 @@ pub(crate) fn picture_tile(
             loading: None,
         };
         tile
-    })
+    });
+    tile.update(cx, |tile, _| tile.host = host.clone());
+    tile
 }
 
 impl PictureTile {
@@ -115,12 +118,7 @@ impl PictureTile {
 
     fn preview(&self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(image) = &self.image {
-            super::viewer::open(
-                &self.host,
-                (self.picture.name.clone(), image.clone()),
-                w,
-                cx,
-            );
+            super::viewer::open(&self.host, (self.picture.clone(), image.clone()), w, cx);
         }
     }
 

@@ -1,14 +1,22 @@
 use super::{tile::PictureHost, LoadedPicture};
 use crate::{motion::DialogLayout, native_dialog::NativeDialog};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::{
     component::{h_flex, v_flex},
     prelude::FluentBuilder,
     *,
 };
+use std::cell::Cell;
 use std::{rc::Rc, sync::Arc};
 
+#[path = "message_image_viewer_actions.rs"]
+mod actions;
 #[path = "message_image_viewer_controls.rs"]
 mod controls;
+#[path = "image_edit.rs"]
+mod edit;
+#[path = "message_image_gallery.rs"]
+mod gallery;
 
 const FIT_PADDING: f32 = 96.;
 const MAX_FIT_SCALE: f32 = 2.;
@@ -28,16 +36,57 @@ struct ImageViewer {
     error: Option<String>,
     rotating: Option<Task<()>>,
     saving: bool,
+    gallery: gallery::Gallery,
+    editor: edit::model::Editor,
+    gesture: Option<edit::Gesture>,
+    text_entry: Option<edit::TextEntry>,
+    edit_bounds: Rc<Cell<Bounds<Pixels>>>,
+    style_menu: Option<&'static str>,
+    focus: FocusHandle,
 }
 
 pub(super) fn open(
     host: &PictureHost,
-    picture: (String, LoadedPicture),
+    picture: (Arc<super::Picture>, LoadedPicture),
     w: &mut Window,
     cx: &mut App,
 ) {
-    let (title, picture) = picture;
-    let viewer = cx.new(|cx| {
+    let (source, picture) = picture;
+    let gallery = gallery::Gallery::new(host, &source);
+    let title = source.name.clone();
+    let viewer = cx.new(|cx| ImageViewer::new((title, picture, gallery), cx));
+    let content = viewer.clone();
+    let guard = viewer.downgrade();
+    let result = host.workspace.update(cx, |workspace, cx| {
+        workspace.open_native_dialog(
+            (
+                DialogLayout::Image,
+                "图片预览",
+                Rc::new(move |_, _| content.clone().into_any_element()),
+                Rc::new(move |cx| {
+                    guard.upgrade().is_none_or(|v| {
+                        let v = v.read(cx);
+                        !v.saving && v.rotating.is_none()
+                    })
+                }),
+            ),
+            w,
+            cx,
+        )
+    });
+    if let Ok(dialog) = result {
+        viewer.update(cx, |v, cx| {
+            v.modal = Some(dialog.downgrade());
+            w.focus(&v.focus, cx);
+        });
+    }
+}
+
+impl ImageViewer {
+    fn new(
+        (title, picture, gallery): (String, LoadedPicture, gallery::Gallery),
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.on_release(|viewer: &mut ImageViewer, cx| {
             cx.drop_image(viewer.displayed.clone(), None);
             cx.drop_image(viewer.picture.render.clone(), None);
@@ -45,7 +94,7 @@ pub(super) fn open(
         .detach();
         ImageViewer {
             displayed: picture.render.clone(),
-            picture,
+            picture: picture.clone(),
             title,
             modal: None,
             zoom: 1.,
@@ -55,27 +104,19 @@ pub(super) fn open(
             error: None,
             rotating: None,
             saving: false,
-        }
-    });
-    let content = viewer.clone();
-    let result = host.workspace.update(cx, |workspace, cx| {
-        workspace.open_native_dialog(
-            (
-                DialogLayout::Image,
-                "图片预览",
-                Rc::new(move |_, _| content.clone().into_any_element()),
-                Rc::new(|_| true),
+            gallery,
+            editor: edit::model::Editor::new(
+                picture.render.size(0).width.0 as f32,
+                picture.render.size(0).height.0 as f32,
             ),
-            w,
-            cx,
-        )
-    });
-    if let Ok(dialog) = result {
-        viewer.update(cx, |v, _| v.modal = Some(dialog.downgrade()));
+            gesture: None,
+            text_entry: None,
+            edit_bounds: Rc::new(Cell::new(Bounds::default())),
+            style_menu: None,
+            focus: cx.focus_handle(),
+        }
     }
-}
 
-impl ImageViewer {
     fn zoom_to(&mut self, value: f32, cx: &mut Context<Self>) {
         self.zoom = value.clamp(ZOOM_MIN, ZOOM_MAX);
         self.pan = point(px(0.), px(0.));
@@ -86,55 +127,6 @@ impl ImageViewer {
         if let Some(modal) = &self.modal {
             NativeDialog::dismiss(modal, w, cx);
         }
-    }
-
-    fn rotate(&mut self, delta: i32, cx: &mut Context<Self>) {
-        if self.rotating.is_some() || self.saving {
-            return;
-        }
-        let rotation = (self.rotation + delta).rem_euclid(360);
-        let original = self.picture.render.clone();
-        self.rotating = Some(cx.spawn(async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { super::save::rotate(original, rotation) })
-                .await;
-            let _ = view.update(cx, |v, cx| {
-                match result {
-                    Ok(image) => {
-                        cx.drop_image(v.displayed.clone(), None);
-                        v.displayed = image;
-                        v.rotation = rotation;
-                        v.pan = point(px(0.), px(0.));
-                    }
-                    Err(error) => v.error = Some(error),
-                }
-                v.rotating = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    fn download(&mut self, cx: &mut Context<Self>) {
-        if self.saving || self.rotating.is_some() {
-            return;
-        }
-        self.saving = true;
-        self.error = None;
-        let view = cx.weak_entity();
-        super::save::save(
-            (self.picture.clone(), self.title.clone(), self.rotation),
-            move |error, cx| {
-                let _ = view.update(cx, |v, cx| {
-                    v.saving = false;
-                    v.error = error;
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-        cx.notify();
     }
 
     fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -151,6 +143,12 @@ impl ImageViewer {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        if !self.editor.active && self.gallery_scroll(event, cx) {
+            return;
+        }
+        if self.saving || self.rotating.is_some() {
+            return;
+        }
         let delta = event.delta.pixel_delta(px(20.));
         if event.modifiers.control || event.modifiers.platform {
             let direction = if delta.y > px(0.) { 1. } else { -1. };
@@ -218,9 +216,19 @@ impl Render for ImageViewer {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = DialogLayout::Image.width(f32::from(w.viewport_size().width));
         let height = (f32::from(w.viewport_size().height) * 0.88).min(820.);
-        let stage = self.stage(size(px(width), px((height - 112.).max(1.))), cx);
+        let stage = self.gallery_stage(
+            size(
+                px(width),
+                px((height - if self.editor.active { 116. } else { 112. }).max(1.)),
+            ),
+            w,
+            cx,
+        );
+        let download = cx.weak_entity();
+        let busy = self.saving || self.rotating.is_some() || !self.gallery.ready();
         v_flex()
             .id("image-viewer")
+            .track_focus(&self.focus)
             .relative()
             .h(px(height))
             .min_w_0()
@@ -228,30 +236,28 @@ impl Render for ImageViewer {
             .rounded(px(crate::message_image::CARD_RADIUS))
             .bg(Hsla::from(rgb(0x09090b)).opacity(0.96))
             .text_color(white())
-            .on_key_down(cx.listener(
-                |v, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
-                    "+" | "=" => v.zoom_to(v.zoom + ZOOM_STEP, cx),
-                    "-" => v.zoom_to(v.zoom - ZOOM_STEP, cx),
-                    "0" => v.zoom_to(1., cx),
-                    _ => {}
-                },
-            ))
-            .child(self.header(cx))
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, w, cx| {
+                if !v.edit_shortcuts(e, w, cx) {
+                    v.shortcuts(e, w, cx);
+                }
+            }))
+            .child(self.header(f32::from(w.viewport_size().width) >= 640., cx))
             .child(stage)
-            .child(self.footer(cx))
+            .child(if self.editor.active {
+                self.edit_footer(f32::from(w.viewport_size().width) >= 480., cx)
+            } else {
+                self.footer(cx)
+            })
             .when_some(self.error.clone(), |s, error| {
-                s.child(
-                    div()
-                        .absolute()
-                        .bottom(px(60.))
-                        .left_3()
-                        .right_3()
-                        .p_2()
-                        .rounded(px(crate::message_image::CARD_RADIUS))
-                        .bg(rgb(0x7f1d1d))
-                        .text_sm()
-                        .child(error),
-                )
+                s.child(controls::error_notice(error))
+            })
+            .context_menu(move |menu, _, _| {
+                let download = download.clone();
+                menu.item(PopupMenuItem::new("下载图片").disabled(busy).on_click(
+                    move |_, w, cx| {
+                        let _ = download.update(cx, |v, cx| v.export_edit(false, w, cx));
+                    },
+                ))
             })
     }
 }

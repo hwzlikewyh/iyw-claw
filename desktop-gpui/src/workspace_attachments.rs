@@ -93,7 +93,12 @@ impl Workspace {
         .detach();
         cx.notify();
     }
-    fn insert_attachment(&mut self, file: &Attachment, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn insert_attachment(
+        &mut self,
+        file: &Attachment,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let exists = self
             .draft
             .read(cx)

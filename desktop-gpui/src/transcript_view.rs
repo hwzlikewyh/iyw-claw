@@ -70,6 +70,10 @@ impl Turn {
     }
 
     fn body(&self, host: &PictureHost, window: &mut Window, cx: &mut App) -> Div {
+        let host = PictureHost {
+            gallery: self.pictures.iter().map(|(_, p)| p.clone()).collect(),
+            ..host.clone()
+        };
         let mut body = v_flex().min_w_0().gap_2();
         let mut start = 0;
         for (index, (end, picture)) in self.pictures.iter().enumerate() {
@@ -77,7 +81,7 @@ impl Turn {
                 body = body.child(self.markdown(start..*end, window, cx));
             }
             let key = SharedString::from(format!("{}:image:{index}", self.body_id));
-            body = body.child(picture_tile(key, (picture, host, self.role()), window, cx));
+            body = body.child(picture_tile(key, (picture, &host, self.role()), window, cx));
             start = *end;
         }
         if start < self.content.len() {

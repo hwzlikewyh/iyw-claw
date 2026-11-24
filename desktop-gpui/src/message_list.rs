@@ -31,6 +31,7 @@ impl Workspace {
                 let host = crate::message_image::PictureHost {
                     workspace: cx.weak_entity(),
                     api: workspace.api.clone(),
+                    gallery: Default::default(),
                 };
                 let (key, content) = if index <= workspace.history.len() {
                     let agent = workspace

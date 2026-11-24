@@ -89,6 +89,17 @@ impl LiveReply {
 
     pub fn render(&self, input: (bool, &PictureHost), w: &mut Window, cx: &mut App) -> Div {
         let (animate, host) = input;
+        let host = PictureHost {
+            gallery: self
+                .parts
+                .iter()
+                .filter_map(|(_, part)| match part {
+                    Part::Picture(_, p) => Some(p.clone()),
+                    _ => None,
+                })
+                .collect(),
+            ..host.clone()
+        };
         let mut content = v_flex()
             .min_w_0()
             .gap_3()
@@ -97,9 +108,12 @@ impl LiveReply {
         for (_, part) in &self.parts {
             content = match part {
                 Part::Text(text) => content.child(text.render(animate, w, cx)),
-                Part::Picture(key, image) => {
-                    content.child(picture_tile(key.clone(), (image, host, "assistant"), w, cx))
-                }
+                Part::Picture(key, image) => content.child(picture_tile(
+                    key.clone(),
+                    (image, &host, "assistant"),
+                    w,
+                    cx,
+                )),
             };
         }
         content
