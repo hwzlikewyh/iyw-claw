@@ -147,12 +147,23 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.home.independent = session.kind == "chat";
-        if !self.home.independent && !self.projects.iter().any(|p| p.id == project.id) {
+        if !self.register_tab(Some(session.id), cx) {
+            return;
+        }
+        self.page_request.take();
+        self.page_view.take();
+        if self.active(session.id) {
+            cx.notify();
+            return;
+        }
+        self.tabs
+            .contexts
+            .insert(session.id, (project.clone(), session.clone()));
+        if session.kind != "chat" && !self.projects.iter().any(|p| p.id == project.id) {
             self.projects.push(project.clone());
         }
-        self.project = Some(project);
-        self.select(session, w, cx);
+        self.select((project, session), w, cx);
+        self.reveal_tab(cx);
         self.rebuild_tree();
     }
     pub(super) fn locate_session(&mut self, cx: &mut Context<Self>) {

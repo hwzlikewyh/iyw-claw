@@ -64,6 +64,8 @@ mod workspace_pages;
 mod workspace_permission;
 mod workspace_selectors;
 mod workspace_settings;
+mod workspace_tab_bar;
+mod workspace_tabs;
 mod workspace_turn;
 mod workspace_ui;
 
@@ -84,6 +86,7 @@ fn main() {
     app.with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         dialog_controls::init(cx);
+        workspace_tab_bar::init(cx);
         motion::sync_system_preference(cx);
         motion::configure_dialogs(cx);
         let shortcut = if cfg!(target_os = "macos") {

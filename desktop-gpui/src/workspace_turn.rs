@@ -114,7 +114,9 @@ impl Workspace {
                 }
                 let mut selection = self.selector_selection();
                 selection.dirty = binding.is_err();
+                self.bind_tab(&folder, &item);
                 self.selected = Some(item.clone());
+                self.reveal_tab(cx);
                 self.controls
                     .selections
                     .insert(self.selector_scope(), selection);

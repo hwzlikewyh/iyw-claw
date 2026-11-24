@@ -7,37 +7,6 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 impl Workspace {
-    fn title(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self
-            .selected
-            .as_ref()
-            .and_then(|s| s.title.as_deref())
-            .unwrap_or("新会话");
-        let project = self
-            .project
-            .as_ref()
-            .map(|p| p.name.as_str())
-            .unwrap_or("工作区");
-        h_flex()
-            .h(px(54.))
-            .gap_3()
-            .px_5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .flex_1()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(format!("{project}　/　{title}")),
-            )
-            .child(
-                Button::new("files")
-                    .ghost()
-                    .label("文件预览")
-                    .on_click(cx.listener(|this, _, w, cx| this.pick_file(w, cx))),
-            )
-    }
-
     pub fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.history.is_empty() && self.tail.is_empty() && self.live_process.is_none();
         if empty && self.selected.is_none() {
@@ -45,6 +14,7 @@ impl Workspace {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .child(self.tab_strip(cx))
                 .child(self.welcome(window, cx))
                 .into_any_element();
         }
@@ -53,7 +23,7 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(self.title(cx))
+            .child(self.tab_strip(cx))
             .child(self.chat_status_view(cx))
             .when_some(self.controls.error.clone(), |view, error| {
                 view.child(
@@ -163,7 +133,10 @@ impl Workspace {
                             return;
                         }
                         if this.selected.as_ref().is_some_and(|s| s.agent_type != id) {
-                            this.clear_selection(w, cx);
+                            if !this.register_tab(None, cx) {
+                                return;
+                            }
+                            this.restore_draft(w, cx);
                         }
                         this.agent = id.clone();
                         this.load_models(false, cx);
@@ -216,6 +189,25 @@ impl Render for Workspace {
         v_flex()
             .size_full()
             .key_context("NativeWorkspace")
+            .on_action(
+                cx.listener(|s, _: &crate::workspace_tabs::CloseTab, w, cx| {
+                    if s.dialog_count == 0 && s.page_view.is_none() {
+                        s.close_tab(s.tab_id(), w, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|s, _: &crate::workspace_tabs::NextTab, w, cx| {
+                if s.page_view.is_none() {
+                    s.cycle_tab(true, w, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|s, _: &crate::workspace_tabs::PreviousTab, w, cx| {
+                    if s.page_view.is_none() {
+                        s.cycle_tab(false, w, cx);
+                    }
+                }),
+            )
             .on_action(
                 cx.listener(|s, _: &crate::workspace_settings::OpenSettings, w, cx| {
                     if s.dialog_count == 0 {

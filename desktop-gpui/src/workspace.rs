@@ -17,6 +17,7 @@ pub struct Workspace {
     pub selected: Option<Conversation>,
     pub(crate) tree: crate::sidebar_tree::SidebarTree,
     pub draft: Entity<TextareaState>,
+    pub(crate) tabs: crate::workspace_tabs::Tabs,
     pub(crate) attachments: crate::attachment::Payloads,
     pub(crate) uploading: bool,
     pub home: crate::home::Home,
@@ -49,7 +50,7 @@ pub struct Workspace {
     pub dialog_count: usize,
     pub native_dialogs: Vec<Entity<crate::native_dialog::NativeDialog>>,
     pub file_task: Option<Task<()>>,
-    drafts: HashMap<i32, gpui_kit::component::input::InputContent>,
+    pub(crate) drafts: HashMap<i32, gpui_kit::component::input::InputContent>,
     pub(crate) epoch: u64,
 }
 
@@ -85,6 +86,7 @@ impl Workspace {
             tree: Default::default(),
             attachments: Default::default(),
             uploading: false,
+            tabs: Default::default(),
             draft: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
@@ -193,9 +195,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active(id) {
-            self.clear_selection(window, cx);
-        }
+        self.close_tab(Some(id), window, cx);
         self.sessions.retain(|row| row.id != id);
         self.tree.revision += 1;
         self.rebuild_tree();
@@ -215,6 +215,7 @@ impl Workspace {
         let ids: std::collections::HashSet<_> = self
             .drafts
             .values()
+            .chain(self.tabs.draft.iter().map(|tab| &tab.input))
             .chain(std::iter::once(&current))
             .flat_map(|content| content.tokens())
             .filter_map(|span| crate::attachment::Attachment::read(span.token()))
@@ -226,8 +227,17 @@ impl Workspace {
     pub fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page_request.take();
         self.page_view.take();
+        let id = self.tab_id();
+        if self.tabs.order.contains(&id) && self.failure.last_prompt.is_some() {
+            self.tabs
+                .failures
+                .insert(id, std::mem::take(&mut self.failure));
+        }
+        self.stash_draft_tab(cx);
         if let Some(old) = self.selected.take() {
-            self.drafts.insert(old.id, self.draft.read(cx).content());
+            if self.tabs.order.contains(&Some(old.id)) {
+                self.drafts.insert(old.id, self.draft.read(cx).content());
+            }
         }
         self.epoch += 1;
         self.uploading = false;
@@ -259,22 +269,36 @@ impl Workspace {
         if self.pending || self.busy {
             return;
         }
+        if !self.register_tab(None, cx) {
+            return;
+        }
+        self.restore_draft(window, cx);
         self.home.independent = false;
-        self.clear_selection(window, cx);
         self.project = Some(project);
         self.rebuild_tree();
         cx.notify();
     }
 
-    pub fn select(&mut self, item: Conversation, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn select(
+        &mut self,
+        (folder, item): (Project, Conversation),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.pending || self.busy {
             return;
         }
         self.clear_selection(window, cx);
+        self.project = Some(folder);
         let draft = self.drafts.remove(&item.id).unwrap_or_else(|| "".into());
         self.draft
             .update(cx, |s, cx| s.set_value(draft, window, cx));
         self.home.independent = item.kind == "chat";
+        self.failure = self
+            .tabs
+            .failures
+            .remove(&Some(item.id))
+            .unwrap_or_default();
         self.selected = Some(item.clone());
         self.load_models(false, cx);
         self.status = "正在打开会话…".into();

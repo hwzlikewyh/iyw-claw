@@ -20,7 +20,10 @@ impl Workspace {
         if self.pending || self.busy {
             return;
         }
-        self.clear_selection(window, cx);
+        if !self.register_tab(None, cx) {
+            return;
+        }
+        self.restore_draft(window, cx);
         self.home.independent = true;
         self.preview.take();
         self.picking_agent = false;
