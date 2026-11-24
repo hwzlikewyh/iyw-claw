@@ -1,6 +1,6 @@
 # 原助理 GPUI 工作台
 
-独立开发分支 `feat/gpui-desktop` 使用 GPUI Kit 0.10.0。默认入口打开真实工作台，连接同一版 Rust server-runtime。原生部分包括侧栏、欢迎输入、聊天历史、基础文件预览和部分 Dialog。能力市场、定时任务、知识库、完整设置和复杂文件查看器按需加载同版 Web 页面。工作台使用独立的数据目录，界面退出时后台服务继续运行。
+独立开发分支 `feat/gpui-desktop` 使用 GPUI Kit 0.11.0。默认入口打开真实工作台，连接同一版 Rust server-runtime。原生部分包括侧栏、欢迎输入、聊天历史、基础文件预览和部分 Dialog。能力市场、定时任务、知识库、完整设置和复杂文件查看器按需加载同版 Web 页面。工作台使用独立的数据目录，界面退出时后台服务继续运行。
 
 [原生账户验收](../docs/gpui-migration/account-parity.md)包含启动门禁、二维码、原生滑块、资料回显与帧间隔测量。从左下角账户菜单打开原生会话管理器，也可在项目行菜单打开该项目及其工作树的会话。长会话滚动、管理器和筛选的[逐页验收记录](../docs/gpui-migration/screen-parity.md)随分支更新。
 
@@ -24,7 +24,7 @@ cargo build --release --locked --manifest-path desktop-gpui/Cargo.toml --target-
 
 ## 对比两种 GPUI 后端的回放构建
 
-在此工作树根目录执行，使用独立的 Cargo manifest 和 lockfile。默认后端为 gpui-pre 0.3.12。两种构建的输出文件同名，需要对照时先复制第一份。
+在此工作树根目录执行，使用独立的 Cargo manifest 和 lockfile。默认后端为 gpui-pre 0.3.14，Fast 对照版使用 gpui-fast 0.1.19。两种构建的输出文件同名，需要对照时先复制第一份。
 
 ```powershell
 cargo build --release --locked --manifest-path desktop-gpui/Cargo.toml

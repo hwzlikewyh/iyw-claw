@@ -85,5 +85,15 @@ fn utc_seconds(iso: &str) -> Option<i64> {
         let (h, m) = offset.get(1..)?.split_once(':')?;
         sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
     };
-    Some(day.and_hms_opt(h, m, s)?.and_utc().timestamp() - correction)
+    if !(0..24).contains(&h) || !(0..60).contains(&m) || !(0..60).contains(&s) {
+        return None;
+    }
+    Some(
+        day.at(h, m, s, 0)
+            .in_tz("UTC")
+            .ok()?
+            .timestamp()
+            .as_second()
+            - correction,
+    )
 }

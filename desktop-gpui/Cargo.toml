@@ -10,8 +10,8 @@ publish = false
 gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
 
 [dependencies]
-gpui-kit = "=0.10.0"
-gpui-webview = "=0.10.0"
+gpui-kit = "=0.11.0"
+gpui-webview = "=0.11.0"
 markdown = "=1.0.0"
 wry = { package = "lb-wry", version = "0.53.3" }
 serde = { version = "1", features = ["derive"] }
