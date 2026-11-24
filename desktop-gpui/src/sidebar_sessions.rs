@@ -1,3 +1,4 @@
+use crate::sidebar_tree::{Row, Section};
 use crate::{dialog_controls::text, sidebar_controls as controls, workspace::Workspace};
 use gpui_kit::base::Button;
 use gpui_kit::component::{h_flex, v_flex};
@@ -7,12 +8,13 @@ use gpui_kit::*;
 impl Workspace {
     pub(super) fn project_list(&self, cx: &mut Context<Self>) -> Div {
         let colors = crate::appearance::Colors::get(cx);
-        let fold_label = if self.home.groups_folded {
+        let folded = self.tree.folded.len() == 3;
+        let fold_label = if folded {
             "展开所有分组"
         } else {
             "收起所有分组"
         };
-        let fold_icon = if self.home.groups_folded {
+        let fold_icon = if folded {
             include_bytes!("../assets/sidebar/ChevronsUpDown.svg").as_slice()
         } else {
             include_bytes!("../assets/sidebar/ChevronsDownUp.svg").as_slice()
@@ -34,75 +36,40 @@ impl Workspace {
                     .child(
                         colors
                             .button("group-fold", fold_label, controls::icon(fold_icon, 14.))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.home.groups_folded = !s.home.groups_folded;
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if folded {
+                                    s.tree.folded.clear();
+                                    s.tree.closed_projects.clear();
+                                } else {
+                                    s.tree.folded =
+                                        [Section::Projects, Section::Chats, Section::Pinned]
+                                            .into_iter()
+                                            .collect();
+                                }
+                                s.rebuild_tree();
                                 cx.notify();
                             })),
                     )
                     .child(self.sidebar_filter(cx)),
             );
-        let mut list = Vec::new();
-        let mut selected_index = None;
-        let section =
-            Button::new("project-section")
-                .accessibility_label("项目")
-                .flex()
-                .items_center()
-                .w_full()
-                .h(px(28.))
-                .px(px(8.))
-                .gap(px(6.))
-                .text_size(px(12.))
-                .text_color(colors.muted_fg)
-                .child(
-                    controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 12.)
-                        .transform(Transformation::rotate(percentage(
-                            if self.home.groups_folded { 0. } else { 0.25 },
-                        ))),
-                )
-                .child(text("项目"))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.home.groups_folded = !s.home.groups_folded;
-                    cx.notify();
-                }));
-        list.push(section.into_any_element());
-        if !self.home.groups_folded {
-            for project in &self.projects {
-                list.push(self.project_heading(project, cx).into_any_element());
-                if self.project.as_ref().is_some_and(|p| p.id == project.id) {
-                    for item in &self.sessions {
-                        if self.active(item.id) {
-                            selected_index = Some(list.len());
-                        }
-                        list.push(self.session_button(item, cx).into_any_element());
-                    }
-                    if self.sessions.is_empty() {
-                        list.push(
-                            div()
-                                .pl(px(28.))
-                                .py(px(6.))
-                                .text_size(px(12.))
-                                .text_color(colors.muted_fg)
-                                .child(text("暂无会话"))
-                                .into_any_element(),
-                        );
-                    }
-                }
-            }
-        }
-        if self.cursor.is_some() {
-            list.push(
-                Button::new("more")
-                    .accessibility_label("更多会话")
-                    .h(px(32.))
-                    .w_full()
-                    .pl(px(28.))
-                    .text_size(px(12.))
-                    .child(text("更多会话"))
-                    .on_click(cx.listener(|s, _, _, cx| s.more(true, cx)))
-                    .into_any_element(),
-            );
-        }
+        let view = cx.weak_entity();
+        let rows = uniform_list("sidebar-rows", self.tree.rows.len(), move |range, _, cx| {
+            view.update(cx, |s, cx| {
+                range
+                    .filter_map(|index| {
+                        s.tree
+                            .rows
+                            .get(index)
+                            .copied()
+                            .map(|row| s.tree_row(row, cx))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+        })
+        .track_scroll(&self.tree.scroll)
+        .h_full()
+        .w_full();
         let locate = colors
             .button(
                 "locate-session",
@@ -113,12 +80,7 @@ impl Workspace {
             .border_1()
             .border_color(colors.border.opacity(0.8))
             .bg(colors.sidebar.opacity(0.95))
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if let Some(index) = selected_index {
-                    s.home.sidebar_scroll.scroll_to_item(index);
-                    cx.notify();
-                }
-            }));
+            .on_click(cx.listener(|s, _, _, cx| s.locate_session(cx)));
         v_flex().flex_1().min_h_0().child(header).child(
             div()
                 .relative()
@@ -128,11 +90,9 @@ impl Workspace {
                     div()
                         .id("project-tree")
                         .h_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.home.sidebar_scroll)
                         .px(px(6.))
                         .pb(px(6.))
-                        .children(list),
+                        .child(rows),
                 )
                 .child(
                     div()
@@ -144,16 +104,66 @@ impl Workspace {
         )
     }
 
+    fn tree_row(&self, row: Row, cx: &Context<Self>) -> AnyElement {
+        let c = crate::appearance::Colors::get(cx);
+        match row {
+            Row::Section(section) => {
+                let folded = self.tree.folded.contains(&section);
+                Button::new(section.name())
+                    .accessibility_label(section.name())
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .w_full()
+                    .h(px(32.))
+                    .px_2()
+                    .gap(px(6.))
+                    .text_xs()
+                    .text_color(c.muted_fg)
+                    .child(
+                        controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 12.)
+                            .transform(Transformation::rotate(percentage(if folded {
+                                0.
+                            } else {
+                                0.25
+                            }))),
+                    )
+                    .child(text(section.name()))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if !s.tree.folded.remove(&section) {
+                            s.tree.folded.insert(section);
+                        }
+                        s.rebuild_tree();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }
+            Row::Project(index, count) => self.project_heading(&self.projects[index], count, cx),
+            Row::Conversation(index) => self
+                .session_button(&self.sessions[index], cx)
+                .into_any_element(),
+            Row::Empty(label) => div()
+                .h(px(32.))
+                .pl(px(28.))
+                .py_1()
+                .text_xs()
+                .text_color(c.muted_fg)
+                .child(text(label))
+                .into_any_element(),
+        }
+    }
+
     fn project_heading(
         &self,
         project: &crate::service::Project,
-        cx: &mut Context<Self>,
+        count: usize,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let colors = crate::appearance::Colors::get(cx);
         let current = project.clone();
         let scope = project.clone();
         let owner = cx.weak_entity();
-        let active = self.project.as_ref().is_some_and(|p| p.id == project.id);
+        let active = !self.tree.closed_projects.contains(&project.id);
         let glyph = if active {
             include_bytes!("../assets/dialog/FolderOpen.svg").as_slice()
         } else {
@@ -186,7 +196,7 @@ impl Workspace {
                         .text_color(colors.foreground.opacity(0.85))
                         .child(text(project.name.clone())),
                 )
-                .when(active, |s| {
+                .when(count > 0, |s| {
                     s.child(
                         h_flex()
                             .h(px(15.))
@@ -200,20 +210,22 @@ impl Workspace {
                             .text_size(px(10.))
                             .line_height(relative(1.))
                             .text_color(colors.muted_fg)
-                            .child(self.sessions.len().to_string()),
+                            .child(count.to_string()),
                     )
                 })
                 .hover(move |s| s.bg(colors.muted.opacity(0.55)))
-                .on_click(cx.listener(move |s, _, w, cx| s.select_project(current.clone(), w, cx)));
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if !s.tree.closed_projects.remove(&current.id) {
+                        s.tree.closed_projects.insert(current.id);
+                    }
+                    s.rebuild_tree();
+                    cx.notify();
+                }));
         let menu = crate::project_menu::actions(scope, owner);
         crate::project_menu::row(heading, project.id, menu)
     }
 
-    fn session_button(
-        &self,
-        item: &crate::service::Conversation,
-        cx: &mut Context<Self>,
-    ) -> Button {
+    fn session_button(&self, item: &crate::service::Conversation, cx: &Context<Self>) -> Button {
         let colors = crate::appearance::Colors::get(cx);
         let entry = item.clone();
         let label = item
@@ -255,6 +267,25 @@ impl Workspace {
             .when(running, |s| {
                 s.child(crate::running_badge::RunningBadge(self.badge_clock.clone()))
             })
-            .on_click(cx.listener(move |s, _, w, cx| s.select(entry.clone(), w, cx)))
+            .when(!running && item.status == "cancelled", |row| {
+                row.child(
+                    gpui_kit::component::Icon::from(gpui_kit::assets::IconName::CircleX)
+                        .size(px(14.))
+                        .text_color(colors.danger()),
+                )
+            })
+            .when(
+                !running && item.status != "cancelled" && !item.updated_at.is_empty(),
+                |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.5))
+                            .text_color(colors.muted_fg)
+                            .child(crate::relative_time::relative_time(&item.updated_at)),
+                    )
+                },
+            )
+            .on_click(cx.listener(move |s, _, w, cx| s.open_sidebar_session(entry.clone(), w, cx)))
     }
 }

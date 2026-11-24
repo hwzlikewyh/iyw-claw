@@ -12,7 +12,7 @@ impl Manager {
             cx.notify();
             return;
         }
-        let chat = row.kind == "chat";
+        let chat = row.chat.kind == "chat";
         let known = owner
             .read(cx)
             .projects
@@ -39,12 +39,7 @@ impl Manager {
                             if o.busy || o.pending {
                                 return false;
                             }
-                            if !chat && !o.projects.iter().any(|p| p.id == folder.id) {
-                                o.projects.push(folder.clone());
-                            }
-                            o.select_project(folder, w, cx);
-                            o.select(row.chat, w, cx);
-                            o.home.independent = chat;
+                            o.show_sidebar_session(folder, row.chat, w, cx);
                             true
                         });
                         if opened.unwrap_or(false) {

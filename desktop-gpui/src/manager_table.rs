@@ -185,7 +185,7 @@ impl Manager {
             .child(
                 col(self.widths[4])
                     .text_color(c.muted_fg)
-                    .child(labels::relative_time(&row.updated_at)),
+                    .child(crate::relative_time::relative_time(&row.chat.updated_at)),
             )
             .child(self.pin_cell(row, cx))
     }
@@ -212,7 +212,7 @@ impl Manager {
     fn pin_cell(&self, row: &Row, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let id = row.chat.id;
-        let pinned = row.pinned_at.is_some();
+        let pinned = row.chat.pinned_at.is_some();
         let label = if pinned { "取消置顶" } else { "置顶" };
         let pin = Button::new(("manager-pin", id as usize))
             .accessibility_label(label)

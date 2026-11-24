@@ -48,11 +48,6 @@ pub(crate) fn builtin_name(key: &str) -> Option<&'static str> {
 struct Row {
     #[serde(flatten)]
     chat: Conversation,
-    pinned_at: Option<String>,
-    #[serde(default)]
-    kind: String,
-    #[serde(default)]
-    updated_at: String,
 }
 #[derive(Clone, Deserialize)]
 struct Folder {

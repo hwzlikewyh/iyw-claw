@@ -70,7 +70,8 @@ impl Workspace {
                             .on_click(move |_, _, cx| {
                                 let _ = owner.update(cx, |s, cx| {
                                     s.home.status_filter = key.map(str::to_owned);
-                                    s.more(false, cx);
+                                    s.rebuild_tree();
+                                    cx.notify();
                                 });
                             }),
                     );

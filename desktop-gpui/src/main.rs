@@ -30,6 +30,7 @@ mod process_surface;
 mod project_dialog;
 mod project_menu;
 mod quick_message_menu;
+mod relative_time;
 mod running_badge;
 mod scenario_card;
 mod scenario_content;
@@ -49,6 +50,7 @@ mod sidebar_controls;
 mod sidebar_filter;
 mod sidebar_resize;
 mod sidebar_sessions;
+mod sidebar_tree;
 mod transcript;
 #[cfg(target_os = "windows")]
 mod tray;

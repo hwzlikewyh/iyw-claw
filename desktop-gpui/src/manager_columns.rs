@@ -28,7 +28,7 @@ impl Manager {
                 (measure(&self.folder_name(r)) + PAD_X).min(160.),
                 measure(self.agent_name(&r.chat.agent_type)) + 20. + PAD_X,
                 measure(status) + 12. + PAD_X,
-                measure(&labels::relative_time(&r.updated_at)) + PAD_X,
+                measure(&crate::relative_time::relative_time(&r.chat.updated_at)) + PAD_X,
             ];
             for (col, width) in cols.iter_mut().zip(widths) {
                 *col = col.max(width);
@@ -38,7 +38,7 @@ impl Manager {
         self.widths_valid = true;
     }
     pub(super) fn folder_name(&self, r: &Row) -> String {
-        if r.kind == "chat" {
+        if r.chat.kind == "chat" {
             return "独立对话".into();
         }
         self.folders

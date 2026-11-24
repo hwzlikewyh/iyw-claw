@@ -1,8 +1,7 @@
 use crate::preview::Preview;
-use crate::service::{Agent, Catalog, Conversation, Page, Project, Service};
+use crate::service::{Agent, Catalog, Conversation, Project, Service};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::*;
-use serde_json::Value;
 use std::collections::HashMap;
 
 pub struct Workspace {
@@ -16,7 +15,7 @@ pub struct Workspace {
     pub(crate) controls: crate::selector_state::Controls,
     pub sessions: Vec<Conversation>,
     pub selected: Option<Conversation>,
-    pub cursor: Option<Value>,
+    pub(crate) tree: crate::sidebar_tree::SidebarTree,
     pub draft: Entity<TextareaState>,
     pub(crate) attachments: crate::attachment::Payloads,
     pub(crate) uploading: bool,
@@ -83,7 +82,7 @@ impl Workspace {
             controls: crate::selector_state::Controls::load(),
             sessions: vec![],
             selected: None,
-            cursor: None,
+            tree: Default::default(),
             attachments: Default::default(),
             uploading: false,
             draft: cx.new(|cx| {
@@ -198,6 +197,8 @@ impl Workspace {
             self.clear_selection(window, cx);
         }
         self.sessions.retain(|row| row.id != id);
+        self.tree.revision += 1;
+        self.rebuild_tree();
         self.controls
             .selections
             .retain(|(_, conversation), _| conversation != &Some(id));
@@ -261,9 +262,7 @@ impl Workspace {
         self.home.independent = false;
         self.clear_selection(window, cx);
         self.project = Some(project);
-        self.sessions.clear();
-        self.cursor = None;
-        self.more(false, cx);
+        self.rebuild_tree();
         cx.notify();
     }
 
@@ -275,6 +274,7 @@ impl Workspace {
         let draft = self.drafts.remove(&item.id).unwrap_or_else(|| "".into());
         self.draft
             .update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.home.independent = item.kind == "chat";
         self.selected = Some(item.clone());
         self.load_models(false, cx);
         self.status = "正在打开会话…".into();

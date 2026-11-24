@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Value;
 
 impl Workspace {
     pub fn load_history(&mut self, older: bool, cx: &mut Context<Self>) {

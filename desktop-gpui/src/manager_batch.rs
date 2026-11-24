@@ -82,7 +82,7 @@ impl Manager {
                     failures.len()
                 );
                 s.selected = failures;
-                let _ = s.owner.update(cx, |o, cx| o.more(false, cx));
+                let _ = s.owner.update(cx, |o, cx| o.refresh_sidebar(cx));
                 s.load(false, cx);
             });
         })

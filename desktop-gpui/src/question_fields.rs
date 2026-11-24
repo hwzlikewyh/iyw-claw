@@ -26,6 +26,7 @@ impl Question {
             "select" | "combobox" => row.child(self.select_field(i, locked, cx)),
             "repeat" => row.child(self.repeat_field(i, locked, cx)),
             "switch" => row.child(self.switch_field(i, locked, cx)),
+            "date" => row.child(self.date_input(i, locked, cx)),
             _ => row.child(self.text_field(i, locked, cx)),
         };
         row.when_some(f.error, |v, e| {
@@ -127,24 +128,34 @@ impl Question {
                         v.child(div().size(px(8.)).rounded_full().bg(c.primary))
                     })
             };
-            rows = rows.child(
-                Button::new((SharedString::from(format!("question-{i}")), n))
-                    .accessibility_label(raw.clone())
-                    .selected(chosen)
-                    .disabled(locked)
-                    .flex()
-                    .items_start()
-                    .justify_start()
-                    .gap(px(10.))
-                    .p(px(10.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(if chosen { c.primary } else { c.border })
-                    .when(chosen, |v| v.bg(c.primary.opacity(0.1)))
-                    .child(mark)
-                    .child(info)
-                    .on_click(cx.listener(move |s, _, w, cx| s.choose(i, raw.clone(), w, cx))),
-            );
+            let option = Button::new((SharedString::from(format!("question-{i}")), n))
+                .accessibility_label(raw.clone())
+                .selected(chosen)
+                .disabled(locked)
+                .flex()
+                .items_start()
+                .justify_start()
+                .gap(px(10.))
+                .p(px(10.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(if chosen { c.primary } else { c.border })
+                .when(chosen, |v| v.bg(c.primary.opacity(0.1)))
+                .child(mark)
+                .child(info)
+                .on_click(cx.listener(move |s, _, w, cx| s.choose(i, raw.clone(), w, cx)));
+            rows = rows.child(option);
+            if chosen {
+                for child in self.inline_children(i, &o.label, cx) {
+                    rows = rows.child(
+                        div()
+                            .pl_8()
+                            .pr_3()
+                            .pb_3()
+                            .child(self.field_ui(child, locked, cx)),
+                    );
+                }
+            }
         }
         if f.spec.input.as_ref().is_none_or(|s| s.allow_other) {
             rows = rows.child(

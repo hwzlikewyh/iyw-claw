@@ -274,8 +274,7 @@ impl Search {
                             if o.pending || o.busy {
                                 return false;
                             }
-                            o.select_project(project, w, cx);
-                            o.select(chat, w, cx);
+                            o.show_sidebar_session(project, chat, w, cx);
                             true
                         });
                         if selected.unwrap_or(false) {

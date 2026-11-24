@@ -63,12 +63,13 @@ impl Question {
         let c = Colors::get(cx);
         let mut body = div().grid().grid_cols(columns).gap_4();
         let mut group = None;
+        let current_root = self.root_field(visible[self.active]);
         for (n, &i) in visible.iter().enumerate() {
             if self.review {
                 body = body.child(self.review_row(i, n, locked, cx));
                 continue;
             }
-            if self.steps && n != self.active {
+            if self.root_field(i) != i || (self.steps && i != current_root) {
                 continue;
             }
             let next = self.fields[i]
@@ -101,6 +102,34 @@ impl Question {
             );
         }
         body
+    }
+    fn inline_parent(&self, i: usize) -> Option<usize> {
+        let when = self.fields[i].spec.ui.as_ref()?.when.as_ref()?;
+        self.fields[..i].iter().position(|f| {
+            f.spec.id == when.question_id
+                && matches!(f.spec.control(), "radio" | "checkbox")
+                && f.spec.options.iter().any(|o| o.label == when.equals)
+        })
+    }
+    fn root_field(&self, mut i: usize) -> usize {
+        while let Some(parent) = self.inline_parent(i) {
+            i = parent;
+        }
+        i
+    }
+    pub(super) fn inline_children(&self, parent: usize, label: &str, cx: &App) -> Vec<usize> {
+        self.visible(cx)
+            .into_iter()
+            .filter(|&i| {
+                self.inline_parent(i) == Some(parent)
+                    && self.fields[i]
+                        .spec
+                        .ui
+                        .as_ref()
+                        .and_then(|ui| ui.when.as_ref())
+                        .is_some_and(|when| when.equals == label)
+            })
+            .collect()
     }
     fn deferred_view(&self, card: Div, locked: bool, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);

@@ -109,6 +109,7 @@ impl Workspace {
         match result {
             Ok((binding, item, folder)) => {
                 if !self.sessions.iter().any(|entry| entry.id == item.id) {
+                    self.tree.revision += 1;
                     self.sessions.insert(0, item.clone());
                 }
                 let mut selection = self.selector_selection();
@@ -118,6 +119,7 @@ impl Workspace {
                     .selections
                     .insert(self.selector_scope(), selection);
                 self.project = Some(folder.clone());
+                self.rebuild_tree();
                 match binding {
                     Ok(conn) => self.prompt((item, folder, conn, draft, message_id), window, cx),
                     Err(message) => self.show_send_error(message),
@@ -224,7 +226,7 @@ impl Workspace {
         self.history.tail_changed();
         self.failure.snapshot(&data);
         if changed && !running {
-            self.more(false, cx);
+            self.refresh_sidebar(cx);
         }
         if !running && (changed || !self.busy) {
             self.load_history(false, cx);

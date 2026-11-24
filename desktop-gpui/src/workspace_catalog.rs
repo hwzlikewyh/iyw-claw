@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 impl Workspace {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -31,42 +32,32 @@ impl Workspace {
                 self.project = Some(folder);
             }
         }
-        if self.project.is_some() {
-            self.more(false, cx);
-        }
+        self.refresh_sidebar(cx);
     }
 
-    pub fn more(&mut self, append: bool, cx: &mut Context<Self>) {
-        let Some(project) = self.project.as_ref().map(|v| v.id) else {
-            return;
-        };
-        let cursor = if append { self.cursor.clone() } else { None };
-        let epoch = self.epoch;
-        let status = self.home.status_filter.clone();
-        let requested_status = status.clone();
+    pub(crate) fn refresh_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.tree.revision += 1;
+        let revision = self.tree.revision;
         self.run(
             cx,
-            move |api| api.page(project, cursor, status),
-            move |this, result, _| {
-                if this.epoch != epoch
-                    || this.project.as_ref().map(|p| p.id) != Some(project)
-                    || this.home.status_filter != requested_status
-                {
+            |api| {
+                api.call::<Vec<Conversation>>(
+                    "list_all_conversations",
+                    json!({
+                        "sortBy":"newest", "includeChildren":false
+                    }),
+                )
+            },
+            move |s, result, _| {
+                if s.tree.revision != revision {
                     return;
                 }
                 match result {
-                    Ok(Page { items, next_cursor }) => {
-                        if !append {
-                            this.sessions.clear();
-                        }
-                        for item in items {
-                            if !this.sessions.iter().any(|s| s.id == item.id) {
-                                this.sessions.push(item);
-                            }
-                        }
-                        this.cursor = next_cursor;
+                    Ok(rows) => {
+                        s.sessions = rows;
+                        s.rebuild_tree();
                     }
-                    Err(message) => this.status = message,
+                    Err(error) => s.status = error,
                 }
             },
         );

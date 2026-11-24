@@ -78,7 +78,7 @@ impl Workspace {
             Err(message) => self.show_send_error(message),
         }
         self.load_history(false, cx);
-        self.more(false, cx);
+        self.refresh_sidebar(cx);
         cx.notify();
     }
 }

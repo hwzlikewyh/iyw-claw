@@ -8,6 +8,8 @@ mod answer;
 mod content;
 #[path = "question_fields.rs"]
 mod controls;
+#[path = "question_date.rs"]
+mod date;
 #[path = "question_select.rs"]
 mod selects;
 #[path = "question_view.rs"]

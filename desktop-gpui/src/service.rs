@@ -26,6 +26,11 @@ pub struct Conversation {
     pub id: i32,
     pub folder_id: i32,
     pub title: Option<String>,
+    #[serde(default)]
+    pub kind: String,
+    pub pinned_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: String,
     pub agent_type: String,
     pub external_id: Option<String>,
     #[serde(default)]
@@ -37,12 +42,6 @@ pub struct Agent {
     pub name: String,
     pub agent_type: String,
     pub enabled: bool,
-}
-
-#[derive(Deserialize)]
-pub struct Page {
-    pub items: Vec<Conversation>,
-    pub next_cursor: Option<Value>,
 }
 
 pub struct Catalog {
@@ -161,18 +160,6 @@ impl Service {
         Ok(Catalog { projects, agents })
     }
 
-    pub fn page(
-        &self,
-        project: i32,
-        cursor: Option<Value>,
-        status: Option<String>,
-    ) -> Result<Page, String> {
-        self.call(
-            "list_conversations_page",
-            json!({"params":{"folderIds":[project],"pageSize":40,"cursor":cursor,"status":status}}),
-        )
-    }
-
     pub fn history(&self, id: i32, page: (Option<usize>, bool)) -> Result<Value, String> {
         self.call(
             "get_folder_conversation",
@@ -230,6 +217,7 @@ impl Service {
             let folder = project.ok_or("请重新选择会话")?;
             return Ok((folder, item));
         }
+        let independent = project.is_none();
         let (folder, id) = if let Some(folder) = project {
             let id = self.call(
                 "create_conversation",
@@ -250,6 +238,9 @@ impl Service {
             id,
             folder_id: folder.id,
             title: None,
+            kind: if independent { "chat" } else { "regular" }.into(),
+            pinned_at: None,
+            updated_at: String::new(),
             agent_type: agent,
             external_id: None,
             model: None,
