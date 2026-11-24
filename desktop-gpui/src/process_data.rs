@@ -64,6 +64,9 @@ impl Step {
                 }
                 let id = block["tool_call_id"].as_str()?;
                 let tool = calls.get(id)?;
+                if crate::message_image::Picture::is_media(tool) {
+                    return None;
+                }
                 let title = tool["label"]
                     .as_str()
                     .filter(|s| !s.is_empty())

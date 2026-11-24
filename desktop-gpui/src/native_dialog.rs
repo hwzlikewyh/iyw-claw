@@ -159,7 +159,11 @@ impl Render for NativeDialog {
         if visibility > 0. && visibility < 1. {
             window.request_animation_frame();
         }
-        let scale = 0.95 + visibility * 0.05;
+        let scale = if matches!(self.layout, DialogLayout::Image) {
+            1.
+        } else {
+            0.95 + visibility * 0.05
+        };
         self.scale.set(scale);
         let width = self
             .layout
@@ -167,6 +171,7 @@ impl Render for NativeDialog {
             .min((f32::from(window.viewport_size().width) - 32.).max(0.));
         let radius = match self.layout {
             DialogLayout::Project | DialogLayout::Manager => 10.,
+            DialogLayout::Image => 8.,
             DialogLayout::Account
             | DialogLayout::LoginGate
             | DialogLayout::Logout
@@ -174,7 +179,16 @@ impl Render for NativeDialog {
             _ => 26.,
         };
         let shadow = vec![
-            BoxShadow::new(px(0.), px(0.), colors.border).spread_radius(px(scale)),
+            BoxShadow::new(
+                px(0.),
+                px(0.),
+                if matches!(self.layout, DialogLayout::Image) {
+                    white().opacity(0.1)
+                } else {
+                    colors.border
+                },
+            )
+            .spread_radius(px(scale)),
             BoxShadow::new(px(0.), px(25. * scale), black().opacity(0.25))
                 .blur_radius(px(50. * scale))
                 .spread_radius(px(-12. * scale)),
@@ -185,7 +199,11 @@ impl Render for NativeDialog {
             .w(px(width * scale))
             .max_h(window.viewport_size().height - px(32.))
             .rounded(px(radius * scale))
-            .bg(colors.background)
+            .bg(if matches!(self.layout, DialogLayout::Image) {
+                black().opacity(0.)
+            } else {
+                colors.background
+            })
             .text_color(colors.foreground)
             .shadow(shadow)
             .opacity(visibility)
@@ -200,12 +218,13 @@ impl Render for NativeDialog {
             .on_ok(|_, _, _| false)
             .on_cancel(move |_, _, cx| !leaving && cancel(cx))
             .on_close(move |_, w, cx| Self::dismiss(&weak, w, cx))
-            .backdrop(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(black().opacity(0.8 * visibility)),
-            )
+            .backdrop(div().absolute().inset_0().bg(black().opacity(
+                if matches!(self.layout, DialogLayout::Image) {
+                    0.55 * visibility
+                } else {
+                    0.8 * visibility
+                },
+            )))
             .popup(surface);
         if matches!(self.layout, DialogLayout::LoginGate) {
             dialog.child(crate::account::window_controls())

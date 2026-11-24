@@ -23,7 +23,7 @@ pub struct Workspace {
     pub home: crate::home::Home,
     pub resize_focus: FocusHandle,
     pub history: crate::transcript::History,
-    pub tail: crate::live_markdown::LiveMarkdown,
+    pub tail: crate::live_reply::LiveReply,
     pub live_process: Option<Entity<crate::process_surface::ProcessSurface>>,
     pub before: usize,
     pub reading_history: bool,

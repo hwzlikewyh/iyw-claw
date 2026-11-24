@@ -1,4 +1,5 @@
 use super::{sync_process, Projection, Record};
+use crate::message_image::{picture_tile, Picture, PictureHost};
 use crate::{appearance::Colors, process_surface::ProcessSurface};
 use gpui_kit::base::Button;
 use gpui_kit::component::{
@@ -7,6 +8,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::sync::Arc;
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Default)]
@@ -14,6 +16,7 @@ pub(crate) struct Turn {
     records: Vec<Rc<Record>>,
     pub(super) content: String,
     body_id: SharedString,
+    pictures: Vec<(usize, Arc<Picture>)>,
     duration: Option<u64>,
     process: Option<Entity<ProcessSurface>>,
     system_open: Rc<Cell<bool>>,
@@ -38,7 +41,11 @@ impl Turn {
 
     pub(super) fn update(&mut self, records: &[Rc<Record>], cx: &mut App) {
         let group = Projection::group(records);
-        if self.content != group.content {
+        if self.body_id.is_empty()
+            || self.content != group.content
+            || self.pictures != group.pictures
+        {
+            self.pictures = group.pictures;
             self.content = group.content;
             // GPUI 的虚拟列表在分配行元素 ID 前测量正文。跨会话的相同消息 ID 也须隔离。
             self.body_id = uuid::Uuid::new_v4().to_string().into();
@@ -62,26 +69,56 @@ impl Turn {
         turn
     }
 
-    fn body(&self, window: &mut Window, cx: &mut App) -> TextView {
-        let body = window.use_keyed_state(self.body_id.clone(), cx, |_, cx| {
-            TextViewState::markdown(&self.content, cx)
+    fn body(&self, host: &PictureHost, window: &mut Window, cx: &mut App) -> Div {
+        let mut body = v_flex().min_w_0().gap_2();
+        let mut start = 0;
+        for (index, (end, picture)) in self.pictures.iter().enumerate() {
+            if *end > start {
+                body = body.child(self.markdown(start..*end, window, cx));
+            }
+            let key = SharedString::from(format!("{}:image:{index}", self.body_id));
+            body = body.child(picture_tile(key, (picture, host, self.role()), window, cx));
+            start = *end;
+        }
+        if start < self.content.len() {
+            body = body.child(self.markdown(start..self.content.len(), window, cx));
+        }
+        body
+    }
+
+    fn markdown(
+        &self,
+        range: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> TextView {
+        let key = SharedString::from(format!("{}:text:{}", self.body_id, range.start));
+        let source = &self.content[range];
+        let body = window.use_keyed_state(key, cx, |_, cx| {
+            TextViewState::markdown(source.trim_start_matches('\n'), cx)
         });
         TextView::new(&body).selectable(true)
     }
 
-    pub(crate) fn render(&self, agent: &str, window: &mut Window, cx: &mut App) -> Div {
+    pub(crate) fn render(
+        &self,
+        thread: (&str, &PictureHost),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
         let colors = Colors::get(cx);
+        let (agent, host) = thread;
         let body = match self.role() {
-            "system" => return self.system(window, cx),
+            "system" => return self.system(host, window, cx),
             "user" => v_flex().items_end().child(
                 v_flex()
                     .min_w_0()
                     .max_w(relative(0.88))
                     .px_4()
                     .py_3()
-                    .rounded_lg()
+                    .rounded(px(10.))
                     .bg(colors.muted)
-                    .child(self.body(window, cx)),
+                    .child(self.body(host, window, cx)),
             ),
             _ => {
                 let mut archive = v_flex().gap_2();
@@ -95,10 +132,10 @@ impl Turn {
                             .child(crate::process_surface::completion_label(self.duration)),
                     );
                 }
-                archive = if self.content.is_empty() {
+                archive = if self.content.is_empty() && self.pictures.is_empty() {
                     archive.child(div().text_color(colors.muted_fg).child("本次对话已完成"))
                 } else {
-                    archive.child(self.body(window, cx))
+                    archive.child(self.body(host, window, cx))
                 };
                 v_flex()
                     .gap_3()
@@ -128,7 +165,7 @@ impl Turn {
             .child(self.clock.clone())
     }
 
-    fn system(&self, window: &mut Window, cx: &mut App) -> Div {
+    fn system(&self, host: &PictureHost, window: &mut Window, cx: &mut App) -> Div {
         let colors = Colors::get(cx);
         let yellow = Hsla::from(rgb(0xeab308));
         let state = self.system_open.clone();
@@ -165,7 +202,7 @@ impl Turn {
         v_flex()
             .min_w_0()
             .border_1()
-            .rounded_md()
+            .rounded(px(8.))
             .border_color(yellow.opacity(0.3))
             .bg(yellow.opacity(0.05))
             .child(header)
@@ -179,7 +216,7 @@ impl Turn {
                         .border_color(yellow.opacity(0.2))
                         .text_sm()
                         .text_color(colors.muted_fg)
-                        .child(self.body(window, cx)),
+                        .child(self.body(host, window, cx)),
                 )
             })
     }

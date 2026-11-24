@@ -208,15 +208,5 @@ pub fn sync_process(
     }
 }
 
-pub fn live(value: &Value) -> String {
-    value["live_message"]["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|part| part["kind"] == "text")
-        .filter_map(|part| part["text"].as_str())
-        .collect::<String>()
-}
-
 #[path = "pending_turn.rs"]
 mod pending_turn;

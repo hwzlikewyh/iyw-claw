@@ -93,23 +93,27 @@ impl Service {
         } else {
             self.request_bytes("fetch_remote_image", json!({"url":url}))?
         };
-        let format = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            ImageFormat::Png
-        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-            ImageFormat::Jpeg
-        } else if bytes.get(8..12) == Some(b"WEBP") {
-            ImageFormat::Webp
-        } else if bytes.starts_with(b"GIF8") {
-            ImageFormat::Gif
-        } else {
-            return Err("不支持的账户图片格式".into());
-        };
-        Ok(Arc::new(Image::from_bytes(format, bytes)))
+        raster_image(bytes).ok_or_else(|| "不支持的账户图片格式".into())
     }
 }
 
+pub(crate) fn raster_image(bytes: Vec<u8>) -> Option<Arc<Image>> {
+    let format = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ImageFormat::Png
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        ImageFormat::Jpeg
+    } else if bytes.get(8..12) == Some(b"WEBP") {
+        ImageFormat::Webp
+    } else if bytes.starts_with(b"GIF8") {
+        ImageFormat::Gif
+    } else {
+        return None;
+    };
+    Some(Arc::new(Image::from_bytes(format, bytes)))
+}
+
 // 只处理服务返回的标准 base64 图片，分配量与接口响应大小一致。
-fn decode_image(source: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_image(source: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::with_capacity(source.len() / 4 * 3);
     let (mut acc, mut bits) = (0u32, 0u8);
     for c in source.bytes().take_while(|c| *c != b'=') {

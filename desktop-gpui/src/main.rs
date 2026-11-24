@@ -19,9 +19,12 @@ mod dialog_controls;
 mod directory_browser;
 mod home;
 mod live_markdown;
+mod live_reply;
+mod message_image;
 mod message_list;
 mod model_picker;
 mod motion;
+mod native_assets;
 mod native_dialog;
 mod preview;
 mod process_data;
@@ -70,6 +73,7 @@ mod workspace_turn;
 mod workspace_ui;
 
 use gpui_kit::*;
+use native_assets::WorkspaceAssets;
 use std::path::PathBuf;
 
 fn main() {
@@ -83,7 +87,7 @@ fn main() {
     let argument = std::env::args_os().nth(1);
     let replay = argument.as_deref() == Some(std::ffi::OsStr::new("--replay"));
     let initial = argument.filter(|_| !replay).map(PathBuf::from);
-    app.with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    app.with_assets(WorkspaceAssets).run(move |cx| {
         gpui_kit::init(cx);
         dialog_controls::init(cx);
         workspace_tab_bar::init(cx);

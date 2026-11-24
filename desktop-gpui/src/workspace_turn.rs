@@ -216,7 +216,6 @@ impl Workspace {
             self.activity_label = crate::working_mark::phase(&data);
         }
         self.cards.sync(&data);
-        let text = transcript::live(&data);
         transcript::sync_process(
             &mut self.live_process,
             crate::process_data::Step::live(&data),
@@ -224,7 +223,7 @@ impl Workspace {
             None,
             cx,
         );
-        self.tail.replace(text, data["status"] == "prompting", cx);
+        self.tail.replace(&data, data["status"] == "prompting", cx);
         self.history.tail_changed();
         self.failure.snapshot(&data);
         if changed && !running {

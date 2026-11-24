@@ -28,6 +28,10 @@ impl Workspace {
                 return history_button(&owner, cx);
             }
             owner.update(cx, |workspace, cx| {
+                let host = crate::message_image::PictureHost {
+                    workspace: cx.weak_entity(),
+                    api: workspace.api.clone(),
+                };
                 let (key, content) = if index <= workspace.history.len() {
                     let agent = workspace
                         .selected
@@ -40,7 +44,7 @@ impl Workspace {
                         _ => "助手回复",
                     };
                     let row = turn
-                        .render(agent, w, cx)
+                        .render((agent, &host), w, cx)
                         .id(("turn", index))
                         .role(Role::Article)
                         .aria_label(label);
@@ -48,7 +52,7 @@ impl Workspace {
                 } else {
                     (
                         "live".to_owned(),
-                        workspace.live_tail(w, cx).into_any_element(),
+                        workspace.live_tail(&host, w, cx).into_any_element(),
                     )
                 };
                 div()
@@ -103,7 +107,12 @@ impl Workspace {
         area
     }
 
-    fn live_tail(&self, w: &mut Window, cx: &mut App) -> Div {
+    fn live_tail(
+        &self,
+        host: &crate::message_image::PictureHost,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Div {
         let mut live = v_flex().gap_3();
         let agent = self
             .selected
@@ -111,7 +120,7 @@ impl Workspace {
             .map_or(self.agent.as_str(), |chat| &chat.agent_type);
         if let Some((_, turn)) = self.history.pending_row() {
             live = live.child(
-                turn.render(agent, w, cx)
+                turn.render((agent, host), w, cx)
                     .id("pending-user-message")
                     .role(Role::Article)
                     .aria_label("本轮发送的消息"),
@@ -127,7 +136,7 @@ impl Workspace {
         if let Some(process) = &self.live_process {
             live = live.child(process.clone());
         }
-        live.child(self.tail.render(self.streaming, w, cx))
+        live.child(self.tail.render((self.streaming, host), w, cx))
     }
 }
 

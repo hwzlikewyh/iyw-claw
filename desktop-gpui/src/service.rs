@@ -138,6 +138,7 @@ impl Service {
             "prepare_chat_image" | "read_file_base64" => {
                 crate::attachment::MAX_IMAGE_BYTES.div_ceil(3) * 4 + 65_536
             }
+            "read_display_asset" => 20 * 1024 * 1024,
             _ => MAX_RESPONSE,
         };
         let mut bytes = Vec::new();

@@ -1,13 +1,18 @@
-use crate::process_data::Step;
+use crate::{message_image::Picture, process_data::Step};
 use serde_json::Value;
+use std::sync::Arc;
 use std::{collections::HashMap, rc::Rc};
 
 #[derive(PartialEq)]
 pub(super) enum Block {
     Text(String),
-    Image,
+    Image(Arc<Picture>),
     Step(Step),
-    Result { id: Option<String>, step: Step },
+    Result {
+        id: Option<String>,
+        step: Step,
+        images: Vec<Arc<Picture>>,
+    },
 }
 
 #[derive(PartialEq)]
@@ -60,7 +65,7 @@ impl Block {
         let index_key = |kind| format!("{kind}:{source}:{index}");
         match value("type") {
             "text" if !value("text").trim().is_empty() => Some(Self::Text(value("text").into())),
-            "image" | "image_generation" => Some(Self::Image),
+            "image" | "image_generation" => Some(Self::Image(Picture::read(block))),
             "thinking" => Some(Self::Step(Step::new(
                 index_key("thinking"),
                 "思考",
@@ -75,6 +80,7 @@ impl Block {
                 "completed",
             ))),
             "tool_result" => Some(Self::Result {
+                images: Picture::tool_result(block),
                 id: id.map(|s| format!("tool:{s}")),
                 step: Step::new(
                     index_key("result"),
@@ -94,6 +100,7 @@ impl Block {
 
 pub(super) struct Projection {
     pub content: String,
+    pub pictures: Vec<(usize, Arc<Picture>)>,
     pub steps: Vec<Step>,
     pub duration: Option<u64>,
 }
@@ -107,53 +114,105 @@ impl Projection {
                 r.blocks
                     .iter()
                     .enumerate()
-                    .map(move |(index, block)| (&r.key, index, block))
+                    .map(move |(index, block)| (r.key.as_str(), index, block))
             })
             .collect();
-        let final_start = blocks
+        let final_start = final_text(&blocks);
+        let image_calls: std::collections::HashSet<_> = blocks
             .iter()
-            .rposition(|(_, _, b)| matches!(b, Block::Text(_)))
-            .map_or(blocks.len(), |last| {
-                blocks[..last]
-                    .iter()
-                    .rposition(|(_, _, b)| !matches!(b, Block::Text(_)))
-                    .map_or(0, |separator| separator + 1)
-            });
-        let mut content = Vec::new();
-        let mut steps = Vec::new();
-        let mut calls = HashMap::new();
-        for (position, (key, index, block)) in blocks.into_iter().enumerate() {
-            match block {
-                Block::Text(s) if !assistant || position >= final_start => content.push(s.as_str()),
-                Block::Image => content.push("〔图片〕"),
-                Block::Text(s) => {
-                    steps.push(Step::new(format!("text:{key}:{index}"), "说明", s, ""))
-                }
-                Block::Step(step) if assistant => {
-                    if step.key.starts_with("tool:") {
-                        calls.insert(&step.key, steps.len());
-                    }
-                    steps.push(step.clone());
-                }
-                Block::Result { id, step } if assistant => {
-                    if let Some(slot) = id.as_ref().and_then(|key| calls.get(key)) {
-                        steps[*slot].finish(step);
-                    } else {
-                        steps.push(step.clone());
-                    }
-                }
-                Block::Step(step) if step.key.starts_with("thinking:") => {
-                    content.push(&step.detail)
-                }
-                _ => {}
-            }
-        }
-        Self {
-            content: content.join("\n\n"),
-            steps,
+            .filter_map(|(_, _, block)| match block {
+                Block::Result {
+                    id: Some(id),
+                    images,
+                    ..
+                } if !images.is_empty() => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut result = Self {
+            content: String::new(),
+            pictures: Vec::new(),
+            steps: Vec::new(),
             duration: duration(records),
+        };
+        let mut calls = HashMap::new();
+        for (position, (key, index, block)) in blocks.iter().enumerate() {
+            if matches!(block, Block::Step(step) if image_calls.contains(step.key.as_str())) {
+                continue;
+            }
+            if !assistant {
+                result.prompt_block(block);
+                continue;
+            }
+            result.append((key, *index, block), position >= final_start, &mut calls);
+        }
+        result
+    }
+
+    fn prompt_block(&mut self, block: &Block) {
+        match block {
+            Block::Text(text) => append_text(&mut self.content, text),
+            Block::Image(image) => self.pictures.push((self.content.len(), image.clone())),
+            Block::Step(step) if step.key.starts_with("thinking:") => {
+                append_text(&mut self.content, &step.detail)
+            }
+            _ => {}
         }
     }
+
+    fn append<'a>(
+        &mut self,
+        (key, index, block): (&str, usize, &'a Block),
+        final_text: bool,
+        calls: &mut HashMap<&'a str, usize>,
+    ) {
+        match block {
+            Block::Text(text) if final_text => append_text(&mut self.content, text),
+            Block::Text(text) => {
+                self.steps
+                    .push(Step::new(format!("text:{key}:{index}"), "说明", text, ""))
+            }
+            Block::Image(image) => self.pictures.push((self.content.len(), image.clone())),
+            Block::Step(step) => {
+                if step.key.starts_with("tool:") {
+                    calls.insert(&step.key, self.steps.len());
+                }
+                self.steps.push(step.clone());
+            }
+            Block::Result { id, step, images } => {
+                if !images.is_empty() {
+                    self.pictures.extend(
+                        images
+                            .iter()
+                            .map(|image| (self.content.len(), image.clone())),
+                    );
+                } else if let Some(slot) = id.as_deref().and_then(|key| calls.get(key)) {
+                    self.steps[*slot].finish(step);
+                } else {
+                    self.steps.push(step.clone());
+                }
+            }
+        }
+    }
+}
+
+fn final_text(blocks: &[(&str, usize, &Block)]) -> usize {
+    blocks
+        .iter()
+        .rposition(|(_, _, b)| matches!(b, Block::Text(_)))
+        .map_or(blocks.len(), |last| {
+            blocks[..last]
+                .iter()
+                .rposition(|(_, _, b)| !matches!(b, Block::Text(_)))
+                .map_or(0, |separator| separator + 1)
+        })
+}
+
+fn append_text(content: &mut String, text: &str) {
+    if !content.is_empty() {
+        content.push_str("\n\n");
+    }
+    content.push_str(text);
 }
 
 fn duration(records: &[Rc<Record>]) -> Option<u64> {
