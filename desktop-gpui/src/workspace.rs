@@ -13,10 +13,13 @@ pub struct Workspace {
     pub project: Option<Project>,
     pub agents: Vec<Agent>,
     pub agent: String,
+    pub(crate) controls: crate::selector_state::Controls,
     pub sessions: Vec<Conversation>,
     pub selected: Option<Conversation>,
     pub cursor: Option<Value>,
     pub draft: Entity<TextareaState>,
+    pub(crate) attachments: crate::attachment::Payloads,
+    pub(crate) uploading: bool,
     pub home: crate::home::Home,
     pub resize_focus: FocusHandle,
     pub history: crate::transcript::History,
@@ -48,7 +51,7 @@ pub struct Workspace {
     pub native_dialogs: Vec<Entity<crate::native_dialog::NativeDialog>>,
     pub file_task: Option<Task<()>>,
     drafts: HashMap<i32, gpui_kit::component::input::InputContent>,
-    epoch: u64,
+    pub(crate) epoch: u64,
 }
 
 impl Workspace {
@@ -77,9 +80,12 @@ impl Workspace {
             project: None,
             agents: vec![],
             agent: String::new(),
+            controls: crate::selector_state::Controls::load(),
             sessions: vec![],
             selected: None,
             cursor: None,
+            attachments: Default::default(),
+            uploading: false,
             draft: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
@@ -192,8 +198,28 @@ impl Workspace {
             self.clear_selection(window, cx);
         }
         self.sessions.retain(|row| row.id != id);
+        self.controls
+            .selections
+            .retain(|(_, conversation), _| conversation != &Some(id));
+        self.controls
+            .awaiting
+            .retain(|(_, conversation), _| conversation != &Some(id));
         self.drafts.remove(&id);
+        self.retain_attachment_payloads(cx);
         cx.notify();
+    }
+
+    pub(crate) fn retain_attachment_payloads(&mut self, cx: &App) {
+        let current = self.draft.read(cx).content();
+        let ids: std::collections::HashSet<_> = self
+            .drafts
+            .values()
+            .chain(std::iter::once(&current))
+            .flat_map(|content| content.tokens())
+            .filter_map(|span| crate::attachment::Attachment::read(span.token()))
+            .map(|file| file.id)
+            .collect();
+        self.attachments.retain(|id, _| ids.contains(id));
     }
 
     pub fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -203,6 +229,7 @@ impl Workspace {
             self.drafts.insert(old.id, self.draft.read(cx).content());
         }
         self.epoch += 1;
+        self.uploading = false;
         self.watch.take();
         self.connection = None;
         self.snapshot_after = None;
@@ -219,6 +246,7 @@ impl Workspace {
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.history.clear();
         self.tail.clear();
+        self.retain_attachment_payloads(cx);
     }
 
     pub fn select_project(
@@ -248,6 +276,7 @@ impl Workspace {
         self.draft
             .update(cx, |s, cx| s.set_value(draft, window, cx));
         self.selected = Some(item.clone());
+        self.load_models(false, cx);
         self.status = "正在打开会话…".into();
         self.load_history(false, cx);
         self.run(

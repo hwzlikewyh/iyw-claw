@@ -14,6 +14,7 @@ const CHAT_HINT: &str = "请开始输入...";
 struct ComposerField {
     native_hint: Option<&'static str>,
     input: Entity<TextareaState>,
+    owner: WeakEntity<Workspace>,
     hint: &'static str,
     active: bool,
     welcome: bool,
@@ -39,6 +40,7 @@ impl Workspace {
         let input = self.draft.clone();
         let owner = cx.weak_entity();
         let field = window.use_keyed_state("native-composer-field", cx, |window, cx| {
+            let event_owner = owner.clone();
             cx.subscribe_in(
                 &input,
                 window,
@@ -49,7 +51,7 @@ impl Workspace {
                         shift: false,
                     } => {
                         if input.update(cx, |field, cx| field.marked_text_range(w, cx).is_none()) {
-                            let _ = owner.update(cx, |owner, cx| owner.send(w, cx));
+                            let _ = event_owner.update(cx, |owner, cx| owner.send(w, cx));
                         }
                     }
                     _ => {}
@@ -60,6 +62,7 @@ impl Workspace {
                 .detach();
             ComposerField {
                 input,
+                owner,
                 hint,
                 active,
                 welcome,
@@ -114,15 +117,47 @@ impl Render for ComposerField {
             .tokens()
             .iter()
             .any(|span| crate::scenario_content::Variable::from_token(span.token()).is_some());
-        let mut input = div().relative().w_full().h(px(height)).child(
-            Textarea::new(&self.input)
-                .token(move |token, w, cx| crate::scenario_variable::render(token, &draft, w, cx))
-                .when(variables, |field| field.line_height(px(56.)))
-                .aria_label(hint)
-                .appearance(false)
-                .bordered(false)
-                .h(px(height)),
-        );
+        let owner = self.owner.clone();
+        let drop_owner = owner.clone();
+        let mut input = div()
+            .relative()
+            .w_full()
+            .h(px(height))
+            .on_drop::<ExternalPaths>(move |files, w, cx| {
+                let _ =
+                    drop_owner.update(cx, |s, cx| s.attach_paths(files.paths().to_vec(), w, cx));
+            })
+            .child(
+                Textarea::new(&self.input)
+                    .on_paste(move |item, w, cx| {
+                        let files: Vec<_> = item
+                            .entries()
+                            .iter()
+                            .filter_map(|entry| {
+                                if let ClipboardEntry::ExternalPaths(paths) = entry {
+                                    Some(paths.paths())
+                                } else {
+                                    None
+                                }
+                            })
+                            .flatten()
+                            .cloned()
+                            .collect();
+                        if files.is_empty() {
+                            return false;
+                        }
+                        let _ = owner.update(cx, |s, cx| s.attach_paths(files, w, cx));
+                        true
+                    })
+                    .token(move |token, w, cx| {
+                        crate::scenario_variable::render(token, &draft, w, cx)
+                    })
+                    .when(variables, |field| field.line_height(px(56.)))
+                    .aria_label(hint)
+                    .appearance(false)
+                    .bordered(false)
+                    .h(px(height)),
+            );
         if self.active && self.input.read(cx).text().len() == 0 {
             let muted = cx.theme().muted_foreground;
             let foreground = cx.theme().foreground;

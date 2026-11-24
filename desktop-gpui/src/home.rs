@@ -81,20 +81,7 @@ impl Workspace {
             .border_color(cx.theme().border)
             .rounded(px(16.))
             .child(self.composer_field(true, window, cx))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(self.quick_message_menu())
-                    .child(
-                        Button::new("welcome-file")
-                            .ghost()
-                            .icon(gpui_kit::component::IconName::FolderOpen)
-                            .tooltip("文件预览")
-                            .on_click(cx.listener(|this, _, w, cx| this.pick_file(w, cx))),
-                    )
-                    .child(div().flex_1().min_w_0())
-                    .child(self.send_control(cx)),
-            );
+            .child(self.composer_toolbar(window, cx));
         let content = v_flex()
             .w_full()
             .max_w(px(1029.))
@@ -109,6 +96,14 @@ impl Workspace {
             )
             .child(self.scenarios(size, window, cx))
             .child(self.chat_status_view(cx))
+            .when_some(self.controls.error.clone(), |view, error| {
+                view.child(
+                    div()
+                        .text_xs()
+                        .text_color(crate::appearance::Colors::get(cx).danger())
+                        .child(error),
+                )
+            })
             .child(
                 v_flex()
                     .gap(px(size.vh(1., 4., 8.)))

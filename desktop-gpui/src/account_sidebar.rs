@@ -61,6 +61,13 @@ impl Workspace {
         .detach();
     }
     pub fn set_account(&mut self, profile: Profile, cx: &mut Context<Self>) {
+        let prior = &self.home.account.profile;
+        if prior.user_id != profile.user_id
+            || prior.org_code != profile.org_code
+            || prior.logged_in != profile.logged_in
+        {
+            self.controls.reset_account();
+        }
         let account = &mut self.home.account;
         account.revision += 1;
         account.refreshing = false;
@@ -69,10 +76,12 @@ impl Workspace {
         let url = profile.avatar().map(str::to_owned);
         account.profile = profile;
         if url == account.avatar_url && account.avatar.is_some() {
+            self.load_models(false, cx);
             return;
         }
         account.avatar = None;
         account.avatar_url = url.clone();
+        self.load_models(false, cx);
         if let Some(url) = url {
             let expected = url.clone();
             self.run(

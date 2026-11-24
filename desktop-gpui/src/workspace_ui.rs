@@ -1,4 +1,4 @@
-use crate::{service::Conversation, workspace::Workspace};
+use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, v_flex, ActiveTheme, Disableable,
@@ -55,6 +55,15 @@ impl Workspace {
             .min_h_0()
             .child(self.title(cx))
             .child(self.chat_status_view(cx))
+            .when_some(self.controls.error.clone(), |view, error| {
+                view.child(
+                    div()
+                        .px_4()
+                        .text_xs()
+                        .text_color(crate::appearance::Colors::get(cx).danger())
+                        .child(error),
+                )
+            })
             .child(log)
             .child(self.pending_rows(window, cx))
             .child(self.composer(window, cx))
@@ -81,7 +90,12 @@ impl Workspace {
                     include_bytes!("../assets/chat/Send.svg"),
                     16.,
                 ))
-                .disabled(self.pending || !self.can_send_draft)
+                .disabled(
+                    self.pending
+                        || self.uploading
+                        || self.controls.saving.is_some()
+                        || !self.can_send_draft,
+                )
                 .on_click(cx.listener(|s, _, w, cx| s.send(w, cx)))
         };
         let primary = crate::appearance::Colors::get(cx).primary;
@@ -94,40 +108,8 @@ impl Workspace {
     }
 
     fn composer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let key = self
-            .selected
-            .as_ref()
-            .map(|s: &Conversation| s.agent_type.as_str())
-            .unwrap_or(&self.agent);
-        let agent = self
-            .agents
-            .iter()
-            .find(|a| a.agent_type == key)
-            .map(|a| a.name.as_str())
-            .unwrap_or(key);
-        let mut actions = h_flex()
-            .gap_2()
-            .child(self.quick_message_menu())
-            .child(
-                Button::new("agent")
-                    .ghost()
-                    .label(if agent.is_empty() {
-                        "选择智能体".into()
-                    } else {
-                        format!("{agent} ▾")
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.picking_agent = !this.picking_agent;
-                        cx.notify();
-                    })),
-            )
-            .child(div().flex_1().min_w_0());
         let colors = crate::appearance::Colors::get(cx);
-        let action = self.send_control(cx);
-        actions = actions
-            .child(action.size(px(32.)).rounded_full())
-            .px_2()
-            .pb_2();
+        let actions = self.composer_toolbar(window, cx).px_2().pb_2();
         let focused = self.draft.read(cx).focus_handle(cx).is_focused(window);
         let mut panel = v_flex()
             .bg(colors.background)
@@ -184,6 +166,7 @@ impl Workspace {
                             this.clear_selection(w, cx);
                         }
                         this.agent = id.clone();
+                        this.load_models(false, cx);
                         this.picking_agent = false;
                         cx.notify();
                     })),

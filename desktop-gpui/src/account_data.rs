@@ -14,6 +14,7 @@ pub struct Profile {
     pub avatar_url: Option<String>,
     pub user_id: Option<String>,
     pub org_name: Option<String>,
+    pub org_code: Option<String>,
     pub balance_points: Option<f64>,
     pub balance_expiry_time: Option<String>,
     pub points_stale: bool,

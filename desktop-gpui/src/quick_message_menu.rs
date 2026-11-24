@@ -9,7 +9,8 @@ use gpui_kit::*;
 use serde_json::json;
 
 impl Workspace {
-    pub(super) fn quick_message_menu(&self) -> impl IntoElement {
+    pub(super) fn quick_message_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        let owner = cx.weak_entity();
         let draft = self.draft.downgrade();
         let api = self.api.clone();
         Button::new("composer-tools")
@@ -22,6 +23,12 @@ impl Workspace {
             .accessibility_label("添加")
             .tooltip("添加")
             .dropdown_menu(move |menu, w, cx| {
+                let file_owner = owner.clone();
+                let menu = menu
+                    .item(PopupMenuItem::new("添加文件").on_click(move |_, w, cx| {
+                        let _ = file_owner.update(cx, |s, cx| s.pick_attachments(w, cx));
+                    }))
+                    .separator();
                 let draft = draft.clone();
                 let api = api.clone();
                 menu.submenu_with_icon(

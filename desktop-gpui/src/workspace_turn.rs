@@ -19,7 +19,7 @@ impl Workspace {
             .selected
             .as_ref()
             .map_or(self.agent.as_str(), |s| s.agent_type.as_str());
-        match PromptDraft::read(content, agent) {
+        match PromptDraft::read(content, (agent, &self.attachments)) {
             Ok(draft) => self.submit_prompt(draft, window, cx),
             Err(error) => {
                 self.status = error;
@@ -33,10 +33,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pending || self.busy || self.streaming {
+        if self.pending || self.busy || self.streaming || self.controls.saving.is_some() {
             return;
         }
-        if draft.wire.trim().is_empty() {
+        if draft.blocks.is_empty() || self.uploading {
             return;
         }
         if self.api.is_none() {
@@ -70,6 +70,7 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| self.agent.clone(), |s| s.agent_type.clone());
         let package = draft.skill.clone();
+        let selection = self.selector_selection();
         cx.spawn_in(window, async move |view, cx| {
             let result = cx
                 .background_executor()
@@ -83,7 +84,7 @@ impl Workspace {
                         )?;
                     }
                     let (project, item) = api.prepare_conversation(project, session, agent)?;
-                    Ok::<_, String>((api.connect(&project, &item), item, project))
+                    Ok::<_, String>((api.connect((&project, &item), &selection), item, project))
                 })
                 .await;
             let _ = view.update_in(cx, |this, window, cx| {
@@ -110,7 +111,12 @@ impl Workspace {
                 if !self.sessions.iter().any(|entry| entry.id == item.id) {
                     self.sessions.insert(0, item.clone());
                 }
+                let mut selection = self.selector_selection();
+                selection.dirty = binding.is_err();
                 self.selected = Some(item.clone());
+                self.controls
+                    .selections
+                    .insert(self.selector_scope(), selection);
                 self.project = Some(folder.clone());
                 match binding {
                     Ok(conn) => self.prompt((item, folder, conn, draft, message_id), window, cx),
@@ -189,6 +195,7 @@ impl Workspace {
     }
 
     fn render_snapshot(&mut self, data: Value, cx: &mut Context<Self>) -> bool {
+        self.sync_selectors(&data);
         self.history.sync_pending(&data, cx);
         let running = matches!(data["status"].as_str(), Some("connecting" | "prompting"));
         let changed = running != self.streaming;

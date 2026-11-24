@@ -24,6 +24,7 @@ impl Workspace {
                 .map(|a| a.agent_type.clone())
                 .unwrap_or_default();
         }
+        self.load_models(false, cx);
         self.status.clear();
         if self.project.is_none() {
             if let Some(folder) = self.projects.first().cloned() {

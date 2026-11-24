@@ -13,7 +13,7 @@ impl Workspace {
         self.connection = Some(conn.clone());
         let api = self.api.clone().expect("connected workspace");
         cx.spawn_in(window, async move |view, cx| {
-            let content = draft.wire.clone();
+            let blocks = draft.blocks.clone();
             let binding = conn.clone();
             let result = cx
                 .background_executor()
@@ -25,12 +25,15 @@ impl Workspace {
                         )
                         .ok()
                         .flatten();
-                    let response = api.call::<Value>(
-                        "acp_prompt",
-                        json!({"connectionId":conn,"folderId":folder.id,
-                    "conversationId":item.id,"blocks":[{"type":"text","text":content}],
+                    let response =
+                        crate::attachment::wire_blocks(&api, blocks).and_then(|blocks| {
+                            api.call::<Value>(
+                                "acp_prompt",
+                                json!({"connectionId":conn,"folderId":folder.id,
+                    "conversationId":item.id,"blocks":blocks,
                     "clientMessageId":message_id}),
-                    );
+                            )
+                        });
                     (baseline, response)
                 })
                 .await;
@@ -69,6 +72,7 @@ impl Workspace {
                 if self.draft.read(cx).content() == draft.content {
                     self.draft.update(cx, |s, cx| s.set_value("", window, cx));
                 }
+                self.retain_attachment_payloads(cx);
                 self.status.clear();
             }
             Err(message) => self.show_send_error(message),

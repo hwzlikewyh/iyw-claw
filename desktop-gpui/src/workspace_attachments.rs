@@ -1,0 +1,116 @@
+use crate::{
+    attachment::{self, Attachment},
+    workspace::Workspace,
+};
+use gpui_kit::*;
+use std::path::PathBuf;
+
+impl Workspace {
+    pub(crate) fn pick_attachments(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let epoch = self.epoch;
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("添加文件或图片".into()),
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            if let Ok(Ok(Some(paths))) = picker.await {
+                let _ = view.update_in(cx, |s, w, cx| {
+                    if s.epoch == epoch {
+                        s.attach_paths(paths, w, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    pub(crate) fn attach_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.uploading || self.pending || self.busy {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        let mut sources: std::collections::HashSet<PathBuf> = self
+            .draft
+            .read(cx)
+            .tokens()
+            .iter()
+            .filter_map(|span| Attachment::read(span.token()))
+            .map(|f| PathBuf::from(f.source))
+            .collect();
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter(|p| sources.insert(p.clone()))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let scope = self.selector_scope();
+        let choice = self.selector_selection();
+        let context = serde_json::json!({
+            "sessionId":scope.1.map(|id| format!("conversation-{id}")),
+            "resourceContext":{"agentType":scope.0,"modelId":choice.values.get("model")}
+        });
+        self.uploading = true;
+        self.status = "正在准备附件…".into();
+        let epoch = self.epoch;
+        cx.spawn_in(w, async move |view, cx| {
+            let results = cx
+                .background_executor()
+                .spawn(async move {
+                    paths
+                        .into_iter()
+                        .map(|path| attachment::prepare(&api, path, &context))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = view.update_in(cx, |s, w, cx| {
+                if s.epoch != epoch {
+                    return;
+                }
+                s.uploading = false;
+                let mut failures = Vec::new();
+                for result in results {
+                    match result {
+                        Ok((file, payload)) => {
+                            if let Some(payload) = payload {
+                                s.attachments.insert(file.id.clone(), payload);
+                            }
+                            s.insert_attachment(&file, w, cx);
+                        }
+                        Err(error) => failures.push(error),
+                    }
+                }
+                s.status = failures.join(" · ");
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    fn insert_attachment(&mut self, file: &Attachment, w: &mut Window, cx: &mut Context<Self>) {
+        let exists = self
+            .draft
+            .read(cx)
+            .tokens()
+            .iter()
+            .any(|span| Attachment::read(span.token()).is_some_and(|a| a.path == file.path));
+        if exists {
+            return;
+        }
+        let Ok(token) = file.token() else { return };
+        self.draft.update(cx, |draft, cx| {
+            draft.focus(w, cx);
+            if let Err(error) = draft.replace_with_token(token, w, cx) {
+                eprintln!("附件引用插入失败：{error}");
+                return;
+            }
+            draft.replace(" ", w, cx);
+        });
+    }
+}

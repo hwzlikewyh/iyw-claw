@@ -4,36 +4,50 @@ use gpui_kit::component::input::InputContent;
 #[derive(Clone)]
 pub(crate) struct PromptDraft {
     pub content: InputContent,
-    pub wire: String,
     pub display: String,
     pub skill: Option<Skill>,
+    pub blocks: Vec<serde_json::Value>,
 }
 impl PromptDraft {
     pub fn plain(text: &str) -> Self {
         Self {
             content: text.into(),
-            wire: text.into(),
             display: text.into(),
             skill: None,
+            blocks: vec![serde_json::json!({"type":"text","text":text})],
         }
     }
-    pub fn read(content: InputContent, agent: &str) -> Result<Self, String> {
+    pub fn read(
+        content: InputContent,
+        (agent, attachments): (&str, &crate::attachment::Payloads),
+    ) -> Result<Self, String> {
         let mut output = Self {
             content: content.clone(),
-            wire: String::new(),
             display: String::new(),
             skill: None,
+            blocks: vec![],
         };
         let mut cursor = 0;
         let mut missing = Vec::new();
         for span in content.tokens() {
             let range = span.range();
             output.both(&content.text()[cursor..range.start]);
-            if let Some(skill) = Skill::from_token(span.token()) {
-                output
-                    .wire
-                    .push_str(if agent == "codex" { "$" } else { "/" });
-                output.wire.push_str(&skill.slug);
+            if let Some(file) = crate::attachment::Attachment::read(span.token()) {
+                output.display.push_str(span.token().text());
+                if file.image {
+                    let block = attachments
+                        .get(&file.id)
+                        .ok_or("图片附件已失效，请重新添加")?;
+                    output.blocks.push((**block).clone());
+                } else {
+                    output.text_block(&file.prompt());
+                }
+            } else if let Some(skill) = Skill::from_token(span.token()) {
+                output.text_block(&format!(
+                    "{}{}",
+                    if agent == "codex" { "$" } else { "/" },
+                    skill.slug
+                ));
                 if !skill.hidden {
                     output.display.push_str(span.token().label());
                 }
@@ -52,10 +66,35 @@ impl PromptDraft {
         if !missing.is_empty() {
             return Err(format!("请先填写场景中的必填项：{}", missing.join("、")));
         }
+        if let Some(first) = output.blocks.first_mut().filter(|b| b["type"] == "text") {
+            first["text"] = first["text"]
+                .as_str()
+                .unwrap_or_default()
+                .trim_start()
+                .into();
+        }
+        if let Some(last) = output.blocks.last_mut().filter(|b| b["type"] == "text") {
+            last["text"] = last["text"].as_str().unwrap_or_default().trim_end().into();
+        }
+        output
+            .blocks
+            .retain(|b| b["type"] != "text" || b["text"] != "");
         Ok(output)
     }
+    fn text_block(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(last) = self.blocks.last_mut().filter(|v| v["type"] == "text") {
+            let next = format!("{}{text}", last["text"].as_str().unwrap_or(""));
+            last["text"] = next.into();
+        } else {
+            self.blocks
+                .push(serde_json::json!({"type":"text","text":text}));
+        }
+    }
     fn both(&mut self, text: &str) {
-        self.wire.push_str(text);
         self.display.push_str(text);
+        self.text_block(text);
     }
 }

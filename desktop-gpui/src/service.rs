@@ -28,6 +28,8 @@ pub struct Conversation {
     pub title: Option<String>,
     pub agent_type: String,
     pub external_id: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -133,14 +135,20 @@ impl Service {
             .send_json(&data)
             .map_err(|e| format!("{command}：{e}"))?;
         let status = response.status().as_u16();
+        let limit = match command {
+            "prepare_chat_image" | "read_file_base64" => {
+                crate::attachment::MAX_IMAGE_BYTES.div_ceil(3) * 4 + 65_536
+            }
+            _ => MAX_RESPONSE,
+        };
         let mut bytes = Vec::new();
         response
             .body_mut()
             .as_reader()
-            .take(MAX_RESPONSE + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| format!("{command}：读取响应失败"))?;
-        if bytes.len() as u64 > MAX_RESPONSE {
+        if bytes.len() as u64 > limit {
             return Err("数据较大，请缩小选择范围".into());
         }
         Ok((status, bytes))
@@ -181,19 +189,21 @@ impl Service {
 
     pub fn connect(
         &self,
-        project: &Project,
-        conversation: &Conversation,
+        (project, conversation): (&Project, &Conversation),
+        choice: &crate::selector_data::Selection,
     ) -> Result<String, String> {
         if project.id != conversation.folder_id {
             return Err("工作区已切换，请重新选择会话".into());
         }
         if let Some(binding) = self.find(conversation)? {
+            self.apply_selection(&binding, choice)?;
             return Ok(binding);
         }
         self.call(
             "acp_connect",
             json!({"agentType":conversation.agent_type,"workingDir":project.path,
-            "conversationId":conversation.id,"sessionId":conversation.external_id}),
+            "conversationId":conversation.id,"sessionId":conversation.external_id,
+            "preferredModeId":choice.mode,"preferredConfigValues":choice.values}),
         )
     }
 }
@@ -242,8 +252,12 @@ impl Service {
             title: None,
             agent_type: agent,
             external_id: None,
+            model: None,
             status: String::new(),
         };
         Ok((folder, item))
     }
 }
+
+#[path = "service_upload.rs"]
+mod upload;
