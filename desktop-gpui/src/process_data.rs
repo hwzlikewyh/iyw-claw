@@ -10,7 +10,7 @@ pub struct Step {
 }
 
 impl Step {
-    fn new(key: String, title: &str, detail: &str, status: &str) -> Self {
+    pub(crate) fn new(key: String, title: &str, detail: &str, status: &str) -> Self {
         Self {
             key,
             title: title.into(),
@@ -94,55 +94,14 @@ impl Step {
             .collect()
     }
 
-    pub fn historical(blocks: &[Value]) -> Vec<Self> {
-        let mut rows: Vec<Self> = Vec::new();
-        let mut calls: HashMap<&str, usize> = HashMap::new();
-        for (index, block) in blocks.iter().enumerate() {
-            let kind = block["type"].as_str().unwrap_or("");
-            let id = block["tool_use_id"].as_str().filter(|id| !id.is_empty());
-            if kind == "tool_use" {
-                let key = id
-                    .map(|id| format!("tool:{id}"))
-                    .unwrap_or_else(|| format!("call:{index}"));
-                if let Some(id) = id {
-                    calls.insert(id, rows.len());
-                }
-                rows.push(Self::new(
-                    key,
-                    block["tool_name"].as_str().unwrap_or("调用工具"),
-                    block["input_preview"].as_str().unwrap_or(""),
-                    "completed",
-                ));
-            } else if kind == "tool_result" {
-                let text = block["output_preview"].as_str().unwrap_or("");
-                let status = if block["is_error"] == true {
-                    "failed"
-                } else {
-                    "completed"
-                };
-                if let Some(row) = id.and_then(|id| calls.get(id)).map(|&slot| &mut rows[slot]) {
-                    if !text.is_empty() {
-                        if !row.detail.is_empty() {
-                            row.detail.push_str("\n\n");
-                        }
-                        row.detail.push_str(text);
-                    }
-                    row.status = status.into();
-                } else {
-                    rows.push(Self::new(
-                        format!("result:{index}"),
-                        "工具结果",
-                        text,
-                        status,
-                    ));
-                }
-            } else if kind == "thinking" {
-                if let Some(text) = block["text"].as_str() {
-                    rows.push(Self::new(format!("thinking:{index}"), "思考", text, ""));
-                }
+    pub fn finish(&mut self, result: &Step) {
+        if !result.detail.is_empty() {
+            if !self.detail.is_empty() {
+                self.detail.push_str("\n\n");
             }
+            self.detail.push_str(&result.detail);
         }
-        rows
+        self.status.clone_from(&result.status);
     }
 }
 

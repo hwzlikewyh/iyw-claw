@@ -7,9 +7,8 @@ impl History {
         let id = format!("optimistic-{}", uuid::Uuid::new_v4());
         self.pending = Some((
             id.clone(),
-            Turn::read(
+            Turn::pending(
                 &json!({"role":"user","blocks":[{"type":"text","text":text}]}),
-                None,
                 cx,
             ),
         ));
@@ -27,7 +26,7 @@ impl History {
         }
         self.pending = Some((
             id.to_owned(),
-            Turn::read(&json!({"role":"user","blocks":message["blocks"]}), None, cx),
+            Turn::pending(&json!({"role":"user","blocks":message["blocks"]}), cx),
         ));
         self.tail_changed();
     }
@@ -40,7 +39,7 @@ impl History {
 
     pub(crate) fn pending_row(&self) -> Option<(&str, &Turn)> {
         let (key, turn) = self.pending.as_ref()?;
-        if self.rows.iter().any(|(id, _)| id == key) {
+        if self.records.iter().any(|record| &record.key == key) {
             return None;
         }
         Some((key, turn))

@@ -29,15 +29,18 @@ impl Workspace {
             }
             owner.update(cx, |workspace, cx| {
                 let (key, content) = if index <= workspace.history.len() {
-                    let session = workspace
+                    let agent = workspace
                         .selected
                         .as_ref()
-                        .map(|c| c.id)
-                        .unwrap_or_default();
+                        .map_or(workspace.agent.as_str(), |chat| &chat.agent_type);
                     let (key, turn) = workspace.history.row(index - 1);
-                    let label = format!("消息 {}", workspace.history.first() + index);
+                    let label = match turn.role() {
+                        "user" => "用户消息",
+                        "system" => "系统通知",
+                        _ => "助手回复",
+                    };
                     let row = turn
-                        .render(format!("{session}:{key}"), w, cx)
+                        .render(agent, w, cx)
                         .id(("turn", index))
                         .role(Role::Article)
                         .aria_label(label);
@@ -102,16 +105,24 @@ impl Workspace {
 
     fn live_tail(&self, w: &mut Window, cx: &mut App) -> Div {
         let mut live = v_flex().gap_3();
-        if let Some((key, turn)) = self.history.pending_row() {
+        let agent = self
+            .selected
+            .as_ref()
+            .map_or(self.agent.as_str(), |chat| &chat.agent_type);
+        if let Some((_, turn)) = self.history.pending_row() {
             live = live.child(
-                turn.render(key.to_owned(), w, cx)
+                turn.render(agent, w, cx)
                     .id("pending-user-message")
                     .role(Role::Article)
                     .aria_label("本轮发送的消息"),
             );
         }
         if self.draw_activity_border {
-            live = live.child(crate::working_mark::header(&self.activity_label, w, cx));
+            live = live.child(crate::working_mark::header(
+                (agent, &self.activity_label),
+                w,
+                cx,
+            ));
         }
         if let Some(process) = &self.live_process {
             live = live.child(process.clone());

@@ -1,14 +1,12 @@
 use crate::{process_data::Step, process_fold::Fold};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    button::{Button, ButtonVariants},
-    h_flex,
-    text::TextView,
-    v_flex, ActiveTheme, Disableable, Icon, Sizable,
-};
+use gpui_kit::component::{h_flex, text::TextView, v_flex, ActiveTheme, Icon};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::{collections::HashMap, time::Duration};
+
+#[path = "process_controls.rs"]
+mod controls;
+use controls::{fold_button, row_button};
 
 struct Row {
     data: Step,
@@ -111,6 +109,13 @@ impl ProcessSurface {
         let interactive = self.archive.open && self.segment.open;
         let mut list = v_flex().gap_1();
         for (index, row) in self.rows.iter_mut().enumerate() {
+            if row.data.key.starts_with("text:") {
+                list = list.child(
+                    TextView::markdown(("step-text", index), row.data.detail.clone())
+                        .selectable(interactive),
+                );
+                continue;
+            }
             if row.fold.sample(immediate) {
                 window.request_animation_frame();
             }
@@ -162,17 +167,13 @@ impl ProcessSurface {
 
     fn segment(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let label = self.segment_label();
-        let trigger = Button::new("process-segment")
-            .ghost()
-            .small()
-            .justify_start()
-            .px_0()
+        let trigger = fold_button("process-segment", &label, cx)
             .tab_stop(self.archive.open)
-            .h(px(32.))
-            .icon(
+            .min_h(px(32.))
+            .child(
                 crate::chrome::glyph(include_bytes!("../assets/sidebar/History.svg")).size(px(14.)),
             )
-            .label(label)
+            .child(div().min_w_0().truncate().child(label))
             .child(self.segment.arrow(13.))
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.archive.open {
@@ -180,7 +181,7 @@ impl ProcessSurface {
                     cx.notify();
                 }
             }));
-        let mut group = v_flex().child(trigger);
+        let mut group = v_flex().child(h_flex().min_w_0().child(trigger));
         if self.segment.height > 0. || self.segment.open {
             let list = self.list(window, cx);
             group = group.child(self.segment.content("segment-content", list));
@@ -198,78 +199,19 @@ impl Render for ProcessSurface {
         if self.archive.sample(immediate) | self.segment.sample(immediate) {
             window.request_animation_frame();
         }
-        let trigger = Button::new("process-record")
-            .ghost()
-            .small()
-            .justify_start()
-            .px_0()
-            .h(px(28.))
-            .label(completion_label(self.duration_ms))
+        let label = completion_label(self.duration_ms);
+        let trigger = fold_button("process-record", &label, cx)
+            .child(label)
             .child(self.archive.arrow(14.))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.archive.toggle();
                 cx.notify();
             }));
-        let mut result = v_flex().child(trigger);
+        let mut result = v_flex().child(h_flex().child(trigger));
         if self.archive.height > 0. || self.archive.open {
             let group = self.segment(window, cx);
             result = result.child(self.archive.content("archive-content", group));
         }
         result
     }
-}
-
-fn row_button(row: &Row, index: usize, live: bool, window: &Window, cx: &App) -> Button {
-    let details = !row.data.detail.is_empty();
-    let state = match row.data.status.as_str() {
-        "failed" => Some(("失败", IconName::CircleAlert, rgb(0xb42318).into())),
-        "pending" | "in_progress" if live => {
-            Some(("进行中", IconName::LoaderCircle, cx.theme().primary))
-        }
-        "pending" | "in_progress" => Some(("等待处理", IconName::Clock3, rgb(0xa16207).into())),
-        _ => None,
-    };
-    let title = row.data.title.clone();
-    let accessible = state.as_ref().map_or_else(
-        || title.clone(),
-        |(status, _, _)| format!("{title} · {status}"),
-    );
-    let mut button = Button::new(("tool-step", index))
-        .ghost()
-        .small()
-        .justify_start()
-        .w_full()
-        .px_0()
-        .h_auto()
-        .min_h(px(28.))
-        .py(px(2.))
-        .text_sm()
-        .accessibility_label(accessible)
-        .disabled(!details)
-        .icon(Icon::from(row.data.icon()).size(px(14.)))
-        .label(title)
-        .when(details, |button| button.child(row.fold.arrow(13.)));
-    if let Some((label, name, color)) = state {
-        let icon = Icon::from(name).size(px(13.)).text_color(color);
-        let glyph = if label == "进行中" && window.is_visible() && !cx.reduce_motion() {
-            icon.with_animation(
-                ("tool-working", index),
-                Animation::new(Duration::from_millis(1800)).repeat(),
-                |icon, phase| icon.transform(Transformation::rotate(percentage(phase))),
-            )
-            .into_any_element()
-        } else {
-            icon.into_any_element()
-        };
-        button = button.child(
-            h_flex()
-                .ml_auto()
-                .gap_1()
-                .text_xs()
-                .text_color(color)
-                .child(glyph)
-                .child(label),
-        );
-    }
-    button
 }

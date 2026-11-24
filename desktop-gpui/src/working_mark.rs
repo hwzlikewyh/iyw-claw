@@ -123,12 +123,37 @@ impl Render for WorkingMark {
     }
 }
 
-pub fn header(label: &str, window: &mut Window, cx: &mut App) -> Div {
+pub fn identity(agent: &str, cx: &App) -> Div {
+    let colors = crate::appearance::Colors::get(cx);
+    let glyph = crate::agent_glyph::image(agent)
+        .map(|image| img(image).size(px(20.)).into_any_element())
+        .unwrap_or_else(|| {
+            div()
+                .text_xs()
+                .child(agent.chars().next().unwrap_or('?').to_string())
+                .into_any_element()
+        });
+    h_flex()
+        .gap_2()
+        .text_size(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(
+            h_flex()
+                .justify_center()
+                .size(px(24.))
+                .rounded_full()
+                .bg(colors.muted)
+                .child(glyph),
+        )
+        .child(crate::dialog_controls::text("原助理"))
+}
+
+pub fn header((agent, label): (&str, &str), window: &mut Window, cx: &mut App) -> Div {
     let mark = window.use_keyed_state("work-wave", cx, WorkingMark::new);
     h_flex()
         .min_w_0()
         .gap_2()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child("原助理"))
+        .child(identity(agent, cx))
         .child(mark)
         .child(
             div()

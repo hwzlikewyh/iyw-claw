@@ -1,96 +1,22 @@
 use crate::{process_data::Step, process_surface::ProcessSurface};
-use gpui_kit::component::{
-    text::{TextView, TextViewState},
-    v_flex,
-};
 use gpui_kit::*;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    rc::Rc,
+};
 
-pub(super) struct Turn {
-    role: String,
-    duration_ms: Option<u64>,
-    content: String,
-    revision: u64,
-    process: Option<Entity<ProcessSurface>>,
-}
-
-impl Turn {
-    fn read(raw: &Value, prior: Option<Self>, cx: &mut App) -> Self {
-        let role = raw["role"].as_str().unwrap_or("assistant").to_owned();
-        let blocks = raw["blocks"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let steps = if role == "assistant" {
-            Step::historical(blocks)
-        } else {
-            Vec::new()
-        };
-        let content = blocks
-            .iter()
-            .filter_map(|block| match block["type"].as_str() {
-                Some("text") => block["text"].as_str(),
-                Some("image" | "image_generation") => Some("〔图片〕"),
-                Some("thinking") if role != "assistant" => block["text"].as_str(),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let mut previous = prior.unwrap_or_else(|| Self {
-            role: role.clone(),
-            duration_ms: None,
-            content: String::new(),
-            process: None,
-            revision: 0,
-        });
-        if previous.content != content {
-            previous.revision += 1;
-            previous.content = content;
-        }
-        previous.role = role;
-        previous.duration_ms = raw["duration_ms"].as_u64();
-        sync_process(
-            &mut previous.process,
-            steps,
-            false,
-            previous.duration_ms,
-            cx,
-        );
-        previous
-    }
-
-    pub(super) fn render(&self, key: String, w: &mut Window, cx: &mut App) -> Div {
-        let name = match self.role.as_str() {
-            "user" => "你",
-            "system" => "系统",
-            _ => "原助理",
-        };
-        let mut turn = v_flex()
-            .min_w_0()
-            .gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(name));
-        if let Some(process) = &self.process {
-            turn = turn.child(process.clone());
-        } else if self.role == "assistant" {
-            turn = turn.child(
-                div()
-                    .text_xs()
-                    .child(crate::process_surface::completion_label(self.duration_ms)),
-            );
-        }
-        if !self.content.is_empty() {
-            let id = SharedString::from(format!("message:{key}:{}", self.revision));
-            let body =
-                w.use_keyed_state(id, cx, |_, cx| TextViewState::markdown(&self.content, cx));
-            turn = turn.child(TextView::new(&body).selectable(true));
-        }
-        turn
-    }
-}
+#[path = "transcript_source.rs"]
+mod source;
+#[path = "transcript_view.rs"]
+mod view;
+use source::{Projection, Record};
+use view::Turn;
 
 pub struct History {
     pub(super) layout: ListState,
+    records: Vec<Rc<Record>>,
     rows: Vec<(String, Turn)>,
     first: usize,
     pending: Option<(String, Turn)>,
@@ -102,6 +28,7 @@ impl Default for History {
         let layout = ListState::new(2, ListAlignment::Top, px(800.));
         layout.set_follow_mode(FollowMode::Tail);
         Self {
+            records: Vec::new(),
             rows: Vec::new(),
             first: 0,
             pending: None,
@@ -109,91 +36,119 @@ impl Default for History {
         }
     }
 }
+
 impl History {
     pub(super) fn last_prompt(&self) -> Option<&str> {
         self.rows
             .iter()
             .rev()
-            .find(|(_, t)| t.role == "user" && !t.content.trim().is_empty())
-            .map(|(_, t)| t.content.as_str())
+            .map(|(_, turn)| turn)
+            .find(|turn| turn.role() == "user" && !turn.content.trim().is_empty())
+            .map(|turn| turn.content.as_str())
     }
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty() && self.pending.is_none()
     }
-
     pub fn clear(&mut self) {
         *self = Self::default();
     }
-
-    pub fn update(&mut self, data: &Value, older: bool, cx: &mut App) {
-        let first = data["history_start"].as_u64().unwrap_or_default() as usize;
-        let incoming = data["turns"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let keys: Vec<_> = incoming
-            .iter()
-            .enumerate()
-            .map(|(index, raw)| {
-                raw["id"]
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("history:{}", first + index))
-            })
-            .collect();
-        let old: Vec<String> = self.rows.iter().map(|(key, _)| key.clone()).collect();
-        let header_anchor =
-            older && !old.is_empty() && self.layout.logical_scroll_top().item_ix == 0;
-        let mut order = old.clone();
-        if older {
-            order.splice(0..0, keys.iter().cloned());
-        } else {
-            order.truncate(first.saturating_sub(self.first).min(order.len()));
-            order.extend(keys.iter().cloned());
-        }
-        let mut by_id: HashMap<_, _> = self.rows.drain(..).collect();
-        for (key, raw) in keys.into_iter().zip(incoming) {
-            let turn = Turn::read(raw, by_id.remove(&key), cx);
-            by_id.insert(key, turn);
-        }
-        self.rows = order
-            .into_iter()
-            .filter_map(|key| by_id.remove(&key).map(|turn| (key, turn)))
-            .collect();
-        let previous_first = self.first;
-        self.first = if older || self.rows.len() == incoming.len() {
-            first
-        } else {
-            self.first.min(first)
-        };
-        self.sync_layout(&old);
-        let begin = first.saturating_sub(self.first).min(self.rows.len());
-        let end = (begin + incoming.len()).min(self.rows.len());
-        self.layout.remeasure_items(begin + 1..end + 1);
-        if (previous_first == 0) != (self.first == 0) {
-            self.layout.remeasure_items(0..1);
-        }
-        if header_anchor {
-            if let Some(index) = self.rows.iter().position(|(key, _)| key == &old[0]) {
-                self.layout.scroll_to(ListOffset {
-                    item_ix: index + 1,
-                    offset_in_item: px(0.),
-                });
-            }
-        }
-    }
-
     pub fn first(&self) -> usize {
         self.first
     }
-
     pub(super) fn len(&self) -> usize {
         self.rows.len()
     }
     pub(super) fn row(&self, index: usize) -> (&str, &Turn) {
         let (key, row) = &self.rows[index];
         (key, row)
+    }
+
+    pub fn update(&mut self, data: &Value, older: bool, cx: &mut App) {
+        let old: Vec<_> = self.rows.iter().map(|(key, _)| key.clone()).collect();
+        let scroll = self.layout.logical_scroll_top();
+        let anchor = older
+            .then(|| old.get(scroll.item_ix.saturating_sub(1)))
+            .flatten()
+            .cloned();
+        let had_header = self.first > 0;
+        self.merge_page(data, older);
+        let dirty = self.regroup(cx);
+        self.sync_layout(&old);
+        for index in dirty {
+            self.layout.remeasure_items(index + 1..index + 2);
+        }
+        if had_header != (self.first > 0) {
+            self.layout.remeasure_items(0..1);
+        }
+        if let Some(key) = anchor {
+            if let Some(index) = self.rows.iter().position(|(_, turn)| turn.contains(&key)) {
+                self.layout.scroll_to(ListOffset {
+                    item_ix: index + 1,
+                    offset_in_item: if scroll.item_ix == 0 {
+                        px(0.)
+                    } else {
+                        scroll.offset_in_item
+                    },
+                });
+            }
+        }
+    }
+
+    fn merge_page(&mut self, data: &Value, older: bool) {
+        let start = data["history_start"].as_u64().unwrap_or_default() as usize;
+        let incoming = data["turns"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let previous = std::mem::take(&mut self.records);
+        let by_key: HashMap<_, _> = previous.iter().map(|r| (r.key.as_str(), r)).collect();
+        let page = incoming.iter().enumerate().map(|(index, raw)| {
+            let record = Record::read(raw, start + index);
+            by_key
+                .get(record.key.as_str())
+                .filter(|old| old.as_ref() == &record)
+                .map(|old| Rc::clone(old))
+                .unwrap_or_else(|| Rc::new(record))
+        });
+        let end = start.saturating_add(incoming.len());
+        let overlaps = start <= self.first + previous.len() && end >= self.first;
+        if older && overlaps {
+            let skip = end.saturating_sub(self.first).min(previous.len());
+            self.records
+                .extend(page.chain(previous[skip..].iter().cloned()));
+        } else if !older && overlaps && start > self.first {
+            self.records
+                .extend(previous[..start - self.first].iter().cloned().chain(page));
+        } else {
+            self.records.extend(page);
+        }
+        self.first = if overlaps && !previous.is_empty() {
+            self.first.min(start)
+        } else {
+            start
+        };
+        let mut seen = HashSet::new();
+        self.records
+            .retain(|record| seen.insert(record.key.clone()));
+    }
+
+    fn regroup(&mut self, cx: &mut App) -> Vec<usize> {
+        let mut old: HashMap<_, _> = self.rows.drain(..).collect();
+        let mut dirty = Vec::new();
+        for range in group_ranges(&self.records) {
+            let members = &self.records[range];
+            // 向前分页会改变首条 ID。用组内旧 ID 取回已展开的过程和正文。
+            let mut turn = members
+                .iter()
+                .find_map(|r| old.remove(&r.key))
+                .unwrap_or_default();
+            if !turn.same_records(members) {
+                turn.update(members, cx);
+                dirty.push(self.rows.len());
+            }
+            self.rows.push((members[0].key.clone(), turn));
+        }
+        dirty
     }
 
     fn sync_layout(&self, old: &[String]) {
@@ -215,6 +170,24 @@ impl History {
             self.layout.splice(prefix + 1..prefix + 1 + removed, added);
         }
     }
+}
+
+fn group_ranges(records: &[Rc<Record>]) -> Vec<Range<usize>> {
+    let mut groups: Vec<Range<usize>> = Vec::new();
+    for (index, record) in records.iter().enumerate() {
+        if let Some(previous) = groups.last_mut() {
+            if records[previous.start].role == "assistant"
+                && (record.role == "assistant" || record.blocks.is_empty())
+            {
+                previous.end = index + 1;
+                continue;
+            }
+        }
+        if record.role == "assistant" || !record.blocks.is_empty() {
+            groups.push(index..index + 1);
+        }
+    }
+    groups
 }
 
 pub fn sync_process(

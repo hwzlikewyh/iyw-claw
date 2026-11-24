@@ -1,14 +1,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) fn relative_time(iso: &str) -> String {
-    let Some(seconds) = utc_seconds(iso) else {
+    let Some(instant) = MessageTime::parse(iso, false) else {
         return String::new();
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
-    let minutes = (now - seconds).max(0) / 60;
+    let minutes = (now - instant.millis.div_euclid(1000)).max(0) / 60;
     match minutes {
         0 => "now".into(),
         1..60 => format!("{minutes}m"),
@@ -18,35 +18,66 @@ pub(crate) fn relative_time(iso: &str) -> String {
         _ => format!("{}y", minutes / 518400),
     }
 }
-// DateTime<Utc> 从服务端序列化为 RFC 3339，复用 GPUI 日历的日期校验。
-fn utc_seconds(iso: &str) -> Option<i64> {
-    use gpui_kit::base::Date;
-    let (date, time) = iso.split_once('T')?;
-    let Date::Single(Some(day)) = Date::Single(Some(date.parse().ok()?)) else {
-        return None;
-    };
-    let zone = time.find(['Z', '+', '-'])?;
-    let (time, offset) = time.split_at(zone);
-    let mut parts = time.split(':');
-    let h = parts.next()?.parse().ok()?;
-    let m = parts.next()?.parse().ok()?;
-    let s = parts.next()?.split('.').next()?.parse().ok()?;
-    let correction = if offset == "Z" {
-        0
-    } else {
-        let sign = if offset.starts_with('-') { -1 } else { 1 };
-        let (h, m) = offset.get(1..)?.split_once(':')?;
-        sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
-    };
-    if !(0..24).contains(&h) || !(0..60).contains(&m) || !(0..60).contains(&s) {
+pub(crate) struct MessageTime {
+    pub millis: i64,
+    pub local_clock: String,
+}
+
+impl MessageTime {
+    pub fn parse(iso: &str, local_clock: bool) -> Option<Self> {
+        let (date, time) = iso.split_once('T')?;
+        let gpui_kit::base::Date::Single(Some(day)) =
+            gpui_kit::base::Date::Single(Some(date.parse().ok()?))
+        else {
+            return None;
+        };
+        let zone = time.find(['Z', '+', '-'])?;
+        let offset = &time[zone..];
+        let clock = time[..zone].parse().ok()?;
+        let zoned = day.to_datetime(clock).in_tz("UTC").ok()?;
+        let offset = offset_seconds(offset)?;
+        let delta = std::time::Duration::from_secs(offset.unsigned_abs());
+        let adjusted = if offset < 0 {
+            zoned.checked_add(delta)
+        } else {
+            zoned.checked_sub(delta)
+        }
+        .ok()?;
+        let millis = adjusted.timestamp().as_millisecond();
+        Some(Self {
+            millis,
+            local_clock: if local_clock {
+                in_system_zone(adjusted)?.strftime("%H:%M").to_string()
+            } else {
+                String::new()
+            },
+        })
+    }
+}
+
+// GPUI 日历使用 Jiff。SystemTime 往返转换会应用系统时区和该时刻的夏令时规则。
+fn in_system_zone<T>(time: T) -> Option<T>
+where
+    SystemTime: TryFrom<T>,
+    T: TryFrom<SystemTime>,
+{
+    T::try_from(SystemTime::try_from(time).ok()?).ok()
+}
+
+fn offset_seconds(offset: &str) -> Option<i64> {
+    if offset == "Z" {
+        return Some(0);
+    }
+    let (h, m) = offset.get(1..)?.split_once(':')?;
+    let h = h.parse::<u8>().ok()?;
+    let m = m.parse::<u8>().ok()?;
+    if h > 23 || m > 59 {
         return None;
     }
-    Some(
-        day.at(h, m, s, 0)
-            .in_tz("UTC")
-            .ok()?
-            .timestamp()
-            .as_second()
-            - correction,
-    )
+    let seconds = i64::from(h) * 3600 + i64::from(m) * 60;
+    Some(if offset.starts_with('-') {
+        -seconds
+    } else {
+        seconds
+    })
 }
