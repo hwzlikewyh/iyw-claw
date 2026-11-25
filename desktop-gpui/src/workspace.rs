@@ -56,12 +56,13 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mode = crate::appearance::Appearance::load();
-        mode.apply(window, cx);
+        crate::display_preferences::Display::load(cx);
+        crate::appearance::Preferences::load().apply(window, cx);
         cx.observe_window_appearance(window, |_, w, cx| {
-            let mode = crate::appearance::Appearance::selected(cx);
+            let prefs = crate::appearance::Preferences::selected(cx);
+            let mode = prefs.mode;
             if mode == crate::appearance::Appearance::System {
-                mode.apply(w, cx);
+                prefs.apply(w, cx);
                 cx.notify();
             }
         })
@@ -83,12 +84,17 @@ impl Workspace {
             controls: crate::selector_state::Controls::load(),
             sessions: vec![],
             selected: None,
-            tree: Default::default(),
+            tree: {
+                let mut tree = crate::sidebar_tree::SidebarTree::default();
+                tree.options = crate::appearance::Preferences::selected(cx).sidebar;
+                tree
+            },
             attachments: Default::default(),
             uploading: false,
             tabs: Default::default(),
             draft: cx.new(|cx| {
                 TextareaState::new(window, cx)
+                    .auto_grow(1, 9)
                     .submit_on_enter(true)
                     .placeholder("今天帮你做些什么？@ 引用对话文件，/ 调用技能与指令")
             }),

@@ -116,7 +116,7 @@ impl Workspace {
         let c = Colors::get(cx);
         let f = &self.failure;
         if f.title.is_empty() || f.dismissed {
-            return if self.status.is_empty() {
+            return if self.status.is_empty() || self.pending || self.busy {
                 div()
             } else {
                 div()
@@ -196,7 +196,9 @@ impl Workspace {
             .py_2()
             .text_xs()
             .text_color(c.danger())
-            .border_t_1()
+            .rounded(rems(0.5))
+            .mb_2()
+            .border_1()
             .border_color(c.danger().opacity(0.2))
             .bg(c.background.blend(c.danger().opacity(0.05)))
             .child(row)

@@ -64,9 +64,9 @@ impl Workspace {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(COLUMN_WIDTH))
-                            .px(px(16.))
-                            .pb(px(ROW_GAP))
+                            .max_w(rems(COLUMN_WIDTH / 16.))
+                            .px_4()
+                            .pb(rems(ROW_GAP / 16.))
                             .child(content),
                     )
                     .into_any_element()

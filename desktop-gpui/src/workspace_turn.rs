@@ -48,7 +48,11 @@ impl Workspace {
         self.tail.clear();
         self.live_process = None;
         self.pending = true;
-        self.status = "正在连接智能体…".into();
+        if self.draft.read(cx).content() == draft.content {
+            self.draft
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.status.clear();
         cx.notify();
         self.connect_prompt((draft, message_id), window, cx);
     }
@@ -70,7 +74,12 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| self.agent.clone(), |s| s.agent_type.clone());
         let package = draft.skill.clone();
-        let selection = self.selector_selection();
+        let mut selection = self.selector_selection();
+        selection.connect_response_style = crate::display_preferences::Display::current(cx)
+            .conversation
+            .response_style
+            .key()
+            .into();
         cx.spawn_in(window, async move |view, cx| {
             let result = cx
                 .background_executor()
@@ -106,6 +115,9 @@ impl Workspace {
     ) {
         let (result, draft, message_id) = prepared;
         self.pending = false;
+        if !matches!(&result, Ok((Ok(_), _, _))) {
+            self.restore_failed_draft(&draft, window, cx);
+        }
         match result {
             Ok((binding, item, folder)) => {
                 if !self.sessions.iter().any(|entry| entry.id == item.id) {

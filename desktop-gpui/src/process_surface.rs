@@ -23,6 +23,7 @@ impl Row {
 }
 
 pub struct ProcessSurface {
+    preferences: Option<crate::display_preferences::ConversationDisplay>,
     rows: Vec<Row>,
     archive: Fold,
     segment: Fold,
@@ -48,6 +49,7 @@ pub fn completion_label(duration_ms: Option<u64>) -> String {
 impl ProcessSurface {
     pub fn new(steps: Vec<Step>, live: bool, duration_ms: Option<u64>) -> Self {
         Self {
+            preferences: None,
             rows: steps.into_iter().map(Row::new).collect(),
             archive: Fold::new(live),
             segment: Fold::new(live),
@@ -78,6 +80,14 @@ impl ProcessSurface {
             .into_iter()
             .map(|data| {
                 if let Some(mut row) = previous.remove(&data.key) {
+                    if row.data.status != "failed"
+                        && data.status == "failed"
+                        && self.preferences.is_some_and(|p| p.auto_open_errors)
+                    {
+                        row.fold = Fold::new(true);
+                        self.archive = Fold::new(true);
+                        self.segment = Fold::new(true);
+                    }
                     row.data = data;
                     row
                 } else {
@@ -86,6 +96,7 @@ impl ProcessSurface {
             })
             .collect();
         if self.live != live {
+            self.preferences = None;
             self.archive = Fold::new(live);
             self.segment = Fold::new(live);
         }
@@ -166,7 +177,14 @@ impl ProcessSurface {
     }
 
     fn segment(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let label = self.segment_label();
+        let label = if self
+            .preferences
+            .is_some_and(|p| p.mode == crate::display_preferences::ProcessMode::Minimal)
+        {
+            "执行记录".into()
+        } else {
+            self.segment_label()
+        };
         let trigger = fold_button("process-segment", &label, cx)
             .tab_stop(self.archive.open)
             .min_h(px(32.))
@@ -192,6 +210,19 @@ impl ProcessSurface {
 
 impl Render for ProcessSurface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let display = crate::display_preferences::Display::process(cx);
+        if self.preferences != Some(display) {
+            self.preferences = Some(display);
+            let full = display.mode == crate::display_preferences::ProcessMode::Full;
+            let failure =
+                display.auto_open_errors && self.rows.iter().any(|r| r.data.status == "failed");
+            self.archive =
+                Fold::new(self.live || full || !display.collapse_completed_turn || failure);
+            self.segment = Fold::new(self.live || full || failure);
+            for row in &mut self.rows {
+                row.fold = Fold::new(display.auto_open_errors && row.data.status == "failed");
+            }
+        }
         if self.live {
             return self.list(window, cx);
         }

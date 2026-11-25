@@ -48,13 +48,21 @@ impl Workspace {
         let selected = choice.values.get("model");
         let model = catalog.and_then(|c| c.models.iter().find(|m| Some(&m.id) == selected));
         let label = model.map(|m| m.name.clone()).unwrap_or_else(|| {
-            selected.cloned().unwrap_or_else(|| {
-                if catalog.is_some_and(|c| c.loading) {
-                    "模型加载中…".into()
-                } else {
-                    "选择模型".into()
-                }
-            })
+            selected
+                .map(|id| {
+                    if catalog.is_some_and(|c| !c.loading && c.error.is_none() && c.revision > 0) {
+                        format!("{id}（不可用）")
+                    } else {
+                        id.clone()
+                    }
+                })
+                .unwrap_or_else(|| {
+                    if catalog.is_some_and(|c| c.loading) {
+                        "模型加载中…".into()
+                    } else {
+                        "选择模型".into()
+                    }
+                })
         });
         let owner = cx.weak_entity();
         let picker_owner = owner.clone();
@@ -66,14 +74,31 @@ impl Workspace {
             .px(px(10.))
             .bg(c.primary.opacity(0.1))
             .text_size(px(12.))
-            .label(label.clone())
             .accessibility_label(format!("模型：{label}"))
             .tooltip("选择模型")
             .disabled(self.controls.saving.is_some() || self.pending || self.busy)
-            .icon(gpui_kit::assets::IconName::Box);
+            .child(
+                model
+                    .and_then(|m| m.icon.as_ref())
+                    .and_then(|url| self.controls.icons.get(url))
+                    .and_then(Clone::clone)
+                    .map(|image| img(image).size(rems(0.875)).into_any_element())
+                    .unwrap_or_else(|| {
+                        gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Box)
+                            .size(rems(0.875))
+                            .into_any_element()
+                    }),
+            )
+            .child(div().max_w(rems(10.)).truncate().child(label))
+            .child(
+                gpui_kit::component::Icon::from(gpui_kit::assets::IconName::ChevronDown)
+                    .size(rems(0.75))
+                    .text_color(c.muted_fg),
+            );
         Popover::new("model-picker")
             .anchor(Anchor::BottomLeft)
             .trigger(trigger)
+            .appearance(false)
             .p_0()
             .on_open_change(move |open, _, cx| {
                 if *open {

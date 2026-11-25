@@ -12,9 +12,16 @@ pub const SURFACE_PADDING: f32 = 24.;
 pub const CONTROL_HEIGHT: f32 = 36.;
 pub const FONT_SIZE: f32 = 14.;
 
+thread_local! {
+    static UI_FAMILY: std::cell::RefCell<SharedString> = std::cell::RefCell::new("Inter".into());
+}
+pub fn set_ui_font(name: &str) {
+    UI_FAMILY.with(|family| *family.borrow_mut() = name.to_owned().into());
+}
+
 pub fn font() -> Font {
     Font {
-        family: "Inter".into(),
+        family: UI_FAMILY.with(|family| family.borrow().clone()),
         fallbacks: Some(FontFallbacks::from_fonts(vec![
             #[cfg(windows)]
             "Microsoft YaHei UI".into(),
@@ -39,6 +46,9 @@ pub fn init(cx: &mut App) {
 
 pub fn text(value: impl Into<SharedString>) -> StyledText {
     let value = value.into();
+    if UI_FAMILY.with(|family| family.borrow().as_ref() != "Inter") {
+        return StyledText::new(value);
+    }
     #[cfg(windows)]
     let family: SharedString = "Microsoft YaHei UI".into();
     #[cfg(not(windows))]

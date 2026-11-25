@@ -1,6 +1,4 @@
-use crate::{
-    appearance::Appearance, dialog_controls::Metrics, native_dialog::NativeDialog, service::Service,
-};
+use crate::{dialog_controls::Metrics, native_dialog::NativeDialog, service::Service};
 use gpui_kit::{component::v_flex, *};
 use gpui_webview::WebView;
 use std::rc::Rc;
@@ -95,9 +93,7 @@ impl ArtifactPreview {
         let origin = url.origin();
         let modal = self.modal.clone();
         let context = w.to_async(cx);
-        let builder = self
-            .api
-            .panel_builder(&self.route, Appearance::selected(cx))?;
+        let builder = self.api.panel_builder(&self.route, cx)?;
         Ok(builder.with_ipc_handler(move |req| {
             if req.body() != &key {
                 return;

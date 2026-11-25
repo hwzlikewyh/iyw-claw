@@ -29,7 +29,7 @@ impl Workspace {
     ) -> AnyElement {
         let active = self.pending || self.streaming || self.busy;
         let hint = if self.pending {
-            "正在发起对话..."
+            "正在启动智能体内核..."
         } else if active {
             "原助理正在工作..."
         } else if welcome {
@@ -70,7 +70,7 @@ impl Workspace {
             }
         });
         let current = field.read(cx);
-        if (current.hint, current.welcome) != (hint, welcome) {
+        if (current.hint, current.welcome, current.active) != (hint, welcome, active) {
             field.update(cx, |field, cx| {
                 field.hint = hint;
                 field.welcome = welcome;
@@ -102,7 +102,7 @@ fn painted_hint(text: &'static str, phase: f32, muted: Hsla, foreground: Hsla) -
 impl Render for ComposerField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hint = self.hint;
-        let height = if self.welcome { 88. } else { 72. };
+        let minimum = if self.welcome { 5.5 } else { 3.375 };
         let native_hint = if self.active { "" } else { hint };
         if self.native_hint != Some(native_hint) {
             self.input.update(cx, |input, cx| {
@@ -122,7 +122,8 @@ impl Render for ComposerField {
         let mut input = div()
             .relative()
             .w_full()
-            .h(px(height))
+            .min_h(rems(minimum))
+            .max_h(rems(12.375))
             .on_drop::<ExternalPaths>(move |files, w, cx| {
                 let _ =
                     drop_owner.update(cx, |s, cx| s.attach_paths(files.paths().to_vec(), w, cx));
@@ -152,19 +153,22 @@ impl Render for ComposerField {
                     .token(move |token, w, cx| {
                         crate::scenario_variable::render(token, &draft, w, cx)
                     })
-                    .when(variables, |field| field.line_height(px(56.)))
+                    .when(variables, |field| field.line_height(rems(3.5)))
                     .aria_label(hint)
                     .appearance(false)
                     .bordered(false)
-                    .h(px(height)),
+                    .min_h(rems(minimum))
+                    .max_h(rems(12.375))
+                    .px_3()
+                    .py_2(),
             );
         if self.active && self.input.read(cx).text().len() == 0 {
             let muted = cx.theme().muted_foreground;
             let foreground = cx.theme().foreground;
             let label = div()
                 .absolute()
-                .top(px(4.))
-                .left(px(8.))
+                .top(rems(0.5))
+                .left(rems(0.75))
                 .text_sm()
                 .text_color(muted);
             let label = if window.is_visible() && !cx.reduce_motion() {

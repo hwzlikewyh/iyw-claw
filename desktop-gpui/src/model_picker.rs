@@ -21,6 +21,8 @@ pub(crate) struct ModelPicker {
     active: usize,
     scroll: UniformListScrollHandle,
     revision: String,
+    preview: Option<String>,
+    behavior: Option<String>,
 }
 pub(crate) fn view(
     target: (WeakEntity<Workspace>, Scope),
@@ -34,20 +36,29 @@ pub(crate) fn view(
         cx.subscribe(&query, |s: &mut ModelPicker, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 s.active = 0;
+                s.preview = None;
+                s.behavior = None;
                 s.scroll.scroll_to_item(0, ScrollStrategy::Top);
                 cx.notify();
             }
         })
         .detach();
         query.update(cx, |q, cx| q.focus(w, cx));
+        let active=target.0.upgrade().and_then(|o|{
+            let work=o.read(cx);let selection=work.selector_selection();
+            let catalog=work.controls.catalogs.get(&target.1.0)?;
+            groups::rows(&catalog.models,"").iter().position(|r| matches!(r,groups::Row::Model(m) if Some(&m.id)==selection.values.get("model")))
+        }).unwrap_or(0);
         ModelPicker {
             owner: target.0,
             scope: target.1,
             popup: popup.clone(),
             query,
-            active: 0,
+            active,
             scroll: UniformListScrollHandle::new(),
             revision: String::new(),
+            preview: None,
+            behavior: None,
         }
     });
     let revision = panel
@@ -77,30 +88,39 @@ pub(crate) fn view(
     panel
 }
 impl ModelPicker {
-    fn models(&self, cx: &App) -> Vec<Model> {
+    fn rows(&self, cx: &App) -> Vec<groups::Row> {
         let Some(owner) = self.owner.upgrade() else {
             return Vec::new();
         };
-        let query = self.query.read(cx).value().to_lowercase();
-        owner
-            .read(cx)
-            .controls
-            .catalogs
-            .get(&self.scope.0)
-            .map(|c| {
-                c.models
-                    .iter()
-                    .filter(|m| {
-                        query.split_whitespace().all(|q| {
-                            format!("{} {} {}", m.name, m.id, m.description)
-                                .to_lowercase()
-                                .contains(q)
-                        })
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+        let Some(catalog) = owner.read(cx).controls.catalogs.get(&self.scope.0) else {
+            return Vec::new();
+        };
+        groups::rows(&catalog.models, &self.query.read(cx).value())
+    }
+    fn preview_model(&self, cx: &App) -> Option<Model> {
+        self.owner.upgrade().and_then(|o| {
+            o.read(cx)
+                .controls
+                .catalogs
+                .get(&self.scope.0)
+                .and_then(|c| {
+                    c.models
+                        .iter()
+                        .find(|m| Some(&m.id) == self.preview.as_ref())
+                        .cloned()
+                })
+        })
+    }
+    fn show_model(&mut self, index: usize, model: &Model, cx: &mut Context<Self>) {
+        if self.active == index && self.preview.as_ref() == Some(&model.id) {
+            return;
+        }
+        self.active = index;
+        if self.preview.as_deref() != Some(&model.id) {
+            self.preview = Some(model.id.clone());
+            self.behavior = None;
+        }
+        cx.notify();
     }
     fn choose(&self, id: String, w: &mut Window, cx: &mut Context<Self>) {
         let (owner, scope, popup) = (self.owner.clone(), self.scope.clone(), self.popup.clone());
@@ -114,50 +134,92 @@ impl ModelPicker {
         });
     }
     fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        let models = self.models(cx);
-        if models.is_empty() {
+        if self
+            .query
+            .update(cx, |q, cx| q.marked_text_range(w, cx).is_some())
+        {
             return;
         }
-        match event.keystroke.key.as_str() {
-            "down" => self.active = (self.active + 1).min(models.len() - 1),
-            "up" => self.active = self.active.saturating_sub(1),
+        let rows = self.rows(cx);
+        let indices: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| matches!(r, groups::Row::Model(_)).then_some(i))
+            .collect();
+        if indices.is_empty() {
+            return;
+        }
+        let position = indices.iter().position(|i| *i == self.active).unwrap_or(0);
+        let next = match event.keystroke.key.as_str() {
+            "down" => indices[(position + 1).min(indices.len() - 1)],
+            "up" => indices[position.saturating_sub(1)],
+            "home" => indices[0],
+            "end" => *indices.last().unwrap(),
             "enter" => {
-                self.choose(models[self.active.min(models.len() - 1)].id.clone(), w, cx);
+                if let groups::Row::Model(model) = &rows[indices[position]] {
+                    self.select(model, w, cx);
+                }
+                cx.stop_propagation();
+                return;
             }
             _ => return,
+        };
+        if let groups::Row::Model(model) = &rows[next] {
+            self.show_model(next, model, cx);
         }
-        self.scroll.scroll_to_item(self.active, ScrollStrategy::Top);
+        self.scroll.scroll_to_item(next, ScrollStrategy::Center);
         cx.stop_propagation();
-        cx.notify();
+    }
+    fn select(&mut self, model: &Model, w: &mut Window, cx: &mut Context<Self>) {
+        let current = self.owner.upgrade().is_some_and(|o| {
+            o.read(cx).selector_selection().values.get("model") == Some(&model.id)
+        });
+        if current && !self.model_settings(model, cx).is_empty() {
+            self.preview = Some(model.id.clone());
+            cx.notify();
+        } else {
+            self.choose(model.id.clone(), w, cx);
+        }
     }
     fn row(&self, model: &Model, index: usize, cx: &Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let selected = self.owner.upgrade().is_some_and(|o| {
             o.read(cx).selector_selection().values.get("model") == Some(&model.id)
         });
-        let id = model.id.clone();
+        let picked = model.clone();
+        let hovered = model.clone();
         Button::new(("model-row", index))
             .accessibility_label(model.name.clone())
             .flex()
             .w_full()
-            .h(px(32.))
+            .min_h(px(32.))
+            .h(rems(2.))
             .px_2()
             .gap_2()
             .rounded(px(10.))
             .items_center()
-            .text_size(px(14.))
+            .text_sm()
             .when(self.active == index, |b| b.bg(c.muted))
             .when(selected, |b| {
                 b.bg(c.primary.opacity(0.1))
                     .font_weight(FontWeight::SEMIBOLD)
             })
-            .when_some(
-                model.icon.as_ref().and_then(|url| {
-                    self.owner
-                        .upgrade()
-                        .and_then(|o| o.read(cx).controls.icons.get(url).and_then(Clone::clone))
-                }),
-                |b, image| b.child(img(image).size(px(16.))),
+            .child(
+                model
+                    .icon
+                    .as_ref()
+                    .and_then(|url| {
+                        self.owner
+                            .upgrade()
+                            .and_then(|o| o.read(cx).controls.icons.get(url).and_then(Clone::clone))
+                    })
+                    .map(|image| img(image).size(px(16.)).flex_shrink_0().into_any_element())
+                    .unwrap_or_else(|| {
+                        gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Box)
+                            .size(px(16.))
+                            .text_color(c.muted_fg)
+                            .into_any_element()
+                    }),
             )
             .child(
                 div()
@@ -174,31 +236,46 @@ impl ModelPicker {
                         .text_size(px(10.))
                         .text_color(c.primary)
                         .bg(c.primary.opacity(0.1))
-                        .child("思考"),
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .child("支持思考"),
                 )
             })
-            .child(
-                div().w(px(48.)).text_right().text_size(px(11.)).child(
-                    model
-                        .multiplier
-                        .map(|n| format!("{n}×"))
-                        .unwrap_or_else(|| "—".into()),
-                ),
-            )
-            .child(
-                div()
-                    .w(px(14.))
-                    .text_color(c.primary)
-                    .child(if selected { "✓" } else { "" }),
-            )
+            .when_some(model.multiplier, |b, n| {
+                let label = crate::model_picker_format::multiplier(n);
+                b.child(
+                    div()
+                        .id(("model-price", index))
+                        .role(Role::Label)
+                        .aria_label(label.clone())
+                        .flex_shrink_0()
+                        .min_w(rems(3.))
+                        .whitespace_nowrap()
+                        .text_right()
+                        .text_size(rems(0.6875))
+                        .text_color(c.muted_fg)
+                        .child(label),
+                )
+            })
+            .child(h_flex().w(rems(0.875)).flex_shrink_0().when(selected, |d| {
+                d.child(
+                    gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Check)
+                        .size(rems(0.875))
+                        .text_color(c.primary),
+                )
+            }))
             .on_hover(cx.listener(move |s, over, _, cx| {
-                if *over && s.active != index {
-                    s.active = index;
-                    cx.notify();
+                if *over {
+                    s.show_model(index, &hovered, cx);
                 }
             }))
-            .on_click(cx.listener(move |s, _, w, cx| s.choose(id.clone(), w, cx)))
+            .on_click(cx.listener(move |s, _, w, cx| s.select(&picked, w, cx)))
     }
 }
+#[path = "model_picker_behavior.rs"]
+mod behavior;
+#[path = "model_picker_groups.rs"]
+mod groups;
+
 #[path = "model_picker_view.rs"]
 mod view;

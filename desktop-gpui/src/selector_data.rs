@@ -38,6 +38,8 @@ pub(crate) struct Selection {
     pub values: BTreeMap<String, String>,
     #[serde(default)]
     pub dirty: bool,
+    #[serde(skip)]
+    pub connect_response_style: String,
 }
 #[derive(Clone)]
 pub(crate) struct Model {
@@ -71,11 +73,13 @@ impl Model {
                         .as_str()
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or(id)
+                        .trim()
                         .into(),
-                    description: raw["description"].as_str().unwrap_or("").into(),
+                    description: raw["description"].as_str().unwrap_or("").trim().into(),
                     icon: raw["icon_url"]
                         .as_str()
-                        .filter(|s| s.starts_with("https://"))
+                        .map(str::trim)
+                        .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
                         .map(str::to_owned),
                     multiplier: raw["price_multiplier"]
                         .as_f64()

@@ -1,0 +1,84 @@
+use super::*;
+
+impl Workspace {
+    pub(crate) fn set_model_behavior(
+        &mut self,
+        model: String,
+        option: (String, String),
+        cx: &mut Context<Self>,
+    ) {
+        if self.controls.saving.is_some() || self.pending || self.busy {
+            return;
+        }
+        let scope = self.selector_scope();
+        let mut selected = self
+            .controls
+            .model_choice(&scope, &model, self.selector_selection());
+        let (key, value) = option;
+        let changed = self.selector_selection().values.get("model") != Some(&model);
+        selected.values.insert(key.clone(), value.clone());
+        selected.dirty = true;
+        self.controls.error = None;
+        let Some(connection) = self.connection.clone() else {
+            self.controls.save(&scope, selected, &key);
+            cx.notify();
+            return;
+        };
+        let epoch = self.controls.epoch;
+        self.controls.saving = Some(scope.clone());
+        self.run(
+            cx,
+            {
+                let (conn, model, key, value) = (
+                    connection.clone(),
+                    model.clone(),
+                    key.clone(),
+                    value.clone(),
+                );
+                move |api| {
+                    if changed {
+                        api.set_selector(&conn, ("model", &model))?;
+                    }
+                    Ok(api.set_selector(&conn, (&key, &value)))
+                }
+            },
+            move |s, result, _| {
+                if s.controls.epoch != epoch {
+                    return;
+                }
+                s.controls.saving = None;
+                if s.connection.as_deref() != Some(&connection) || s.selector_scope() != scope {
+                    return;
+                }
+                let result = match result {
+                    Ok(applied) => applied,
+                    Err(error) => {
+                        s.controls.error = Some(format!("模型切换失败：{error}"));
+                        return;
+                    }
+                };
+                {
+                    selected.dirty = false;
+                    if result.is_ok() {
+                        s.controls
+                            .awaiting
+                            .insert(scope.clone(), (key.clone(), value));
+                        s.controls.save(&scope, selected, &key);
+                    } else if changed {
+                        let previous =
+                            s.controls
+                                .model_choice(&scope, &model, s.selector_selection());
+                        s.controls
+                            .awaiting
+                            .insert(scope.clone(), ("model".into(), model));
+                        s.controls.save(&scope, previous, "model");
+                    }
+                }
+                if let Err(error) = result {
+                    s.controls.error = Some(format!("设置未应用：{error}"));
+                }
+            },
+        );
+        cx.notify();
+    }
+}

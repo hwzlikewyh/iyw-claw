@@ -7,6 +7,20 @@ pub(crate) struct SettingsWindow {
     page: WeakEntity<Settings>,
 }
 
+impl SettingsWindow {
+    pub(crate) fn sync_preferences(&self, script: String, cx: &mut App) {
+        let page = self.page.clone();
+        cx.defer(move |cx| {
+            let Some(settings) = page.upgrade() else {
+                return;
+            };
+            if let Some(web) = &settings.read(cx).web {
+                let _ = web.read(cx).raw().evaluate_script(&script);
+            }
+        });
+    }
+}
+
 impl Workspace {
     pub fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_section("appearance", w, cx);

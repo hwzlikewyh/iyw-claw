@@ -68,7 +68,7 @@ pub(super) fn settings(limits: &Value, choice: &Selection) -> Vec<Setting> {
     })
     .collect()
 }
-fn tokens(value: u64) -> String {
+pub(crate) fn tokens(value: u64) -> String {
     if value >= 1_000_000 {
         format!("{}M", value as f64 / 1_000_000.)
     } else {

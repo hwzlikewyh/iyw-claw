@@ -9,7 +9,7 @@ impl Workspace {
     ) {
         let (item, folder, conn, draft, message_id) = request;
         self.busy = true;
-        self.status = "正在发送…".into();
+        self.status.clear();
         self.connection = Some(conn.clone());
         let api = self.api.clone().expect("connected workspace");
         cx.spawn_in(window, async move |view, cx| {
@@ -44,6 +44,19 @@ impl Workspace {
         .detach();
     }
 
+    pub(super) fn restore_failed_draft(
+        &self,
+        draft: &PromptDraft,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.draft.read(cx).value().is_empty() {
+            self.draft.update(cx, |input, cx| {
+                input.set_value(draft.content.clone(), window, cx)
+            });
+        }
+    }
+
     fn finish_prompt(
         &mut self,
         delivery: (
@@ -69,13 +82,13 @@ impl Workspace {
             Ok(_) => {
                 self.streaming = true;
                 self.observe(id, binding, cx);
-                if self.draft.read(cx).content() == draft.content {
-                    self.draft.update(cx, |s, cx| s.set_value("", window, cx));
-                }
                 self.retain_attachment_payloads(cx);
                 self.status.clear();
             }
-            Err(message) => self.show_send_error(message),
+            Err(message) => {
+                self.restore_failed_draft(&draft, window, cx);
+                self.show_send_error(message);
+            }
         }
         self.load_history(false, cx);
         self.refresh_sidebar(cx);

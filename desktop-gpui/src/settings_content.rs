@@ -4,7 +4,6 @@ use serde::Deserialize;
 struct Event {
     view: String,
     action: String,
-    mode: Option<Appearance>,
 }
 impl Settings {
     pub(super) fn open_body(&mut self, w: &Window, cx: &mut Context<Self>) {
@@ -14,7 +13,7 @@ impl Settings {
             "{}/settings/{}?nativePane={view_id}",
             self.api.origin, self.section.key
         );
-        let builder = match self.api.panel_builder(&url, Appearance::selected(cx)) {
+        let builder = match self.api.panel_builder(&url, cx) {
             Ok(b) => b,
             Err(e) => {
                 self.error = Some(e);
@@ -45,15 +44,8 @@ impl Settings {
                         if s.generation != generation {
                             return;
                         }
-                        match (event.action.as_str(), event.mode) {
-                            ("close", _) => s.dismiss(w, cx),
-                            ("theme", Some(mode)) if s.section.key == "appearance" => {
-                                let _ = s
-                                    .workspace
-                                    .update(cx, |o, cx| o.apply_appearance(mode, w, cx));
-                                cx.notify();
-                            }
-                            _ => {}
+                        if event.action == "close" {
+                            s.dismiss(w, cx);
                         }
                     });
                 })

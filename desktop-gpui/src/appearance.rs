@@ -1,6 +1,9 @@
-use crate::workspace::Workspace;
+use crate::{
+    appearance_palette::{Palette, PRESETS},
+    workspace::Workspace,
+};
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
-use gpui_kit::{rgb, App, Context, Global, Hsla, Window, WindowAppearance};
+use gpui_kit::{px, rgb, App, Context, Global, Hsla, Window, WindowAppearance};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -12,18 +15,162 @@ pub enum Appearance {
     #[default]
     System,
 }
-impl Global for Appearance {}
+pub const ZOOM_LEVELS: [u16; 6] = [80, 90, 100, 110, 125, 150];
+
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Preferences {
+    pub mode: Appearance,
+    pub color: &'static str,
+    pub zoom: u16,
+    pub sidebar: crate::sidebar_tree::ViewOptions,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            mode: Appearance::System,
+            color: "blue",
+            zoom: 100,
+            sidebar: Default::default(),
+        }
+    }
+}
+
+impl Global for Preferences {}
+
+impl Preferences {
+    pub fn selected(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+
+    pub fn color_named(name: &str) -> Option<&'static str> {
+        PRESETS.iter().copied().find(|preset| *preset == name)
+    }
+
+    pub fn load() -> Self {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum OnDisk {
+            Legacy(Appearance),
+            Current {
+                mode: Appearance,
+                color: String,
+                zoom: u16,
+                #[serde(default)]
+                sidebar: crate::sidebar_tree::ViewOptions,
+            },
+        }
+        let stored = Appearance::file()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice::<OnDisk>(&bytes).ok());
+        match stored {
+            Some(OnDisk::Current {
+                mode,
+                color,
+                zoom,
+                sidebar,
+            }) => Self {
+                mode,
+                sidebar,
+                color: Self::color_named(&color).unwrap_or("blue"),
+                zoom: if ZOOM_LEVELS.contains(&zoom) {
+                    zoom
+                } else {
+                    100
+                },
+            },
+            Some(OnDisk::Legacy(mode)) => Self {
+                mode,
+                ..Self::default()
+            },
+            None => Self::default(),
+        }
+    }
+
+    pub fn web_script(self, notify: bool) -> String {
+        let mode = self.mode.web_key();
+        let color = self.color;
+        let zoom = self.zoom;
+        format!(
+            r#"(() => {{
+            for (const [key, newValue] of Object.entries({{
+                "theme": "{mode}",
+                "iyw-claw-theme-color": "{color}",
+                "iyw-claw-zoom-level": "{zoom}"
+            }})) {{
+                if (localStorage.getItem(key) === newValue) continue;
+                localStorage.setItem(key, newValue);
+                if ({notify}) window.dispatchEvent(new StorageEvent("storage", {{key, newValue}}));
+            }}
+        }})()"#
+        )
+    }
+
+    pub fn apply(self, w: &mut Window, cx: &mut App) {
+        self.mode.apply(w, cx);
+        cx.set_global(self);
+        let dark = cx.theme().is_dark();
+        let palette = Palette::get(self.color, dark);
+        apply_palette(palette, cx);
+        Theme::global_mut(cx).font_size = px(16. * f32::from(self.zoom) / 100.);
+        self.apply_zoom(w);
+        cx.refresh_windows();
+    }
+
+    pub fn apply_zoom(self, w: &mut Window) {
+        w.set_rem_size(px(16. * f32::from(self.zoom) / 100.));
+    }
+}
+
+fn apply_palette(palette: &Palette, cx: &mut App) {
+    let theme = Theme::global_mut(cx);
+    macro_rules! color {
+        ($field:ident, $token:literal) => {
+            theme.colors.$field = palette.token($token, theme.colors.$field);
+        };
+    }
+    color!(background, "background");
+    color!(foreground, "foreground");
+    color!(popover, "popover");
+    color!(popover_foreground, "popover-foreground");
+    color!(primary, "primary");
+    color!(primary_foreground, "primary-foreground");
+    color!(muted, "muted");
+    color!(muted_foreground, "muted-foreground");
+    color!(secondary, "secondary");
+    color!(secondary_foreground, "secondary-foreground");
+    color!(accent, "accent");
+    color!(accent_foreground, "accent-foreground");
+    color!(border, "border");
+    color!(input, "input");
+    color!(ring, "ring");
+    color!(sidebar, "sidebar");
+    color!(sidebar_border, "sidebar-border");
+    color!(sidebar_foreground, "sidebar-foreground");
+    color!(sidebar_primary, "sidebar-primary");
+    color!(sidebar_primary_foreground, "sidebar-primary-foreground");
+    color!(sidebar_accent, "sidebar-accent");
+    color!(sidebar_accent_foreground, "sidebar-accent-foreground");
+    color!(danger, "destructive");
+    theme.colors.button_primary = theme.colors.primary;
+    theme.colors.button_primary_foreground = theme.colors.primary_foreground;
+    theme.colors.button_primary_hover = theme
+        .colors
+        .background
+        .blend(theme.colors.primary.opacity(0.85));
+    theme.colors.button_primary_active = theme
+        .colors
+        .background
+        .blend(theme.colors.primary.opacity(0.75));
+    theme.colors.caret = theme.colors.foreground;
+    theme.colors.selection = theme.colors.primary.opacity(0.25);
+}
+
 impl Appearance {
     fn file() -> Option<PathBuf> {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .map(|p| p.join("iyw-claw-gpui-workspace").join("appearance.json"))
-    }
-    pub fn load() -> Self {
-        Self::file()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
     }
     pub fn web_key(self) -> &'static str {
         match self {
@@ -50,27 +197,64 @@ impl Appearance {
             Some(w),
             cx,
         );
-        Theme::global_mut(cx).font_family = "Inter".into();
+        Theme::global_mut(cx).font_family = crate::display_preferences::Display::current(cx)
+            .ui
+            .family()
+            .to_owned()
+            .into();
         crate::motion::configure_dialogs(cx);
-        cx.set_global(self);
     }
     pub fn selected(cx: &App) -> Self {
-        cx.try_global::<Self>().copied().unwrap_or_default()
+        Preferences::selected(cx).mode
     }
 }
 impl Workspace {
     pub fn apply_appearance(&mut self, mode: Appearance, w: &mut Window, cx: &mut Context<Self>) {
-        mode.apply(w, cx);
+        self.apply_preferences(
+            Preferences {
+                mode,
+                ..Preferences::selected(cx)
+            },
+            w,
+            cx,
+        );
+    }
+
+    pub fn apply_preferences(
+        &mut self,
+        prefs: Preferences,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        prefs.apply(w, cx);
+        self.tree.options = prefs.sidebar;
+        self.rebuild_tree();
+        self.history
+            .layout
+            .remeasure_items(0..self.history.len() + 2);
         if let Some(path) = Appearance::file() {
-            if let Ok(value) = serde_json::to_vec(&mode) {
-                if let Err(error) = std::fs::write(path, value) {
-                    self.status = format!("无法保存外观设置：{error}");
-                }
+            let result = serde_json::to_vec(&prefs)
+                .map_err(std::io::Error::other)
+                .and_then(|data| {
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(path, data)
+                });
+            if let Err(error) = result {
+                self.status = format!("无法保存外观设置：{error}");
             }
         }
+        let script = format!(
+            "{};{}",
+            prefs.web_script(true),
+            crate::display_preferences::Display::current(cx).web_script(prefs, true)
+        );
         if let Some((_, panel)) = &self.page_view {
-            let key = mode.web_key();
-            let _=panel.read(cx).raw().evaluate_script(&format!("localStorage.setItem('theme','{key}');window.dispatchEvent(new StorageEvent('storage',{{key:'theme',newValue:'{key}'}}))"));
+            let _ = panel.read(cx).raw().evaluate_script(&script);
+        }
+        if let Some(settings) = &self.settings_window {
+            settings.sync_preferences(script, cx);
         }
         cx.notify();
     }
@@ -89,26 +273,23 @@ pub struct Colors {
 }
 impl Colors {
     pub fn get(cx: &App) -> Self {
-        let dark = cx.theme().is_dark();
-        let tone = |light: u32, night: u32| Hsla::from(rgb(if dark { night } else { light }));
+        let theme = cx.theme();
+        let dark = theme.is_dark();
+        let palette = Palette::get(Preferences::selected(cx).color, dark);
         Self {
             dark,
-            background: tone(0xffffff, 0x09090b),
-            foreground: tone(0x09090b, 0xfafafa),
-            panel: tone(0xffffff, 0x18181b),
-            sidebar: tone(0xfafafa, 0x18181b),
-            muted: tone(0xf4f4f5, 0x27272a),
-            muted_fg: tone(0x71717a, 0xa1a1aa),
-            primary: tone(0x155dfc, 0x2b7fff),
-            border: if dark {
-                gpui_kit::white().opacity(0.1)
-            } else {
-                rgb(0xe4e4e7).into()
-            },
+            background: theme.background,
+            foreground: theme.foreground,
+            panel: palette.token("card", theme.popover),
+            sidebar: theme.sidebar,
+            muted: theme.muted,
+            muted_fg: theme.muted_foreground,
+            primary: theme.primary,
+            border: theme.border,
         }
     }
     pub fn danger(self) -> Hsla {
-        rgb(if self.dark { 0xff6467 } else { 0xe7000b }).into()
+        gpui_kit::rgb(if self.dark { 0xff6467 } else { 0xe7000b }).into()
     }
     pub fn field(self) -> Hsla {
         if self.dark {

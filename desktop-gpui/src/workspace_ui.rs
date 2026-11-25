@@ -24,7 +24,6 @@ impl Workspace {
             .min_w_0()
             .min_h_0()
             .child(self.tab_strip(cx))
-            .child(self.chat_status_view(cx))
             .when_some(self.controls.error.clone(), |view, error| {
                 view.child(
                     div()
@@ -36,6 +35,15 @@ impl Workspace {
             })
             .child(log)
             .child(self.pending_rows(window, cx))
+            .child(
+                h_flex().w_full().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(rems(56.))
+                        .px_4()
+                        .child(self.chat_status_view(cx)),
+                ),
+            )
             .child(self.composer(window, cx))
             .into_any_element()
     }
@@ -70,10 +78,10 @@ impl Workspace {
         };
         let primary = crate::appearance::Colors::get(cx).primary;
         action
-            .size(px(32.))
+            .size(rems(2.))
             .rounded_full()
             .bg(primary)
-            .text_color(white())
+            .text_color(cx.theme().primary_foreground)
             .hover(move |style| style.bg(primary.opacity(0.8)))
     }
 
@@ -86,19 +94,19 @@ impl Workspace {
             .min_w_0()
             .relative()
             .w_full()
-            .gap_1()
+            .min_h(rems(6.))
             .border_1()
-            .rounded(px(14.))
+            .rounded(rems(0.875))
             .border_color(if focused {
-                colors.primary.opacity(0.65)
+                cx.theme().ring.opacity(0.65)
             } else {
-                colors.border
+                cx.theme().input
             })
             .when(focused, |p| {
                 p.shadow(vec![BoxShadow::new(
                     px(0.),
                     px(0.),
-                    colors.primary.opacity(0.2),
+                    cx.theme().ring.opacity(0.3),
                 )
                 .spread_radius(px(1.))])
             });
@@ -112,7 +120,7 @@ impl Workspace {
             panel = panel.child(self.agent_picker(cx));
         }
         h_flex().w_full().justify_center().pb_1().child(
-            div().w_full().max_w(px(896.)).px_4().child(
+            div().w_full().max_w(rems(56.)).px_4().child(
                 panel
                     .child(self.composer_field(false, window, cx))
                     .child(actions),
@@ -151,6 +159,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::Preferences::selected(cx).apply_zoom(window);
         let mut main = h_flex()
             .flex_1()
             .min_h_0()

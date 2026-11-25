@@ -1,5 +1,5 @@
 use crate::{
-    appearance::{Appearance, Colors},
+    appearance::Colors,
     dialog_controls::{text, Metrics},
     service::Service,
     workspace::Workspace,
@@ -15,12 +15,22 @@ use gpui_kit::{
 };
 use std::time::Duration;
 
+#[path = "appearance_controls.rs"]
+mod appearance_controls;
+#[path = "settings_appearance.rs"]
+mod appearance_page;
 #[path = "settings_content.rs"]
 mod content;
+#[path = "settings_display.rs"]
+mod display;
+#[path = "settings_fonts.rs"]
+mod fonts;
 #[path = "settings_navigation.rs"]
 mod navigation;
 #[path = "settings_performance.rs"]
 mod performance;
+#[path = "settings_sidebar_view.rs"]
+mod sidebar_view;
 use navigation::Section;
 #[path = "quick_messages.rs"]
 pub(crate) mod quick_messages;
@@ -35,6 +45,10 @@ struct Settings {
     search: Entity<InputState>,
     section: Section,
     drawer: bool,
+    intelligent_ui: Option<bool>,
+    intelligent_pending: bool,
+    intelligent_error: Option<String>,
+    font_inputs: [Entity<InputState>; 3],
     generation: u64,
     pane: Option<AnyView>,
     web: Option<Entity<gpui_webview::WebView>>,
@@ -66,6 +80,10 @@ impl Settings {
             search,
             section,
             drawer: false,
+            intelligent_ui: None,
+            intelligent_pending: false,
+            intelligent_error: None,
+            font_inputs: Self::font_inputs(w, cx),
             generation: 0,
             pane: None,
             web: None,
@@ -104,6 +122,8 @@ impl Settings {
                 cx.new(|cx| performance::Performance::new(api, w, cx))
                     .into(),
             );
+        } else if section.key == "appearance" {
+            self.refresh_intelligent_ui(None, cx);
         } else {
             self.open_body(w, cx);
         }
@@ -116,7 +136,10 @@ impl Settings {
         }
         cx.notify();
     }
-    fn body(&self, cx: &Context<Self>) -> AnyElement {
+    fn body(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
+        if self.section.key == "appearance" {
+            return self.appearance_page(w, cx);
+        }
         if let Some(content) = &self.pane {
             return content.clone().into_any_element();
         }
@@ -143,6 +166,7 @@ impl Settings {
 }
 impl Render for Settings {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::appearance::Preferences::selected(cx).apply_zoom(w);
         let c = Colors::get(cx);
         let narrow = f32::from(w.viewport_size().width) < 768.;
         if !narrow && self.drawer {
@@ -188,7 +212,7 @@ impl Render for Settings {
                     .min_h_0()
                     .min_w_0()
                     .h_full()
-                    .child(self.body(cx)),
+                    .child(self.body(w, cx)),
             );
         v_flex()
             .relative()

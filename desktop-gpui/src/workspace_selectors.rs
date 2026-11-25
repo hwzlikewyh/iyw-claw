@@ -1,6 +1,6 @@
 use crate::{
     selector_data::{Model, Selection},
-    selector_state::{self, Scope},
+    selector_state::Scope,
     workspace::Workspace,
 };
 use gpui_kit::*;
@@ -43,7 +43,7 @@ impl Workspace {
                     Model::parse(&data)
                 }
             },
-            move |s, result, _| {
+            move |s, result, cx| {
                 if s.controls.epoch != epoch {
                     return;
                 }
@@ -54,6 +54,13 @@ impl Workspace {
                     Ok(models) => catalog.models = models,
                     Err(error) => catalog.error = Some(error),
                 }
+                let urls = catalog
+                    .models
+                    .iter()
+                    .take(16)
+                    .filter_map(|m| m.icon.clone())
+                    .collect();
+                s.load_selector_icons(urls, cx);
             },
         );
     }
@@ -67,9 +74,7 @@ impl Workspace {
             selected.mode = Some(value.clone());
         } else {
             if key == "model" {
-                selected
-                    .values
-                    .retain(|id, _| !selector_state::model_setting(id));
+                selected = self.controls.model_choice(&scope, &value, selected);
             }
             selected.values.insert(key.clone(), value.clone());
         }
@@ -230,3 +235,5 @@ impl crate::service::Service {
         Ok(())
     }
 }
+#[path = "model_behavior_save.rs"]
+mod behavior_save;

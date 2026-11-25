@@ -28,8 +28,16 @@ pub(super) enum Row {
     Conversation(usize),
     Empty(&'static str),
 }
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct ViewOptions {
+    pub show_completed: bool,
+    pub created_first: bool,
+    pub chats_first: bool,
+}
 #[derive(Default)]
 pub(crate) struct SidebarTree {
+    pub options: ViewOptions,
     pub(super) rows: Vec<Row>,
     pub(super) folded: HashSet<Section>,
     pub(super) closed_projects: HashSet<i32>,
@@ -54,6 +62,8 @@ impl Workspace {
             }
             if chat.pinned_at.is_some() {
                 pinned.push(index);
+            } else if !self.tree.options.show_completed && chat.status == "completed" {
+                continue;
             } else if chat.kind == "chat" {
                 chats.push(index);
             } else {
@@ -65,10 +75,32 @@ impl Workspace {
                 .pinned_at
                 .cmp(&self.sessions[*a].pinned_at)
         });
+        for entries in projects.values_mut() {
+            entries.sort_by(|a, b| {
+                let key = |i: usize| {
+                    if self.tree.options.created_first {
+                        &self.sessions[i].created_at
+                    } else {
+                        &self.sessions[i].updated_at
+                    }
+                };
+                key(*b)
+                    .cmp(key(*a))
+                    .then_with(|| self.sessions[*b].id.cmp(&self.sessions[*a].id))
+            });
+        }
+        chats.sort_by(|a, b| {
+            self.sessions[*b]
+                .updated_at
+                .cmp(&self.sessions[*a].updated_at)
+        });
         let mut rows = Vec::new();
         if !pinned.is_empty() {
             self.tree
                 .append_section(&mut rows, Section::Pinned, &pinned);
+        }
+        if self.tree.options.chats_first {
+            self.tree.append_section(&mut rows, Section::Chats, &chats);
         }
         if !self.projects.is_empty() {
             rows.push(Row::Section(Section::Projects));
@@ -89,7 +121,9 @@ impl Workspace {
                 }
             }
         }
-        self.tree.append_section(&mut rows, Section::Chats, &chats);
+        if !self.tree.options.chats_first {
+            self.tree.append_section(&mut rows, Section::Chats, &chats);
+        }
         self.tree.rows = rows;
     }
     pub(super) fn open_sidebar_session(

@@ -31,6 +31,8 @@ pub struct Conversation {
     pub pinned_at: Option<String>,
     #[serde(default)]
     pub updated_at: String,
+    #[serde(default)]
+    pub created_at: String,
     pub agent_type: String,
     pub external_id: Option<String>,
     #[serde(default)]
@@ -187,11 +189,18 @@ impl Service {
             self.apply_selection(&binding, choice)?;
             return Ok(binding);
         }
+        let mut config = choice.values.clone();
+        if !choice.connect_response_style.is_empty() {
+            config.insert(
+                "__iyw_response_style".into(),
+                choice.connect_response_style.clone(),
+            );
+        }
         self.call(
             "acp_connect",
             json!({"agentType":conversation.agent_type,"workingDir":project.path,
             "conversationId":conversation.id,"sessionId":conversation.external_id,
-            "preferredModeId":choice.mode,"preferredConfigValues":choice.values}),
+            "preferredModeId":choice.mode,"preferredConfigValues":config}),
         )
     }
 }
@@ -242,6 +251,7 @@ impl Service {
             kind: if independent { "chat" } else { "regular" }.into(),
             pinned_at: None,
             updated_at: String::new(),
+            created_at: String::new(),
             agent_type: agent,
             external_id: None,
             model: None,

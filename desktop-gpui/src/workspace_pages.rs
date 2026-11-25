@@ -102,7 +102,7 @@ impl Workspace {
         self.file_task.take();
         self.preview.take();
         let url = format!("{}{path}", api.origin);
-        let builder = match api.panel_builder(&url, crate::appearance::Appearance::selected(cx)) {
+        let builder = match api.panel_builder(&url, cx) {
             Ok(builder) => builder,
             Err(error) => {
                 self.status = error;
@@ -157,13 +157,20 @@ impl crate::service::Service {
     pub(crate) fn panel_builder(
         &self,
         url: &str,
-        theme: crate::appearance::Appearance,
+        cx: &App,
     ) -> Result<wry::WebViewBuilder<'static>, String> {
         let origin = self.origin.clone();
         let script = self.web_login()?;
-        let theme = theme.web_key();
+        let preferences = crate::appearance::Preferences::selected(cx);
+        let appearance = format!(
+            "{};{}",
+            preferences.web_script(false),
+            crate::display_preferences::Display::current(cx).web_script(preferences, false)
+        );
         let theme_origin = serde_json::to_string(&origin).expect("loopback origin");
-        let script=format!("{script} if(window===window.top && location.origin==={theme_origin})localStorage.setItem('theme','{theme}');");
+        let script = format!(
+            "{script} if(window===window.top && location.origin==={theme_origin}){{{appearance};}}"
+        );
         Ok(wry::WebViewBuilder::new()
             .with_url(url)
             .with_incognito(true)

@@ -49,7 +49,7 @@ impl crate::appearance::Colors {
             .gap(px(10.))
             .rounded(px(8.))
             .font(font())
-            .text_size(px(13.))
+            .text_size(rems(0.8125))
             .line_height(relative(1.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)

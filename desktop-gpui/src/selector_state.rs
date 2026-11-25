@@ -60,6 +60,7 @@ impl Controls {
                 mode: prefs.and_then(|p| p.mode.clone()),
                 values: prefs.map(|p| p.values.clone()).unwrap_or_default(),
                 dirty: false,
+                connect_response_style: String::new(),
             });
         let definition = definitions().get(&scope.0);
         if selected.mode.is_none() {
@@ -93,17 +94,57 @@ impl Controls {
                 }
             }
         }
-        if let (Some(d), Some(model)) = (
-            definition,
-            models
-                .iter()
-                .find(|m| Some(&m.id) == selected.values.get("model")),
-        ) {
-            for setting in model.behavior(d, &selected) {
+        if let Some(model) = models
+            .iter()
+            .find(|m| Some(&m.id) == selected.values.get("model"))
+        {
+            let options = self.behavior(scope, model, &selected);
+            selected.values.retain(|key, _| {
+                !(model_setting(key) || is_fast(key)) || options.iter().any(|s| s.id == *key)
+            });
+            for setting in options {
                 selected.values.insert(setting.id, setting.current);
             }
         }
         selected
+    }
+    pub fn model_choice(&self, scope: &Scope, model: &str, mut selected: Selection) -> Selection {
+        if selected.values.get("model").is_none_or(|id| id != model) {
+            selected
+                .values
+                .retain(|id, _| !model_setting(id) && !is_fast(id));
+            if let Some(pref) = self.preferences.get(&scope.0) {
+                selected.values.extend(
+                    pref.values
+                        .iter()
+                        .filter(|(key, _)| is_fast(key))
+                        .map(|(key, value)| (key.clone(), value.clone())),
+                );
+            }
+
+            selected.values.insert("model".into(), model.into());
+            if let Some(saved) = self
+                .preferences
+                .get(&scope.0)
+                .and_then(|p| p.models.get(model))
+            {
+                selected.values.extend(saved.clone());
+            }
+        }
+        selected
+    }
+    pub fn behavior(&self, scope: &Scope, model: &Model, selected: &Selection) -> Vec<Setting> {
+        let Some(d) = definitions().get(&scope.0) else {
+            return Vec::new();
+        };
+        model
+            .behavior(d, selected)
+            .into_iter()
+            .filter(|s| {
+                !matches!(s.id.as_str(), "context_window" | "compaction_threshold")
+                    || !matches!(scope.0.as_str(), "cursor" | "deepseek")
+            })
+            .collect()
     }
     pub fn settings(&self, scope: &Scope, selected: &Selection) -> Vec<Setting> {
         let Some(d) = definitions().get(&scope.0) else {
@@ -123,7 +164,7 @@ impl Controls {
                 .iter()
                 .find(|m| Some(&m.id) == selected.values.get("model"))
         }) {
-            settings.extend(model.behavior(d, selected));
+            settings.extend(self.behavior(scope, model, selected));
         }
         settings.extend(d.settings.iter().map(|s| {
             Setting {
@@ -168,6 +209,9 @@ impl Controls {
             }
         }
     }
+}
+fn is_fast(id: &str) -> bool {
+    matches!(id, "fast" | "fast-mode" | "fast_mode")
 }
 pub(crate) fn model_setting(id: &str) -> bool {
     id.contains("reasoning")
