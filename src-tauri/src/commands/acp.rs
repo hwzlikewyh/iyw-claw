@@ -8673,57 +8673,6 @@ pub async fn acp_preflight(
     Ok(preflight::run_preflight(agent_type).await)
 }
 
-async fn reconcile_agent_skills_before_launch(
-    db: &AppDatabase,
-    agent_type: AgentType,
-    timing: &mut runtime_timing::RuntimeTiming,
-) {
-    timing.next("profile_layout");
-    if let Err(error) =
-        crate::commands::agent_storage::ensure_active_agent_profile_layout(&db.conn, agent_type)
-            .await
-    {
-        timing.degraded();
-        tracing::warn!(
-            agent_type = %agent_type,
-            error = %error,
-            "[skills] failed to initialize Agent profile before launch"
-        );
-    }
-    // 网关就绪校验统一在 manager 和预热的最终启动门执行；这里不再
-    // 提前重复扫描。下面仍完整对账系统/市场 Skill，不跳过配置变化。
-    timing.next("central_skills");
-    let install_report = crate::commands::experts::ensure_central_experts_installed().await;
-    if !install_report.errors.is_empty() {
-        timing.degraded();
-        tracing::warn!(
-            agent_type = %agent_type,
-            errors = ?install_report.errors,
-            "[skills] central skill installation before Agent launch was incomplete"
-        );
-    }
-    timing.next("managed_skills");
-    if let Err(error) =
-        crate::commands::managed_skills::reconcile_agent_core(&db.conn, agent_type, true).await
-    {
-        timing.degraded();
-        tracing::warn!(
-            agent_type = %agent_type,
-            error = %error,
-            "[skills] managed skill reconcile before Agent launch failed"
-        );
-    }
-    timing.next("shared_skills");
-    if let Err(error) = reconcile_shared_market_skills_for_agent(&db.conn, agent_type).await {
-        timing.degraded();
-        tracing::warn!(
-            agent_type = %agent_type,
-            error = %error,
-            "[skills] central skill reconcile before Agent launch failed"
-        );
-    }
-}
-
 /// Resolve the full runtime env every ACP spawn should receive — settings
 /// override, model provider credentials, git credential helper, OpenClaw
 /// reset flag. Returns `AcpError::protocol("...disabled in settings")` when
@@ -8834,9 +8783,8 @@ async fn build_runtime_env_for_launch(
         )));
     }
 
-    if prepare_resources {
-        reconcile_agent_skills_before_launch(db, agent_type, &mut timing).await;
-    }
+    // 通用资源由应用启动及显式安装/设置变更准备。会话仅等待启动结果。
+    crate::commands::startup_resources::wait().await?;
 
     timing.next("provider_projection");
     crate::acp::provider_overlay::enforce_active_provider_overlay(agent_type)
@@ -10074,6 +10022,13 @@ async fn reconcile_agent_enablement_best_effort(
     agent_type: AgentType,
     enabled: bool,
 ) {
+    if enabled {
+        if let Err(error) =
+            crate::commands::experts::ensure_builtin_gateway_skill_ready(agent_type).await
+        {
+            tracing::warn!(agent = %agent_type, %error, "[startup-resources] enabled Agent preparation failed");
+        }
+    }
     if let Err(error) =
         crate::commands::managed_skills::reconcile_agent_core(&db.conn, agent_type, enabled).await
     {

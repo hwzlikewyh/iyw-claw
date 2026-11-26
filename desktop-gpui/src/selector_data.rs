@@ -186,7 +186,7 @@ pub(super) fn setting(
 }
 fn effort_label(value: &str) -> String {
     match value {
-        "off" => "关闭",
+        "none" | "off" => "不思考",
         "minimal" => "最低",
         "low" => "低",
         "medium" => "中",

@@ -19,6 +19,9 @@ pub(crate) fn render(
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    if let Some(file) = crate::attachment::Attachment::read(token.token()) {
+        return crate::attachment_badge::render(&file, token, w, cx);
+    }
     if let Some(skill) = Skill::from_token(token.token()) {
         if skill.hidden {
             return div()

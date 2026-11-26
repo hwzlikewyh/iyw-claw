@@ -23,6 +23,7 @@ pub(crate) struct Controls {
     pub compact_tab: Option<String>,
     pub catalogs: HashMap<String, Catalog>,
     pub selections: HashMap<Scope, Selection>,
+    pub live_options: HashMap<Scope, serde_json::Value>,
     pub saving: Option<Scope>,
     pub error: Option<String>,
     pub icons: HashMap<String, Option<std::sync::Arc<gpui_kit::Image>>>,
@@ -47,6 +48,7 @@ impl Controls {
         self.icons.clear();
         self.awaiting.clear();
         self.selections.clear();
+        self.live_options.clear();
         self.saving = None;
         self.error = None;
     }
@@ -137,12 +139,20 @@ impl Controls {
         let Some(d) = definitions().get(&scope.0) else {
             return Vec::new();
         };
+        let live = self.live_options.get(scope).filter(|options| {
+            crate::selector_compat::live_option(options, "model")
+                .is_some_and(|o| o["kind"]["current_value"] == model.id)
+        });
         model
             .behavior(d, selected)
             .into_iter()
             .filter(|s| {
                 !matches!(s.id.as_str(), "context_window" | "compaction_threshold")
                     || !matches!(scope.0.as_str(), "cursor" | "deepseek")
+            })
+            .filter_map(|setting| match live {
+                Some(options) => crate::selector_compat::constrain(setting, options),
+                None => Some(setting),
             })
             .collect()
     }

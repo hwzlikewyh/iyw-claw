@@ -60,9 +60,12 @@ impl Workspace {
             && data["history_stale"] != true
             && data["in_flight_user_turn_id"].is_null()
         {
+            if !self.tail.is_empty() {
+                self.history.stream_ended();
+            }
             self.history.clear_pending();
             self.tail.clear();
-            self.live_process = None;
+            self.history.set_live_visible(false, cx);
         }
         if !older && !force && data["history_stale"] == true {
             self.read_history((false, true), cx);

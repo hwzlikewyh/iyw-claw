@@ -1,9 +1,10 @@
 use crate::{service::Service, workspace::Workspace, workspace_settings::quick_messages::Message};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::TextareaState,
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-    Sizable,
+    Disableable, Icon,
 };
 use gpui_kit::*;
 use serde_json::json;
@@ -15,19 +16,28 @@ impl Workspace {
         let api = self.api.clone();
         Button::new("composer-tools")
             .ghost()
-            .small()
+            .size(px(24.))
+            .rounded_full()
+            .p_0()
+            .text_color(crate::appearance::Colors::get(cx).muted_fg)
+            .disabled(self.pending || self.busy || self.uploading)
             .icon(crate::sidebar_controls::icon(
                 include_bytes!("../assets/settings/Plus.svg"),
                 16.,
             ))
             .accessibility_label("添加")
             .tooltip("添加")
-            .dropdown_menu(move |menu, w, cx| {
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, w, cx| {
                 let file_owner = owner.clone();
                 let menu = menu
-                    .item(PopupMenuItem::new("添加文件").on_click(move |_, w, cx| {
-                        let _ = file_owner.update(cx, |s, cx| s.pick_attachments(w, cx));
-                    }))
+                    .min_w(px(192.))
+                    .item(
+                        PopupMenuItem::new("添加文件")
+                            .icon(Icon::from(IconName::Paperclip))
+                            .on_click(move |_, w, cx| {
+                                let _ = file_owner.update(cx, |s, cx| s.pick_attachments(w, cx));
+                            }),
+                    )
                     .separator();
                 let draft = draft.clone();
                 let api = api.clone();

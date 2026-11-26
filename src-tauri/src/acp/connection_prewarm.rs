@@ -80,7 +80,7 @@ async fn prepare_prompt(
         crate::acp::provider_overlay::enforce_active_provider_overlay(agent_type)
     };
     overlay.map_err(AcpError::protocol)?;
-    crate::commands::experts::ensure_builtin_gateway_skill_ready(agent_type)
+    crate::commands::startup_resources::require_gateway(agent_type)
         .await
         .map_err(|error| {
             AcpError::protocol(format!("Capability gateway Skill is not ready: {error}"))

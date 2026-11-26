@@ -18,6 +18,7 @@ struct Block {
     range: Range<usize>,
     text: Entity<TextViewState>,
     entered: Option<Instant>,
+    extended: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -94,6 +95,7 @@ impl LiveMarkdown {
             {
                 update_text(&block.text, &previous[block.range.clone()], content, cx);
                 block.range = range.clone();
+                block.extended = (reveal && appended).then_some(now);
                 if !paragraph || !appended {
                     block.entered = None;
                 }
@@ -103,6 +105,7 @@ impl LiveMarkdown {
                     range: range.clone(),
                     text: cx.new(|cx| TextViewState::markdown(content, cx)),
                     entered: (reveal && appended && *paragraph).then_some(now),
+                    extended: None,
                 });
             }
         }
@@ -114,10 +117,26 @@ impl LiveMarkdown {
         let mut document = v_flex().min_w_0().gap(rems(0.75));
         let enabled = animate && window.is_visible() && !cx.reduce_motion();
         for block in &self.blocks {
-            let view = TextView::new(&block.text).selectable(true);
+            let view = TextView::new(&block.text)
+                .style(response_style())
+                .motion(stream_motion(enabled))
+                .selectable(true);
+            if enabled
+                && block
+                    .extended
+                    .is_some_and(|time| time.elapsed() < REVEAL * 2)
+            {
+                window.request_animation_frame();
+            }
             let elapsed = block.entered.map(|entered| entered.elapsed());
             if let Some(time) = elapsed.filter(|time| enabled && *time < REVEAL) {
-                let opacity = Easing::EaseOut.sample(time.as_secs_f32() / REVEAL.as_secs_f32());
+                let opacity = Easing::CubicBezier {
+                    x1: 0.22,
+                    y1: 1.,
+                    x2: 0.36,
+                    y2: 1.,
+                }
+                .sample(time.as_secs_f32() / REVEAL.as_secs_f32());
                 document = document.child(
                     div()
                         .relative()
@@ -183,4 +202,21 @@ fn block_ranges(source: &str, start: usize, retained: usize) -> Option<Vec<(Rang
             Some((begin..end, matches!(node, Node::Paragraph(_))))
         })
         .collect()
+}
+pub(crate) fn response_style() -> gpui_kit::component::text::TextViewStyle {
+    gpui_kit::component::text::TextViewStyle::default()
+        .paragraph_gap(rems(0.75))
+        .heading_font_size(|level, _| px(if level <= 2 { 16. } else { 14. }))
+}
+fn stream_motion(enabled: bool) -> gpui_kit::base::text::TextViewMotion {
+    let duration = if enabled { REVEAL } else { Duration::ZERO };
+    gpui_kit::base::text::TextViewMotion::default()
+        .with_stream_fade(duration)
+        .with_stream_fade_stagger(Duration::from_millis(8))
+        .with_stream_fade_easing(Easing::CubicBezier {
+            x1: 0.22,
+            y1: 1.,
+            x2: 0.36,
+            y2: 1.,
+        })
 }

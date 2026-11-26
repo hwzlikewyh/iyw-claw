@@ -1,4 +1,3 @@
-use crate::{process_data::Step, process_surface::ProcessSurface};
 use gpui_kit::*;
 use serde_json::Value;
 use std::{
@@ -19,6 +18,8 @@ pub struct History {
     records: Vec<Rc<Record>>,
     rows: Vec<(String, Turn)>,
     first: usize,
+    in_flight_user: Option<String>,
+    showing_live: bool,
     pending: Option<(String, Turn)>,
 }
 
@@ -31,6 +32,8 @@ impl Default for History {
             records: Vec::new(),
             rows: Vec::new(),
             first: 0,
+            in_flight_user: None,
+            showing_live: false,
             pending: None,
             layout,
         }
@@ -52,6 +55,26 @@ impl History {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    pub(crate) fn find_row(&self, key: &str) -> Option<&Turn> {
+        self.rows
+            .iter()
+            .find(|(id, _)| id == key)
+            .map(|(_, row)| row)
+    }
+    pub(crate) fn preceding_user(&self, index: usize) -> Option<usize> {
+        self.rows[..index]
+            .iter()
+            .rposition(|(_, row)| row.role() == "user")
+    }
+    pub(crate) fn stream_ended(&self) {
+        if let Some((_, turn)) = self
+            .rows
+            .last()
+            .filter(|(_, turn)| turn.role() == "assistant")
+        {
+            turn.stream_ended();
+        }
+    }
     pub fn first(&self) -> usize {
         self.first
     }
@@ -72,6 +95,9 @@ impl History {
             .cloned();
         let had_header = self.first > 0;
         self.merge_page(data, older);
+        if !older {
+            self.in_flight_user = data["in_flight_user_turn_id"].as_str().map(str::to_owned);
+        }
         let dirty = self.regroup(cx);
         self.sync_layout(&old);
         for index in dirty {
@@ -103,7 +129,7 @@ impl History {
         let previous = std::mem::take(&mut self.records);
         let by_key: HashMap<_, _> = previous.iter().map(|r| (r.key.as_str(), r)).collect();
         let page = incoming.iter().enumerate().map(|(index, raw)| {
-            let record = Record::read(raw, start + index);
+            let record = Record::read(raw, start + index, data);
             by_key
                 .get(record.key.as_str())
                 .filter(|old| old.as_ref() == &record)
@@ -132,10 +158,38 @@ impl History {
             .retain(|record| seen.insert(record.key.clone()));
     }
 
+    pub(crate) fn set_live_visible(&mut self, visible: bool, cx: &mut App) {
+        if self.showing_live == visible {
+            return;
+        }
+        self.showing_live = visible;
+        if self.in_flight_user.is_some() {
+            let old = self.rows.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+            let dirty = self.regroup(cx);
+            self.sync_layout(&old);
+            for index in dirty {
+                self.layout.remeasure_items(index + 1..index + 2);
+            }
+        }
+    }
     fn regroup(&mut self, cx: &mut App) -> Vec<usize> {
         let mut old: HashMap<_, _> = self.rows.drain(..).collect();
         let mut dirty = Vec::new();
+        let boundary = self
+            .in_flight_user
+            .as_ref()
+            .filter(|_| self.showing_live)
+            .and_then(|id| {
+                self.records
+                    .iter()
+                    .position(|r| r.role == "user" && r.key == *id)
+            });
         for range in group_ranges(&self.records) {
+            if boundary.is_some_and(|index| range.start > index)
+                && self.records[range.start].role == "assistant"
+            {
+                continue;
+            }
             let members = &self.records[range];
             // 向前分页会改变首条 ID。用组内旧 ID 取回已展开的过程和正文。
             let mut turn = members
@@ -188,24 +242,6 @@ fn group_ranges(records: &[Rc<Record>]) -> Vec<Range<usize>> {
         }
     }
     groups
-}
-
-pub fn sync_process(
-    view: &mut Option<Entity<ProcessSurface>>,
-    steps: Vec<Step>,
-    live: bool,
-    duration_ms: Option<u64>,
-    cx: &mut App,
-) {
-    if steps.is_empty() {
-        *view = None;
-        return;
-    }
-    if let Some(view) = view {
-        view.update(cx, |surface, cx| surface.sync(steps, live, duration_ms, cx));
-    } else {
-        *view = Some(cx.new(|_| ProcessSurface::new(steps, live, duration_ms)));
-    }
 }
 
 #[path = "pending_turn.rs"]

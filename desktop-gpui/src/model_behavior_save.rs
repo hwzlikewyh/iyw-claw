@@ -59,7 +59,12 @@ impl Workspace {
                 };
                 {
                     selected.dirty = false;
-                    if result.is_ok() {
+                    if let Ok(snapshot) = &result {
+                        if snapshot["config_options"].is_array() {
+                            s.controls
+                                .live_options
+                                .insert(scope.clone(), snapshot["config_options"].clone());
+                        }
                         s.controls
                             .awaiting
                             .insert(scope.clone(), (key.clone(), value));

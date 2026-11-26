@@ -612,6 +612,7 @@ async fn async_main() -> ExitCode {
     let system_skills_data_dir = state.data_dir.clone();
     let system_skills_emitter = state.emitter.clone();
     let runtime_prewarm_manager = state.connection_manager.clone_ref();
+    let startup_resources = iyw_claw_lib::commands::startup_resources::begin();
     tokio::spawn(async move {
         let report = iyw_claw_lib::commands::experts::ensure_central_experts_installed().await;
         if !report.errors.is_empty() {
@@ -657,6 +658,7 @@ async fn async_main() -> ExitCode {
         {
             tracing::warn!("[managed-skills] startup reconcile failed: {error}");
         }
+        startup_resources.finish(&managed_distribution_db).await;
         if let Err(error) = iyw_claw_lib::commands::managed_skills::reconcile_wecom_unified_core(
             &managed_distribution_db,
         )

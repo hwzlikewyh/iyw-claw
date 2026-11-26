@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 impl Workspace {
     pub fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = self.history.is_empty() && self.tail.is_empty() && self.live_process.is_none();
+        let empty = self.history.is_empty() && self.tail.is_empty();
         if empty && self.selected.is_none() {
             return v_flex()
                 .flex_1()

@@ -14,6 +14,7 @@ mod controls;
 
 #[derive(Clone)]
 pub(crate) struct PictureHost {
+    pub reading: bool,
     pub api: Option<Service>,
     pub workspace: WeakEntity<Workspace>,
     pub gallery: Arc<[Arc<Picture>]>,

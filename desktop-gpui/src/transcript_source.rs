@@ -23,10 +23,13 @@ pub(super) struct Record {
     duration: Option<u64>,
     end: Option<i64>,
     pub timestamp: String,
+    pub completed_at: String,
+    pub model: Option<String>,
+    pub usage: Option<crate::turn_usage::Usage>,
 }
 
 impl Record {
-    pub fn read(raw: &Value, offset: usize) -> Self {
+    pub fn read(raw: &Value, offset: usize, page: &Value) -> Self {
         let key = raw["id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -53,6 +56,12 @@ impl Record {
                 .as_str()
                 .and_then(|s| crate::relative_time::MessageTime::parse(s, false))
                 .map(|t| t.millis),
+            completed_at: raw["completed_at"].as_str().unwrap_or("").into(),
+            model: raw["model"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned),
+            usage: crate::turn_usage::Usage::read(raw, page),
             timestamp: raw["timestamp"].as_str().unwrap_or_default().to_owned(),
         }
     }
@@ -72,11 +81,15 @@ impl Block {
                 value("text"),
                 "",
             ))),
-            "tool_use" => Some(Self::Step(Step::new(
+            "tool_use" => Some(Self::Step(Step::tool(
                 id.map(|s| format!("tool:{s}"))
                     .unwrap_or_else(|| index_key("call")),
-                block["tool_name"].as_str().unwrap_or("调用工具"),
-                value("input_preview"),
+                (
+                    block["tool_name"].as_str().unwrap_or("调用工具"),
+                    &serde_json::from_str(value("input_preview"))
+                        .unwrap_or_else(|_| Value::String(value("input_preview").into())),
+                    &block["meta"],
+                ),
                 "completed",
             ))),
             "tool_result" => Some(Self::Result {
@@ -98,7 +111,15 @@ impl Block {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub(super) enum Item {
+    Text(std::ops::Range<usize>),
+    Image(usize),
+    Steps(std::ops::Range<usize>),
+}
+
 pub(super) struct Projection {
+    pub order: Vec<Item>,
     pub content: String,
     pub pictures: Vec<(usize, Arc<Picture>)>,
     pub steps: Vec<Step>,
@@ -130,6 +151,7 @@ impl Projection {
             })
             .collect();
         let mut result = Self {
+            order: Vec::new(),
             content: String::new(),
             pictures: Vec::new(),
             steps: Vec::new(),
@@ -144,9 +166,34 @@ impl Projection {
                 result.prompt_block(block);
                 continue;
             }
+            let prior = (
+                result.content.len(),
+                result.pictures.len(),
+                result.steps.len(),
+            );
             result.append((key, *index, block), position >= final_start, &mut calls);
+            result.track(prior);
         }
         result
+    }
+
+    fn track(&mut self, (text, images, steps): (usize, usize, usize)) {
+        if self.content.len() > text {
+            if let Some(Item::Text(range)) = self.order.last_mut() {
+                range.end = self.content.len();
+            } else {
+                self.order.push(Item::Text(text..self.content.len()));
+            }
+        }
+        self.order
+            .extend((images..self.pictures.len()).map(Item::Image));
+        if self.steps.len() > steps {
+            if let Some(Item::Steps(range)) = self.order.last_mut() {
+                range.end = self.steps.len();
+            } else {
+                self.order.push(Item::Steps(steps..self.steps.len()));
+            }
+        }
     }
 
     fn prompt_block(&mut self, block: &Block) {
@@ -169,8 +216,14 @@ impl Projection {
         match block {
             Block::Text(text) if final_text => append_text(&mut self.content, text),
             Block::Text(text) => {
-                self.steps
-                    .push(Step::new(format!("text:{key}:{index}"), "说明", text, ""))
+                for (chunk, part) in crate::summary_text::segments(text).into_iter().enumerate() {
+                    self.steps.push(Step::new(
+                        format!("text:{key}:{index}:{chunk}"),
+                        "说明",
+                        part,
+                        "",
+                    ));
+                }
             }
             Block::Image(image) => self.pictures.push((self.content.len(), image.clone())),
             Block::Step(step) => {

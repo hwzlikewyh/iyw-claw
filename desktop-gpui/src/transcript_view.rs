@@ -1,6 +1,6 @@
-use super::{sync_process, Projection, Record};
+use super::{Projection, Record};
+use crate::appearance::Colors;
 use crate::message_image::{picture_tile, Picture, PictureHost};
-use crate::{appearance::Colors, process_surface::ProcessSurface};
 use gpui_kit::base::Button;
 use gpui_kit::component::{
     text::{TextView, TextViewState},
@@ -16,14 +16,19 @@ pub(crate) struct Turn {
     records: Vec<Rc<Record>>,
     pub(super) content: String,
     body_id: SharedString,
+    enter: crate::message_entrance::Entrance,
     pictures: Vec<(usize, Arc<Picture>)>,
     duration: Option<u64>,
-    process: Option<Entity<ProcessSurface>>,
+    timeline: timeline::Timeline,
     system_open: Rc<Cell<bool>>,
     clock: String,
+    stats: footer::Stats,
 }
 
 impl Turn {
+    pub(super) fn stream_ended(&self) {
+        self.timeline.stream_ended();
+    }
     pub(super) fn contains(&self, id: &str) -> bool {
         self.records.iter().any(|r| r.key == id)
     }
@@ -58,14 +63,19 @@ impl Turn {
             .map(|time| time.local_clock)
             .unwrap_or_default();
         self.duration = group.duration;
-        sync_process(&mut self.process, group.steps, false, group.duration, cx);
+        self.stats = footer::Stats::read(records, group.duration);
+        self.timeline.update(group.order, group.steps, cx);
         self.records.clear();
         self.records.extend_from_slice(records);
     }
 
     pub(super) fn pending(raw: &serde_json::Value, cx: &mut App) -> Self {
         let mut turn = Self::default();
-        turn.update(&[Rc::new(Record::read(raw, 0))], cx);
+        turn.enter.begin();
+        turn.update(
+            &[Rc::new(Record::read(raw, 0, &serde_json::Value::Null))],
+            cx,
+        );
         turn
     }
 
@@ -101,7 +111,12 @@ impl Turn {
         let body = window.use_keyed_state(key, cx, |_, cx| {
             TextViewState::markdown(source.trim_start_matches('\n'), cx)
         });
-        TextView::new(&body).selectable(true)
+        let text = TextView::new(&body).selectable(true);
+        if self.role() == "assistant" {
+            text.style(crate::live_markdown::response_style())
+        } else {
+            text
+        }
     }
 
     pub(crate) fn render(
@@ -114,7 +129,7 @@ impl Turn {
         let (agent, host) = thread;
         let body = match self.role() {
             "system" => return self.system(host, window, cx),
-            "user" => v_flex().items_end().child(
+            "user" => v_flex().w_full().items_end().child(
                 v_flex()
                     .min_w_0()
                     .max_w(relative(0.88))
@@ -124,41 +139,22 @@ impl Turn {
                     .bg(colors.muted)
                     .child(self.body(host, window, cx)),
             ),
-            _ => {
-                let mut archive = v_flex().gap_2();
-                if let Some(process) = &self.process {
-                    archive = archive.child(process.clone());
-                } else {
-                    archive = archive.child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.muted_fg)
-                            .child(crate::process_surface::completion_label(self.duration)),
-                    );
-                }
-                archive = if self.content.is_empty() && self.pictures.is_empty() {
-                    archive.child(div().text_color(colors.muted_fg).child("本次对话已完成"))
-                } else {
-                    archive.child(self.body(host, window, cx))
-                };
-                v_flex()
-                    .gap_3()
-                    .child(crate::working_mark::identity(agent, cx))
-                    .child(archive)
-            }
+            _ => self.assistant(agent, host, window, cx),
         };
-        let body = if self.clock.is_empty() {
+        let body = if self.clock.is_empty() || self.role() == "assistant" {
             body
         } else {
-            let mut timed = v_flex().gap_2().min_w_0();
+            let mut timed = v_flex().w_full().gap_2().min_w_0();
             if self.role() == "user" {
                 timed = timed.items_end();
             }
             timed.child(body).child(self.timestamp(colors))
         };
-        body.min_w_0()
-            .text_size(px(14.))
-            .line_height(relative(1.55))
+        let body = body
+            .min_w_0()
+            .text_size(rems(0.875))
+            .line_height(relative(1.55));
+        self.enter.row(body, window, cx)
     }
 
     fn timestamp(&self, colors: Colors) -> Div {
@@ -225,3 +221,7 @@ impl Turn {
             })
     }
 }
+#[path = "turn_footer.rs"]
+mod footer;
+#[path = "transcript_timeline.rs"]
+mod timeline;

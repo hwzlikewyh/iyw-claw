@@ -1814,7 +1814,13 @@ pub(crate) async fn ensure_builtin_gateway_skill_ready(
         ensure_builtin_gateway_skill_ready_blocking(agent_type)
     })
     .await
-    .map_err(|error| ExpertsError::Io(format!("gateway Skill join error: {error}")))??;
+    .map_err(|error| ExpertsError::Io(format!("gateway Skill join error: {error}")))
+    .and_then(|result| result);
+    crate::commands::startup_resources::record_gateway(
+        agent_type,
+        status.as_ref().map(|_| ()).map_err(ToString::to_string),
+    );
+    let status = status?;
     tracing::info!(
         target: "system_skills",
         agent = %agent_type,

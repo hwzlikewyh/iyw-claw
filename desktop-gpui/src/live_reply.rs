@@ -1,6 +1,8 @@
 use crate::{
     live_markdown::LiveMarkdown,
     message_image::{picture_tile, Picture, PictureHost},
+    process_data::Step,
+    process_surface::{ProcessSurface, Stage},
 };
 use gpui_kit::{component::v_flex, *};
 use serde_json::Value;
@@ -8,17 +10,21 @@ use std::{collections::HashMap, sync::Arc};
 
 enum Part {
     Text(LiveMarkdown),
+    Process(Entity<ProcessSurface>),
     Picture(SharedString, Arc<Picture>),
 }
 
 #[derive(Default)]
 pub struct LiveReply {
     parts: Vec<(String, Part)>,
+    message: Option<String>,
+    entrance: crate::message_entrance::Entrance,
 }
 
 impl LiveReply {
     pub fn clear(&mut self) {
         self.parts.clear();
+        self.message = None;
     }
     pub fn is_empty(&self) -> bool {
         self.parts
@@ -27,6 +33,14 @@ impl LiveReply {
     }
 
     pub fn replace(&mut self, snapshot: &Value, reveal: bool, cx: &mut App) {
+        let id = snapshot["live_message"]["id"].as_str();
+        if self.message.as_deref() != id {
+            self.parts.clear();
+            self.message = id.map(str::to_owned);
+            if reveal && id.is_some() {
+                self.entrance.begin();
+            }
+        }
         let mut old: HashMap<_, _> = self.parts.drain(..).collect();
         let calls: HashMap<_, _> = snapshot["active_tool_calls"]
             .as_array()
@@ -34,39 +48,98 @@ impl LiveReply {
             .flatten()
             .filter_map(|call| Some((call["id"].as_str()?, call)))
             .collect();
-        for (index, block) in snapshot["live_message"]["content"]
+        let blocks = snapshot["live_message"]["content"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            if block["kind"] == "text" {
-                self.text(
-                    (
-                        format!("text:{index}"),
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let mut run = Vec::new();
+        let last_activity = blocks
+            .iter()
+            .rposition(|b| b["kind"] == "tool_call_ref" || b["kind"] == "thinking");
+        for (index, block) in blocks.iter().enumerate() {
+            match block["kind"].as_str() {
+                Some("text") => {
+                    let text = block["text"].as_str().unwrap_or("");
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    if !run.last().is_some_and(Step::thinking) {
+                        self.flush(&mut run, &mut old, Stage::Settled, cx);
+                    }
+                    if last_activity.is_some_and(|last| index < last) {
+                        run.push(Step::new(format!("text:{index}"), "说明", text, ""));
+                    } else {
+                        self.flush(&mut run, &mut old, Stage::Settled, cx);
+                        self.text((format!("text:{index}"), text), &mut old, (reveal, cx));
+                    }
+                }
+                Some("thinking") => {
+                    self.flush(&mut run, &mut old, Stage::Settled, cx);
+                    run.push(Step::new(
+                        format!("thinking:{index}"),
+                        "思考",
                         block["text"].as_str().unwrap_or(""),
-                    ),
-                    &mut old,
-                    (reveal, cx),
-                );
-            } else if let Some(tool) = block["tool_call_id"].as_str().and_then(|id| calls.get(id)) {
-                let pictures = Picture::live(tool);
-                for (slot, image) in pictures.into_iter().enumerate() {
-                    let key = format!("image:{index}:{slot}");
-                    let reused = old.remove(&key).and_then(|part| match part {
-                        Part::Picture(id, previous) if previous == image => {
-                            Some(Part::Picture(id, previous))
-                        }
-                        _ => None,
-                    });
-                    self.parts.push((
-                        key,
-                        reused.unwrap_or_else(|| {
-                            Part::Picture(uuid::Uuid::new_v4().to_string().into(), image)
-                        }),
+                        "",
                     ));
                 }
+                Some("tool_call_ref") => {
+                    let Some((id, tool)) = block["tool_call_id"]
+                        .as_str()
+                        .and_then(|id| Some((id, *calls.get(id)?)))
+                    else {
+                        continue;
+                    };
+                    let images = Picture::live(tool);
+                    if images.is_empty() {
+                        run.push(Step::live_call(id, tool));
+                    } else {
+                        self.flush(&mut run, &mut old, Stage::Settled, cx);
+                        self.images(id, images, &mut old);
+                    }
+                }
+                _ => {}
             }
+        }
+        self.flush(&mut run, &mut old, Stage::Streaming, cx);
+    }
+
+    fn flush(
+        &mut self,
+        run: &mut Vec<Step>,
+        old: &mut HashMap<String, Part>,
+        stage: Stage,
+        cx: &mut App,
+    ) {
+        let Some(first) = run.first() else { return };
+        let id = first.key.clone();
+        let stage = if run
+            .iter()
+            .any(|r| matches!(r.status.as_str(), "in_progress" | "pending"))
+        {
+            Stage::Streaming
+        } else {
+            stage
+        };
+        let steps = std::mem::take(run);
+        let process = match old.remove(&id) {
+            Some(Part::Process(process)) => {
+                process.update(cx, |s, cx| s.sync(steps, stage, cx));
+                process
+            }
+            _ => cx.new(|_| ProcessSurface::new(steps, stage)),
+        };
+        self.parts.push((id, Part::Process(process)));
+    }
+    fn images(&mut self, id: &str, images: Vec<Arc<Picture>>, old: &mut HashMap<String, Part>) {
+        for (slot, image) in images.into_iter().enumerate() {
+            let key = format!("image:{id}:{slot}");
+            let part = match old.remove(&key) {
+                Some(Part::Picture(id, previous)) if previous == image => {
+                    Part::Picture(id, previous)
+                }
+                _ => Part::Picture(uuid::Uuid::new_v4().to_string().into(), image),
+            };
+            self.parts.push((key, part));
         }
     }
 
@@ -107,6 +180,7 @@ impl LiveReply {
             .line_height(relative(1.55));
         for (_, part) in &self.parts {
             content = match part {
+                Part::Process(process) => content.child(process.clone()),
                 Part::Text(text) => content.child(text.render(animate, w, cx)),
                 Part::Picture(key, image) => content.child(picture_tile(
                     key.clone(),
@@ -116,6 +190,6 @@ impl LiveReply {
                 )),
             };
         }
-        content
+        self.entrance.row(content, w, cx)
     }
 }

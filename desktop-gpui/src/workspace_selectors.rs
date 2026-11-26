@@ -102,7 +102,12 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok(_) => {
+                    Ok(snapshot) => {
+                        if snapshot["config_options"].is_array() {
+                            s.controls
+                                .live_options
+                                .insert(scope.clone(), snapshot["config_options"].clone());
+                        }
                         selected.dirty = false;
                         s.controls
                             .awaiting
@@ -136,6 +141,11 @@ impl Workspace {
     }
     pub(super) fn sync_selectors(&mut self, data: &Value) {
         let scope = self.selector_scope();
+        if data["config_options"].is_array() {
+            self.controls
+                .live_options
+                .insert(scope.clone(), data["config_options"].clone());
+        }
         if self.controls.saving.is_some()
             || self
                 .controls
@@ -149,11 +159,7 @@ impl Workspace {
             let confirmed = if id == "mode" {
                 data["current_mode"] == *expected || data["modes"]["current_mode_id"] == *expected
             } else {
-                data["config_options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|s| s["id"] == *id && s["kind"]["current_value"] == *expected)
+                crate::selector_compat::current(&data["config_options"], (id, expected))
             };
             if !confirmed {
                 return;
@@ -184,6 +190,24 @@ impl crate::service::Service {
         (id, value): (&str, &str),
     ) -> Result<Value, String> {
         if id == "mode" {
+            return self.write_selector(conn, (id, value));
+        }
+        let data = self.selector_snapshot(conn)?;
+        let options = &data["config_options"];
+        let (key, value) = crate::selector_compat::resolve(options, id, value)
+            .ok_or("当前会话不支持该设置值，请重新选择当前可用选项")?;
+        if crate::selector_compat::current(options, (&key, &value)) {
+            return Ok(data);
+        }
+        self.write_selector(conn, (&key, &value))?;
+        self.selector_snapshot(conn)
+    }
+    fn selector_snapshot(&self, conn: &str) -> Result<Value, String> {
+        self.call::<Option<Value>>("acp_get_session_snapshot", json!({"connectionId":conn}))?
+            .ok_or_else(|| "会话已断开，请重新连接后设置".into())
+    }
+    fn write_selector(&self, conn: &str, (id, value): (&str, &str)) -> Result<Value, String> {
+        if id == "mode" {
             self.call("acp_set_mode", json!({"connectionId":conn,"modeId":value}))
         } else {
             self.call(
@@ -196,21 +220,18 @@ impl crate::service::Service {
         if !selection.dirty {
             return Ok(());
         }
-        let snapshot: Option<Value> =
-            self.call("acp_get_session_snapshot", json!({"connectionId":conn}))?;
-        let data = snapshot.unwrap_or(Value::Null);
+        let mut data = self.selector_snapshot(conn)?;
         if let Some(mode) = &selection.mode {
             if data["current_mode"] != *mode && data["modes"]["current_mode_id"] != *mode {
-                self.set_selector(conn, ("mode", mode))?;
+                self.write_selector(conn, ("mode", mode))?;
             }
         }
-        // 模型先确认，再应用依赖该模型的能力选项。
         if let Some(model) = selection.values.get("model") {
-            self.apply_config(conn, ("model", model), &data)?;
+            if self.apply_config(conn, ("model", model), &data)? {
+                // 仅模型实际切换后重新读取选项；其它配置复用同一份快照。
+                data = self.selector_snapshot(conn)?;
+            }
         }
-        let data = self
-            .call::<Option<Value>>("acp_get_session_snapshot", json!({"connectionId":conn}))?
-            .unwrap_or(Value::Null);
         for (id, value) in &selection.values {
             if id != "model" {
                 self.apply_config(conn, (id, value), &data)?;
@@ -223,16 +244,20 @@ impl crate::service::Service {
         conn: &str,
         (id, value): (&str, &str),
         snapshot: &Value,
-    ) -> Result<(), String> {
-        let confirmed = snapshot["config_options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|s| s["id"] == id && s["kind"]["current_value"] == value);
-        if !confirmed {
-            self.set_selector(conn, (id, value))?;
+    ) -> Result<bool, String> {
+        let options = &snapshot["config_options"];
+        let Some((key, value)) = crate::selector_compat::resolve(options, id, value) else {
+            if id == "model" {
+                return Err("当前会话不支持所选模型，请重新选择".into());
+            }
+            // 偏好来自其它模型或旧目录时，不向内核提交未公布的选项。
+            return Ok(false);
+        };
+        if crate::selector_compat::current(options, (&key, &value)) {
+            return Ok(false);
         }
-        Ok(())
+        self.write_selector(conn, (&key, &value))?;
+        Ok(true)
     }
 }
 #[path = "model_behavior_save.rs"]

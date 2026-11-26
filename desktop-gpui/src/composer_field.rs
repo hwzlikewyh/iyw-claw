@@ -29,7 +29,7 @@ impl Workspace {
     ) -> AnyElement {
         let active = self.pending || self.streaming || self.busy;
         let hint = if self.pending {
-            "正在启动智能体内核..."
+            "正在准备会话..."
         } else if active {
             "原助理正在工作..."
         } else if welcome {

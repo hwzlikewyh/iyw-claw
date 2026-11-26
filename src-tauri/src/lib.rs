@@ -805,6 +805,7 @@ mod tauri_app {
                     crate::web::event_bridge::EventEmitter::Tauri(app.handle().clone());
                 let (startup_maintenance_ready_tx, startup_maintenance_ready_rx) =
                     tokio::sync::oneshot::channel();
+                let startup_resources = crate::commands::startup_resources::begin();
                 tauri::async_runtime::spawn(async move {
                     let report = crate::commands::experts::ensure_central_experts_installed().await;
                     if !report.errors.is_empty() {
@@ -851,6 +852,7 @@ mod tauri_app {
                     {
                         tracing::warn!("[managed-skills] startup reconcile failed: {error}");
                     }
+                    startup_resources.finish(&managed_distribution_db).await;
                     if let Err(error) =
                         crate::commands::managed_skills::reconcile_wecom_unified_core(
                             &managed_distribution_db,

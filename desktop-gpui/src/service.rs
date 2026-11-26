@@ -261,5 +261,7 @@ impl Service {
     }
 }
 
+#[path = "service_events.rs"]
+mod events;
 #[path = "service_upload.rs"]
 mod upload;

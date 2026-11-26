@@ -1,7 +1,6 @@
 use crate::{
     composer_content::PromptDraft,
     service::{Conversation, Project},
-    transcript,
     workspace::Workspace,
 };
 use gpui_kit::*;
@@ -46,7 +45,7 @@ impl Workspace {
         let message_id = self.history.begin_prompt(&draft.display, cx);
         self.watch.take();
         self.tail.clear();
-        self.live_process = None;
+        self.history.set_live_visible(false, cx);
         self.pending = true;
         if self.draft.read(cx).content() == draft.content {
             self.draft
@@ -144,41 +143,6 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn observe(&mut self, id: i32, binding: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else { return };
-        self.connection = Some(binding.clone());
-        if !self.visible {
-            return;
-        }
-        self.watch = Some(cx.spawn(async move |view, cx| loop {
-            let client = api.clone();
-            let key = binding.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    client.call::<Option<Value>>(
-                        "acp_get_session_snapshot",
-                        json!({"connectionId":key}),
-                    )
-                })
-                .await;
-            let keep = view
-                .update(cx, |this, cx| {
-                    if !this.active(id) || this.connection.as_ref() != Some(&binding) {
-                        return false;
-                    }
-                    this.apply_snapshot(result, cx)
-                })
-                .unwrap_or(false);
-            if !keep {
-                break;
-            }
-            cx.background_executor()
-                .timer(Duration::from_millis(450))
-                .await;
-        }));
-    }
-
     fn apply_snapshot(
         &mut self,
         result: Result<Option<Value>, String>,
@@ -191,7 +155,6 @@ impl Workspace {
                 self.streaming = false;
                 self.cards = Default::default();
                 self.draw_activity_border = false;
-                self.live_process = None;
                 if let Err(message) = other {
                     self.status = message;
                 }
@@ -228,14 +191,15 @@ impl Workspace {
             self.activity_label = crate::working_mark::phase(&data);
         }
         self.cards.sync(&data);
-        transcript::sync_process(
-            &mut self.live_process,
-            crate::process_data::Step::live(&data),
-            running,
-            None,
-            cx,
-        );
-        self.tail.replace(&data, data["status"] == "prompting", cx);
+        if running
+            || !changed
+            || data["live_message"]["content"]
+                .as_array()
+                .is_some_and(|parts| !parts.is_empty())
+        {
+            self.tail.replace(&data, data["status"] == "prompting", cx);
+        }
+        self.history.set_live_visible(!self.tail.is_empty(), cx);
         self.history.tail_changed();
         self.failure.snapshot(&data);
         if changed && !running {
@@ -264,3 +228,5 @@ impl Workspace {
 
 #[path = "workspace_prompt.rs"]
 mod prompt;
+#[path = "workspace_stream.rs"]
+mod stream;

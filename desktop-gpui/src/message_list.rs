@@ -30,6 +30,7 @@ impl Workspace {
             owner.update(cx, |workspace, cx| {
                 let host = crate::message_image::PictureHost {
                     workspace: cx.weak_entity(),
+                    reading: workspace.reading_history,
                     api: workspace.api.clone(),
                     gallery: Default::default(),
                 };
@@ -49,7 +50,18 @@ impl Workspace {
                         .id(("turn", index))
                         .role(Role::Article)
                         .aria_label(label);
-                    (key.to_owned(), row.into_any_element())
+                    let row = if turn.role() == "assistant" {
+                        let target = (cx.weak_entity(), index - 1);
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .child(row)
+                            .child(turn.footer(workspace, target, w, cx))
+                            .into_any_element()
+                    } else {
+                        row.into_any_element()
+                    };
+                    (key.to_owned(), row)
                 } else {
                     (
                         "live".to_owned(),
@@ -133,9 +145,6 @@ impl Workspace {
                 w,
                 cx,
             ));
-        }
-        if let Some(process) = &self.live_process {
-            live = live.child(process.clone());
         }
         live.child(self.tail.render((self.streaming, host), w, cx))
     }

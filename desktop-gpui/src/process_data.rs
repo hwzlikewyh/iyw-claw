@@ -1,5 +1,8 @@
+use crate::{
+    tool_activity::{self, Kind},
+    tool_sources::Sources,
+};
 use serde_json::Value;
-use std::collections::HashMap;
 
 #[derive(Clone, PartialEq)]
 pub struct Step {
@@ -7,6 +10,11 @@ pub struct Step {
     pub title: String,
     pub detail: String,
     pub status: String,
+    pub sources: Sources,
+    pub compaction: bool,
+    command: bool,
+    kind: Kind,
+    web: Option<bool>,
 }
 
 impl Step {
@@ -16,101 +24,126 @@ impl Step {
             title: title.into(),
             detail: detail.into(),
             status: status.into(),
+            sources: Sources::default(),
+            compaction: false,
+            command: false,
+            kind: Kind::Other,
+            web: None,
         }
     }
-
-    pub fn icon(&self) -> gpui_kit::assets::IconName {
-        use gpui_kit::assets::IconName;
-        let name = self
-            .title
-            .rsplit(['.', ':', '/'])
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match name.rsplit("__").next().unwrap_or_default() {
-            "read" | "read_file" => IconName::FileText,
-            "write" | "write_file" | "upload_iyw_file" => IconName::FilePlus,
-            "edit" | "apply_patch" => IconName::FilePenLine,
-            "list_directory" | "list_dir" | "list_files" | "ls" => IconName::FolderOpen,
-            "glob" | "grep" | "websearch" | "search_iyw_capabilities" => IconName::Search,
-            "browser_open" | "browser_read" | "webfetch" | "fetch_iyw_url" => IconName::AppWindow,
-            "bash" | "exec_command" | "shell" => IconName::SquareTerminal,
-            "skill" => IconName::BookOpen,
-            _ if self.key.starts_with("thinking:") => IconName::Brain,
-            _ => IconName::Wrench,
+    pub(crate) fn tool(
+        key: String,
+        (name, input, meta): (&str, &Value, &Value),
+        status: &str,
+    ) -> Self {
+        let (kind, title) = tool_activity::title(name, input, meta);
+        let mut step = Self::new(key, &title, "", status);
+        step.kind = kind;
+        step.command = matches!(
+            tool_activity::bare(name).as_str(),
+            "exec_command" | "bash" | "shell"
+        );
+        let marker = &meta["contextCompaction"];
+        step.compaction = marker == true || marker["version"].as_u64().is_some_and(|v| v >= 1);
+        if step.compaction {
+            step.title = "上下文已压缩".into();
         }
-    }
 
-    pub fn live(snapshot: &Value) -> Vec<Self> {
-        let calls: HashMap<_, _> = snapshot["active_tool_calls"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|tool| Some((tool["id"].as_str()?, tool)))
-            .collect();
-        snapshot["live_message"]["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .filter_map(|(index, block)| {
-                if block["kind"] == "thinking" {
-                    return Some(Self::new(
-                        format!("thinking:{index}"),
-                        "思考",
-                        block["text"].as_str()?,
-                        "",
-                    ));
-                }
-                let id = block["tool_call_id"].as_str()?;
-                let tool = calls.get(id)?;
-                if crate::message_image::Picture::is_media(tool) {
-                    return None;
-                }
-                let title = tool["label"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("调用工具");
-                let output = &tool["output"];
-                let mut details = Vec::new();
-                if !tool["input"].is_null() {
-                    details.push(display_value(&tool["input"]));
-                }
-                if let Some(text) = output["content"].as_str().or(output["message"].as_str()) {
-                    details.push(text.into());
-                }
-                if !output["value"].is_null() {
-                    details.push(display_value(&output["value"]));
-                }
-                if let Some(text) = tool["content"].as_str().filter(|s| !s.is_empty()) {
-                    if !details.iter().any(|entry| entry == text) {
-                        details.push(text.into());
-                    }
-                }
-                Some(Self::new(
-                    format!("tool:{id}"),
-                    title,
-                    &details.join("\n\n"),
-                    tool["status"].as_str().unwrap_or(""),
-                ))
-            })
-            .collect()
-    }
-
-    pub fn finish(&mut self, result: &Step) {
-        if !result.detail.is_empty() {
-            if !self.detail.is_empty() {
-                self.detail.push_str("\n\n");
+        step.web = match tool_activity::bare(name).as_str() {
+            "websearch" => Some(false),
+            "webfetch" => Some(true),
+            _ => None,
+        };
+        if step.web == Some(true) {
+            if let Some(url) = tool_activity::field(input, &["url"], 0) {
+                step.sources.link("", &url);
             }
-            self.detail.push_str(&result.detail);
         }
+        step
+    }
+    pub fn icon(&self) -> gpui_kit::assets::IconName {
+        if self.thinking() {
+            gpui_kit::assets::IconName::Brain
+        } else {
+            self.kind.icon()
+        }
+    }
+    pub fn thinking(&self) -> bool {
+        self.key.starts_with("thinking:")
+    }
+    pub fn text(&self) -> bool {
+        self.key.starts_with("text:")
+    }
+    pub fn call(&self) -> bool {
+        self.key.starts_with("tool:") || self.key.starts_with("call:")
+    }
+    pub fn expandable(&self) -> bool {
+        (self.thinking() && !self.detail.is_empty())
+            || (!self.sources.links.is_empty() || !self.sources.excerpt.is_empty())
+    }
+    pub fn finish(&mut self, result: &Self) {
         self.status.clone_from(&result.status);
+        self.apply_output(&result.detail);
+    }
+    fn apply_output(&mut self, raw: &str) {
+        if self.command && exit_code(raw).is_some_and(|code| code != 0) {
+            self.status = "failed".into();
+        }
+        if self.status == "failed" {
+            self.sources = Sources::default();
+        } else if let Some(fetch) = self.web {
+            self.sources.read(raw, fetch);
+        }
+    }
+    pub fn live_call(id: &str, tool: &Value) -> Self {
+        let label = tool["label"].as_str().unwrap_or("调用工具");
+        let mut step = Self::tool(
+            format!("tool:{id}"),
+            (label, &tool["input"], &tool["meta"]),
+            tool["status"].as_str().unwrap_or("pending"),
+        );
+        let output = &tool["output"];
+        if let Some(text) = output["content"].as_str().or(output["message"].as_str()) {
+            step.apply_output(text);
+        } else if !output["value"].is_null() {
+            step.apply_output(&output["value"].to_string());
+        } else if let Some(text) = tool["content"].as_str() {
+            step.apply_output(text);
+        }
+        step
     }
 }
 
-fn display_value(value: &Value) -> String {
-    value
-        .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| serde_json::to_string_pretty(value).unwrap_or_default())
+fn exit_code(raw: &str) -> Option<i64> {
+    let value = serde_json::from_str::<Value>(raw).ok();
+    if let Some(code) = value.as_ref().and_then(|v| v["exit_code"].as_i64()) {
+        return Some(code);
+    }
+    let header = value
+        .as_ref()
+        .and_then(|v| v["formatted_output"].as_str())
+        .unwrap_or(raw);
+    for line in header.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        let line = line.to_ascii_lowercase();
+        if let Some(number) = line
+            .strip_prefix("process exited with code ")
+            .or_else(|| line.strip_prefix("exit code:"))
+            .or_else(|| line.strip_prefix("exit code="))
+        {
+            return number.trim().parse().ok();
+        }
+        if ![
+            "chunk id:",
+            "wall time:",
+            "original token count:",
+            "total output lines:",
+            "process running with session id ",
+        ]
+        .iter()
+        .any(|s| line.starts_with(s))
+        {
+            break;
+        }
+    }
+    None
 }

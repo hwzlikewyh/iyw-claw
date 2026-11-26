@@ -24,7 +24,6 @@ pub struct Workspace {
     pub resize_focus: FocusHandle,
     pub history: crate::transcript::History,
     pub tail: crate::live_reply::LiveReply,
-    pub live_process: Option<Entity<crate::process_surface::ProcessSurface>>,
     pub before: usize,
     pub reading_history: bool,
     older_pending: bool,
@@ -106,7 +105,6 @@ impl Workspace {
             visible: window.is_visible(),
             history: Default::default(),
             tail: Default::default(),
-            live_process: None,
             before: 0,
             reading_history: false,
             older_pending: false,
@@ -255,7 +253,6 @@ impl Workspace {
         self.status.clear();
         self.streaming = false;
         self.draw_activity_border = false;
-        self.live_process = None;
         self.before = 0;
         self.reading_history = false;
         self.older_pending = false;

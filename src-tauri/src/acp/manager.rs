@@ -1032,13 +1032,9 @@ impl ConnectionManager {
         }
         verification_stage.finish("ok");
 
-        // Delegation and probe launches do not pass through acp_connect's
-        // skill reconcile hook. Enforce the internal gateway bundle here as
-        // the common last-mile gate for every new Agent process, including
-        // resumed sessions and subagents. The helper is idempotent and uses
-        // the compiled bundle as the canonical source, never a worktree path.
+        // 应用启动时已准备资源；会话、委派和探测只读取内存中的准备结果。
         let gateway_stage = startup_trace.stage("gateway_skill_ready");
-        match crate::commands::experts::ensure_builtin_gateway_skill_ready(agent_type).await {
+        match crate::commands::startup_resources::require_gateway(agent_type).await {
             Ok(_) => gateway_stage.finish("ok"),
             Err(error) if crate::acp::connection::agent_supports_builtin_mcp(agent_type) => {
                 gateway_stage.finish("error");

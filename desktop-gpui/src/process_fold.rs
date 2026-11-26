@@ -59,11 +59,7 @@ impl Fold {
     pub fn arrow(&self, size: f32) -> Icon {
         Icon::new(IconName::ChevronRight)
             .size(px(size))
-            .transform(Transformation::rotate(percentage(if self.open {
-                0.25
-            } else {
-                0.
-            })))
+            .transform(Transformation::rotate(percentage(self.height * 0.25)))
     }
     pub fn content(&self, id: impl Into<ElementId>, child: Div) -> AnyElement {
         if self.height <= 0. && !self.open {
@@ -72,7 +68,7 @@ impl Fold {
         Collapsible::new()
             .open(self.open)
             .reveal(id, self.height)
-            .content(child.opacity(self.alpha))
+            .content(child.w_full().min_w_0().opacity(self.alpha))
             .into_any_element()
     }
 }
