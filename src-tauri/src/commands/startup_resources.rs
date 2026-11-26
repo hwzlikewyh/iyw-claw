@@ -70,14 +70,17 @@ pub(crate) async fn require_gateway(agent: AgentType) -> Result<(), AcpError> {
 async fn prepare_gateways(conn: &DatabaseConnection) -> Ready {
     let settings = crate::db::service::agent_setting_service::list_map_by_agent_type(conn)
         .await
-        .map_err(|e| e.to_string())?;
-    for (agent, setting) in settings {
-        if !setting.enabled
-            || !crate::internal_xinghe_worker::installation_available(
-                agent,
-                setting.installed_version.as_deref(),
-            )
-        {
+        .map_err(|error| error.to_string())?;
+    let mut agents: std::collections::BTreeSet<_> = settings.keys().copied().collect();
+    agents.extend(crate::models::agent::BUILTIN_AGENT_TYPES.iter().copied());
+    for agent in agents {
+        let setting = settings.get(&agent);
+        let enabled = setting.map_or_else(
+            || crate::db::service::agent_setting_service::default_enabled(agent),
+            |setting| setting.enabled,
+        );
+        let version = setting.and_then(|setting| setting.installed_version.as_deref());
+        if !enabled || !crate::internal_xinghe_worker::installation_available(agent, version) {
             continue;
         }
         if let Err(error) =
