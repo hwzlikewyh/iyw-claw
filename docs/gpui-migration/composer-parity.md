@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 1 | message-input.tsx / RichComposer：中文输入、Enter、换行、焦点 | 已接 GPUI Textarea；完整快捷键设置、富文本复制粘贴和编辑选区仍需逐项核对 |
 | 2 | composer/nodes/reference-view.tsx、badges/reference-badge.tsx | 文件引用已补类型图标、18rem 宽限、截断、4px 圆角、低饱和色及原子选中；图片附件的编辑态缩略图、错误、移除和预览还需复原 |
-| 3 | message-input.tsx 的添加菜单、ui/button.tsx | 加号已改为 24px 圆形图标按钮、菜单向上展开、最小宽 192px；当前只有文件和快捷消息完整可操作，其它入口继续实现 |
-| 4 | project-reference-dialog.tsx、project-reference-workspace.tsx、project-reference-artifacts.tsx | 待接原生项目／成果双标签、目录浏览、整项目引用、延迟目录加载和选择后插入 |
+| 3 | message-input.tsx 的添加菜单、ui/button.tsx | 加号已改为 24px 圆形图标按钮、菜单向上展开、最小宽 192px。文件、项目引用和快捷消息已有可操作入口，其它入口继续实现 |
+| 4 | project-reference-dialog.tsx、project-reference-workspace.tsx、project-reference-artifacts.tsx | GPUI 原生双标签、整个工作区引用、按目录延迟读取的虚拟文件树、第二页成果、文件管理器右键菜单、原子文件／目录引用、窗口状态和请求切换保护已接。大目录滚动、键盘读屏、不同 DPI 和目录选择器最近位置记忆仍需核对 |
 | 5 | 电脑共享菜单与共享控制 | 待按原状态与授权流程接通；不能用固定显示开关替代共享会话 |
 | 6 | knowledge/knowledge-dialog.tsx | 待接云知识树、搜索、选择及发送上下文 |
 | 7 | agent-input-queue-control.tsx、message-queue-display.tsx | 待接 smart / interrupt / queue 策略、排队编辑、取消、重排及失败恢复 |

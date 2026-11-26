@@ -9,9 +9,20 @@ use serde_json::Value;
 use std::{collections::HashMap, sync::Arc};
 
 enum Part {
-    Text(LiveMarkdown),
+    Text(Entity<LiveText>),
     Process(Entity<ProcessSurface>),
     Picture(SharedString, Arc<Picture>),
+}
+
+#[derive(Default)]
+struct LiveText {
+    body: LiveMarkdown,
+    animate: bool,
+}
+impl Render for LiveText {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.body.render(self.animate, window, cx)
+    }
 }
 
 #[derive(Default)]
@@ -27,9 +38,21 @@ impl LiveReply {
         self.message = None;
     }
     pub fn is_empty(&self) -> bool {
-        self.parts
-            .iter()
-            .all(|(_, p)| matches!(p, Part::Text(t) if t.is_empty()))
+        self.parts.is_empty()
+    }
+
+    pub(crate) fn append_text(&mut self, message: &str, text: &str, cx: &mut App) -> bool {
+        if self.message.as_deref() != Some(message) {
+            return false;
+        }
+        let Some((_, Part::Text(body))) = self.parts.last_mut() else {
+            return false;
+        };
+        body.update(cx, |state, cx| {
+            state.body.append(text, true, cx);
+            cx.notify();
+        });
+        true
     }
 
     pub fn replace(&mut self, snapshot: &Value, reveal: bool, cx: &mut App) {
@@ -152,11 +175,15 @@ impl LiveReply {
         if source.is_empty() {
             return;
         }
-        let mut body = match old.remove(&key) {
+        let body = match old.remove(&key) {
             Some(Part::Text(body)) => body,
-            _ => LiveMarkdown::default(),
+            _ => cx.new(|_| LiveText::default()),
         };
-        body.replace(source.to_owned(), reveal, cx);
+        body.update(cx, |state, cx| {
+            state.body.replace(source.to_owned(), reveal, cx);
+            state.animate = reveal;
+            cx.notify();
+        });
         self.parts.push((key, Part::Text(body)));
     }
 
@@ -181,7 +208,15 @@ impl LiveReply {
         for (_, part) in &self.parts {
             content = match part {
                 Part::Process(process) => content.child(process.clone()),
-                Part::Text(text) => content.child(text.render(animate, w, cx)),
+                Part::Text(text) => {
+                    if text.read(cx).animate != animate {
+                        text.update(cx, |s, cx| {
+                            s.animate = animate;
+                            cx.notify();
+                        });
+                    }
+                    content.child(text.clone())
+                }
                 Part::Picture(key, image) => content.child(picture_tile(
                     key.clone(),
                     (image, &host, "assistant"),

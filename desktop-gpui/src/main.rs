@@ -39,6 +39,7 @@ mod process_fold;
 mod process_surface;
 mod project_dialog;
 mod project_menu;
+mod project_reference;
 mod quick_message_menu;
 mod relative_time;
 mod running_badge;

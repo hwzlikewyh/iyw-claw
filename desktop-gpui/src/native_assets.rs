@@ -42,6 +42,8 @@ gpui_kit::assets::icon_assets!(
         Flame,
         Folder,
         FolderOpen,
+        FolderSearch,
+        PackageOpen,
         Image,
         Info,
         Link,

@@ -4,9 +4,29 @@ use serde_json::{json, Value};
 pub(crate) struct LiveEvents {
     pub data: Value,
     pub cursor: Option<u64>,
+    appended_text: String,
+    text_only: bool,
 }
 impl LiveEvents {
+    pub fn begin_batch(&mut self) {
+        self.appended_text.clear();
+        self.text_only = self.data["status"] == "prompting"
+            && self.data["live_message"]["content"]
+                .as_array()
+                .and_then(|content| content.last())
+                .is_some_and(|part| part["kind"] == "text");
+    }
+    pub fn text_delta(&self) -> Option<(&str, &str)> {
+        if !self.text_only || self.appended_text.is_empty() {
+            return None;
+        }
+        Some((
+            self.data["live_message"]["id"].as_str()?,
+            &self.appended_text,
+        ))
+    }
     pub fn snapshot(&mut self, data: Value) {
+        self.text_only = false;
         self.cursor = data["event_seq"].as_u64();
         self.data = data;
     }
@@ -55,6 +75,11 @@ impl LiveEvents {
         if !self.append(kind, text, connection, seq) {
             return (false, true);
         }
+        if kind == "text" {
+            self.appended_text.push_str(text);
+        } else {
+            self.text_only = false;
+        }
         self.data["status"] = "prompting".into();
         self.data["event_seq"] = seq.into();
         if event["activity"].is_object() {
@@ -72,9 +97,10 @@ impl LiveEvents {
             return false;
         };
         if let Some(last) = content.last_mut().filter(|v| v["kind"] == kind) {
-            let mut value = last["text"].as_str().unwrap_or("").to_owned();
+            let Some(Value::String(value)) = last.get_mut("text") else {
+                return false;
+            };
             value.push_str(text);
-            last["text"] = value.into();
         } else {
             content.push(json!({"kind":kind,"text":text}));
         }

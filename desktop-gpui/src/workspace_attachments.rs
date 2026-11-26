@@ -99,12 +99,10 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let exists = self
-            .draft
-            .read(cx)
-            .tokens()
-            .iter()
-            .any(|span| Attachment::read(span.token()).is_some_and(|a| a.path == file.path));
+        let exists = self.draft.read(cx).tokens().iter().any(|span| {
+            Attachment::read(span.token())
+                .is_some_and(|a| a.path == file.path || a.source == file.source)
+        });
         if exists {
             return;
         }

@@ -11,6 +11,7 @@ use std::{
 };
 
 const REVEAL: Duration = Duration::from_millis(120);
+const APPEND_FADE: Duration = Duration::from_millis(80);
 const MAX_LIVE_BLOCKS: usize = 256;
 const MAX_PARSE_TAIL_BYTES: usize = 64 * 1024;
 
@@ -33,10 +34,6 @@ impl LiveMarkdown {
         *self = Self::default();
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.source.is_empty()
-    }
-
     pub fn replace(&mut self, next: String, reveal: bool, cx: &mut App) {
         if self.source == next {
             return;
@@ -55,11 +52,41 @@ impl LiveMarkdown {
         if extra.is_empty() {
             return;
         }
+        if self.append_inside_block(extra, reveal, cx) {
+            return;
+        }
         let mut source = std::mem::take(&mut self.source);
         let previous_len = source.len();
         source.push_str(extra);
         self.reconcile(&source[..previous_len], &source, Some(reveal), cx);
         self.source = source;
+    }
+
+    // 普通字符不会改变块边界，交给 TextView 的增量解析器更新块内样式。
+    fn append_inside_block(&mut self, extra: &str, reveal: bool, cx: &mut App) -> bool {
+        if !extra.chars().all(char::is_alphanumeric) {
+            return false;
+        }
+        let Some(block) = self
+            .blocks
+            .last_mut()
+            .filter(|b| b.range.end == self.source.len())
+        else {
+            return false;
+        };
+        if !self
+            .source
+            .chars()
+            .last()
+            .is_some_and(char::is_alphanumeric)
+        {
+            return false;
+        }
+        block.text.update(cx, |state, cx| state.push_str(extra, cx));
+        self.source.push_str(extra);
+        block.range.end = self.source.len();
+        block.extended = reveal.then(std::time::Instant::now);
+        true
     }
 
     fn reconcile(&mut self, previous: &str, next: &str, append_motion: Option<bool>, cx: &mut App) {
@@ -124,7 +151,7 @@ impl LiveMarkdown {
             if enabled
                 && block
                     .extended
-                    .is_some_and(|time| time.elapsed() < REVEAL * 2)
+                    .is_some_and(|time| time.elapsed() < APPEND_FADE)
             {
                 window.request_animation_frame();
             }
@@ -209,10 +236,9 @@ pub(crate) fn response_style() -> gpui_kit::component::text::TextViewStyle {
         .heading_font_size(|level, _| px(if level <= 2 { 16. } else { 14. }))
 }
 fn stream_motion(enabled: bool) -> gpui_kit::base::text::TextViewMotion {
-    let duration = if enabled { REVEAL } else { Duration::ZERO };
+    let duration = if enabled { APPEND_FADE } else { Duration::ZERO };
     gpui_kit::base::text::TextViewMotion::default()
         .with_stream_fade(duration)
-        .with_stream_fade_stagger(Duration::from_millis(8))
         .with_stream_fade_easing(Easing::CubicBezier {
             x1: 0.22,
             y1: 1.,

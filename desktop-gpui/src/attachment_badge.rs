@@ -35,7 +35,15 @@ pub(crate) fn render(
         .when(token.is_selected(), |s| {
             s.bg(c.primary.opacity(0.15)).border_color(c.primary)
         })
-        .child(Icon::from(file_icon(&label)).size(px(14.)).flex_shrink_0())
+        .child(
+            Icon::from(if file.directory {
+                IconName::Folder
+            } else {
+                file_icon(&label)
+            })
+            .size(px(14.))
+            .flex_shrink_0(),
+        )
         .child(div().min_w_0().truncate().child(label.clone()))
         .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
         .into_any_element()

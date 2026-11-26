@@ -16,6 +16,7 @@ const DIALOG_TIME: Duration = Duration::from_millis(100);
 pub enum DialogLayout {
     Standard,
     Project,
+    ProjectReference,
     Account,
     LoginGate,
     Logout,
@@ -29,6 +30,7 @@ impl DialogLayout {
     pub fn width(self, viewport: f32) -> f32 {
         match self {
             Self::Image => (viewport * 0.92).min(1200.),
+            Self::ProjectReference => 576.,
             Self::Artifact | Self::Manager => 1024.,
             Self::Logout => 384.,
             Self::Standard | Self::Project => 448.,

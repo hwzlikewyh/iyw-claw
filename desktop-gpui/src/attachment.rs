@@ -13,6 +13,8 @@ pub(crate) struct Attachment {
     pub path: String,
     pub source: String,
     pub image: bool,
+    #[serde(default)]
+    pub directory: bool,
 }
 impl Attachment {
     pub fn read(token: &InlineToken) -> Option<Self> {
@@ -26,14 +28,18 @@ impl Attachment {
         )
     }
     pub fn prompt(&self) -> String {
-        let path = self.path.replace(['\r', '\n'], " ");
+        let mut path = self.path.replace(['\r', '\n'], " ");
+        if self.directory && !path.ends_with(['/', '\\']) {
+            path.push(std::path::MAIN_SEPARATOR);
+        }
         let fence = "`".repeat(path.split(|c| c != '`').map(str::len).max().unwrap_or(0) + 1);
         let pad = if path.starts_with(['`', ' ']) || path.ends_with(['`', ' ']) {
             " "
         } else {
             ""
         };
-        format!("Local file path (use filesystem tools, not MCP resources): {fence}{pad}{path}{pad}{fence}")
+        let kind = if self.directory { "directory" } else { "file" };
+        format!("Local {kind} path (use filesystem tools, not MCP resources): {fence}{pad}{path}{pad}{fence}")
     }
 }
 pub(crate) fn prepare(
@@ -71,6 +77,7 @@ pub(crate) fn prepare(
         id: uuid::Uuid::new_v4().to_string(),
         name,
         source: original.clone(),
+        directory: false,
         image,
         path: if image {
             original

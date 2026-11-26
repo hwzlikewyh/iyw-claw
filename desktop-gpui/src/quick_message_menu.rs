@@ -29,6 +29,7 @@ impl Workspace {
             .tooltip("添加")
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, w, cx| {
                 let file_owner = owner.clone();
+                let reference_owner = owner.clone();
                 let menu = menu
                     .min_w(px(192.))
                     .item(
@@ -36,6 +37,17 @@ impl Workspace {
                             .icon(Icon::from(IconName::Paperclip))
                             .on_click(move |_, w, cx| {
                                 let _ = file_owner.update(cx, |s, cx| s.pick_attachments(w, cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("引用项目内容")
+                            .icon(Icon::from(IconName::FolderSearch))
+                            .on_click(move |_, w, cx| {
+                                let owner = reference_owner.clone();
+                                w.defer(cx, move |w, cx| {
+                                    let _ =
+                                        owner.update(cx, |s, cx| s.open_project_reference(w, cx));
+                                });
                             }),
                     )
                     .separator();

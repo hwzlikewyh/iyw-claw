@@ -24,6 +24,8 @@ cargo build --release --locked --manifest-path desktop-gpui/Cargo.toml --target-
 
 ## 对比两种 GPUI 后端的回放构建
 
+此部分供内部评估使用。用户统一通过“原助理 GPUI 工作台”启动。当前选用 gpui-pre 0.3.14，已有同机多轮回放的私有内存较低，CPU 差距尚未形成稳定优势。后续按兼容性、显示保真、帧间隔、CPU 和内存重新评估，并更新统一入口。
+
 在此工作树根目录执行，使用独立的 Cargo manifest 和 lockfile。默认后端为 gpui-pre 0.3.14，Fast 对照版使用 gpui-fast 0.1.19。两种构建的输出文件同名，需要对照时先复制第一份。
 
 ```powershell
