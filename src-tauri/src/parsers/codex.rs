@@ -15,6 +15,7 @@ use crate::parsers::{
 
 mod command_descriptions;
 mod paginated_messages;
+mod reasoning;
 mod timing;
 mod usage;
 pub(crate) mod billing;
@@ -1499,29 +1500,9 @@ impl CodexParser {
 
                         match payload_type {
                             "reasoning" => {
-                                // Codex records a reasoning turn as a `summary` array
-                                // of `{type:"summary_text", text}` parts — one part per
-                                // section — grouping the same sections the streaming
-                                // `event_msg.agent_reasoning` events carry one-by-one
-                                // (buffered in `pending_reasoning`). Join the parts into
-                                // ONE Thinking block (live parity: a single 思考 card
-                                // per turn) and discard the buffer it supersedes. An
-                                // empty summary (encrypted-only reasoning, the common
-                                // case) carries no surfaced text, so fall back to any
-                                // buffered streaming sections (interrupted/older
-                                // rollouts) and otherwise emit nothing.
-                                let text = payload
-                                    .get("summary")
-                                    .and_then(|s| s.as_array())
-                                    .map(|parts| {
-                                        parts
-                                            .iter()
-                                            .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
-                                            .filter(|t| !t.trim().is_empty())
-                                            .collect::<Vec<_>>()
-                                            .join("\n\n")
-                                    })
-                                    .unwrap_or_default();
+                                // 摘要优先，其次读取已公开的 reasoning_text；都没有时
+                                // 保留旧流式事件缓冲。加密字段不作为可展示内容。
+                                let text = reasoning::text(payload);
                                 if !text.is_empty() {
                                     pending_reasoning.clear();
                                     messages.push(UnifiedMessage {
