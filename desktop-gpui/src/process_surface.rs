@@ -123,7 +123,10 @@ impl ProcessSurface {
     ) -> Div {
         let mut view = v_flex().w_full().min_w_0();
         for range in segments::ranges(&self.rows) {
-            if display.mode == ProcessMode::Full {
+            let empty_thinking = self.rows[range.clone()]
+                .iter()
+                .all(|r| r.data.thinking() && r.data.detail.trim().is_empty());
+            if display.mode == ProcessMode::Full || empty_thinking {
                 view = view.child(self.list(range, w, cx).pb(px(10.)));
             } else {
                 let label = segments::label(&self.rows[range.clone()]);

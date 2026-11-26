@@ -66,16 +66,11 @@ impl Workspace {
                     return;
                 }
             }
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    display,
-                    size(px(WIDTH), px(HEIGHT)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(720.), px(540.))),
-                display_id: display,
-                ..gpui_kit::component::TitleBar::window_options()
-            };
+            let options = crate::window_geometry::options(
+                display,
+                (size(px(WIDTH), px(HEIGHT)), size(px(720.), px(540.))),
+                cx,
+            );
             let window = gpui_kit::open_window(options, cx, |w, cx| {
                 w.set_window_title("设置");
                 cx.new(|cx| Settings::new(owner, api, section, w, cx))

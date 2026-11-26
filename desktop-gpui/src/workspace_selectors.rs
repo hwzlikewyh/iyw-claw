@@ -61,6 +61,7 @@ impl Workspace {
                     .filter_map(|m| m.icon.clone())
                     .collect();
                 s.load_selector_icons(urls, cx);
+                s.prepare_session(cx);
             },
         );
     }

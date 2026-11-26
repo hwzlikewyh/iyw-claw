@@ -42,6 +42,7 @@ impl Workspace {
             return;
         }
         self.failure.begin(&draft);
+        let preparation = self.take_preparation(cx);
         let message_id = self.history.begin_prompt(&draft.display, cx);
         self.watch.take();
         self.tail.clear();
@@ -53,12 +54,16 @@ impl Workspace {
         }
         self.status.clear();
         cx.notify();
-        self.connect_prompt((draft, message_id), window, cx);
+        self.connect_prompt((draft, message_id, preparation), window, cx);
     }
 
     fn connect_prompt(
         &self,
-        (draft, message_id): (PromptDraft, String),
+        (draft, message_id, preparation): (
+            PromptDraft,
+            String,
+            Option<Task<Option<crate::session_preparation::Lease>>>,
+        ),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -72,34 +77,38 @@ impl Workspace {
             .selected
             .as_ref()
             .map_or_else(|| self.agent.clone(), |s| s.agent_type.clone());
-        let package = draft.skill.clone();
-        let mut selection = self.selector_selection();
-        selection.connect_response_style = crate::display_preferences::Display::current(cx)
-            .conversation
-            .response_style
-            .key()
-            .into();
+        let request = crate::service_start::StartRequest {
+            project,
+            session,
+            agent,
+            skill: draft.skill.clone(),
+            selection: self.connect_selection(cx),
+        };
         cx.spawn_in(window, async move |view, cx| {
+            let prepared = if let Some(task) = preparation {
+                task.await
+            } else {
+                None
+            };
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    api.require_account()?;
-                    if let Some(skill) = package {
-                        api.prepare_scenario(
-                            &skill,
-                            &agent,
-                            project.as_ref().map(|p| p.path.as_str()),
-                        )?;
-                    }
-                    let (project, item) = api.prepare_conversation(project, session, agent)?;
-                    Ok::<_, String>((api.connect((&project, &item), &selection), item, project))
-                })
+                .spawn(async move { api.start_conversation(request, prepared) })
                 .await;
             let _ = view.update_in(cx, |this, window, cx| {
                 this.finish_connect((result, draft, message_id), window, cx);
             });
         })
         .detach();
+    }
+
+    pub(crate) fn connect_selection(&self, cx: &App) -> crate::selector_data::Selection {
+        let mut selection = self.selector_selection();
+        selection.connect_response_style = crate::display_preferences::Display::current(cx)
+            .conversation
+            .response_style
+            .key()
+            .into();
+        selection
     }
 
     fn finish_connect(

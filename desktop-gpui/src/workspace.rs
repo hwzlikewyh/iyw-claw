@@ -35,6 +35,7 @@ pub struct Workspace {
     pub streaming: bool,
     pub connection: Option<String>,
     pub(crate) snapshot_after: Option<u64>,
+    pub(crate) preparation: Option<crate::session_preparation::Preparation>,
     pub cards: crate::workspace_permission::Cards,
     pub draw_activity_border: bool,
     pub can_send_draft: bool,
@@ -116,6 +117,7 @@ impl Workspace {
             streaming: false,
             connection: None,
             snapshot_after: None,
+            preparation: None,
             cards: Default::default(),
             watch: None,
             badge_clock: Default::default(),
@@ -133,6 +135,7 @@ impl Workspace {
             &this.draft,
             |s, draft, event: &gpui_kit::component::input::InputEvent, cx| {
                 if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    s.prepare_session(cx);
                     let enabled = !draft.read(cx).value().trim().is_empty();
                     if s.can_send_draft != enabled {
                         s.can_send_draft = enabled;
@@ -143,6 +146,9 @@ impl Workspace {
                     gpui_kit::component::input::InputEvent::Focus
                         | gpui_kit::component::input::InputEvent::Blur
                 ) {
+                    if matches!(event, gpui_kit::component::input::InputEvent::Focus) {
+                        s.prepare_session(cx);
+                    }
                     cx.notify();
                 }
             },
@@ -159,6 +165,7 @@ impl Workspace {
             this.visible = visibility.is_visible();
             if !this.visible {
                 this.watch.take();
+                this.preparation = None;
             } else if let (Some(id), Some(binding)) = (
                 this.selected.as_ref().map(|s| s.id),
                 this.connection.clone(),
@@ -229,6 +236,7 @@ impl Workspace {
     }
 
     pub fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preparation = None;
         self.page_request.take();
         self.page_view.take();
         let id = self.tab_id();

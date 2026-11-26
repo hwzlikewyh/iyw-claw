@@ -76,9 +76,11 @@ impl LiveReply {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let mut run = Vec::new();
-        let last_activity = blocks
-            .iter()
-            .rposition(|b| b["kind"] == "tool_call_ref" || b["kind"] == "thinking");
+        let last_activity = blocks.iter().rposition(|b| {
+            b["kind"] == "tool_call_ref"
+                || (b["kind"] == "thinking"
+                    && (reveal || !b["text"].as_str().unwrap_or("").trim().is_empty()))
+        });
         for (index, block) in blocks.iter().enumerate() {
             match block["kind"].as_str() {
                 Some("text") => {
@@ -96,7 +98,9 @@ impl LiveReply {
                         self.text((format!("text:{index}"), text), &mut old, (reveal, cx));
                     }
                 }
-                Some("thinking") => {
+                Some("thinking")
+                    if reveal || !block["text"].as_str().unwrap_or("").trim().is_empty() =>
+                {
                     self.flush(&mut run, &mut old, Stage::Settled, cx);
                     run.push(Step::new(
                         format!("thinking:{index}"),

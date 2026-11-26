@@ -1,7 +1,7 @@
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     input::{InputEvent, Textarea, TextareaState},
-    ActiveTheme,
+    ActiveTheme, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -10,6 +10,9 @@ use std::time::Duration;
 const SHIMMER_PERIOD: Duration = Duration::from_millis(1800);
 const WELCOME_HINT: &str = "今天帮你做些什么？@ 引用对话文件，/ 调用技能与指令";
 const CHAT_HINT: &str = "请开始输入...";
+// Small 与 Medium 字号相同，较小的内部留白允许外围精确补足各缩放档的 12px/8px。
+const NATIVE_INPUT_PADDING_X: f32 = 8.;
+const NATIVE_INPUT_PADDING_Y: f32 = 2.;
 
 struct ComposerField {
     native_hint: Option<&'static str>,
@@ -130,6 +133,7 @@ impl Render for ComposerField {
             })
             .child(
                 Textarea::new(&self.input)
+                    .with_size(gpui_kit::component::Size::Small)
                     .on_paste(move |item, w, cx| {
                         let files: Vec<_> = item
                             .entries()
@@ -159,17 +163,19 @@ impl Render for ComposerField {
                     .bordered(false)
                     .min_h(rems(minimum))
                     .max_h(rems(12.375))
-                    .px_3()
-                    .py_2(),
+                    .items_start()
+                    .px((window.rem_size() * 0.75 - px(NATIVE_INPUT_PADDING_X)).max(px(0.)))
+                    .py((window.rem_size() * 0.5 - px(NATIVE_INPUT_PADDING_Y)).max(px(0.))),
             );
         if self.active && self.input.read(cx).text().len() == 0 {
             let muted = cx.theme().muted_foreground;
             let foreground = cx.theme().foreground;
             let label = div()
                 .absolute()
-                .top(rems(0.5))
-                .left(rems(0.75))
+                .top((window.rem_size() * 0.5).max(px(NATIVE_INPUT_PADDING_Y)))
+                .left((window.rem_size() * 0.75).max(px(NATIVE_INPUT_PADDING_X)))
                 .text_sm()
+                .line_height(rems(1.25))
                 .text_color(muted);
             let label = if window.is_visible() && !cx.reduce_motion() {
                 label

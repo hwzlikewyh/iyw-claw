@@ -119,13 +119,18 @@ impl Workspace {
         if self.picking_agent {
             panel = panel.child(self.agent_picker(cx));
         }
-        h_flex().w_full().justify_center().pb_1().child(
-            div().w_full().max_w(rems(56.)).px_4().child(
-                panel
-                    .child(self.composer_field(false, window, cx))
-                    .child(actions),
-            ),
-        )
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .justify_center()
+            .pb_1()
+            .child(
+                div().w_full().max_w(rems(56.)).px_4().child(
+                    panel
+                        .child(self.composer_field(false, window, cx))
+                        .child(actions),
+                ),
+            )
     }
 
     pub(super) fn agent_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {

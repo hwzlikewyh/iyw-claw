@@ -11,7 +11,9 @@ use std::{
 };
 
 const REVEAL: Duration = Duration::from_millis(120);
-const APPEND_FADE: Duration = Duration::from_millis(80);
+const APPEND_FADE: Duration = Duration::from_millis(100);
+const APPEND_SPAN: Duration = Duration::from_millis(80);
+const GLYPH_STEP: Duration = Duration::from_millis(8);
 const MAX_LIVE_BLOCKS: usize = 256;
 const MAX_PARSE_TAIL_BYTES: usize = 64 * 1024;
 
@@ -20,6 +22,7 @@ struct Block {
     text: Entity<TextViewState>,
     entered: Option<Instant>,
     extended: Option<Instant>,
+    stagger: Duration,
 }
 
 #[derive(Default)]
@@ -82,7 +85,11 @@ impl LiveMarkdown {
         {
             return false;
         }
-        block.text.update(cx, |state, cx| state.push_str(extra, cx));
+        block.stagger = append_stagger(extra);
+        block.text.update(cx, |state, cx| {
+            state.set_motion(stream_motion(reveal, block.stagger));
+            state.push_str(extra, cx);
+        });
         self.source.push_str(extra);
         block.range.end = self.source.len();
         block.extended = reveal.then(std::time::Instant::now);
@@ -120,7 +127,12 @@ impl LiveMarkdown {
                 .get_mut(slot)
                 .filter(|b| b.range.start == range.start && self.joined == joined)
             {
-                update_text(&block.text, &previous[block.range.clone()], content, cx);
+                let old = &previous[block.range.clone()];
+                block.stagger = append_stagger(content.strip_prefix(old).unwrap_or(content));
+                block.text.update(cx, |state, _| {
+                    state.set_motion(stream_motion(reveal, block.stagger))
+                });
+                update_text(&block.text, old, content, cx);
                 block.range = range.clone();
                 block.extended = (reveal && appended).then_some(now);
                 if !paragraph || !appended {
@@ -128,11 +140,19 @@ impl LiveMarkdown {
                 }
             } else {
                 self.blocks.truncate(slot);
+                let stagger = append_stagger(content);
+                let text = cx.new(|cx| {
+                    let mut state =
+                        TextViewState::markdown("", cx).motion(stream_motion(reveal, stagger));
+                    state.push_str(content, cx);
+                    state
+                });
                 self.blocks.push(Block {
                     range: range.clone(),
-                    text: cx.new(|cx| TextViewState::markdown(content, cx)),
+                    text,
                     entered: (reveal && appended && *paragraph).then_some(now),
-                    extended: None,
+                    extended: reveal.then_some(now),
+                    stagger,
                 });
             }
         }
@@ -146,12 +166,12 @@ impl LiveMarkdown {
         for block in &self.blocks {
             let view = TextView::new(&block.text)
                 .style(response_style())
-                .motion(stream_motion(enabled))
+                .motion(stream_motion(enabled, block.stagger))
                 .selectable(true);
             if enabled
                 && block
                     .extended
-                    .is_some_and(|time| time.elapsed() < APPEND_FADE)
+                    .is_some_and(|time| time.elapsed() < APPEND_FADE + APPEND_SPAN)
             {
                 window.request_animation_frame();
             }
@@ -235,14 +255,15 @@ pub(crate) fn response_style() -> gpui_kit::component::text::TextViewStyle {
         .paragraph_gap(rems(0.75))
         .heading_font_size(|level, _| px(if level <= 2 { 16. } else { 14. }))
 }
-fn stream_motion(enabled: bool) -> gpui_kit::base::text::TextViewMotion {
+fn append_stagger(text: &str) -> Duration {
+    let intervals = text.chars().count().saturating_sub(1).max(1) as u32;
+    GLYPH_STEP.min(APPEND_SPAN / intervals)
+}
+
+fn stream_motion(enabled: bool, stagger: Duration) -> gpui_kit::base::text::TextViewMotion {
     let duration = if enabled { APPEND_FADE } else { Duration::ZERO };
     gpui_kit::base::text::TextViewMotion::default()
         .with_stream_fade(duration)
-        .with_stream_fade_easing(Easing::CubicBezier {
-            x1: 0.22,
-            y1: 1.,
-            x2: 0.36,
-            y2: 1.,
-        })
+        .with_stream_fade_stagger(if enabled { stagger } else { Duration::ZERO })
+        .with_stream_fade_easing(Easing::Linear)
 }

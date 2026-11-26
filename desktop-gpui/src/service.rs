@@ -122,6 +122,12 @@ impl Service {
             .post(format!("{}/api/{}", self.origin, command))
             .header("Authorization", format!("Bearer {}", self.token));
         let request = match command {
+            "acp_prepare_session"
+            | "acp_reserve_prepared_workspace"
+            | "acp_cancel_prepared_session" => request
+                .config()
+                .timeout_global(Some(Duration::from_secs(3)))
+                .build(),
             "bootstrap_init_status" => request
                 .config()
                 .timeout_global(Some(Duration::from_secs(120)))
@@ -179,7 +185,7 @@ impl Service {
 
     pub fn connect(
         &self,
-        (project, conversation): (&Project, &Conversation),
+        (project, conversation, prepared): (&Project, &Conversation, bool),
         choice: &crate::selector_data::Selection,
     ) -> Result<String, String> {
         if project.id != conversation.folder_id {
@@ -199,7 +205,7 @@ impl Service {
         self.call(
             "acp_connect",
             json!({"agentType":conversation.agent_type,"workingDir":project.path,
-            "conversationId":conversation.id,"sessionId":conversation.external_id,
+            "conversationId":(!prepared || conversation.external_id.is_some()).then_some(conversation.id),"sessionId":conversation.external_id,
             "preferredModeId":choice.mode,"preferredConfigValues":config}),
         )
     }
@@ -219,7 +225,7 @@ impl Service {
 
     pub fn prepare_conversation(
         &self,
-        project: Option<Project>,
+        (project, existing_dir): (Option<Project>, Option<String>),
         session: Option<Conversation>,
         agent: String,
     ) -> Result<(Project, Conversation), String> {
@@ -241,7 +247,10 @@ impl Service {
                 conversation_id: i32,
                 folder: Project,
             }
-            let chat: Chat = self.call("create_chat_conversation", json!({"agentType":agent}))?;
+            let chat: Chat = self.call(
+                "create_chat_conversation",
+                json!({"agentType":agent,"existingDir":existing_dir}),
+            )?;
             (chat.folder, chat.conversation_id)
         };
         let item = Conversation {

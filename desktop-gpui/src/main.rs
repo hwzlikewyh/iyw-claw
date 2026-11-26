@@ -55,7 +55,9 @@ mod selector_limits;
 mod selector_state;
 mod selector_ui;
 mod service;
+mod service_start;
 mod session_manager;
+mod session_preparation;
 mod shell;
 mod sidebar;
 mod sidebar_controls;
@@ -73,6 +75,7 @@ mod turn_usage;
 mod update_dialog;
 mod web_mount;
 mod working_mark;
+mod window_geometry;
 mod workspace;
 mod workspace_attachments;
 mod workspace_files;
@@ -143,7 +146,11 @@ fn main() {
         .detach();
         let result = if !replay && initial.is_none() {
             gpui_kit::open_window(
-                gpui_kit::component::TitleBar::window_options(),
+                window_geometry::options(
+                    None,
+                    (size(px(1260.), px(860.)), size(px(400.), px(600.))),
+                    cx,
+                ),
                 cx,
                 |window, cx| {
                     window.set_window_title("原助理 · 原生工作台");

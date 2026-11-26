@@ -75,7 +75,7 @@ impl Block {
         match value("type") {
             "text" if !value("text").trim().is_empty() => Some(Self::Text(value("text").into())),
             "image" | "image_generation" => Some(Self::Image(Picture::read(block))),
-            "thinking" => Some(Self::Step(Step::new(
+            "thinking" if !value("text").trim().is_empty() => Some(Self::Step(Step::new(
                 index_key("thinking"),
                 "思考",
                 value("text"),
