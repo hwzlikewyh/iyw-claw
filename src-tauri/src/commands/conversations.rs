@@ -1097,6 +1097,7 @@ pub async fn get_folder_conversation_page_core(
         return Ok(page);
     };
     detail.history_stale = detail.history_stale && !force_refresh;
+    detail = crate::acp::reasoning_history::enrich_cached(detail).await?;
     crate::acp::turn_timing::enrich(conn, manager, &mut detail).await?;
     tracing::info!(
         conversation_id,

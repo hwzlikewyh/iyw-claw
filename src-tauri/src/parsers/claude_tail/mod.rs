@@ -97,6 +97,9 @@ impl ClaudeTailAccumulator {
         crate::parsers::structurize_read_tool_output(&mut turns);
         crate::parsers::resolve_patch_line_numbers(&mut turns, cwd);
         strip_private_user_context_from_turns(&mut turns);
+        if let Some(session) = self.session_path.file_stem().and_then(|name| name.to_str()) {
+            crate::acp::reasoning_history::enrich(session, &mut turns);
+        }
         turns
     }
 

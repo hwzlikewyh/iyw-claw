@@ -403,6 +403,12 @@ where
                 trace.observe_turn_event(s.turn_generation, kind);
             }
         }
+        if matches!(&payload, AcpEvent::TurnComplete { .. }) {
+            if let Some(capture) = crate::acp::reasoning_history::Capture::from_state(&s) {
+                // 结束边界保留状态锁，保证保存完成前不清空实时原文或接收下一轮。
+                capture.persist().await;
+            }
+        }
         s.apply_event(&payload);
         s.event_seq += 1;
         let envelope = Arc::new(EventEnvelope {

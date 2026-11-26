@@ -1076,6 +1076,7 @@ impl ClaudeParser {
         let folder_name = folder_path.as_ref().map(|p| folder_name_from_path(p));
 
         let mut turns = group_into_turns(messages);
+        crate::acp::reasoning_history::enrich(conversation_id, &mut turns);
         super::relocate_orphaned_tool_results(&mut turns);
         super::structurize_read_tool_output(&mut turns);
         super::resolve_patch_line_numbers(&mut turns, cwd.as_deref());
