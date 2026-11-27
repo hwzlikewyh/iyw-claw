@@ -4,7 +4,7 @@ use serde_json::json;
 use std::path::Component;
 
 #[derive(Clone)]
-pub(super) struct Choice {
+pub(crate) struct Choice {
     pub path: PathBuf,
     pub label: String,
     pub directory: bool,
@@ -37,7 +37,7 @@ impl Choice {
     }
 }
 
-pub(super) enum Nodes {
+pub(crate) enum Nodes {
     Loading,
     Failed(String),
     Ready(Vec<Choice>),
@@ -56,7 +56,7 @@ struct TreeNode {
     name: String,
     kind: String,
 }
-fn children(api: &Service, parent: &Path) -> Result<Vec<Choice>, String> {
+pub(crate) fn children(api: &Service, parent: &Path) -> Result<Vec<Choice>, String> {
     let nodes: Vec<TreeNode> = api.call("get_file_tree", json!({"path":parent,"maxDepth":1}))?;
     Ok(nodes
         .into_iter()

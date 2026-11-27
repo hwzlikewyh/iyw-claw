@@ -33,8 +33,10 @@ import { PluginIcon } from "./plugin-icon"
 export function AuxPanelNavigation({
   label,
   panels,
+  onCollapse,
 }: {
   label: string
+  onCollapse?: () => void
   panels: ReturnType<typeof usePluginPanels>
 }) {
   const t = useTranslations("Folder.auxPanel.tabs")
@@ -87,7 +89,7 @@ export function AuxPanelNavigation({
         className="size-7 shrink-0"
         title={tTitleBar("toggleAuxPanel")}
         aria-label={tTitleBar("toggleAuxPanel")}
-        onClick={toggle}
+        onClick={onCollapse ?? toggle}
       >
         <PanelRightClose className="size-3.5" />
       </Button>

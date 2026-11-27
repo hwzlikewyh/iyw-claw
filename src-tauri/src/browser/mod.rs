@@ -53,6 +53,8 @@ mod engine_prefetch;
 #[cfg(feature = "tauri-runtime")]
 mod engine_settings;
 mod error;
+#[cfg(feature = "server-runtime")]
+pub(crate) mod gpui_host;
 #[cfg(feature = "tauri-runtime")]
 mod fingerprint;
 #[cfg(feature = "tauri-runtime")]

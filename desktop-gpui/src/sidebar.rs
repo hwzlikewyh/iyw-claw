@@ -3,7 +3,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-const RAIL_WIDTH: f32 = 52.;
+pub(crate) const RAIL_WIDTH: f32 = 52.;
 gpui_kit::actions!(workspace, [ToggleSidebar]);
 
 impl Workspace {

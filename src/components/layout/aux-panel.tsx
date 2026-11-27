@@ -18,8 +18,12 @@ import { CollapsedPluginRail } from "./collapsed-plugin-rail"
 
 export function AuxPanel({
   railSlot = null,
+  onCollapse,
+  onOpenBrowser,
 }: {
   railSlot?: HTMLElement | null
+  onCollapse?: () => void
+  onOpenBrowser?: () => void
 }) {
   const { profile, status } = useIywAccount(),
     [revision, setRevision] = useState(0)
@@ -29,6 +33,8 @@ export function AuxPanel({
   )
   return (
     <AuxWorkspace
+      onCollapse={onCollapse}
+      onOpenBrowser={onOpenBrowser}
       railSlot={railSlot}
       key={JSON.stringify([
         profile?.user_id,
@@ -41,7 +47,15 @@ export function AuxPanel({
   )
 }
 
-function AuxWorkspace({ railSlot }: { railSlot: HTMLElement | null }) {
+function AuxWorkspace({
+  railSlot,
+  onCollapse,
+  onOpenBrowser,
+}: {
+  railSlot: HTMLElement | null
+  onCollapse?: () => void
+  onOpenBrowser?: () => void
+}) {
   const t = useTranslations("Folder.auxPanel.tabs")
   const pluginText = useTranslations("PluginPanels")
   const { isOpen, activeTab } = useAuxPanelContext()
@@ -66,11 +80,15 @@ function AuxWorkspace({ railSlot }: { railSlot: HTMLElement | null }) {
         className="group/aux-panel h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar text-sidebar-foreground select-none"
         style={isOpen ? { display: "flex" } : undefined}
       >
-        <AuxPanelNavigation label={t("label")} panels={panels} />
+        <AuxPanelNavigation
+          label={t("label")}
+          panels={panels}
+          onCollapse={onCollapse}
+        />
         <div className="relative flex min-h-0 flex-1 flex-col">
           {(activeTab === "home" ||
             (activeTab.startsWith("app:") && !activeApp)) && (
-            <AuxPanelHome panels={panels} />
+            <AuxPanelHome panels={panels} onOpenBrowser={onOpenBrowser} />
           )}
           {activeTab === "artifacts" && <TaskArtifactsTab />}
           {activeTab === "file_tree" && <FileTreeTab />}

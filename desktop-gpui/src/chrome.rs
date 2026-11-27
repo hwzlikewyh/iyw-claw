@@ -57,12 +57,22 @@ impl Workspace {
                 )
                 .child(div().flex_1())
                 .child(
+                    Button::new("browser")
+                        .ghost()
+                        .small()
+                        .icon(IconName::Globe)
+                        .tooltip("内置浏览器")
+                        .accessibility_label("内置浏览器")
+                        .on_click(cx.listener(|s, _, w, cx| s.toggle_browser(w, cx))),
+                )
+                .child(
                     Button::new("aux-panel")
                         .ghost()
                         .small()
                         .icon(IconName::PanelRight)
-                        .tooltip("文件预览")
-                        .on_click(cx.listener(|s, _, w, cx| s.pick_file(w, cx))),
+                        .tooltip("切换辅助面板")
+                        .accessibility_label("切换辅助面板")
+                        .on_click(cx.listener(|s, _, w, cx| s.toggle_aux(w, cx))),
                 )
                 .child(
                     Button::new("search")

@@ -14,6 +14,7 @@ use source::{Projection, Record};
 use view::Turn;
 
 pub struct History {
+    pub(crate) navigation: crate::message_nav::Navigation,
     pub(super) layout: ListState,
     records: Vec<Rc<Record>>,
     rows: Vec<(String, Turn)>,
@@ -29,6 +30,7 @@ impl Default for History {
         let layout = ListState::new(2, ListAlignment::Top, px(800.));
         layout.set_follow_mode(FollowMode::Tail);
         Self {
+            navigation: Default::default(),
             records: Vec::new(),
             rows: Vec::new(),
             first: 0,
@@ -202,6 +204,11 @@ impl History {
             }
             self.rows.push((members[0].key.clone(), turn));
         }
+        self.navigation.rebuild(
+            self.rows
+                .iter()
+                .map(|(_, row)| (row.role(), row.content.as_str())),
+        );
         dirty
     }
 

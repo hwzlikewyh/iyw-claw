@@ -17,6 +17,7 @@ pub struct Home {
     pub independent: bool,
     pub collapsed: bool,
     pub sidebar_width: f32,
+    pub(crate) auxiliary_width: Option<f32>,
     pub resizing: bool,
     pub resize_grab_offset: std::rc::Rc<std::cell::Cell<f32>>,
     pub folded: bool,

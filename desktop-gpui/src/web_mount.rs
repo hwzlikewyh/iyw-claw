@@ -4,6 +4,39 @@ use gpui_webview::WebView;
 type Builder = wry::WebViewBuilder<'static>;
 type ResultView = Result<WebView, String>;
 
+pub fn browser(
+    profile: std::path::PathBuf,
+    configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> + 'static,
+    w: &Window,
+    cx: &App,
+    ready: impl FnOnce(ResultView, &mut Window, &mut App) + 'static,
+) {
+    #[cfg(windows)]
+    let parent = ParentWindow(w.to_async(cx));
+    w.spawn(cx, async move |cx| {
+        let mut profile = wry::WebContext::new(Some(profile));
+        let builder = configure(wry::WebViewBuilder::new_with_web_context(&mut profile));
+        #[cfg(windows)]
+        {
+            let raw = builder.build_as_child_async(&parent).await;
+            let _ = cx.update(|w, cx| {
+                ready(
+                    raw.map(|raw| WebView::new(raw, w, cx))
+                        .map_err(|e| e.to_string()),
+                    w,
+                    cx,
+                )
+            });
+        }
+        #[cfg(not(windows))]
+        let _ = cx.update(|w, cx| {
+            let result = WebView::build(builder, w, cx).map_err(|e| e.to_string());
+            ready(result, w, cx);
+        });
+    })
+    .detach();
+}
+
 // Windows 的同步 WebView2 构造会泵送嵌套消息，可能在 GPUI 借用期间运行下一项任务。
 pub fn mount(
     builder: Builder,

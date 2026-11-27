@@ -18,7 +18,7 @@ impl Workspace {
                 .child(self.welcome(window, cx))
                 .into_any_element();
         }
-        let log = self.message_list(cx);
+        let log = self.message_list(window, cx);
         v_flex()
             .flex_1()
             .min_w_0()
@@ -165,6 +165,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::appearance::Preferences::selected(cx).apply_zoom(window);
+        self.sync_aux_scope(window, cx);
         let mut main = h_flex()
             .flex_1()
             .min_h_0()
@@ -200,9 +201,50 @@ impl Render for Workspace {
                     .child(div().flex_1().min_h_0().child(preview.element())),
             );
         }
+        if let Some(browser) = self.browser.as_ref().filter(|b| b.read(cx).opened()) {
+            let surface = div()
+                .h_full()
+                .min_w_0()
+                .bg(cx.theme().background)
+                .border_l_1()
+                .border_color(cx.theme().border)
+                .child(browser.clone());
+            main = if window.viewport_size().width < px(768.) {
+                main.relative().child(surface.absolute().inset_0())
+            } else {
+                main.child(surface.flex_1())
+            };
+        }
+        if let Some(panel) = &self.auxiliary {
+            let narrow = window.viewport_size().width < px(768.);
+            let surface = div()
+                .h_full()
+                .border_l_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background)
+                .child(panel.clone());
+            main = if narrow {
+                main.relative().child(surface.absolute().inset_0())
+            } else {
+                main.child(
+                    div()
+                        .relative()
+                        .w(px(5.))
+                        .h_full()
+                        .flex_shrink_0()
+                        .child(self.aux_edge(cx)),
+                )
+                .child(surface.w(px(self.aux_width(window))).flex_shrink_0())
+            };
+        }
         v_flex()
             .size_full()
             .key_context("NativeWorkspace")
+            .on_action(
+                cx.listener(|s, _: &crate::conversation_tools::ToggleAuxPanel, w, cx| {
+                    s.toggle_aux(w, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|s, _: &crate::workspace_tabs::CloseTab, w, cx| {
                     if s.dialog_count == 0 && s.page_view.is_none() {

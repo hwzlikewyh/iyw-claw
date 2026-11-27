@@ -8,18 +8,23 @@ const ROW_GAP: f32 = 16.;
 const COLUMN_WIDTH: f32 = 866.;
 
 impl Workspace {
-    pub(super) fn message_list(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn message_list(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let owner = cx.weak_entity();
         let state = self.history.layout.clone();
         let observer = owner.clone();
         state.set_scroll_handler(move |event, _, cx| {
             let _ = observer.update(cx, |s, cx| {
-                if s.reading_history == event.is_following_tail {
+                let changed = s
+                    .history
+                    .navigation
+                    .update_current(event.visible_range.start, event.is_following_tail);
+                if changed || s.reading_history == event.is_following_tail {
                     s.reading_history = !event.is_following_tail;
                     cx.notify();
                 }
             });
         });
+        let narrow = f32::from(state.viewport_bounds().size.width) <= 930.;
         let list = list(state, move |index, w, cx| {
             let Some(owner) = owner.upgrade() else {
                 return div().into_any_element();
@@ -68,7 +73,11 @@ impl Workspace {
                         workspace.live_tail(&host, w, cx).into_any_element(),
                     )
                 };
-                div()
+                let mut frame = div();
+                if narrow {
+                    frame = frame.pl(rems(3.));
+                }
+                frame
                     .id(SharedString::from(key))
                     .w_full()
                     .flex()
@@ -93,7 +102,9 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(list);
+            .child(list)
+            .child(self.message_navigation(w, cx))
+            .child(self.conversation_tool_chips(cx));
         if self.reading_history && !self.streaming {
             let control = Button::new("return-latest")
                 .outline()

@@ -174,7 +174,10 @@ impl Render for NativeDialog {
             .width(f32::from(window.viewport_size().width))
             .min((f32::from(window.viewport_size().width) - 32.).max(0.));
         let radius = match self.layout {
-            DialogLayout::Project | DialogLayout::Manager | DialogLayout::ProjectReference => 10.,
+            DialogLayout::Project
+            | DialogLayout::Manager
+            | DialogLayout::ProjectReference
+            | DialogLayout::ConversationTools => 10.,
             DialogLayout::Image => 8.,
             DialogLayout::Account
             | DialogLayout::LoginGate

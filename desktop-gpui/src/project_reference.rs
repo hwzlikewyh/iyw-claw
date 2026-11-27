@@ -30,7 +30,7 @@ mod tree;
 mod view;
 #[path = "project_reference_workspace.rs"]
 mod workspace;
-use data::{Choice, Nodes};
+pub(crate) use data::{children, Choice, Nodes};
 
 struct Picker {
     owner: WeakEntity<Workspace>,

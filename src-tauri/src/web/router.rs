@@ -33,7 +33,10 @@ pub fn build_router(
 
     let token_for_ws = token.clone();
 
-    let api = Router::new()
+    let api = Router::new();
+    #[cfg(feature = "server-runtime")]
+    let api = api.merge(crate::browser::gpui_host::routes());
+    let api = api
         .route(
             "/conversation_share_action",
             post(handlers::conversation_share::action)

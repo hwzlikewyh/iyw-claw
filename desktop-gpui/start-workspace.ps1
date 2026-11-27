@@ -4,7 +4,8 @@ param(
     [string]$DesktopPath,
     [string]$StaticPath,
     [ValidateRange(200, 900)][Nullable[double]]$SidebarWidth,
-    [switch]$BackendOnly
+    [switch]$BackendOnly,
+    [string]$FallbackServerPath
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -32,6 +33,7 @@ function Get-RunningServerPath {
 $serverExe = Resolve-WorkspacePath $ServerPath @(
     (Join-Path $PSScriptRoot 'iyw-claw-server.exe'),
     (Get-RunningServerPath),
+    $FallbackServerPath,
     (Join-Path $repo 'src-tauri/target/release/iyw-claw-server.exe')
 ) 'ServerPath'
 if (!$BackendOnly) {
@@ -75,6 +77,7 @@ function New-Service {
     try { $rng.GetBytes($secret) } finally { $rng.Dispose() }
     $env:IYW_CLAW_TOKEN = [Convert]::ToBase64String($secret)
     $env:IYW_CLAW_HOST = '127.0.0.1'
+    $env:IYW_GPUI_BROWSER_HOST = '1'
     $env:IYW_CLAW_PORT = [string]$port
     $env:IYW_CLAW_DATA_DIR = Join-Path $privateDir 'data'
     $env:IYW_CLAW_HOME = $env:IYW_CLAW_DATA_DIR

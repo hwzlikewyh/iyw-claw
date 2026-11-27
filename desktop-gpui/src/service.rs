@@ -52,6 +52,42 @@ pub struct Catalog {
 }
 
 impl Service {
+    pub(crate) fn browser_socket(
+        &self,
+    ) -> Result<tungstenite::WebSocket<std::net::TcpStream>, String> {
+        use tungstenite::client::IntoClientRequest;
+        let url = url::Url::parse(&self.origin).map_err(|_| "本机服务地址无效")?;
+        let port = url.port().ok_or("本机服务端口缺失")?;
+        let timeout = Duration::from_secs(4);
+        let endpoint = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let stream =
+            std::net::TcpStream::connect_timeout(&endpoint, timeout).map_err(|e| e.to_string())?;
+        stream
+            .set_read_timeout(Some(timeout))
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(Some(timeout))
+            .map_err(|e| e.to_string())?;
+        let mut request = format!("ws://127.0.0.1:{port}/api/browser_workspace_host")
+            .into_client_request()
+            .map_err(|e| e.to_string())?;
+        request.headers_mut().insert(
+            "Authorization",
+            format!("Bearer {}", self.token)
+                .parse()
+                .map_err(|_| "本机浏览器凭据无效")?,
+        );
+        tungstenite::client(request, stream)
+            .map(|(socket, _)| socket)
+            .map_err(|e| match e {
+                tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))
+                    if matches!(response.status().as_u16(), 404 | 501) =>
+                {
+                    "当前内核缺少浏览器接口，请使用带浏览器支持的新版内核。".into()
+                }
+                _ => format!("连接本机浏览器服务失败：{e}"),
+            })
+    }
     pub fn web_login(&self) -> Result<String, String> {
         let origin = serde_json::to_string(&self.origin).map_err(|e| e.to_string())?;
         let token = serde_json::to_string(&*self.token).map_err(|e| e.to_string())?;

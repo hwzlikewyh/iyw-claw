@@ -17,6 +17,7 @@ pub enum DialogLayout {
     Standard,
     Project,
     ProjectReference,
+    ConversationTools,
     Account,
     LoginGate,
     Logout,
@@ -31,6 +32,7 @@ impl DialogLayout {
         match self {
             Self::Image => (viewport * 0.92).min(1200.),
             Self::ProjectReference => 576.,
+            Self::ConversationTools => 1152.,
             Self::Artifact | Self::Manager => 1024.,
             Self::Logout => 384.,
             Self::Standard | Self::Project => 448.,
@@ -147,6 +149,12 @@ impl Workspace {
     }
 
     pub(crate) fn show_web_layers(&self, visible: bool, cx: &mut App) {
+        if let Some(browser) = &self.browser {
+            browser.update(cx, |browser, cx| browser.show_active(visible, cx));
+        }
+        if let Some(panel) = &self.auxiliary {
+            panel.update(cx, |p, cx| p.set_visible(visible, cx));
+        }
         if let Some((_, page)) = &self.page_view {
             page.update(
                 cx,

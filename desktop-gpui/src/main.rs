@@ -11,6 +11,8 @@ mod appearance_palette;
 mod artifact_dialog;
 mod attachment;
 mod attachment_badge;
+mod auxiliary_resize;
+mod browser_panel;
 mod builtin_tool;
 mod chat_failure;
 mod chrome;
@@ -18,6 +20,7 @@ mod compact_selectors;
 mod composer_content;
 mod composer_field;
 mod composer_toolbar;
+mod conversation_tools;
 mod dialog_controls;
 mod directory_browser;
 mod display_preferences;
@@ -28,6 +31,7 @@ mod live_reply;
 mod message_entrance;
 mod message_image;
 mod message_list;
+mod message_nav;
 mod model_picker;
 mod model_picker_format;
 mod motion;
@@ -74,8 +78,8 @@ mod tray;
 mod turn_usage;
 mod update_dialog;
 mod web_mount;
-mod working_mark;
 mod window_geometry;
+mod working_mark;
 mod workspace;
 mod workspace_attachments;
 mod workspace_files;
@@ -130,6 +134,15 @@ fn main() {
             "ctrl-,"
         };
         cx.bind_keys([
+            KeyBinding::new(
+                if cfg!(target_os = "macos") {
+                    "cmd-e"
+                } else {
+                    "ctrl-e"
+                },
+                conversation_tools::ToggleAuxPanel,
+                Some("NativeWorkspace"),
+            ),
             KeyBinding::new(
                 settings_key,
                 workspace_settings::OpenSettings,

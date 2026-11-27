@@ -18,8 +18,10 @@ import { PluginPanelHome } from "./plugin-panel-home"
 
 export function AuxPanelHome({
   panels,
+  onOpenBrowser,
 }: {
   panels: ReturnType<typeof usePluginPanels>
+  onOpenBrowser?: () => void
 }) {
   const t = useTranslations("Folder.auxPanel")
   const tArtifacts = useTranslations("Folder.taskArtifacts")
@@ -34,7 +36,7 @@ export function AuxPanelHome({
       </h1>
       <div className="grid shrink-0 grid-cols-1 gap-x-3 px-3 py-4 @min-[480px]:grid-cols-2">
         <WorkspaceHomeAction enabled={hasWorkspace} />
-        <BrowserHomeAction />
+        <BrowserHomeAction onOpenBrowser={onOpenBrowser} />
         <ChangesHomeAction
           enabled={hasWorkspace && !!activeFolder?.git_branch}
         />
@@ -54,22 +56,23 @@ export function AuxPanelHome({
   )
 }
 
-function BrowserHomeAction() {
+function BrowserHomeAction({ onOpenBrowser }: { onOpenBrowser?: () => void }) {
   const t = useTranslations("Folder.auxPanel")
   const { setOpen } = useAuxPanelContext()
   const { state, openBrowser } = useBrowser()
   const { closePanel } = useInteractivePage()
   const browserVisible = useBrowserVisibility()
-  if (!browserVisible || !isLocalDesktop()) return null
+  if (!browserVisible || (!onOpenBrowser && !isLocalDesktop())) return null
   return (
     <HomeAction
       label={t("openBrowser")}
       icon={<Globe2 className="size-4" />}
-      disabled={!state?.capability.supported}
+      disabled={!onOpenBrowser && !state?.capability.supported}
       onClick={() => {
         closePanel()
         setOpen(false)
-        void openBrowser()
+        if (onOpenBrowser) onOpenBrowser()
+        else void openBrowser()
       }}
     />
   )
