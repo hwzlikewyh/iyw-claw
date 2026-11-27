@@ -1,10 +1,6 @@
 use super::*;
 use gpui_kit::component::ActiveTheme;
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 const HOVER_DELAY: Duration = Duration::from_millis(120);
 const SKIP_DELAY: Duration = Duration::from_millis(100);
@@ -56,14 +52,18 @@ impl Workspace {
         }
         cx.notify();
     }
-    pub(super) fn marker_events(&self, button: Button, index: usize, cx: &Context<Self>) -> Button {
+    pub(super) fn marker_events(
+        &self,
+        button: Button,
+        (index, marker): (usize, Entity<super::motion::Marker>),
+        cx: &Context<Self>,
+    ) -> Button {
         use gpui_kit::base::ElementExt;
-        let anchor = Rc::new(Cell::new(Bounds::default()));
-        let measure = anchor.clone();
+        let measure = marker.clone();
         button
-            .on_prepaint(move |bounds, _, _| measure.set(bounds))
+            .on_prepaint(move |bounds, _, cx| measure.read(cx).bounds.set(bounds))
             .on_hover(cx.listener(move |s, over: &bool, _, cx| {
-                s.marker_hover(index, anchor.get(), *over, cx)
+                s.marker_hover(index, marker.read(cx).bounds.get(), *over, cx)
             }))
     }
     pub(super) fn nav_card(&self, w: &Window, cx: &App) -> Option<impl IntoElement> {

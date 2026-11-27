@@ -3,6 +3,8 @@ use gpui_kit::{base::Button, component::v_flex, *};
 
 const PREVIEW_LIMIT: usize = 400;
 const MARKER_HEIGHT: f32 = 10.;
+#[path = "message_nav_motion.rs"]
+mod motion;
 #[path = "message_nav_preview.rs"]
 mod preview;
 #[path = "message_nav_text.rs"]
@@ -16,6 +18,7 @@ struct Entry {
 
 #[derive(Default)]
 pub(crate) struct Navigation {
+    pub(crate) generation: u64,
     hover: preview::Hover,
     entries: Vec<Entry>,
     active: usize,
@@ -82,7 +85,7 @@ impl Workspace {
         let list = uniform_list(
             "message-nav-list",
             count,
-            cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+            cx.processor(|s, range: std::ops::Range<usize>, w, cx| {
                 range
                     .filter_map(|i| {
                         let entry = s.history.navigation.entries.get(i)?;
@@ -93,7 +96,7 @@ impl Workspace {
                         } else {
                             i + 1 == s.history.navigation.entries.len()
                         };
-                        Some(s.nav_marker((i, row, active), label, cx))
+                        Some(s.nav_marker((i, row, active), label, w, cx))
                     })
                     .collect()
             }),
@@ -123,32 +126,35 @@ impl Workspace {
         &self,
         (index, row, active): (usize, usize, bool),
         label: SharedString,
-        cx: &Context<Self>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let c = Colors::get(cx);
         let hovered = self.history.navigation.hover.row == Some(index);
+        let resting = if active { 20. } else { 12. };
+        let owner = cx.weak_entity();
+        let marker = w.use_keyed_state(("message-marker-motion", index), cx, move |w, cx| {
+            motion::Marker::new(resting, (owner, index), w, cx)
+        });
+        let focus = marker.read(cx).focus.clone();
+        let expanded = hovered || focus.is_focused(w);
+        let width = marker.update(cx, |m, cx| {
+            m.width(if expanded { 32. } else { resting }, w, cx.reduce_motion())
+        });
         let bar = div()
             .h(px(2.))
-            .w(px(if hovered {
-                32.
-            } else if active {
-                20.
-            } else {
-                12.
-            }))
+            .w(px(width))
             .flex_shrink_0()
             .rounded_full()
-            .bg(if hovered {
+            .bg(if expanded {
                 c.foreground.opacity(0.8)
             } else if active {
                 c.foreground.opacity(0.7)
             } else {
                 c.muted_fg.opacity(0.35)
-            })
-            .group_hover("message-marker", move |s| {
-                s.w(px(32.)).bg(c.foreground.opacity(0.8))
             });
         let button = Button::new(("message-marker", index))
+            .track_focus(&focus)
             .group("message-marker")
             .accessibility_label(label)
             .w(px(40.))
@@ -158,15 +164,7 @@ impl Workspace {
             .flex()
             .items_center()
             .child(bar)
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.history.layout.scroll_to(ListOffset {
-                    item_ix: row,
-                    offset_in_item: px(0.),
-                });
-                s.history.navigation.update_current(row, false);
-                s.reading_history = true;
-                cx.notify();
-            }));
-        self.marker_events(button, index, cx)
+            .on_click(cx.listener(move |s, _, w, cx| s.jump_to_question(row, w, cx)));
+        self.marker_events(button, (index, marker), cx)
     }
 }

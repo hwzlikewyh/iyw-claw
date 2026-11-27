@@ -14,6 +14,7 @@ impl Workspace {
         let observer = owner.clone();
         state.set_scroll_handler(move |event, _, cx| {
             let _ = observer.update(cx, |s, cx| {
+                s.history.navigation.generation = s.history.navigation.generation.wrapping_add(1);
                 let changed = s
                     .history
                     .navigation
