@@ -5635,6 +5635,8 @@
     "defaultAgent": "默认 Agent",
     "defaultAgentNone": "跟随工作目录默认",
     "defaultAgentHint": "该渠道中的消息将直接与此 Agent 对话，无需指令。仅列出已安装的 Agent。",
+    "groupAutoReply": "群内自动应答",
+    "groupAutoReplyHint": "关闭后，群内 @ 机器人的消息仍会写入本地日志。",
     "dailyReport": "每日报告",
     "dailyReportTime": "推送时间",
     "nameRequired": "请输入渠道名称。",

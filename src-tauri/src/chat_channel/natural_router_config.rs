@@ -56,7 +56,11 @@ pub async fn get_chat_natural_router_config(
     let model = if catalog.iter().any(|id| *id == stored_model) {
         stored_model
     } else {
-        MANAGED_DEFAULT_MODEL.to_string()
+        catalog
+            .first()
+            .copied()
+            .unwrap_or(MANAGED_DEFAULT_MODEL)
+            .to_string()
     };
     let has_api_key = crate::commands::iyw_account::iyw_account_access_token_core(db)
         .await?
@@ -77,18 +81,19 @@ pub async fn set_chat_natural_router_config(
     input: ChatNaturalRouterConfigInput,
 ) -> Result<(), AppCommandError> {
     let model = input.model.trim();
-    if !crate::acp::model_catalog::all_model_ids().contains(&model) {
+    let available = crate::acp::model_catalog::all_model_ids().contains(&model);
+    if input.enabled && !available {
         return Err(AppCommandError::invalid_input(
             "Router model must be one of the managed Agent models",
         ));
     }
 
-    app_metadata_service::upsert_value(db, ENABLED_KEY, bool_string(input.enabled))
-        .await
-        .map_err(AppCommandError::from)?;
-    app_metadata_service::upsert_value(db, MODEL_KEY, model)
-        .await
-        .map_err(AppCommandError::from)?;
+    let tx = crate::db::begin_sqlite_write(db).await?;
+    app_metadata_service::upsert_value(&tx, ENABLED_KEY, bool_string(input.enabled)).await?;
+    if available {
+        app_metadata_service::upsert_value(&tx, MODEL_KEY, model).await?;
+    }
+    tx.commit().await.map_err(crate::db::error::DbError::from)?;
 
     Ok(())
 }

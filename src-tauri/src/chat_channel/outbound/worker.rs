@@ -190,7 +190,10 @@ async fn attempt(
     let backend = manager.backend_for(target.channel_id).await?;
     // 飞书/钉钉等 HTTP 出站不依赖入站 WS 健康；由各 backend 判断实际发送能力。
     match &envelope.payload {
-        Payload::Text { message } => backend.send_rich_message_to(&message.rich(), &target).await,
+        Payload::Text { message } => {
+            let visible = message.rich().for_delivery()?;
+            backend.send_rich_message_to(&visible, &target).await
+        }
         file @ Payload::File { .. } => {
             backend
                 .send_attachment_to(&payload::file(runtime, file).await?, &target)

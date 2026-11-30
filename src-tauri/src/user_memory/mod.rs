@@ -51,6 +51,8 @@ mod harvest_rescan;
 mod harvest_store;
 mod harvest_store_sql;
 mod helpers;
+mod internal_comments;
+pub(crate) use internal_comments::visible_text;
 mod index;
 mod index_candidates;
 mod index_checkpoint;
