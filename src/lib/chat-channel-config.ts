@@ -1,5 +1,20 @@
 import type { AgentType, ChannelType } from "@/lib/types"
 
+export function readGroupAutoReplyEnabled(configJson: string): boolean | null {
+  try {
+    const config = JSON.parse(configJson)
+    if (!config || Array.isArray(config) || typeof config !== "object") {
+      return null
+    }
+    return (
+      config.group_auto_reply_enabled === undefined ||
+      config.group_auto_reply_enabled === true
+    )
+  } catch {
+    return null
+  }
+}
+
 interface ChatChannelConfigFields {
   appId: string
   baseUrl: string
@@ -8,6 +23,7 @@ interface ChatChannelConfigFields {
   clientId: string
   /** Channel-level default agent; `null` falls through to the folder default. */
   defaultAgentType: AgentType | null
+  groupAutoReplyEnabled?: boolean
 }
 
 export function buildChatChannelConfig(
@@ -70,6 +86,9 @@ export function buildChatChannelConfigPatch(
   }
   if (channelType === "wecom_ai_bot") {
     patch.botId = fields.botId
+    if (fields.groupAutoReplyEnabled !== undefined) {
+      patch.groupAutoReplyEnabled = fields.groupAutoReplyEnabled
+    }
     patch.defaultChatid = fields.chatId
     patch.defaultChatType = 1
   }

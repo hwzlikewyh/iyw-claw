@@ -18,8 +18,7 @@ import {
 import { useTranslations } from "next-intl"
 import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useSidebarViewOptions } from "@/contexts/sidebar-view-options-context"
-import { useTabActions } from "@/contexts/tab-context"
-import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
+import { useProjectActions } from "./use-new-project"
 import {
   SidebarConversationList,
   type SidebarConversationListHandle,
@@ -55,8 +54,7 @@ export function Sidebar() {
   const td = useTranslations("SidebarDesign")
   const tTitleBar = useTranslations("Folder.folderTitleBar")
   const { isOpen, toggle, width } = useSidebarContext()
-  const { openChatModeTab } = useTabActions()
-  const { openConversations } = useWorkbenchRoute()
+  const { newConversation } = useProjectActions()
   const isMac = useIsMac()
   const { shortcuts } = useShortcutSettings()
   const isMobile = useIsMobile()
@@ -87,11 +85,9 @@ export function Sidebar() {
         toggleButtonRef.current
       )
   }, [isOpen])
-  const handleNewConversation = useCallback(() => {
-    openConversations()
-    openChatModeTab()
-    if (isMobile && isOpen) toggle()
-  }, [openChatModeTab, openConversations, isMobile, isOpen, toggle])
+  const handleNewConversation = useCallback(async () => {
+    if ((await newConversation()) && isMobile && isOpen) toggle()
+  }, [newConversation, isMobile, isOpen, toggle])
   const handleToggleExpandAll = () => {
     if (allExpanded) listRef.current?.collapseAll()
     else listRef.current?.expandAll()

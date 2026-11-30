@@ -285,6 +285,11 @@ pub(crate) async fn update_chat_channel_core_unlocked(
         crate::chat_channel::backends::wecom_agent::ensure_ready_config(&candidate)
             .map_err(AppCommandError::from)?;
     }
+    let policy_only = channel_type == ChannelType::WecomAiBot
+        && enabled.unwrap_or(current.enabled) == current.enabled
+        && patched_config.as_deref().is_some_and(|updated| {
+            crate::chat_channel::group_replies::policy_only_edit(&current.config_json, updated)
+        });
 
     let model = chat_channel_service::update(
         &db.conn,
@@ -298,6 +303,10 @@ pub(crate) async fn update_chat_channel_core_unlocked(
     )
     .await
     .map_err(AppCommandError::from)?;
+    if policy_only {
+        tracing::info!(channel_id = id, "[ChatChannel] group reply policy updated");
+        return Ok(ChatChannelInfo::from(model));
+    }
     let target_registration_error = register_default_target(db, &model, "update").await;
     let mut info = ChatChannelInfo::from(model);
     info.target_registration_error = target_registration_error;

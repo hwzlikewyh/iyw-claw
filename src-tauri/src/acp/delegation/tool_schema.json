@@ -1812,6 +1812,10 @@
             "base_url": { "type": "string" },
             "app_id": { "type": "string" },
             "bot_id": { "type": "string" },
+            "group_auto_reply_enabled": {
+              "type": "boolean",
+              "description": "WeCom AI Bot only. Set false to log incoming group messages without starting tasks or sending automatic replies. Defaults to true."
+            },
             "client_id": { "type": "string" },
             "default_target": { "type": "string" },
             "default_target_type": {

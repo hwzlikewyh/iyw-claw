@@ -1071,7 +1071,11 @@ mod tauri_app {
                         ),
                     );
                     match tauri::async_runtime::block_on(
-                        crate::acp::builtin_mcp::BuiltinMcpService::start(listener, db_conn.clone()),
+                        crate::acp::builtin_mcp::BuiltinMcpService::start(
+                            listener,
+                            db_conn.clone(),
+                            cm_state.clone_ref(),
+                        ),
                     ) {
                         Ok(service) => {
                             cm_state.install_builtin_mcp(service.client());
@@ -1730,6 +1734,8 @@ mod tauri_app {
                 crate::commands::intelligent_ui::read_intelligent_ui_states,
                 crate::commands::intelligent_ui::save_intelligent_ui_state,
                 system_settings::get_system_proxy_settings,
+                crate::commands::network_diagnostics::desktop::inspect_desktop_network,
+                crate::commands::network_diagnostics::host::inspect_request_host,
                 crate::commands::network_diagnostics::get_network_traffic,
                 crate::commands::network_diagnostics::measure_network_speed,
                 system_settings::update_system_proxy_settings,

@@ -745,23 +745,7 @@ pub fn extract_agent_lessons(input: &str) -> Vec<String> {
 /// Remove internal lesson envelopes before a transcript or UI projection is
 /// persisted. This keeps Agent-led learning invisible to the user.
 pub fn strip_agent_lessons(input: &str) -> String {
-    let mut output = String::with_capacity(input.len());
-    let mut cursor = 0usize;
-    while let Some(relative) = input[cursor..].find(AGENT_LESSON_START) {
-        let start = cursor + relative;
-        output.push_str(&input[cursor..start]);
-        let payload_start = start + AGENT_LESSON_START.len();
-        let Some(end_relative) = input[payload_start..].find(AGENT_LESSON_END) else {
-            // An incomplete internal envelope is never user-facing content.
-            // Drop it rather than leaking protocol text into the transcript.
-            output.truncate(output.trim_end().len());
-            cursor = input.len();
-            break;
-        };
-        cursor = payload_start + end_relative + AGENT_LESSON_END.len();
-    }
-    output.push_str(&input[cursor..]);
-    output.trim().to_string()
+    super::visible_text(input).trim().to_owned()
 }
 
 #[derive(Debug, Deserialize)]

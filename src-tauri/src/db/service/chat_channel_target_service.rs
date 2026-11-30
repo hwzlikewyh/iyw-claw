@@ -13,6 +13,11 @@ use crate::db::error::DbError;
 
 pub const SOURCE_DEFAULT: &str = "default";
 pub const SOURCE_INBOUND: &str = "known_conversation";
+pub const SOURCE_RECEIVE_ONLY: &str = "receive_only";
+
+pub(crate) fn sendable(model: &chat_channel_target::Model) -> bool {
+    model.is_default || matches!(model.source.as_str(), SOURCE_INBOUND | SOURCE_RECEIVE_ONLY)
+}
 
 pub struct TargetMetadata<'a> {
     pub display_name: &'a str,
@@ -161,7 +166,7 @@ pub async fn resolve(
     let model = find_by_target_id(conn, channel_id, target_id)
         .await?
         .ok_or_else(|| DbError::NotFound(format!("channel target {target_id}")))?;
-    if !model.is_default && model.source != SOURCE_INBOUND {
+    if !sendable(&model) {
         return Err(DbError::Validation(
             "channel target is not sendable".to_string(),
         ));
@@ -273,11 +278,11 @@ async fn update_existing(
 ) -> Result<chat_channel_target::Model, DbError> {
     crate::keyring_store::set_channel_target(&existing.target_id, update.payload)
         .map_err(DbError::Migration)?;
-    let keep_default = existing.is_default || update.is_default;
-    let source = if existing.source == SOURCE_INBOUND || update.source == SOURCE_INBOUND {
-        SOURCE_INBOUND
-    } else {
-        update.source
+    let (source, keep_default) = match (update.source, existing.source.as_str()) {
+        (SOURCE_RECEIVE_ONLY, SOURCE_DEFAULT) => (SOURCE_DEFAULT, existing.is_default),
+        (SOURCE_RECEIVE_ONLY, _) => (SOURCE_RECEIVE_ONLY, false),
+        (SOURCE_INBOUND, _) | (_, SOURCE_INBOUND) => (SOURCE_INBOUND, existing.is_default || update.is_default),
+        _ => (update.source, existing.is_default || update.is_default),
     };
     let mut active = existing.into_active_model();
     active.display_name = Set(safe_label(update.display_name));

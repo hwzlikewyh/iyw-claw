@@ -92,6 +92,9 @@ function Get-ConnectionLogFields {
     param($Entry)
     $fields = $Entry.fields
     $result = @{}
+    if ($fields.phase -eq 'cloud_response' -and [string]$fields.cloud_request_id -match '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') {
+        $result.cloud_request_id = [string]$fields.cloud_request_id
+    }
     $enums = @{
         phase = @('ready','route_prepared','request_failed','received','cloud_send_failed','cloud_headers_timeout','cloud_response')
         proxy_policy = @('transport_default','respect_system_proxy')

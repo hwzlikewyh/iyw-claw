@@ -218,6 +218,17 @@ export function ModelOptionList({
                     }
                   >
                     {rows.map((row, flatIndex) => {
+                      if (row.kind === "divider") {
+                        return (
+                          <div
+                            key={row.key}
+                            role="presentation"
+                            className="px-2 py-1"
+                          >
+                            <div className="border-t border-border" />
+                          </div>
+                        )
+                      }
                       if (row.kind === "header") {
                         return (
                           <div

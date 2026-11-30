@@ -65,6 +65,7 @@ export function useComposerPluginSelection(input: {
       selectPlugin(context.tabId, {
         pluginId: selected.id,
         pluginSlug: selected.slug,
+        skillIds: selected.skills.map((skill) => skill.id),
         version: selected.version,
         label: selected.label,
         appKey: "",

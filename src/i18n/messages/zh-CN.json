@@ -902,6 +902,9 @@
     }
   },
   "SidebarDesign": {
+    "addProject": "添加项目",
+    "remoteProjectPath": "输入远程电脑上的项目文件夹路径",
+    "projectSelectionFailed": "项目尚未切换。请等待当前操作完成，或关闭多余会话标签后重试。",
     "workspace": "工作空间",
     "workbench": "工作台",
     "newProject": "新建项目",
@@ -1523,8 +1526,8 @@
         "description": "在当前文件夹中创建新的对话标签"
       },
       "open_folder": {
-        "title": "打开文件夹",
-        "description": "打开文件夹选择器并在新窗口中打开"
+        "title": "添加项目",
+        "description": "选择或新建文件夹，并将其设为当前项目"
       },
       "open_settings": {
         "title": "打开设置",
@@ -3413,7 +3416,7 @@
     },
     "folderNameDropdown": {
       "fallbackFolderName": "文件夹",
-      "openFolder": "打开文件夹",
+      "openFolder": "添加项目",
       "opened": "已打开",
       "recentOpen": "最近打开"
     },
@@ -4015,16 +4018,25 @@
           "sdkMissing": "{agent} SDK 尚未安装"
         },
         "backendErrors": {
-          "insufficientBalance": "余额不足，请充值后重试。",
-          "authenticationFailed": "认证失败，请检查账号配置。",
-          "permissionDenied": "当前账号没有访问权限。",
-          "rateLimited": "请求过于频繁，请稍后重试。",
-          "quotaExceeded": "可用额度已用完，请调整额度后重试。",
-          "modelUnavailable": "当前模型不可用，请开通或更换模型后重试。",
+          "insufficientBalance": "点数余额不足，请充值或切换空间后重试。",
+          "authenticationFailed": "登录或认证失败，请重新登录后重试；仍有问题请联系管理员。",
+          "permissionDenied": "当前账号或空间没有访问权限，请切换空间或联系管理员。",
+          "rateLimited": "请求过于频繁或并发过多，请稍后重试。",
+          "quotaExceeded": "可用额度已用完，请调整额度、切换空间或联系空间管理员。",
+          "modelUnavailable": "当前模型不可用，请更换模型，或联系管理员确认使用权限。",
           "requestTimeout": "请求超时，请稍后重试。",
           "networkError": "未能收到服务的完整响应。请稍后重试。",
           "serviceUnavailable": "服务暂时不可用，请稍后重试。",
           "requestFailed": "请求失败，请稍后重试。",
+          "workspaceSwitching": "空间正在切换或尚未确认，请等待切换完成，或刷新账号信息后重试。",
+          "contextTooLong": "对话或输入内容超过模型上下文限制，请压缩上下文、减少内容，或新建会话。",
+          "requestTooLarge": "本次消息或附件过大，请减少内容、缩小附件或分批发送。",
+          "contentRejected": "模型服务因内容限制拒绝了本次请求，请调整输入或附件后重试。",
+          "modelOverloaded": "模型当前繁忙，请稍后重试或更换模型。",
+          "sessionUnavailable": "当前会话已失效或无法恢复，请重新打开会话；仍失败时请新建会话。",
+          "toolProtocolError": "模型返回的工具调用格式不兼容，请重试，或更换支持工具调用的模型。",
+          "outputLimitReached": "本轮回复已达到长度上限，可以继续生成，或将任务拆成多次完成。",
+          "invalidRequest": "当前模型无法处理本次请求，请调整输入或附件，或更换模型后重试。",
           "modelStreamInterrupted": "模型服务中途断开，这一轮没有完成。连接仍可使用，可以重试或继续；如果反复出现，请换个模型或稍后再试。",
           "sessionRebindRequired": "运行时在对话分叉后异常退出，原助理无法确定该恢复哪个会话，未自动重连。请重新打开对话以继续。",
           "workerContentRecoveryFailed": "本轮已结束，但未能核对完整输出，请打开会话历史查看结果。",
@@ -4066,6 +4078,79 @@
           "continuePrompt": "继续完成当前任务。"
         },
         "modelNetwork": {
+          "host": {
+            "sample": "应用运行主机 · {time} 采样",
+            "gateway": "当前到模型网关",
+            "dns": "DNS {time} 毫秒",
+            "tcp": "TCP 握手 {time} 毫秒",
+            "http": "入口 HEAD / 返回 HTTP {code}，耗时 {time} 毫秒",
+            "cpu": "整机 CPU 使用率 {percent}%（采样 {time} 毫秒）",
+            "cpuUnknown": "整机 CPU · 未取得采样",
+            "ram": "可用内存 {free} / {total} GiB · {state}",
+            "ramUnknown": "内存 · 未取得采样",
+            "space": "模型请求临时盘可用 {free} / {total} GiB",
+            "spaceUnknown": "模型请求临时盘 · 未取得容量",
+            "diskOk": "临时文件 {bytes} 字节 · 写入并刷盘 {write} 毫秒 · 读回校验通过 {read} 毫秒",
+            "diskError": "临时文件{stage}失败 · {reason}",
+            "osCode": "系统错误码 {code}",
+            "unavailable": "未取得应用运行主机的诊断结果",
+            "observed": "当前采样发现：{finding}",
+            "recorded": "本次失败的现场检查",
+            "highCpu": "CPU 采样使用率达到 90%",
+            "lowSpace": "模型请求临时盘可用空间不足 256 MiB",
+            "slowDisk": "本次 4 KiB 临时文件写入刷盘或读回耗时超过 1 秒",
+            "sampleFailure": {
+              "busy": "上一次磁盘检测仍在等待操作系统响应",
+              "timeout": "临时盘检测在 4 秒内未完成",
+              "unavailable": "未取得磁盘读写结果"
+            },
+            "stage": {
+              "create": "创建",
+              "write": "写入",
+              "sync": "刷盘",
+              "read": "读回",
+              "verify": "校验"
+            },
+            "io": {
+              "full": "临时盘空间已满",
+              "denied": "当前账号没有临时文件访问权限",
+              "readonly": "临时文件系统只读",
+              "quota": "临时盘配额已用尽",
+              "io": "临时文件 I/O 错误"
+            },
+            "memory": {
+              "comfortable": "内存余量充足",
+              "shrinking": "可用内存已低于应用预留值",
+              "emergency": "可用内存已低于应用紧急阈值",
+              "unknown": "未取得内存压力状态"
+            },
+            "network": {
+              "configuration": "未能读取网关目标或创建探测客户端",
+              "dns": "网关域名解析失败",
+              "dnsTimeout": "网关 DNS 查询在 2 秒内未完成",
+              "tcp": "连接网关 TCP 端口失败",
+              "tcpTimeout": "网关 TCP 握手在 2 秒内未完成",
+              "tls": "网关 TLS 握手或证书校验失败",
+              "http": "网关入口未返回 HTTP 响应头",
+              "httpTimeout": "网关入口 HTTP 探测在 3 秒内未收到响应头"
+            },
+            "reported": {
+              "full": "本次请求失败，错误报告磁盘空间已满。",
+              "quota": "本次请求失败，错误报告存储配额已用尽。",
+              "denied": "原助理模型网关访问本机请求暂存文件时被拒绝。",
+              "readonly": "请求写入失败，错误报告文件系统只读。",
+              "memory": "本次请求报告内存分配失败。",
+              "storage": "原助理模型网关访问请求暂存文件时发生 I/O 错误。",
+              "budget": "原助理模型网关已用完并发请求的暂存额度。",
+              "dns": "本次请求报告目标主机域名解析失败。",
+              "tls": "本次请求报告 TLS 握手或证书校验失败。",
+              "connect": "本次请求与目标主机建立连接失败。",
+              "timeout": "原助理模型网关发往云端的请求已超时。"
+            }
+          },
+          "reconnectWait": "第 {attempt}/{max} 次重连",
+          "retryIn": "{seconds} 秒后重试",
+          "reconnectNow": "正在第 {attempt}/{max} 次重连…",
           "retrying": "已收到你的消息，正在自动重试模型请求。",
           "attempts": "第 {count} 次重试",
           "disconnected": "本轮模型回复未完成。你可以在当前对话中重试。",
@@ -4074,43 +4159,45 @@
           "target": {
             "internet": "本机到测速节点",
             "app_server": "本机到应用服务端",
-            "server_outbound": "应用服务端网络"
+            "server_outbound": "应用服务端到测速节点"
           },
           "status": {
             "healthy": "正常",
             "slow": "响应较慢",
             "failed": "检测失败",
-            "unknown": "无法确认"
+            "unknown": "无法确认",
+            "busy": "测速正在使用，本次未采样"
           },
           "latency": "{value} 毫秒",
           "failure": {
-            "dns": "域名解析失败，当前网络的 DNS 服务可能不可用。",
-            "timeout": "连接等待超时，网络可能拥塞或连接不稳定。",
-            "tls": "安全连接建立失败，请检查系统时间和本机安全软件。",
-            "refused": "连接被拒绝，目标服务或代理可能未运行。",
-            "reset": "连接被中断，请检查网络线路或代理连接。",
-            "unavailable": "未能完成网络检测，暂时无法确定具体原因。"
-          },
-          "action": {
-            "internet": "请检查 Wi-Fi/网线、路由器及本机 VPN 或代理连接后重试。",
-            "app_server": "请检查本机网络、Wi-Fi/网线和代理软件是否正常。",
-            "server_outbound": "服务端或模型服务可能暂时不可用，请稍后重试。"
+            "dns": "域名解析失败",
+            "timeout": "探测请求超时",
+            "tls": "TLS 握手或证书校验失败",
+            "refused": "目标拒绝连接",
+            "reset": "连接中断",
+            "unavailable": "探测未完成，未取得可分类的错误"
           },
           "applicationProxy": "原助理应用代理",
           "proxy": {
-            "enabled": "已开启。如果本机检测失败，请确认代理软件正在运行且代理设置正确。",
-            "disabled": "应用代理开关已关闭。系统代理或 VPN/TUN 状态无法确认。",
-            "unknown": "当前无法读取应用代理设置；系统代理或 VPN/TUN 状态也无法确认。"
+            "enabled": "已开启",
+            "disabled": "已关闭",
+            "unknown": "未能读取应用设置"
           },
-          "summary": {
-            "localNetworkAndProxy": "本机到测速节点的检测失败，且原助理应用代理已开启。请先确认代理软件正在运行、代理设置正确，再检查 Wi-Fi/网线和路由器。",
-            "localNetwork": "本机到测速节点连接失败。请检查 Wi-Fi/网线、路由器和本机 VPN/代理后重试。",
-            "clientOrServer": "本机未能连接应用服务端，目前无法区分本机网络和服务端连接问题。请检查 Wi-Fi/网线及代理后重试。",
-            "remoteConnection": "本机可访问测速节点，但无法连接应用服务端。请检查远程地址或本机代理，再稍后重试。",
-            "server": "本机侧网络检测已完成，问题可能在应用服务端或模型服务，请稍后重试。",
-            "slow": "本机网络可达但响应较慢，可能影响模型连接；请检查当前网络或代理线路。",
-            "unknown": "暂时无法确定具体原因。请检查本机网络后重试。",
-            "reachable": "本机网络检测正常，当前波动可能发生在应用服务端或模型服务。"
+          "gateway": {
+            "timeout": "本机模型网关已收到云端返回的 HTTP 504。云端网关报告等待上游响应超时。要定位具体超时服务，需要查这次请求的服务端日志。",
+            "unavailable": "本机模型网关已收到云端返回的 HTTP 503。服务端报告当前无法处理这次模型请求。",
+            "badResponse": "本机模型网关已收到云端返回的 HTTP 502。云端网关报告从上游收到无效响应。"
+          },
+          "windows": {
+            "on": "开启",
+            "off": "关闭",
+            "unreadable": "未能读取",
+            "manual": "Windows 手动代理 · {state}",
+            "pac": "Windows 自动配置脚本（PAC）· {state}",
+            "listening": "代理 {address} · TCP 连接成功",
+            "unreachable": "代理 {address} · TCP 连接失败",
+            "tunnelReadFailed": "Windows 活动隧道网卡 · 未能读取网卡列表",
+            "tunnels": "Windows 已识别的活动 VPN、PPP 或隧道网卡 · {count} 个"
           }
         },
         "claudeApiRetry": {
@@ -4606,6 +4693,16 @@
         "emptyConversation": "当前会话暂无消息。",
         "assistantName": "原助理",
         "turnCompleted": "已完成",
+        "turnEnded": "回复结束",
+        "turnInterrupted": "回复中断",
+        "turnStopped": "已停止",
+        "turnUnconfirmed": "未返回结果",
+        "turnInterruptedHint": "回复中断，可能是网络或模型波动。",
+        "turnStoppedHint": "本轮回复已停止。",
+        "turnUnconfirmedHint": "本轮未返回结果。",
+        "turnContinue": "点击继续",
+        "turnContinuing": "正在继续…",
+        "turnContinueFailed": "暂未发送成功，请重试。",
         "expandArchivedSegments": "查看前 {count} 段",
         "collapseArchivedSegments": "收起前 {count} 段",
         "collapseConversation": "收起本次对话",
@@ -5424,11 +5521,11 @@
       "showRemainingLines": "显示剩余 {count} 行"
     },
     "conversationContextBar": {
-      "folderTitle": "工作文件夹",
+      "folderTitle": "当前项目",
       "branchTitle": "工作分支",
-      "searchFolder": "搜索文件夹...",
+      "searchFolder": "搜索项目...",
       "searchBranch": "搜索分支...",
-      "noFolders": "暂无文件夹",
+      "noFolders": "暂无项目",
       "noBranches": "暂无分支",
       "noBranch": "（无分支）",
       "chatModeLabel": "无文件夹模式",
@@ -5616,6 +5713,8 @@
     "defaultAgent": "默认 Agent",
     "defaultAgentNone": "跟随工作目录默认",
     "defaultAgentHint": "该渠道中的消息将直接与此 Agent 对话，无需指令。仅列出已安装的 Agent。",
+    "groupAutoReply": "群内自动应答",
+    "groupAutoReplyHint": "关闭后，群内 @ 机器人的消息仍会写入本地日志。",
     "dailyReport": "每日报告",
     "dailyReportTime": "推送时间",
     "nameRequired": "请输入渠道名称。",

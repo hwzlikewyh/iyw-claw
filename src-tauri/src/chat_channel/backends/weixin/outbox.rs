@@ -87,6 +87,7 @@ async fn record_unsent(
         ChatChannelError::SendFailed(reason) if reason.starts_with("PROVIDER_REJECTED:") => {
             "delivery_blocked"
         }
+        ChatChannelError::ConfigurationInvalid(_) => "delivery_blocked",
         _ => "delivery_unknown",
     };
     if let Err(store_error) =
@@ -103,13 +104,17 @@ async fn record_unsent(
 }
 
 async fn send_item(request: &DrainRequest<'_>, text: &str) -> Result<(), ChatChannelError> {
+    let text = crate::user_memory::visible_text(text);
+    if text.trim().is_empty() {
+        return Err(ChatChannelError::ConfigurationInvalid("EMPTY_MESSAGE".into()));
+    }
     WeixinBackend::do_send(SendRequest {
         client: request.client,
         base_url: request.base_url,
         bot_token: request.bot_token,
         to_user_id: request.to_user_id,
         context_token: request.context_token,
-        item: super::protocol::text_item(text),
+        item: super::protocol::text_item(&text),
         database: request.database,
         channel_id: request.channel_id,
         reply_context: request.reply_context,

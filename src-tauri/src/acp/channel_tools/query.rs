@@ -35,9 +35,7 @@ impl ChannelToolService {
             .map_err(|_| "TARGET_QUERY_FAILED".to_string())?;
         let targets = rows
             .into_iter()
-            .filter(|row| {
-                row.is_default || row.source == chat_channel_target_service::SOURCE_INBOUND
-            })
+            .filter(chat_channel_target_service::sendable)
             .filter(|row| {
                 input
                     .target_kind
@@ -55,7 +53,10 @@ impl ChannelToolService {
         input: Result<ListMessagesInput, String>,
     ) -> Result<Value, String> {
         let input = input?;
-        ensure_channel(&self.db, input.channel_id).await?;
+        let channel = chat_channel_service::get_by_id(&self.db.conn, input.channel_id)
+            .await
+            .map_err(|_| "CHANNEL_QUERY_FAILED".to_string())?
+            .ok_or_else(|| "CHANNEL_NOT_FOUND".to_string())?;
         let limit = input
             .limit
             .unwrap_or(DEFAULT_MESSAGE_LIMIT)
@@ -90,7 +91,10 @@ impl ChannelToolService {
             .flatten()
             .map(encode_cursor)
             .transpose()?;
-        let messages = rows.into_iter().map(MessageView::from).collect::<Vec<_>>();
+        let messages = rows
+            .into_iter()
+            .map(|row| MessageView::from_model(row, &channel.channel_type))
+            .collect::<Vec<_>>();
         Ok(json!({ "messages": messages, "next_cursor": next_cursor }))
     }
 }
@@ -134,12 +138,4 @@ fn validate_status(value: Option<&str>) -> Result<(), String> {
         None | Some("sent" | "failed") => Ok(()),
         Some(_) => Err("INVALID_STATUS".to_string()),
     }
-}
-
-async fn ensure_channel(db: &crate::db::AppDatabase, channel_id: i32) -> Result<(), String> {
-    chat_channel_service::get_by_id(&db.conn, channel_id)
-        .await
-        .map_err(|_| "CHANNEL_QUERY_FAILED".to_string())?
-        .map(|_| ())
-        .ok_or_else(|| "CHANNEL_NOT_FOUND".to_string())
 }

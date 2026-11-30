@@ -1,11 +1,12 @@
 use chrono::Utc;
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
+    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, Set,
 };
 
 pub(crate) use super::maintenance::ROUND_LIMIT as CLEANUP_ROUND_LIMIT;
+use crate::chat_channel::types::IncomingCommand;
 use crate::db::entities::{chat_channel, chat_channel_message_log};
 use crate::db::error::DbError;
 
@@ -104,8 +105,95 @@ pub async fn create_log_for_target_returning(
     provider_message_id: Option<String>,
     target_id: Option<String>,
 ) -> Result<chat_channel_message_log::Model, DbError> {
+    insert_log(
+        conn,
+        channel_id,
+        direction,
+        message_type,
+        LogText::Preview(content_preview),
+        status,
+        error_detail,
+        trace_id,
+        provider_message_id,
+        target_id,
+    )
+    .await
+}
+
+enum LogText<'a> {
+    Preview(&'a str),
+    WecomGroup(&'a str),
+}
+
+pub(crate) async fn log_inbound(
+    conn: &DatabaseConnection,
+    cmd: &IncomingCommand,
+    target_id: Option<String>,
+) -> Result<bool, DbError> {
+    let full = crate::chat_channel::group_replies::applies(cmd);
+    let Some(provider_id) = cmd.provider_message_id.as_deref().filter(|_| full) else {
+        insert_inbound(conn, cmd, target_id).await?;
+        return Ok(true);
+    };
+    let tx = crate::db::begin_sqlite_write(conn).await?;
+    // 接收队列满时由 WebSocket 直接记账，与分发器共用同一个去重事务。
+    let seen = chat_channel_message_log::Entity::find()
+            .select_only()
+            .column(chat_channel_message_log::Column::Id)
+            .filter(chat_channel_message_log::Column::ChannelId.eq(cmd.channel_id))
+            .filter(chat_channel_message_log::Column::Direction.eq("inbound"))
+            .filter(chat_channel_message_log::Column::ProviderMessageId.eq(provider_id))
+            .into_tuple::<i32>()
+            .one(&tx).await?;
+    if seen.is_none() {
+        insert_inbound(&tx, cmd, target_id).await?;
+    }
+    tx.commit().await?;
+    Ok(seen.is_none())
+}
+
+async fn insert_inbound(
+    conn: &impl ConnectionTrait,
+    cmd: &IncomingCommand,
+    target_id: Option<String>,
+) -> Result<(), DbError> {
+    let text = if crate::chat_channel::group_replies::applies(cmd) {
+        LogText::WecomGroup(&cmd.command_text)
+    } else {
+        LogText::Preview(cmd.command_text.trim())
+    };
+    let kind = if cmd.attachments.is_empty() { "command_query" } else { "attachment" };
+    insert_log(
+        conn,
+        cmd.channel_id,
+        "inbound",
+        kind,
+        text,
+        "sent",
+        None,
+        Some(cmd.message_trace_id.clone()),
+        cmd.provider_message_id.clone(),
+        target_id,
+    )
+    .await?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn insert_log(
+    conn: &impl ConnectionTrait,
+    channel_id: i32,
+    direction: &str,
+    message_type: &str,
+    text: LogText<'_>,
+    status: &str,
+    error_detail: Option<String>,
+    trace_id: Option<String>,
+    provider_message_id: Option<String>,
+    target_id: Option<String>,
+) -> Result<chat_channel_message_log::Model, DbError> {
     let (content_preview, error_detail) =
-        protected_log_fields(conn, channel_id, content_preview, error_detail).await?;
+        protected_log_fields(conn, channel_id, text, error_detail).await?;
     let active = chat_channel_message_log::ActiveModel {
         id: NotSet,
         channel_id: Set(channel_id),
@@ -123,19 +211,22 @@ pub async fn create_log_for_target_returning(
 }
 
 async fn protected_log_fields(
-    conn: &DatabaseConnection,
+    conn: &impl ConnectionTrait,
     channel_id: i32,
-    content: &str,
+    text: LogText<'_>,
     error_detail: Option<String>,
 ) -> Result<(String, Option<String>), DbError> {
     let channel = chat_channel::Entity::find_by_id(channel_id)
         .one(conn)
         .await?;
-    let sensitive = channel
-        .as_ref()
-        .map(|model| model.channel_type == "wecom_agent")
-        .unwrap_or(true);
-    if !sensitive {
+    let channel_type = channel.as_ref().map(|model| model.channel_type.as_str());
+    let content = match text {
+        LogText::WecomGroup(raw) if channel_type == Some("wecom_ai_bot") => {
+            return Ok((raw.to_owned(), error_detail));
+        }
+        LogText::Preview(raw) | LogText::WecomGroup(raw) => raw,
+    };
+    if !matches!(channel_type, Some("wecom_agent") | None) {
         return Ok((truncate_preview(content), error_detail));
     }
     Ok((

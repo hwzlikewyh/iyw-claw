@@ -42,8 +42,8 @@ export async function prepareDeferredPluginForSend(
   if (!ready || !current()) return
   if (!["unchecked", "legacy"].includes(ready.view.state))
     throw Error("插件尚未准备好，请在能力市场检查配置后重新发送")
-  await preparePluginSkills(plugin, context)
-  if (!current()) return
+  const prepared = await preparePluginSkills(plugin, context)
+  if (!prepared || !current()) return
   const apps = await readPluginPanels(ready.conversationId, transport)
   if (!current()) return
   if (usePluginComposerContext.getState().entries[tabId]?.selected !== selected)
@@ -51,7 +51,10 @@ export async function prepareDeferredPluginForSend(
   const app = apps.find(
     (item) => item.pluginId === selected.pluginId && item.state === "available"
   )
-  selectComposerPlugin(tabId, app ?? selected)
+  selectComposerPlugin(tabId, {
+    ...(app ?? selected),
+    skillIds: prepared.skills.map((skill) => skill.id),
+  })
   if (app && useTabStore.getState().activeTabId === tabId)
     requestPluginApplicationOpen(app)
 }

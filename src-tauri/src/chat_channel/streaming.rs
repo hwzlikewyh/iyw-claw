@@ -61,6 +61,8 @@ pub(crate) async fn update(
     update: (&str, bool),
 ) -> Result<SentMessageId, String> {
     let (content, finished) = update;
+    let visible = crate::user_memory::visible_text(content);
+    let content = visible.as_ref();
     if content.trim().is_empty() || content.len() > MAX_CONTENT_BYTES {
         return Err("INVALID_STREAM_CONTENT".into());
     }
