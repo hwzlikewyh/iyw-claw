@@ -1176,6 +1176,7 @@ export interface SessionModeStateInfo {
 export interface SessionConfigSelectOptionInfo {
   value: string
   name: string
+  displayGroup?: string
   description?: string | null
   iconUrl?: string | null
   priceMultiplier?: number | null
