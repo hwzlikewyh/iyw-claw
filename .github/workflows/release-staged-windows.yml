@@ -278,7 +278,10 @@ jobs:
           if ($env:SIGNED_ARTIFACT_ID -notmatch '^\d+$') { throw 'signed artifact ID must be numeric' }
           New-Item -ItemType Directory -Force -Path $env:SIGNED_INSTALLER_DIR | Out-Null
           $outer = Join-Path $env:SIGNED_INSTALLER_DIR 'signed-artifact.zip'
-          curl.exe --silent --show-error --fail --location --retry 3 --connect-timeout 30 --max-time 900 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $outer "https://api.github.com/repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID/zip"
+          $env:NO_PROXY = 'api.github.com,github.com,objects.githubusercontent.com,*.githubusercontent.com'
+          $token = gh auth token
+          if ($LASTEXITCODE -ne 0 -or !$token) { throw 'cannot read the run token' }
+          curl.exe --noproxy '*' --silent --show-error --fail --location --retry 3 --connect-timeout 30 --max-time 900 --header "Authorization: Bearer $token" --header 'Accept: application/vnd.github+json' --output $outer "https://api.github.com/repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID/zip"
           if ($LASTEXITCODE -ne 0) { throw 'signed artifact download failed' }
           if ((Get-Item -LiteralPath $outer).Length -le 0) { throw 'signed artifact download is empty' }
           if ($env:SIGNED_ARTIFACT_SHA256 -and (Get-FileHash -LiteralPath $outer -Algorithm SHA256).Hash.ToLower() -ne $env:SIGNED_ARTIFACT_SHA256.ToLower()) { throw 'signed artifact SHA-256 mismatch' }
