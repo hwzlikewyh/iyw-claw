@@ -581,7 +581,9 @@ jobs:
           import { appendFileSync } from 'node:fs'
           import { readFileSync } from 'node:fs'
           import { join } from 'node:path'
-          const { publishWindowsPayload } = await import('file:///' + process.argv[1].replace(/\\/g, '/').replace(/^\//, '') + '/src-tauri/scripts/windows-payload.mjs')
+          const root = process.env.STAGING_PAYLOAD_ROOT
+          if (!root) throw new Error('staging payload root is missing')
+          const { publishWindowsPayload } = await import('file:///' + root.replace(/\\/g, '/').replace(/^\//, '') + '/src-tauri/scripts/windows-payload.mjs')
           process.env.IYW_CLAW_STAGING_DIR ??= process.env.RUNNER_TEMP + '/iyw-windows-staging'
           const webview = join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe')
           process.env.IYW_WEBVIEW2_SETUP = webview
@@ -604,6 +606,7 @@ jobs:
           Push-Location $payloadRoot
           try {
             $global:LASTEXITCODE = 0
+            $env:STAGING_PAYLOAD_ROOT = $payloadRoot
             node $target $payloadRoot $log
             if ($LASTEXITCODE -ne 0) { throw 'Windows payload upload failed' }
           } finally {
