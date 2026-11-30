@@ -6,6 +6,10 @@ use sysinfo::{MacAddr, Networks};
 
 use crate::app_error::AppCommandError;
 
+#[cfg(feature = "tauri-runtime")]
+pub mod desktop;
+mod gateway_probe;
+pub mod host;
 mod probe;
 
 #[derive(Debug, Serialize)]
