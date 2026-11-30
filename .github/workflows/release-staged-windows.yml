@@ -32,6 +32,10 @@ on:
         description: "Expected SHA-256 of the signed artifact ZIP"
         required: false
         type: string
+      signed_run_id:
+        description: "Run ID owning the signed installer artifact (fallback when the artifact API is restricted)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -272,16 +276,29 @@ jobs:
         env:
           SIGNED_ARTIFACT_ID: ${{ inputs.signed_artifact_id }}
           SIGNED_ARTIFACT_SHA256: ${{ inputs.signed_artifact_sha256 }}
+          SIGNED_RUN_ID: ${{ inputs.signed_run_id }}
           SIGNED_INSTALLER_DIR: ${{ runner.temp }}\iyw-signed-installer
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
         run: |
           if ($env:SIGNED_ARTIFACT_ID -notmatch '^\d+$') { throw 'signed artifact ID must be numeric' }
           New-Item -ItemType Directory -Force -Path $env:SIGNED_INSTALLER_DIR | Out-Null
           $outer = Join-Path $env:SIGNED_INSTALLER_DIR 'signed-artifact.zip'
-          $env:NO_PROXY = 'api.github.com,github.com,objects.githubusercontent.com,*.githubusercontent.com'
           $token = gh auth token
           if ($LASTEXITCODE -ne 0 -or !$token) { throw 'cannot read the run token' }
-          curl.exe --noproxy '*' --silent --show-error --fail --location --retry 3 --connect-timeout 30 --max-time 900 --header "Authorization: Bearer $token" --header 'Accept: application/vnd.github+json' --output $outer "https://api.github.com/repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID/zip"
+          gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID" | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            # 运行令牌只能读取本工作流自己的产物：回退到发起本次运行的签名运行。
+            $run = gh api "repos/$env:GH_REPO/actions/runs/$env:SIGNED_RUN_ID"
+            if ($LASTEXITCODE -ne 0 -or !$run) { throw 'signed run lookup failed' }
+            $run = $run | ConvertFrom-Json
+            $own = @($run.artifacts | Where-Object { $_.name -like "*$($env:TEST_VERSION)*" -and !$_.expired } | Select-Object -First 1)
+            if ($own.Count -ne 1) { throw 'signed run has no unexpired installer artifact' }
+            Write-Host "Falling back to run $($env:SIGNED_RUN_ID) artifact $($own[0].id)"
+            $url = $own[0].archive_download_url
+          } else {
+            $url = "https://api.github.com/repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID/zip"
+          }
+          curl.exe --silent --show-error --fail --location --retry 3 --connect-timeout 30 --max-time 900 --header "Authorization: Bearer $token" --header 'Accept: application/vnd.github+json' --output $outer $url
           if ($LASTEXITCODE -ne 0) { throw 'signed artifact download failed' }
           if ((Get-Item -LiteralPath $outer).Length -le 0) { throw 'signed artifact download is empty' }
           if ($env:SIGNED_ARTIFACT_SHA256 -and (Get-FileHash -LiteralPath $outer -Algorithm SHA256).Hash.ToLower() -ne $env:SIGNED_ARTIFACT_SHA256.ToLower()) { throw 'signed artifact SHA-256 mismatch' }
