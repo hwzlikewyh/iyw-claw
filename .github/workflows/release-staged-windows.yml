@@ -52,7 +52,7 @@ env:
 
 jobs:
   build-staging:
-    if: ${{ inputs.staging_run_id == '' && inputs.staging_asset_id == '' && inputs.signed_artifact_id == '' }}
+    if: ${{ inputs.staging_run_id == '' && inputs.staging_asset_id == '' && !(inputs.signed_artifact_id != '' && inputs.signed_artifact_sha256 != '') }}
     name: Build unsigned Windows staging input
     runs-on: windows-2022
     timeout-minutes: 120
