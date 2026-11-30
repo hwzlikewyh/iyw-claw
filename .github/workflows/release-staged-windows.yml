@@ -245,6 +245,7 @@ jobs:
             src-tauri/native-share/windows
             src-tauri/scripts
             .release-tools
+            .github
 
       - name: Apply signing compatibility scripts
         shell: pwsh
@@ -253,6 +254,16 @@ jobs:
           Copy-Item -LiteralPath .signing-tools/src-tauri/scripts/finalize-staged-windows.mjs -Destination src-tauri/scripts/finalize-staged-windows.mjs -Force
           Copy-Item -LiteralPath .signing-tools/src-tauri/scripts/native-share-main-identity.mjs -Destination src-tauri/scripts/native-share-main-identity.mjs -Force
           Copy-Item -LiteralPath .signing-tools/src-tauri/native-share/windows/prepare-main-manifest.ps1 -Destination src-tauri/native-share/windows/prepare-main-manifest.ps1 -Force
+          # 发布工具的 payload 打包脚本位于 .release-tools/src-tauri，按仓库内路径补齐。
+          foreach ($file in @('windows-payload.mjs', 'windows-payload-zip.ps1', 'verify-payload-inputs.ps1')) {
+            $source = Join-Path '.signing-tools/.release-tools/src-tauri' $file
+            if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
+              # 工具目录未随工作流更新时，使用仓库内的同一份脚本。
+              $source = Join-Path '.signing-tools/src-tauri/scripts' $file
+            }
+            if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "payload script is missing: $file" }
+            Copy-Item -LiteralPath $source -Destination (Join-Path 'src-tauri/scripts' $file) -Force
+          }
 
       - uses: pnpm/action-setup@v4
         with:
@@ -317,6 +328,7 @@ jobs:
           Write-Host 'REUSED-SIGNED-INSTALLER'
 
       - name: Download unsigned staging artifact
+        if: inputs.signed_artifact_id == ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -526,7 +538,15 @@ jobs:
           $log = Join-Path $assets 'payload.log'
           $node = @'
           import { appendFileSync } from 'node:fs'
-          import { publishWindowsPayload } from './.signing-tools/.release-tools/.github/scripts/release/windows-payload-release.mjs'
+          import { publishWindowsPayload } from './.signing-tools/.github/scripts/release/windows-payload-release.mjs'
+          import { readFileSync } from 'node:fs'
+          import { join } from 'node:path'
+          process.env.IYW_CLAW_STAGING_DIR ??= process.env.RUNNER_TEMP + '/iyw-windows-staging'
+          const webview = join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe')
+          process.env.IYW_WEBVIEW2_SETUP = webview
+          process.env.IYW_UNIFIED_INSTALLER = process.env.IYW_UNIFIED_INSTALLER ?? join(process.argv[1], 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis', `原助理_${process.env.RELEASE_VERSION}_x64-setup.exe`)
+          const versioned = JSON.parse(readFileSync(join(process.argv[1], 'src-tauri/tauri.conf.json'), 'utf8')).version
+          if (versioned !== process.env.RELEASE_VERSION) throw new Error(`source version ${versioned} does not match ${process.env.RELEASE_VERSION}`)
           const log = process.argv[2]
           const write = (m) => { appendFileSync(log, m + '\n'); console.log(m) }
           await publishWindowsPayload({
