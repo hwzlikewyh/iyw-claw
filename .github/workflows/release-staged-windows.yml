@@ -314,6 +314,10 @@ jobs:
               $info.CreateNoWindow = $true
               $info.RedirectStandardInput = $true
               foreach ($argument in @('--config', '-', '--fail', '--silent', '--show-error', '--location', '--connect-timeout', '30', '--max-time', '900')) { $info.ArgumentList.Add($argument) }
+              $release = gh api "repos/$env:GH_REPO/releases/tags/v$($env:TEST_VERSION)"
+              if ($LASTEXITCODE -ne 0 -or !$release) { throw 'release lookup failed' }
+              $release = $release | ConvertFrom-Json
+              $releaseId = $release.id
               $upload = [Diagnostics.Process]::Start($info)
               $uploadUrl = 'https://uploads.github.com/repos/' + $env:GH_REPO + '/releases/' + $releaseId + '/assets?name=iyw-claw_' + $env:TEST_VERSION + '_x64-setup.exe'
               $upload.StandardInput.WriteLine('url = "' + $uploadUrl + '"')
