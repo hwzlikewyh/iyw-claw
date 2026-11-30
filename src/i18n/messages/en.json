@@ -5636,6 +5636,8 @@
     "defaultAgent": "Default Agent",
     "defaultAgentNone": "Follow folder default",
     "defaultAgentHint": "Messages in this channel chat with this agent — no commands needed. Only installed agents are listed.",
+    "groupAutoReply": "Automatically reply in group chats",
+    "groupAutoReplyHint": "When off, group mentions are still saved to the local message log.",
     "dailyReport": "Daily Report",
     "dailyReportTime": "Report Time",
     "nameRequired": "Channel name is required.",

@@ -97,7 +97,7 @@ pub fn create_backend(
                     ))
                 })?;
             Ok(Box::new(wecom_ai_bot::WecomAiBotBackend::new(
-                channel_id, cfg, token,
+                (channel_id, database), cfg, token,
             )))
         }
         ChannelType::Dingtalk => {

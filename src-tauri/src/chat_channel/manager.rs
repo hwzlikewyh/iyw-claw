@@ -322,7 +322,8 @@ impl ChatChannelManager {
                 .backend
                 .clone()
         };
-        backend.send_rich_message(message).await
+        let visible = message.clone().for_delivery()?;
+        backend.send_rich_message(&visible).await
     }
 
     pub(super) async fn backend_for(
@@ -339,12 +340,15 @@ impl ChatChannelManager {
     }
 
     pub async fn send_to_all(&self, message: &RichMessage) {
+        let Ok(message) = message.clone().for_delivery() else {
+            return;
+        };
         let backends: Vec<Arc<dyn ChatChannelBackend>> = {
             let channels = self.inner.channels.lock().await;
             channels.values().map(|ch| ch.backend.clone()).collect()
         };
         for backend in backends {
-            let _ = backend.send_rich_message(message).await;
+            let _ = backend.send_rich_message(&message).await;
         }
     }
 

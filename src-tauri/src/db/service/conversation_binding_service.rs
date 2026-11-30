@@ -103,13 +103,13 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-fn is_group_chat(target: &ChannelMessageTarget, metadata: &serde_json::Value) -> bool {
+pub(crate) fn is_group_chat(target: &ChannelMessageTarget, metadata: &serde_json::Value) -> bool {
     chat_type_value(metadata)
         .or_else(|| target.provider_payload.as_ref().and_then(chat_type_value))
         .unwrap_or(false)
 }
 
-fn chat_type_value(value: &serde_json::Value) -> Option<bool> {
+pub(crate) fn chat_type_value(value: &serde_json::Value) -> Option<bool> {
     const TYPE_KEYS: [&str; 5] = [
         "chat_type",
         "chattype",
