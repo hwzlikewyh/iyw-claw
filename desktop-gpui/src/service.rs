@@ -2,6 +2,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{io::Read, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Mutex};
 
 const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
 
@@ -10,6 +11,7 @@ pub struct Service {
     client: ureq::Agent,
     pub origin: String,
     token: Arc<str>,
+    owned_connections: Arc<Mutex<HashMap<i32, String>>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -17,6 +19,10 @@ pub struct Project {
     pub id: i32,
     pub name: String,
     pub path: String,
+    pub parent_id: Option<i32>,
+    pub git_branch: Option<String>,
+    #[serde(default)]
+    pub kind: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -54,7 +60,7 @@ pub struct Catalog {
 impl Service {
     pub(crate) fn browser_socket(
         &self,
-    ) -> Result<tungstenite::WebSocket<std::net::TcpStream>, String> {
+    ) -> Result<Option<tungstenite::WebSocket<std::net::TcpStream>>, String> {
         use tungstenite::client::IntoClientRequest;
         let url = url::Url::parse(&self.origin).map_err(|_| "本机服务地址无效")?;
         let port = url.port().ok_or("本机服务端口缺失")?;
@@ -77,21 +83,20 @@ impl Service {
                 .parse()
                 .map_err(|_| "本机浏览器凭据无效")?,
         );
-        tungstenite::client(request, stream)
-            .map(|(socket, _)| socket)
-            .map_err(|e| match e {
-                tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))
-                    if matches!(response.status().as_u16(), 404 | 501) =>
-                {
-                    "当前内核缺少浏览器接口，请使用带浏览器支持的新版内核。".into()
-                }
-                _ => format!("连接本机浏览器服务失败：{e}"),
-            })
+        match tungstenite::client(request, stream) {
+            Ok((socket, _)) => Ok(Some(socket)),
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)))
+                if matches!(response.status().as_u16(), 404 | 501) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(format!("连接本机浏览器服务失败：{error}")),
+        }
     }
     pub fn web_login(&self) -> Result<String, String> {
         let origin = serde_json::to_string(&self.origin).map_err(|e| e.to_string())?;
         let token = serde_json::to_string(&*self.token).map_err(|e| e.to_string())?;
-        Ok(format!("if(window===window.top && location.origin==={origin} && (location.pathname==='/workspace'||location.pathname==='/workspace/panel'||location.pathname==='/native-market'||location.pathname.startsWith('/settings/')))localStorage.setItem('iyw-claw_token',{token});"))
+        Ok(format!("if(window===window.top && location.origin==={origin} && (location.pathname==='/workspace'||location.pathname==='/workspace/panel'||location.pathname==='/plugin-window'||location.pathname==='/native-market'||location.pathname.startsWith('/settings/')))localStorage.setItem('iyw-claw_token',{token});"))
     }
     pub fn local() -> Result<Self, String> {
         let port = std::env::var("IYW_GPUI_SERVICE_PORT")
@@ -113,6 +118,7 @@ impl Service {
             client: config.into(),
             origin: format!("http://127.0.0.1:{port}"),
             token: token.into(),
+            owned_connections: Default::default(),
         })
     }
 
@@ -158,6 +164,9 @@ impl Service {
             .post(format!("{}/api/{}", self.origin, command))
             .header("Authorization", format!("Bearer {}", self.token));
         let request = match command {
+            "acp_side_question" => request.config().timeout_global(Some(Duration::from_secs(
+                if data["request"]["action"] == "ask" { 210 } else { 20 }
+            ))).build(),
             "acp_prepare_session"
             | "acp_reserve_prepared_workspace"
             | "acp_cancel_prepared_session" => request
@@ -199,7 +208,7 @@ impl Service {
     }
 
     pub fn catalog(&self) -> Result<Catalog, String> {
-        let projects = self.call("list_open_folders", json!({}))?;
+        let projects = self.call("list_open_folder_details", json!({}))?;
         let mut agents: Vec<Agent> = self.call("acp_list_agents", json!({}))?;
         agents.retain(|agent| agent.enabled);
         Ok(Catalog { projects, agents })
@@ -238,12 +247,27 @@ impl Service {
                 choice.connect_response_style.clone(),
             );
         }
-        self.call(
+        let binding: String = self.call(
             "acp_connect",
             json!({"agentType":conversation.agent_type,"workingDir":project.path,
             "conversationId":(!prepared || conversation.external_id.is_some()).then_some(conversation.id),"sessionId":conversation.external_id,
             "preferredModeId":choice.mode,"preferredConfigValues":config}),
-        )
+        )?;
+        if let Ok(mut owned) = self.owned_connections.lock() {
+            owned.insert(conversation.id, binding.clone());
+        }
+        Ok(binding)
+    }
+
+    pub(crate) fn owns_connection(&self, conversation: i32, binding: &str) -> bool {
+        self.owned_connections.lock().is_ok_and(|owned|
+            owned.get(&conversation).is_some_and(|id| id == binding))
+    }
+
+    pub(crate) fn forget_connection(&self, conversation: i32) {
+        if let Ok(mut owned) = self.owned_connections.lock() {
+            owned.remove(&conversation);
+        }
     }
 }
 

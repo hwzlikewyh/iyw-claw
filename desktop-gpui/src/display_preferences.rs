@@ -127,6 +127,7 @@ pub struct Display {
     pub editor: FontChoice,
     pub terminal: FontChoice,
     pub wrap: bool,
+    pub hide_browser: bool,
 }
 fn interface_font() -> FontChoice {
     FontChoice {
@@ -139,6 +140,10 @@ impl Global for Display {}
 struct LoadedFonts(HashSet<String>);
 impl Global for LoadedFonts {}
 impl Display {
+    pub(crate) fn browser_hidden(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|display| display.hide_browser)
+    }
     fn file() -> Option<PathBuf> {
         Some(
             PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
@@ -202,6 +207,10 @@ impl Display {
     }
     pub fn web_script(&self, prefs: Preferences, notify: bool) -> String {
         let mut keys: BTreeMap<String, String> = BTreeMap::new();
+        keys.insert(
+            "workspace:browser-visible".into(),
+            (!self.hide_browser).to_string(),
+        );
         for (scope, font) in [
             ("ui", &self.ui),
             ("editor", &self.editor),

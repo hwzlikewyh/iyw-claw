@@ -31,7 +31,7 @@ export function PluginPanelFrame({
   sync?: PluginPanelSyncState
   refresh?: () => void
   moving?: boolean
-  onClose?: () => Promise<boolean>
+  onClose?: () => void
   onOpenComplete?: () => void
   onRetry?: () => Promise<void>
   onDetach?: () => Promise<boolean>
@@ -40,6 +40,25 @@ export function PluginPanelFrame({
   const authorityLost = usePluginPanelAuthority(tab)
   const revoked = authorityLost || sync?.forbidden
   const expanded = fullscreen && !revoked
+  useEffect(() => {
+    if (
+      !visible ||
+      !expanded ||
+      location.pathname.replace(/\/$/, "") !== "/workspace/panel"
+    )
+      return
+    const view = new URLSearchParams(location.search).get("view")
+    const ipc = (
+      window as Window & { ipc?: { postMessage: (value: string) => void } }
+    ).ipc
+    if (!view || !ipc) return
+    const resize = (expanded: boolean) =>
+      ipc.postMessage(
+        JSON.stringify({ view, action: "expandPlugin", expanded })
+      )
+    resize(true)
+    return () => resize(false)
+  }, [visible, expanded])
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const onOpenCompleteRef = useRef(onOpenComplete)
@@ -142,7 +161,7 @@ function PanelContent({
   refresh?: () => void
   fullscreen: boolean
   setFullscreen: (value: boolean) => void
-  onClose?: () => Promise<boolean>
+  onClose?: () => void
   ready: boolean
   failed: boolean
   setReady: (value: boolean) => void
@@ -160,14 +179,7 @@ function PanelContent({
         label={tab.label}
         fullscreen={fullscreen}
         toggle={() => setFullscreen(!fullscreen)}
-        close={
-          onClose
-            ? async () => {
-                if (!window.confirm(t("closeConfirm"))) return
-                if (!(await onClose())) window.alert(t("closeFailed"))
-              }
-            : undefined
-        }
+        close={onClose}
         detach={
           onDetach
             ? () => {
@@ -179,48 +191,56 @@ function PanelContent({
         }
         moving={moving}
       />
-      <div className="relative min-h-0 flex-1">
-        {revoked ? null : tab.kind === "studio-url" ? (
-          <StudioFileFrame
-            key={tab.id}
-            enabled={visible && !moving}
-            src={tab.url}
-            title={tab.label}
-            className="size-full border-0 bg-background"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-pointer-lock allow-popups"
-            allow="clipboard-read; clipboard-write; fullscreen"
-            referrerPolicy="no-referrer"
-            onLoad={() => {
-              setReady(true)
-              setFailed(false)
-              onOpenComplete?.()
-            }}
-            onError={() => {
-              setFailed(true)
-              onOpenComplete?.()
-            }}
-          />
-        ) : (
-          <PluginAppHost
-            {...tab.response}
-            fill
-            toolUpdate={sync?.update}
-            onReady={() => {
-              setReady(true)
-              setFailed(false)
-              onOpenComplete?.()
-            }}
-            onFailure={() => {
-              setFailed(true)
-              onOpenComplete?.()
-            }}
-            displayMode={fullscreen ? "fullscreen" : "inline"}
-            onDisplayModeRequest={(mode) => {
-              setFullscreen(mode === "fullscreen")
-              return mode
-            }}
-          />
-        )}
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-auto">
+        <div
+          className={
+            tab.appKey === "app-editor-open-editor"
+              ? "h-full min-w-[48rem]"
+              : "h-full"
+          }
+        >
+          {revoked ? null : tab.kind === "studio-url" ? (
+            <StudioFileFrame
+              key={tab.id}
+              enabled={visible && !moving}
+              src={tab.url}
+              title={tab.label}
+              className="size-full border-0 bg-background"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-pointer-lock allow-popups"
+              allow="clipboard-read; clipboard-write; fullscreen"
+              referrerPolicy="no-referrer"
+              onLoad={() => {
+                setReady(true)
+                setFailed(false)
+                onOpenComplete?.()
+              }}
+              onError={() => {
+                setFailed(true)
+                onOpenComplete?.()
+              }}
+            />
+          ) : (
+            <PluginAppHost
+              {...tab.response}
+              fill
+              toolUpdate={sync?.update}
+              onReady={() => {
+                setReady(true)
+                setFailed(false)
+                onOpenComplete?.()
+              }}
+              onFailure={() => {
+                setFailed(true)
+                onOpenComplete?.()
+              }}
+              displayMode={fullscreen ? "fullscreen" : "inline"}
+              onDisplayModeRequest={(mode) => {
+                setFullscreen(mode === "fullscreen")
+                return mode
+              }}
+            />
+          )}
+        </div>
         {!revoked && !ready && !failed && (
           <div
             className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground"

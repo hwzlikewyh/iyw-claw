@@ -12,10 +12,12 @@ import { requestPluginAppTeardown } from "@/lib/plugin-app-teardown"
 import { reportPluginWindowReady } from "@/lib/plugin-panel-window"
 import type { McpPluginPanelTab } from "./use-plugin-panel-tabs"
 import { connectPluginWindowRelay } from "@/lib/plugin-window-relay"
+import { nativePluginWindowView } from "@/lib/native-plugin-window"
 
 export function usePluginWindowRelay(relayId: string, conversationId: number) {
   const [ready, setReady] = useState(false)
   useEffect(() => {
+    if (nativePluginWindowView()) return
     const timer = setTimeout(() => {
       void reportPluginWindowReady("原对话窗口未响应，请重试").catch(
         console.error
@@ -30,7 +32,7 @@ export function usePluginWindowRelay(relayId: string, conversationId: number) {
       stop()
     }
   }, [relayId, conversationId])
-  return ready
+  return ready || nativePluginWindowView() !== null
 }
 
 const SYNC_INTERVAL_MS = 5_000
@@ -89,6 +91,7 @@ export function usePluginWindowClose(
   const t = useTranslations("PluginPanels")
   const isUnavailable = useEffectEvent(() => unavailable)
   useEffect(() => {
+    if (nativePluginWindowView()) return
     let disposed = false
     let closing = false
     let unlisten: (() => void) | undefined

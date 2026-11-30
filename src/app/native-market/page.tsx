@@ -14,8 +14,9 @@ import { AppToaster } from "@/components/ui/app-toaster"
 
 function Market() {
   const { status } = useIywAccount()
+  const requested = useSearchParams().get("section")
   const section =
-    useSearchParams().get("section") === "connectors" ? "connectors" : "all"
+    requested === "connectors" || requested === "plugins" ? requested : "all"
   if (status === "checking") return <MarketLoading />
   return (
     <StartupLoginGate>

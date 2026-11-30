@@ -9,10 +9,13 @@ import { AuxPanelHome } from "./aux-panel-home"
 import { TaskArtifactsTab } from "./aux-panel-artifacts-tab"
 import { FileTreeTab } from "./aux-panel-file-tree-tab"
 import { useIywAccount } from "@/contexts/iyw-account-context"
-import { isDesktop, onTransportChange } from "@/lib/transport"
+import { onTransportChange } from "@/lib/transport"
+import { canDetachPluginWindow } from "@/lib/native-plugin-window"
 import { isPluginPanelVisibleForConversation } from "@/lib/plugin-panel"
 import { usePluginPanels } from "./use-plugin-panels"
 import { PluginPanelFrame } from "./plugin-panel-frame"
+import { usePluginCloseConfirmation } from "./plugin-close-confirmation"
+import { useNativePluginDetach } from "./use-native-plugin-detach"
 import { AuxPanelNavigation } from "./plugin-panel-navigation"
 import { CollapsedPluginRail } from "./collapsed-plugin-rail"
 
@@ -60,6 +63,8 @@ function AuxWorkspace({
   const pluginText = useTranslations("PluginPanels")
   const { isOpen, activeTab } = useAuxPanelContext()
   const panels = usePluginPanels()
+  const detach = useNativePluginDetach(panels.detach)
+  const confirmation = usePluginCloseConfirmation(panels.close)
   const activeApp = panels.tabs.find(
     (tab) =>
       `app:${tab.id}` === activeTab &&
@@ -82,7 +87,9 @@ function AuxWorkspace({
       >
         <AuxPanelNavigation
           label={t("label")}
-          panels={panels}
+          panels={{ ...panels, detach: detach.request }}
+          requestClose={confirmation.request}
+          closing={confirmation.closing}
           onCollapse={onCollapse}
         />
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -100,9 +107,11 @@ function AuxWorkspace({
               sync={panels.updates.states[tab.id]}
               refresh={panels.updates.refresh}
               moving={panels.detachingId === tab.id}
-              onClose={() => panels.close(tab.id)}
+              onClose={() => confirmation.request(tab.id)}
               onRetry={() => panels.retry(tab.id)}
-              onDetach={isDesktop() ? () => panels.detach(tab) : undefined}
+              onDetach={
+                canDetachPluginWindow() ? () => detach.request(tab) : undefined
+              }
               onOpenComplete={() => panels.finishOpening(tab)}
             />
           ))}
@@ -122,6 +131,8 @@ function AuxWorkspace({
           )}
         </div>
       </aside>
+      {confirmation.dialog}
+      {detach.dialog}
     </>
   )
 }

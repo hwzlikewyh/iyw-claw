@@ -8,6 +8,7 @@ import { StudioFileFrame } from "./studio-file-frame"
 import { openOpenfilmStudio, type PluginPanelChoice } from "@/lib/plugin-panel"
 import { reportPluginWindowReady } from "@/lib/plugin-panel-window"
 import { toErrorMessage } from "@/lib/app-error"
+import { nativePluginWindowView } from "@/lib/native-plugin-window"
 
 const PAGE_READY_TIMEOUT_MS = 60_000
 type StudioInput = PluginPanelChoice & { conversationId: number }
@@ -21,13 +22,15 @@ export function DetachedStudioPanel({ input }: { input: StudioInput }) {
   )
   return (
     <main className="fixed inset-0 flex min-h-0 flex-col bg-background text-foreground">
-      <AppTitleBar
-        left={
-          <span data-tauri-drag-region className="truncate text-sm">
-            {input.label}
-          </span>
-        }
-      />
+      {!nativePluginWindowView() && (
+        <AppTitleBar
+          left={
+            <span data-tauri-drag-region className="truncate text-sm">
+              {input.label}
+            </span>
+          }
+        />
+      )}
       <StudioContent
         url={url}
         error={error}
@@ -55,7 +58,8 @@ function StudioContent({
       {error}
     </p>
   ) : url ? (
-    <StudioFileFrame enabled
+    <StudioFileFrame
+      enabled
       src={url}
       title={label}
       className="min-h-0 w-full flex-1 border-0"

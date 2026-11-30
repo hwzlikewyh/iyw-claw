@@ -14,6 +14,7 @@ import { usePluginPanelChoices } from "./use-plugin-panel-choices"
 import { usePluginPanelTabs } from "./use-plugin-panel-tabs"
 import { usePluginPanelUpdates } from "./use-plugin-panel-updates"
 import { useInstalledPluginOpen } from "./use-installed-plugin-open"
+import { useNativePluginOpen } from "./use-native-plugin-open"
 import { usePluginPanelRetry } from "./use-plugin-panel-retry"
 import { toast } from "sonner"
 import { useConversationPanelTransfer } from "./use-conversation-panel-transfer"
@@ -70,6 +71,24 @@ export function usePluginPanels() {
     visible ? activeTab : null
   )
   const selection = useInstalledPluginOpen(tabs)
+  useNativePluginOpen({ tabId, ...catalog, open: selection.open })
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (resumed.current || !conversationId || !catalog.choices.length) return
+    const query = new URLSearchParams(location.search)
+    if (query.get("conversation") !== String(conversationId)) return
+    const slug = query.get("openEditor")
+    if (!slug) return
+    resumed.current = true
+    const app = catalog.choices.find(
+      (item) =>
+        item.pluginSlug === slug &&
+        item.version === query.get("editorVersion") &&
+        item.appKey === "app-editor-open-editor"
+    )
+    if (app) void selection.open(app)
+    else toast.error("编辑器安装状态已变化，请刷新插件列表")
+  }, [catalog.choices, conversationId, selection])
   const retry = usePluginPanelRetry({
     tabs: tabs.tabs,
     close: tabs.close,

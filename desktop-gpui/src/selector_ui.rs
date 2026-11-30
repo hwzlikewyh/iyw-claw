@@ -2,7 +2,7 @@ use crate::{
     appearance::Colors, selector_data::Setting, selector_state::Scope, workspace::Workspace,
 };
 use gpui_kit::{
-    component::Disableable,
+    component::{Disableable, Sizable},
     component::{
         button::{Button, ButtonVariants},
         h_flex,
@@ -69,6 +69,7 @@ impl Workspace {
         let c = Colors::get(cx);
         let trigger = Button::new("model-selector")
             .ghost()
+            .xsmall()
             .h(px(24.))
             .rounded_full()
             .px(px(10.))
@@ -127,12 +128,15 @@ pub(crate) fn setting_button(
     let c = Colors::get(cx);
     Button::new(SharedString::from(format!("selector:{}", setting.id)))
         .ghost()
+        .xsmall()
         .h(px(24.))
         .rounded_full()
         .px_2()
         .text_size(px(12.))
         .text_color(c.muted_fg)
-        .label(format!("{name} ▾"))
+        .label(name.clone())
+        .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::ChevronDown)
+            .size(rems(0.75)).text_color(c.muted_fg))
         .tooltip(setting.label.clone())
         .accessibility_label(format!("{}：{name}", setting.label))
         .disabled(disabled)

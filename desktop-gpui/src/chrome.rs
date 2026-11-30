@@ -2,6 +2,7 @@ use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::Button, button::ButtonVariants, h_flex, Icon, IconName, Sizable, TitleBar,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::sync::{Arc, OnceLock};
 
@@ -18,7 +19,7 @@ pub fn glyph(data: &[u8]) -> Icon {
     Icon::new(IconName::Square).data(data).small()
 }
 
-fn logo() -> Arc<Image> {
+pub(crate) fn logo() -> Arc<Image> {
     static IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
     IMAGE
         .get_or_init(|| {
@@ -44,6 +45,10 @@ pub(crate) fn brand() -> &'static str {
 
 impl Workspace {
     pub fn chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let update = self.update_check.as_ref().map(|u| u.read(cx));
+        let version = update.and_then(|u| u.available());
+        let update_label =
+            version.map_or_else(|| "软件更新".to_owned(), |v| format!("发现新版本 v{v}"));
         TitleBar::new().h(px(32.)).child(
             h_flex()
                 .flex_1()
@@ -57,16 +62,8 @@ impl Workspace {
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("browser")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Globe)
-                        .tooltip("内置浏览器")
-                        .accessibility_label("内置浏览器")
-                        .on_click(cx.listener(|s, _, w, cx| s.toggle_browser(w, cx))),
-                )
-                .child(
                     Button::new("aux-panel")
+                        .occlude()
                         .ghost()
                         .small()
                         .icon(IconName::PanelRight)
@@ -75,7 +72,46 @@ impl Workspace {
                         .on_click(cx.listener(|s, _, w, cx| s.toggle_aux(w, cx))),
                 )
                 .child(
+                    Button::new("title-update")
+                        .occlude()
+                        .ghost()
+                        .small()
+                        .relative()
+                        .icon(glyph(include_bytes!("../assets/sidebar/CircleArrowUp.svg")))
+                        .loading(update.is_some_and(|u| u.checking()))
+                        .tooltip(update_label)
+                        .accessibility_label("软件更新")
+                        .when(version.is_some(), |b| {
+                            b.child(
+                                div()
+                                    .absolute()
+                                    .top(px(2.))
+                                    .right(px(2.))
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(crate::appearance::Colors::get(cx).danger()),
+                            )
+                        })
+                        .on_click(cx.listener(|s, _, w, cx| s.check_update_dialog(w, cx))),
+                )
+                .when(
+                    !crate::display_preferences::Display::browser_hidden(cx),
+                    |bar| {
+                        bar.child(
+                            Button::new("browser")
+                                .occlude()
+                                .ghost()
+                                .small()
+                                .icon(IconName::Globe)
+                                .tooltip("内置浏览器")
+                                .accessibility_label("内置浏览器")
+                                .on_click(cx.listener(|s, _, w, cx| s.toggle_browser(w, cx))),
+                        )
+                    },
+                )
+                .child(
                     Button::new("search")
+                        .occlude()
                         .ghost()
                         .small()
                         .icon(IconName::Search)

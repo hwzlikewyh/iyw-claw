@@ -16,6 +16,7 @@ import {
 } from "./plugin-app-protocol"
 import {
   AUTHORIZE_WINDOW_MESSAGE,
+  currentModelWindow,
   currentPluginWindow,
   sendWindowMessage,
   usesCurrentPluginWindow,
@@ -129,17 +130,16 @@ async function routeMessage(
     context.message.method === "tools/call" &&
     params?.name === "infinite_canvas_model_request"
   )
-    currentPluginWindow(context)
+    await (currentModelWindow(context) ?? currentPluginWindow(context))
   if (
     context.message.method === "tools/call" &&
     params?.name === WINDOW_CONTEXT_TOOL
   ) {
-    currentPluginWindow(context)
     const authorized = await authorizeMessage(context)
     if (authorized.error || !authorized.accepted) return authorized
     return {
       ...authorized,
-      result: windowToolResult(context, authorized.result),
+      result: await windowToolResult(context, authorized.result),
     }
   }
   const authorized = await authorizeMessage(context)

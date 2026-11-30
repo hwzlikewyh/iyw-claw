@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useState } from "react"
 import { useTranslations } from "next-intl"
 import { ArrowLeft, PackageOpen, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,6 +19,9 @@ import {
 } from "@/contexts/workspace-context"
 import { useTabStore } from "@/contexts/tab-context"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
+import { usePluginComposerContext } from "@/lib/plugin-composer-context"
+import { registerNativePluginModel } from "@/lib/native-plugin-model"
+import { toast } from "sonner"
 import { getFolder } from "@/lib/api"
 import { isAgentType } from "@/lib/types"
 import {
@@ -89,7 +92,37 @@ export function NativeConversationTools(props: Props) {
   const artifacts = useTranslations("Folder.taskArtifacts")
   const [attempt, setAttempt] = useState(0)
   const { scope, error } = useToolScope(props, attempt)
+  useLayoutEffect(() => {
+    if (scope && props.section === "auxiliary" && props.view)
+      return registerNativePluginModel({
+        view: props.view,
+        tab: scope.tab,
+        conversation: props.conversation,
+      })
+  }, [scope, props.section, props.view, props.conversation])
   const close = () => notifyHost(props.view, "close")
+  useEffect(() => {
+    if (!scope) return
+    const stop = usePluginComposerContext.subscribe((state, previous) => {
+      const plugin = state.entries[scope.tab]?.selected
+      if (!plugin || plugin === previous.entries[scope.tab]?.selected) return
+      const host = window as Window & {
+        ipc?: { postMessage: (message: string) => void }
+      }
+      host.ipc?.postMessage(
+        JSON.stringify({ view: props.view, action: "addPlugin", plugin })
+      )
+    })
+    const failed = (event: Event) => {
+      const error = (event as CustomEvent<{ message: string }>).detail
+      if (error?.message) toast.error(error.message)
+    }
+    window.addEventListener("gpui-plugin-insert-error", failed)
+    return () => {
+      stop()
+      window.removeEventListener("gpui-plugin-insert-error", failed)
+    }
+  }, [scope, props.view])
   useEffect(() => {
     const attach = (e: Event) => {
       const { tabId, path } = (e as CustomEvent<AttachFileToSessionDetail>)

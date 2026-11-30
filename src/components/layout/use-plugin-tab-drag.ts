@@ -1,5 +1,5 @@
 import { useRef, type PointerEvent } from "react"
-import { isDesktop } from "@/lib/transport"
+import { canDetachPluginWindow } from "@/lib/native-plugin-window"
 
 const DRAG_DISTANCE = 32
 
@@ -13,7 +13,11 @@ export function usePluginTabDrag(detach: () => void) {
   const dragged = useRef(false)
   return {
     onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
-      if (!isDesktop() || event.button !== 0 || event.pointerType === "touch")
+      if (
+        !canDetachPluginWindow() ||
+        event.button !== 0 ||
+        event.pointerType === "touch"
+      )
         return
       const bounds = event.currentTarget.closest("nav")?.getBoundingClientRect()
       if (!bounds) return

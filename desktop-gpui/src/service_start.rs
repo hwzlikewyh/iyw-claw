@@ -10,6 +10,7 @@ pub(crate) struct StartRequest {
     pub session: Option<Conversation>,
     pub agent: String,
     pub skill: Option<Skill>,
+    pub plugin: Option<crate::composer_plugin::Plugin>,
     pub selection: Selection,
 }
 
@@ -24,6 +25,7 @@ impl Service {
             session,
             agent,
             skill,
+            plugin,
             selection,
         } = request;
         self.require_account()?;
@@ -37,7 +39,11 @@ impl Service {
         let reusable = prepared.is_some() && (directory.is_some() || !independent);
         let (project, item) = self.prepare_conversation((project, directory), session, agent)?;
         // 新预备会话尚无数据库会话 ID；发送时沿原 acp_prompt 流程正式绑定。
-        let binding = self.connect((&project, &item, reusable), &selection);
+        let permission = plugin.as_ref().map_or(Ok(()), |plugin| {
+            plugin.prepare(self, (item.id, &item.agent_type, &project.path))
+        });
+        let binding =
+            permission.and_then(|_| self.connect((&project, &item, reusable), &selection));
         drop(prepared);
         Ok((binding, item, project))
     }

@@ -7,12 +7,18 @@ use std::collections::HashMap;
 pub struct Workspace {
     pub(crate) runtime_settings: Option<Entity<crate::workspace_settings::RuntimeEnvironment>>,
     pub(crate) settings_window: Option<crate::workspace_settings::SettingsWindow>,
+    pub(crate) plugin_windows: Vec<(String, AnyWindowHandle)>,
     pub api: Option<Service>,
+    pub(crate) update_check: Option<Entity<crate::update_dialog::UpdateCheck>>,
     pub projects: Vec<Project>,
     pub project: Option<Project>,
     pub agents: Vec<Agent>,
     pub agent: String,
+    pub(crate) delivery:crate::composer_delivery::Delivery,
+    pub(crate) tasks: crate::composer_task::Tasks,
     pub(crate) controls: crate::selector_state::Controls,
+    pub(crate) session_usage: crate::session_usage::SessionUsage,
+    pub(crate) side: crate::side_question::SideQuestions,
     pub sessions: Vec<Conversation>,
     pub selected: Option<Conversation>,
     pub(crate) tree: crate::sidebar_tree::SidebarTree,
@@ -47,6 +53,7 @@ pub struct Workspace {
     pub(crate) browser: Option<Entity<crate::browser_panel::Browser>>,
     pub(crate) hovered_tool: Option<crate::conversation_tools::Tool>,
     pub(crate) auxiliary: Option<Entity<crate::conversation_tools::ToolSurface>>,
+    pub(crate) auxiliary_open: bool,
     pub picking_agent: bool,
     pub page_request: Option<Entity<()>>,
     pub page_view: Option<(String, Entity<gpui_webview::WebView>)>,
@@ -79,12 +86,18 @@ impl Workspace {
         let mut this = Self {
             runtime_settings: None,
             settings_window: None,
+            plugin_windows: Vec::new(),
             api: service.ok(),
+            update_check: None,
             projects: vec![],
             project: None,
             agents: vec![],
             agent: String::new(),
+            delivery:crate::composer_delivery::Delivery::load(),
+            tasks: Default::default(),
             controls: crate::selector_state::Controls::load(),
+            session_usage: Default::default(),
+            side: Default::default(),
             sessions: vec![],
             selected: None,
             tree: {
@@ -128,6 +141,7 @@ impl Workspace {
             browser: None,
             hovered_tool: None,
             auxiliary: None,
+            auxiliary_open: false,
             picking_agent: false,
             page_request: None,
             page_view: None,
@@ -137,13 +151,24 @@ impl Workspace {
             drafts: HashMap::new(),
             epoch: 0,
         };
+        let mut source_ids = Vec::new();
         cx.subscribe(
             &this.draft,
-            |s, draft, event: &gpui_kit::component::input::InputEvent, cx| {
+            move |s, draft, event: &gpui_kit::component::input::InputEvent, cx| {
                 if matches!(event, gpui_kit::component::input::InputEvent::Change) {
-                    s.prepare_session(cx);
-                    let enabled = !draft.read(cx).value().trim().is_empty();
-                    if s.can_send_draft != enabled {
+                    let content = draft.read(cx).content();
+                    let side = crate::side_question::parse(crate::side_question::command_text(&content)).is_some();
+                    if !side { s.prepare_session(cx); }
+                    let enabled = !content.text().trim().is_empty();
+                    let next_sources: Vec<_> = content
+                        .tokens()
+                        .iter()
+                        .filter(|span| crate::composer_sources::source(span.token()).is_some())
+                        .map(|span| span.token().id().to_string())
+                        .collect();
+                    if s.can_send_draft != enabled || source_ids != next_sources || s.side.command != side {
+                        s.side.command = side;
+                        source_ids = next_sources;
                         s.can_send_draft = enabled;
                         cx.notify();
                     }
@@ -161,6 +186,7 @@ impl Workspace {
         )
         .detach();
         this.reload(cx);
+        this.refresh_sharing_available(cx);
         cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
                 crate::motion::sync_system_preference(cx);
@@ -181,7 +207,9 @@ impl Workspace {
             cx.notify();
         })
         .detach();
+        this.bind_settings_lifetime(window, cx);
         this.load_home(cx);
+        this.init_update_check(cx);
         this.setup_account(window, cx);
         this
     }
@@ -262,6 +290,9 @@ impl Workspace {
         self.watch.take();
         self.connection = None;
         self.snapshot_after = None;
+        self.session_usage = Default::default();
+        self.delivery.reset();
+        self.side.reset(cx);
         self.cards = Default::default();
         self.failure = Default::default();
         self.status.clear();

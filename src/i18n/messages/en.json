@@ -2769,6 +2769,8 @@
     "keepAwakeFailed": "Could not read or save the keep-awake setting: {message}",
     "keepAwakeRetry": "Retry",
     "browserTitle": "Browser",
+    "browserWebviewDescription": "Browse pages inside the workspace using the system WebView.",
+    "browserWebviewData": "Website sign-ins and browsing data are saved in your local WebView profile.",
     "browserVisible": "Show built-in browser",
     "browserDescription": "Show the built-in browser shared by you and agents. The lightweight browser is used by default. Disabling this pauses built-in browser use.",
     "browserFullEngine": "Use the full browser",

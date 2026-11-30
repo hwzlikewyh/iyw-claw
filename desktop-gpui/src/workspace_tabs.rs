@@ -136,6 +136,8 @@ impl Workspace {
         self.tabs.order.remove(index);
         self.tabs.failures.remove(&id);
         if let Some(chat) = id {
+            self.tasks.forget(chat);
+            if let Some(api) = &self.api { api.forget_connection(chat); }
             self.tabs.contexts.remove(&chat);
             self.drafts.remove(&chat);
         } else {

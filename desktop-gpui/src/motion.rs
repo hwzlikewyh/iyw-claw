@@ -1,12 +1,8 @@
 use crate::workspace::Workspace;
 use gpui_kit::base::motion::Easing;
-use gpui_kit::component::{
-    dialog::{Dialog, DialogEntrance},
-    Theme, WindowExt,
-};
+use gpui_kit::component::Theme;
 use gpui_kit::*;
 use std::time::{Duration, Instant};
-use std::{cell::Cell, rc::Rc};
 
 const WIDTH_TIME: Duration = Duration::from_millis(180);
 const LAYER_TIME: Duration = Duration::from_millis(150);
@@ -15,6 +11,8 @@ const DIALOG_TIME: Duration = Duration::from_millis(100);
 #[derive(Clone, Copy)]
 pub enum DialogLayout {
     Standard,
+    Update,
+    Knowledge,
     Project,
     ProjectReference,
     ConversationTools,
@@ -32,11 +30,12 @@ impl DialogLayout {
         match self {
             Self::Image => (viewport * 0.92).min(1200.),
             Self::ProjectReference => 576.,
+            Self::Knowledge => 864.,
             Self::ConversationTools => 1152.,
             Self::Artifact | Self::Manager => 1024.,
             Self::Logout => 384.,
             Self::Standard | Self::Project => 448.,
-            Self::Account | Self::LoginGate => 512.,
+            Self::Account | Self::LoginGate | Self::Update => 512.,
             Self::Directory => {
                 if viewport >= 640. {
                     512.
@@ -50,35 +49,6 @@ impl DialogLayout {
         }
     }
 }
-const DIALOG_PADDING: f32 = 24.0;
-const DIALOG_START_SCALE: f32 = 0.95;
-
-struct DialogZoom {
-    opened: Cell<Option<Instant>>,
-    leaving: Cell<Option<(Instant, f32)>>,
-}
-
-impl DialogZoom {
-    fn visibility(&self, now: Instant, leaving: bool) -> f32 {
-        let opened = self.opened.get().unwrap_or_else(|| {
-            self.opened.set(Some(now));
-            now
-        });
-        let progress = |started: Instant| {
-            Easing::Ease.sample(
-                (now.duration_since(started).as_secs_f32() / DIALOG_TIME.as_secs_f32()).min(1.0),
-            )
-        };
-        let entered = progress(opened);
-        if leaving && self.leaving.get().is_none() {
-            self.leaving.set(Some((now, entered)));
-        }
-        self.leaving
-            .get()
-            .map_or(entered, |(started, from)| from * (1.0 - progress(started)))
-    }
-}
-
 pub fn configure_dialogs(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.motion.duration_normal = DIALOG_TIME;
@@ -87,73 +57,12 @@ pub fn configure_dialogs(cx: &mut App) {
 }
 
 impl Workspace {
-    pub fn open_workspace_dialog(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
-    ) {
-        self.workspace_dialog(DialogLayout::Standard, window, cx, build);
-    }
-
-    pub fn workspace_dialog(
-        &mut self,
-        layout: DialogLayout,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
-    ) {
-        let lifetime = cx.new(|_| ());
-        let zoom = Rc::new(DialogZoom {
-            opened: Cell::new(None),
-            leaving: Cell::new(None),
-        });
-        self.dialog_count += 1;
-        self.show_web_layers(false, cx);
-        cx.observe_release(&lifetime, |this, _, cx| {
-            this.dialog_count -= 1;
-            if this.dialog_count == 0 {
-                this.show_web_layers(true, cx);
-            }
-        })
-        .detach();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let _lifetime = &lifetime;
-            let t = if cx.reduce_motion() {
-                1.0
-            } else {
-                zoom.visibility(Instant::now(), !window.has_active_dialog(cx))
-            };
-            let scale = DIALOG_START_SCALE + (1.0 - DIALOG_START_SCALE) * t;
-            let viewport = f32::from(window.viewport_size().width);
-            let width = layout.width(viewport).min((viewport - 32.).max(0.));
-            let close = zoom.clone();
-            let framed = matches!(layout, DialogLayout::Project | DialogLayout::Directory);
-            let surface = dialog
-                .centered()
-                .entrance(DialogEntrance::Fade)
-                .w(px(width * scale))
-                .p(px(if framed { 0. } else { DIALOG_PADDING * scale }))
-                .close_button(!framed)
-                .border_0()
-                .rounded(px(if matches!(layout, DialogLayout::Project) {
-                    10.
-                } else {
-                    26.
-                }))
-                .on_close(move |_, _, _| {
-                    close.visibility(Instant::now(), true);
-                });
-            build(surface, window, cx)
-        });
-    }
-
     pub(crate) fn show_web_layers(&self, visible: bool, cx: &mut App) {
         if let Some(browser) = &self.browser {
             browser.update(cx, |browser, cx| browser.show_active(visible, cx));
         }
         if let Some(panel) = &self.auxiliary {
-            panel.update(cx, |p, cx| p.set_visible(visible, cx));
+            panel.update(cx, |p, cx| p.set_visible(visible && self.auxiliary_open, cx));
         }
         if let Some((_, page)) = &self.page_view {
             page.update(

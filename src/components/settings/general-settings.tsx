@@ -57,6 +57,11 @@ export function GeneralSettings() {
   // remote workspace windows route every API call to a remote web server,
   // which deliberately does not expose this endpoint.
   const localDesktop = isLocalDesktop()
+  const [nativeBrowserView, setNativeBrowserView] = useState<string | null>(null)
+  useEffect(() => {
+    if ("ipc" in window)
+      setNativeBrowserView(new URLSearchParams(window.location.search).get("nativePane"))
+  }, [])
   const renderingSettingsLoadable = localDesktop
   const renderingSectionVisible = renderingSettingsLoadable && isWindows
 
@@ -236,7 +241,9 @@ export function GeneralSettings() {
       {localDesktop && <AutostartSettingsSection />}
       {localDesktop && <KeepAwakeSettings />}
       {localDesktop && <SilentAutoUpdateSettings />}
-      {localDesktop && <BrowserSettingsSection />}
+      {(localDesktop || nativeBrowserView) && (
+        <BrowserSettingsSection nativeView={nativeBrowserView} />
+      )}
 
       {renderingSectionVisible && (
         <section className="overflow-hidden rounded-xl border bg-card">

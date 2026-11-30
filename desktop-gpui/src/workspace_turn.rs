@@ -14,11 +14,13 @@ impl Workspace {
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.draft.read(cx).content();
+        if self.side_command(&content, window, cx) { return; }
         let agent = self
             .selected
             .as_ref()
             .map_or(self.agent.as_str(), |s| s.agent_type.as_str());
         match PromptDraft::read(content, (agent, &self.attachments)) {
+            Ok(draft) if self.streaming || self.busy => self.submit_followup(draft,window,cx),
             Ok(draft) => self.submit_prompt(draft, window, cx),
             Err(error) => {
                 self.status = error;
@@ -82,6 +84,7 @@ impl Workspace {
             session,
             agent,
             skill: draft.skill.clone(),
+            plugin: draft.plugin.clone(),
             selection: self.connect_selection(cx),
         };
         cx.spawn_in(window, async move |view, cx| {
@@ -160,6 +163,8 @@ impl Workspace {
         let data = match result {
             Ok(Some(data)) => data,
             other => {
+                if let Some(chat)=&self.selected {self.tasks.forget(chat.id);}
+                self.side.sync(&Value::Null, cx);
                 self.connection = None;
                 self.streaming = false;
                 self.cards = Default::default();
@@ -183,6 +188,10 @@ impl Workspace {
     }
 
     fn render_snapshot(&mut self, data: Value, cx: &mut Context<Self>) -> bool {
+        if let Some(chat)=&self.selected {self.tasks.sync(chat.id,&data);}
+        self.side.sync(&data, cx);
+        self.delivery.sync(&data);
+        self.session_usage.live = data["usage"].clone();
         self.sync_selectors(&data);
         self.history.sync_pending(&data, cx);
         let running = matches!(data["status"].as_str(), Some("connecting" | "prompting"));

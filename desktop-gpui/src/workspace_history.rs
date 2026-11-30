@@ -51,6 +51,7 @@ impl Workspace {
 
     fn apply_history(&mut self, data: &Value, mode: (bool, bool, bool), cx: &mut Context<Self>) {
         let (older, force, settled) = mode;
+        if !older { self.session_usage.history(data); }
         self.history.update(data, older, cx);
         if !older
             && settled

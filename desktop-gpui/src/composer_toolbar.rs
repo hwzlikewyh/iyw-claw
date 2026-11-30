@@ -1,5 +1,5 @@
 use crate::workspace::Workspace;
-use gpui_kit::{component::h_flex, *};
+use gpui_kit::{prelude::FluentBuilder,component::h_flex, *};
 
 impl Workspace {
     pub(super) fn composer_toolbar(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -8,15 +8,18 @@ impl Workspace {
         let bar = h_flex()
             .w_full()
             .min_w_0()
-            .items_end()
-            .gap_2()
-            .child(self.quick_message_menu(cx))
+            .items_center()
+            .gap_1()
+            .child(self.quick_message_menu(w,cx))
             .child(if compact {
                 self.compact_selectors(cx).into_any_element()
             } else {
                 self.session_selectors(w, cx).into_any_element()
             })
             .child(div().flex_1().min_w_0())
+            .child(self.composer_ui_toggle(w, cx))
+            .child(self.session_usage_ring(cx))
+            .when((self.streaming || self.busy) && self.can_send_draft && !self.side.command, |b| b.child(self.followup_send(cx)))
             .child(self.send_control(cx));
         div()
             .w_full()

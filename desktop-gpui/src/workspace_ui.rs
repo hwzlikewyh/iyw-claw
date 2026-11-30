@@ -9,21 +9,28 @@ use gpui_kit::*;
 impl Workspace {
     pub fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.history.is_empty() && self.tail.is_empty();
-        if empty && self.selected.is_none() {
-            return v_flex()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(self.tab_strip(cx))
-                .child(self.welcome(window, cx))
-                .into_any_element();
-        }
+        let main = v_flex().flex_1().min_w_0().min_h_0();
+        let main = if empty && self.selected.is_none() {
+            main.child(self.welcome(window,cx))
+        } else {
+            main.child(self.chat_column(window,cx))
+        };
+        let panel = self.side.visible_panel().filter(|_|self.side_eligible());
+        let narrow = window.viewport_size().width < rems(52.).to_pixels(window.rem_size());
+        let columns = h_flex().relative().flex_1().min_h_0().min_w_0().items_stretch()
+            .child(main).children(panel.map(|panel|div().w(rems(20.)).max_w(relative(0.85))
+                .flex_shrink_0().h_full().when(narrow,|p|p.absolute().right_0().top_0())
+                .child(panel)));
+        v_flex().flex_1().min_w_0().min_h_0().child(self.tab_strip(cx)).child(columns)
+    }
+
+    fn chat_column(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let log = self.message_list(window, cx);
         v_flex()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(self.tab_strip(cx))
+            .child(self.conversation_heading(cx))
             .when_some(self.controls.error.clone(), |view, error| {
                 view.child(
                     div()
@@ -45,11 +52,19 @@ impl Workspace {
                 ),
             )
             .child(self.composer(window, cx))
-            .into_any_element()
     }
 
+    pub(super) fn followup_send(&self,cx:&Context<Self>)->Button {
+        Button::new("send-followup").primary().size(rems(2.)).rounded_full().accessibility_label("回复时发送")
+            .tooltip(self.delivery.behavior.label()).disabled(self.delivery.submitting||self.pending||self.uploading)
+            .icon(crate::sidebar_controls::icon(include_bytes!("../assets/chat/Send.svg"),16.))
+            .on_click(cx.listener(|s,_,w,cx|s.send(w,cx)))
+    }
     pub(super) fn send_control(&self, cx: &mut Context<Self>) -> Button {
-        let action = if self.busy || self.streaming {
+        let active = (self.busy || self.streaming) && !self.side.command;
+        let disabled = !active && (self.pending || self.uploading
+            || self.controls.saving.is_some() || !self.can_send_draft);
+        let action = if active {
             Button::new("stop")
                 .primary()
                 .accessibility_label("停止生成")
@@ -62,8 +77,8 @@ impl Workspace {
         } else {
             Button::new("send")
                 .primary()
-                .accessibility_label("发送")
-                .tooltip("发送")
+                .accessibility_label(if self.side.command { "提问" } else { "发送" })
+                .tooltip(if self.side.command { "提问" } else { "发送" })
                 .icon(crate::sidebar_controls::icon(
                     include_bytes!("../assets/chat/Send.svg"),
                     16.,
@@ -80,91 +95,24 @@ impl Workspace {
         action
             .size(rems(2.))
             .rounded_full()
+            .when(disabled, |button| button.opacity(0.5))
             .bg(primary)
             .text_color(cx.theme().primary_foreground)
             .hover(move |style| style.bg(primary.opacity(0.8)))
     }
 
     fn composer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = crate::appearance::Colors::get(cx);
-        let actions = self.composer_toolbar(window, cx).px_2().pb_2();
-        let focused = self.draft.read(cx).focus_handle(cx).is_focused(window);
-        let mut panel = v_flex()
-            .bg(colors.background)
-            .min_w_0()
-            .relative()
-            .w_full()
-            .min_h(rems(6.))
-            .border_1()
-            .rounded(rems(0.875))
-            .border_color(if focused {
-                cx.theme().ring.opacity(0.65)
-            } else {
-                cx.theme().input
-            })
-            .when(focused, |p| {
-                p.shadow(vec![BoxShadow::new(
-                    px(0.),
-                    px(0.),
-                    cx.theme().ring.opacity(0.3),
-                )
-                .spread_radius(px(1.))])
-            });
-        if self.draw_activity_border {
-            let runner = window.use_keyed_state("composer-activity", cx, |window, cx| {
-                crate::activity_border::ActivityBorder::new(window, cx)
-            });
-            panel = panel.child(runner);
-        }
-        if self.picking_agent {
-            panel = panel.child(self.agent_picker(cx));
-        }
-        h_flex()
-            .w_full()
-            .flex_shrink_0()
-            .justify_center()
-            .pb_1()
-            .child(
-                div().w_full().max_w(rems(56.)).px_4().child(
-                    panel
-                        .child(self.composer_field(false, window, cx))
-                        .child(actions),
-                ),
-            )
-    }
-
-    pub(super) fn agent_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = h_flex().flex_wrap().gap_1();
-        for (index, agent) in self.agents.iter().enumerate() {
-            let id = agent.agent_type.clone();
-            list = list.child(
-                Button::new(("agent", index))
-                    .outline()
-                    .label(agent.name.clone())
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        if this.busy || this.pending {
-                            return;
-                        }
-                        if this.selected.as_ref().is_some_and(|s| s.agent_type != id) {
-                            if !this.register_tab(None, cx) {
-                                return;
-                            }
-                            this.restore_draft(w, cx);
-                        }
-                        this.agent = id.clone();
-                        this.load_models(false, cx);
-                        this.picking_agent = false;
-                        cx.notify();
-                    })),
-            );
-        }
-        list
+        h_flex().w_full().flex_shrink_0().justify_center().pb_1()
+            .child(v_flex().w_full().max_w(rems(56.)).px_4()
+                .child(self.composer_panel(false, window, cx))
+                .child(self.conversation_context(window, cx)))
     }
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::appearance::Preferences::selected(cx).apply_zoom(window);
+        self.prepare_side_panel(window, cx);
         self.sync_aux_scope(window, cx);
         let mut main = h_flex()
             .flex_1()
@@ -215,8 +163,8 @@ impl Render for Workspace {
                 main.child(surface.flex_1())
             };
         }
-        if let Some(panel) = &self.auxiliary {
-            let narrow = window.viewport_size().width < px(768.);
+        if let Some(panel) = self.auxiliary.as_ref().filter(|_| self.auxiliary_open) {
+            let narrow = window.viewport_size().width < px(768.) || panel.read(cx).expanded;
             let surface = div()
                 .h_full()
                 .border_l_1()

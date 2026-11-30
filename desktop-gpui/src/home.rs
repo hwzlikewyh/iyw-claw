@@ -70,17 +70,9 @@ impl Workspace {
             width: viewport.width.into(),
             height: viewport.height.into(),
         };
-        let editor = v_flex()
-            .w_full()
-            .min_h(px(size.vh(23., 96., 167.)))
-            .p(px(size.vh(2., 8., 16.)))
-            .gap_2()
-            .bg(cx.theme().background)
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded(px(16.))
-            .child(self.composer_field(true, window, cx))
-            .child(self.composer_toolbar(window, cx));
+        let editor = v_flex().w_full()
+            .child(self.composer_panel(true, window, cx))
+            .child(self.conversation_context(window, cx));
         let content = v_flex()
             .w_full()
             .max_w(px(1029.))

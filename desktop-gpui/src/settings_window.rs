@@ -8,6 +8,12 @@ pub(crate) struct SettingsWindow {
 }
 
 impl SettingsWindow {
+    pub(crate) fn close(self, cx: &mut App) {
+        // 先解除归属，再延后关闭，避免释放回调重新激活正在关闭的主窗口。
+        cx.defer(move |cx| {
+            let _ = self.window.update(cx, |_, w, _| w.remove_window());
+        });
+    }
     pub(crate) fn sync_preferences(&self, script: String, cx: &mut App) {
         let page = self.page.clone();
         cx.defer(move |cx| {
@@ -22,6 +28,21 @@ impl SettingsWindow {
 }
 
 impl Workspace {
+    pub(crate) fn bind_settings_lifetime(&self, w: &Window, cx: &mut Context<Self>) {
+        let owner = cx.weak_entity();
+        w.on_window_should_close(cx, move |_, cx| {
+            let _ = owner.update(cx, |s, cx| s.close_settings_window(cx));
+            true
+        });
+        cx.on_release(|s, cx| s.close_settings_window(cx)).detach();
+    }
+
+    fn close_settings_window(&mut self, cx: &mut App) {
+        if let Some(settings) = self.settings_window.take() {
+            settings.close(cx);
+        }
+    }
+
     pub fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_section("appearance", w, cx);
     }

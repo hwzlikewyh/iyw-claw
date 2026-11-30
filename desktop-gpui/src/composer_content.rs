@@ -6,6 +6,7 @@ pub(crate) struct PromptDraft {
     pub content: InputContent,
     pub display: String,
     pub skill: Option<Skill>,
+    pub plugin: Option<crate::composer_plugin::Plugin>,
     pub blocks: Vec<serde_json::Value>,
 }
 impl PromptDraft {
@@ -14,6 +15,7 @@ impl PromptDraft {
             content: text.into(),
             display: text.into(),
             skill: None,
+            plugin: None,
             blocks: vec![serde_json::json!({"type":"text","text":text})],
         }
     }
@@ -25,14 +27,18 @@ impl PromptDraft {
             content: content.clone(),
             display: String::new(),
             skill: None,
+            plugin: None,
             blocks: vec![],
         };
         let mut cursor = 0;
         let mut missing = Vec::new();
+        let mut knowledge = Vec::new();
         for span in content.tokens() {
             let range = span.range();
             output.both(&content.text()[cursor..range.start]);
-            if let Some(file) = crate::attachment::Attachment::read(span.token()) {
+            if let Some(selection) = crate::knowledge_data::Selection::read(span.token()) {
+                knowledge.extend(selection.blocks()?);
+            } else if let Some(file) = crate::attachment::Attachment::read(span.token()) {
                 output.display.push_str(span.token().text());
                 if file.image {
                     let block = attachments
@@ -42,6 +48,16 @@ impl PromptDraft {
                 } else {
                     output.text_block(&file.prompt());
                 }
+            } else if let Some(skill) = crate::composer_sources::LocalSkill::read(span.token()) {
+                output.text_block(&format!(
+                    "{}{}",
+                    if agent == "codex" { "$" } else { "/" },
+                    skill.id
+                ));
+                output.display.push_str(span.token().label());
+            } else if let Some(plugin) = crate::composer_plugin::Plugin::read(span.token()) {
+                output.display.push_str(span.token().label());
+                output.plugin = Some(plugin);
             } else if let Some(skill) = Skill::from_token(span.token()) {
                 output.text_block(&format!(
                     "{}{}",
@@ -79,6 +95,13 @@ impl PromptDraft {
         output
             .blocks
             .retain(|b| b["type"] != "text" || b["text"] != "");
+        if let Some(plugin) = &output.plugin {
+            output.blocks.insert(
+                0,
+                serde_json::json!({"type":"text","text":plugin.instruction()}),
+            );
+        }
+        output.blocks.extend(knowledge);
         Ok(output)
     }
     fn text_block(&mut self, text: &str) {

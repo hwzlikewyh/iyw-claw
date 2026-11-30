@@ -10,6 +10,8 @@ use std::rc::Rc;
 mod directory;
 #[path = "conversation_tool_surface.rs"]
 mod surface;
+#[path = "conversation_plugin_editor.rs"]
+mod editor;
 pub(crate) use surface::ToolSurface;
 
 gpui_kit::actions!(conversation_tools, [ToggleAuxPanel]);
@@ -162,25 +164,31 @@ impl Workspace {
         if self.dialog_count > 0 {
             return;
         }
-        if self.auxiliary.take().is_none() {
-            let surface = self.tool_surface(Tool::Auxiliary, cx);
-            self.auxiliary = Some(surface.clone());
-            surface.update(cx, |s, cx| s.load(w, cx));
+        self.auxiliary_open = !self.auxiliary_open;
+        if let Some(surface) = &self.auxiliary {
+            surface.update(cx, |s, cx| s.set_visible(self.auxiliary_open, cx));
         }
+        self.sync_aux_scope(w, cx);
         cx.notify();
     }
     pub(crate) fn sync_aux_scope(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self
             .auxiliary
             .as_ref()
-            .is_some_and(|panel| !panel.read(cx).matches(self.tool_scope(), self.epoch))
+            .is_some_and(|panel| !panel.read(cx).matches(self))
         {
+            if let Some(surface) = &self.auxiliary {
+                surface.update(cx, |s, cx| s.set_visible(false, cx));
+            }
+            self.auxiliary.take();
+        }
+        if self.auxiliary_open && self.auxiliary.is_none() {
             let surface = self.tool_surface(Tool::Auxiliary, cx);
-            self.auxiliary = Some(surface.clone());
             surface.update(cx, |s, cx| {
                 s.set_visible(self.dialog_count == 0, cx);
                 s.load(w, cx);
             });
+            self.auxiliary = Some(surface);
         }
     }
 }

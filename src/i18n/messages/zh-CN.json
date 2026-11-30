@@ -2769,6 +2769,8 @@
     "keepAwakeFailed": "无法读取或保存唤醒设置：{message}",
     "keepAwakeRetry": "重试",
     "browserTitle": "浏览器",
+    "browserWebviewDescription": "使用系统 WebView 在工作台内浏览网页。",
+    "browserWebviewData": "网站登录状态和浏览数据保存在本机的 WebView 配置目录。",
     "browserVisible": "显示内置浏览器",
     "browserDescription": "显示用户与 Agent 共用的内置浏览器。默认使用轻量浏览器；关闭后暂停内置浏览器使用。",
     "browserFullEngine": "启用完整浏览器",

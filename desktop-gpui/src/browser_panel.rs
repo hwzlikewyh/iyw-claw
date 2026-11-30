@@ -7,8 +7,12 @@ use gpui_webview::WebView;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+#[path = "browser_local_tabs.rs"]
+mod local_tabs;
 #[path = "browser_page.rs"]
 mod page;
+#[path = "browser_find.rs"]
+mod find;
 #[path = "browser_panel_view.rs"]
 mod view;
 
@@ -34,6 +38,7 @@ pub(crate) struct Browser {
     owner: WeakEntity<Workspace>,
     api: Service,
     address: Entity<InputState>,
+    find: Option<Entity<InputState>>,
     state: Snapshot,
     pages: HashMap<String, Entity<WebView>>,
     pending: std::collections::HashSet<String>,
@@ -44,8 +49,26 @@ pub(crate) struct Browser {
     disconnected: bool,
 }
 impl Workspace {
+    pub(crate) fn set_browser_visibility(
+        &mut self,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut display = crate::display_preferences::Display::current(cx);
+        display.hide_browser = !visible;
+        display.persist()?;
+        cx.set_global(display);
+        if !visible {
+            self.browser.take();
+        }
+        if let Some(aux) = &self.auxiliary {
+            aux.read(cx).sync_browser_visibility(visible, cx);
+        }
+        cx.notify();
+        Ok(())
+    }
     pub(crate) fn toggle_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog_count > 0 {
+        if self.dialog_count > 0 || crate::display_preferences::Display::browser_hidden(cx) {
             return;
         }
         if let Some(browser) = &self.browser {
@@ -72,8 +95,10 @@ impl Browser {
             &address,
             w,
             |b: &mut Browser, field, event: &InputEvent, w, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    b.navigate(field.read(cx).value().to_string(), w, cx);
+                match event {
+                    InputEvent::PressEnter { .. } => b.navigate(field.read(cx).value().to_string(), w, cx),
+                    InputEvent::Focus => field.update(cx, |f, cx| f.select_all(w, cx)),
+                    _ => {}
                 }
             },
         )
@@ -95,6 +120,7 @@ impl Browser {
             owner,
             api,
             address,
+            find: None,
             state: Default::default(),
             pages: HashMap::new(),
             pending: Default::default(),
@@ -127,7 +153,9 @@ impl Browser {
         rx: async_channel::Receiver<Value>,
         events: &async_channel::Sender<Notice>,
     ) -> Result<(), String> {
-        let mut socket = api.browser_socket()?;
+        let Some(mut socket) = api.browser_socket()? else {
+            return Self::local_tabs(rx, events).await;
+        };
         while let Ok(command) = rx.recv().await {
             socket
                 .send(tungstenite::Message::Text(command.to_string().into()))
@@ -176,6 +204,9 @@ impl Browser {
                 self.error = next.error.clone();
                 self.pages
                     .retain(|id, _| next.tabs.iter().any(|t| &t.id == id));
+                if self.state.active != next.active {
+                    self.find = None;
+                }
                 self.state = next;
                 if current != self.current().map(|t| (t.id.clone(), t.url.clone())) {
                     self.sync_address(w, cx);
@@ -222,6 +253,9 @@ impl Browser {
     }
     pub(crate) fn set_open(&mut self, open: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.visible = open;
+        if !open {
+            self.find = None;
+        }
         self.show_active(open, cx);
         self.send(json!({"action":"visible","visible":open}));
         if open {

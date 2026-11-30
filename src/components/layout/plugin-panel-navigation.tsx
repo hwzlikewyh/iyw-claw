@@ -1,5 +1,4 @@
 "use client"
-import { useRef, useState } from "react"
 import {
   Files,
   House,
@@ -26,18 +25,22 @@ import {
 } from "@/components/ui/context-menu"
 import type { usePluginPanels, PluginPanelTab } from "./use-plugin-panels"
 import { usePluginTabDrag } from "./use-plugin-tab-drag"
-import { isDesktop } from "@/lib/transport"
+import { canDetachPluginWindow } from "@/lib/native-plugin-window"
 import { toast } from "sonner"
 import { PluginIcon } from "./plugin-icon"
 
 export function AuxPanelNavigation({
   label,
   panels,
+  requestClose,
+  closing,
   onCollapse,
 }: {
   label: string
   onCollapse?: () => void
   panels: ReturnType<typeof usePluginPanels>
+  requestClose: (id: string) => void
+  closing?: string
 }) {
   const t = useTranslations("Folder.auxPanel.tabs")
   const tTitleBar = useTranslations("Folder.folderTitleBar")
@@ -65,7 +68,8 @@ export function AuxPanelNavigation({
             <AppTab
               key={tab.id}
               tab={tab}
-              close={panels.close}
+              close={requestClose}
+              closing={closing === tab.id}
               detach={panels.detach}
               moving={panels.detachingId === tab.id}
             />
@@ -126,17 +130,18 @@ function StandardTab({
 function AppTab({
   tab,
   close,
+  closing,
   detach,
   moving,
 }: {
   tab: PluginPanelTab
-  close: (id: string, force?: boolean) => Promise<boolean>
+  close: (id: string) => void
+  closing: boolean
   detach: (tab: PluginPanelTab) => Promise<boolean>
   moving: boolean
 }) {
   const { activeTab, setActiveTab, setOpen } = useAuxPanelContext()
   const pluginText = useTranslations("PluginPanels")
-  const { closing, closePanel } = useAppTabClose(tab.id, close)
   const move = () => {
     if (!closing && !moving)
       void detach(tab).then((success) => {
@@ -186,14 +191,14 @@ function AppTab({
             aria-busy={closing}
             className="p-1 hover:text-destructive"
             aria-label={pluginText("closeApp", { name: tab.label })}
-            onClick={() => void closePanel()}
+            onClick={() => close(tab.id)}
           >
             <X className="size-3" />
           </button>
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
-        {isDesktop() && (
+        {canDetachPluginWindow() && (
           <ContextMenuItem disabled={closing || moving} onSelect={move}>
             <SquareArrowOutUpRight className="size-3.5" />
             {pluginText("detachApp")}
@@ -202,29 +207,4 @@ function AppTab({
       </ContextMenuContent>
     </ContextMenu>
   )
-}
-
-function useAppTabClose(
-  id: string,
-  close: (id: string, force?: boolean) => Promise<boolean>
-) {
-  const t = useTranslations("PluginPanels")
-  const [closing, setClosing] = useState(false)
-  const pending = useRef(false)
-  const closePanel = async () => {
-    if (pending.current) return
-    pending.current = true
-    try {
-      if (!window.confirm(t("closeConfirm"))) return
-      setClosing(true)
-      if (await close(id)) return
-      if (window.confirm(t("forceCloseConfirm"))) await close(id, true)
-    } catch {
-      window.alert(t("closeFailed"))
-    } finally {
-      pending.current = false
-      setClosing(false)
-    }
-  }
-  return { closing, closePanel }
 }

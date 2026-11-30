@@ -1,4 +1,5 @@
 import { getTransport } from "@/lib/transport"
+import { readNativePluginModel } from "@/lib/native-plugin-model"
 import {
   readPluginWindowContext,
   sendPluginWindowMessage,
@@ -25,7 +26,13 @@ export function currentPluginWindow(context: MessageContext) {
   return window
 }
 
-export function windowToolResult(context: MessageContext, result: unknown) {
+export function currentModelWindow(context: MessageContext) {
+  if (getTransport() !== context.transport)
+    throw new Error("原助理连接已切换，请重新打开插件")
+  return readNativePluginModel(context.launch.conversationId)
+}
+
+export async function windowToolResult(context: MessageContext, result: unknown) {
   const value = result as {
     isError?: boolean
     content?: Array<{ type: string; text?: string }>
@@ -40,8 +47,9 @@ export function windowToolResult(context: MessageContext, result: unknown) {
     !authorized.modelGateway
   )
     throw new Error("当前宿主未提供窗口模型桥接")
-  const window = currentPluginWindow(context)
-  boundBridges.add(context.bridge)
+  const native = currentModelWindow(context)
+  const window = native ? await native : currentPluginWindow(context)
+  if (!native) boundBridges.add(context.bridge)
   return {
     content: [
       { type: "text", text: JSON.stringify({ ...window, modelGateway: true }) },

@@ -115,7 +115,33 @@ impl Browser {
             div()
                 .flex_1()
                 .min_w_0()
+                .on_key_down(cx.listener(|b, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.key == "escape" && !b.address.update(cx, |f, cx| f.marked_text_range(w, cx).is_some()) {
+                        b.sync_address(w, cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(Input::new(&self.address).small().aria_label("浏览器地址")),
+        )
+        .child(
+            Button::new("browser-find")
+                .small().ghost().icon(IconName::Search)
+                .accessibility_label("页内查找").tooltip("页内查找")
+                .disabled(page.is_none())
+                .on_click(cx.listener(|b, _, w, cx| b.toggle_find(w, cx))),
+        )
+        .child(
+            Button::new("browser-settings")
+                .small()
+                .ghost()
+                .icon(IconName::Settings)
+                .tooltip("浏览器设置")
+                .accessibility_label("浏览器设置")
+                .on_click(cx.listener(|b, _, w, cx| {
+                    let _ = b.owner.update(cx, |workspace, cx| {
+                        workspace.open_settings_section("general", w, cx)
+                    });
+                })),
         )
         .child(
             Button::new("close-browser")
@@ -177,6 +203,7 @@ impl Render for Browser {
             .min_h_0()
             .child(self.tabs(cx))
             .child(self.toolbar(cx))
+            .children(self.find.as_ref().map(|query| self.find_bar(query, cx)))
             .child(self.content(cx))
     }
 }

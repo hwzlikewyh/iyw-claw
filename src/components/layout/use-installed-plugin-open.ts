@@ -51,6 +51,36 @@ export function useInstalledPluginOpen(tabs: Tabs) {
     const sourceTab = useTabStore
       .getState()
       .tabs.find((tab) => tab.id === tabId)
+    // 这两个编辑器以已保存会话隔离文档，临时草稿编号不能用于其存储接口。
+    if (
+      sourceTab &&
+      sourceTab.conversationId == null &&
+      app.appKey === "app-editor-open-editor" &&
+      location.pathname.replace(/\/$/, "") === "/workspace/panel"
+    ) {
+      const ipc = (
+        window as Window & { ipc?: { postMessage: (value: string) => void } }
+      ).ipc
+      const query = new URLSearchParams(location.search)
+      const view = query.get("view")
+      if (view && ipc) {
+        if (query.get("draftEditor") !== "1") {
+          toast.error(
+            "请从已有会话打开编辑器，或重新打开新版工作台以从草稿启动"
+          )
+          return
+        }
+        ipc.postMessage(
+          JSON.stringify({
+            view,
+            action: "prepareEditor",
+            slug: app.pluginSlug,
+            version: app.version,
+          })
+        )
+        return
+      }
+    }
     const current = () =>
       state.alive.current &&
       getTransport() === transport &&

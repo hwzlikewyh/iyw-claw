@@ -4,7 +4,7 @@ use crate::message_image::{picture_tile, Picture, PictureHost};
 use gpui_kit::base::Button;
 use gpui_kit::component::{
     text::{TextView, TextViewState},
-    v_flex, Icon, IconName,
+    v_flex, ActiveTheme, Icon, IconName,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -136,12 +136,12 @@ impl Turn {
                     .px_4()
                     .py_3()
                     .rounded(px(10.))
-                    .bg(colors.muted)
+                    .bg(cx.theme().secondary)
                     .child(self.body(host, window, cx)),
             ),
             _ => self.assistant(agent, host, window, cx),
         };
-        let body = if self.clock.is_empty() || self.role() == "assistant" {
+        let body = if self.clock.is_empty() {
             body
         } else {
             let mut timed = v_flex().w_full().gap_2().min_w_0();

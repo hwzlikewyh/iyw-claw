@@ -80,6 +80,11 @@ impl Workspace {
         }
         match result.1 {
             Ok(_) => {
+                let queued = result.0.as_ref().and_then(|s|s["agent_inputs"].as_array())
+                    .is_some_and(|items|items.iter().any(|item| matches!(item["status"].as_str(),
+                        Some("waiting" | "dispatching" | "fallback_queued"))));
+                let task = (!queued).then(||crate::composer_task::Mode::draft(draft.content.tokens())).flatten();
+                self.tasks.accept(id,&binding,task);
                 self.streaming = true;
                 self.observe(id, binding, cx);
                 self.retain_attachment_payloads(cx);

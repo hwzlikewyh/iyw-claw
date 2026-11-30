@@ -4,6 +4,7 @@ use serde::Deserialize;
 struct Event {
     view: String,
     action: String,
+    visible: Option<bool>,
 }
 impl Settings {
     pub(super) fn open_body(&mut self, w: &Window, cx: &mut Context<Self>) {
@@ -46,6 +47,11 @@ impl Settings {
                         }
                         if event.action == "close" {
                             s.dismiss(w, cx);
+                        } else if event.action == "browserVisibility" && s.section.key == "general"
+                        {
+                            if let Some(visible) = event.visible {
+                                s.set_browser_visibility(visible, cx);
+                            }
                         }
                     });
                 })
@@ -72,5 +78,19 @@ impl Settings {
                 cx.notify();
             });
         });
+    }
+}
+
+impl Settings {
+    fn set_browser_visibility(&self, visible: bool, cx: &mut Context<Self>) {
+        let result = self
+            .workspace
+            .update(cx, |owner, cx| owner.set_browser_visibility(visible, cx));
+        let saved = matches!(result, Ok(Ok(())));
+        let ack = serde_json::json!({"saved":saved,"visible":!crate::display_preferences::Display::browser_hidden(cx)});
+        if let Some(web) = &self.web {
+            let script=format!("window.dispatchEvent(new CustomEvent('gpui-browser-visibility-saved',{{detail:{ack}}}))");
+            let _ = web.read(cx).raw().evaluate_script(&script);
+        }
     }
 }

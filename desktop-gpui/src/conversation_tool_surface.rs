@@ -4,26 +4,49 @@ use gpui_kit::component::button::{Button as Action, ButtonVariants};
 use gpui_webview::WebView;
 use serde::Deserialize;
 use std::path::Path;
+#[path = "plugin_window.rs"]
+mod plugin_window;
+#[path = "conversation_tool_events.rs"]
+mod events;
 
 pub(crate) struct ToolSurface {
     api: Option<Service>,
     owner: WeakEntity<Workspace>,
     epoch: u64,
     scope: (Option<i32>, Option<i32>),
+    agent: String,
     tool: Tool,
     route: String,
     key: String,
     pub(super) modal: Option<WeakEntity<NativeDialog>>,
     web: Option<Entity<WebView>>,
     visible: bool,
+    pub(crate) expanded: bool,
     error: Option<String>,
+    pending_plugin: Option<crate::composer_plugin::Plugin>,
+    plugin_listener_ready: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum PanelEvent {
+    PluginOpenReady,
+    OpenPluginWindow {
+        #[serde(flatten)]
+        input: plugin_window::OpenPlugin,
+    },
+    CancelPluginWindow { request: String },
     Close,
     OpenBrowser,
+    ExpandPlugin { expanded: bool },
+    PrepareEditor { slug: String, version: String },
+    ReadPluginModel {
+        request: String,
+        conversation: i64,
+    },
+    AddPlugin {
+        plugin: crate::composer_plugin::Plugin,
+    },
     Attach {
         path: String,
         #[serde(default)]
@@ -38,6 +61,12 @@ struct Envelope {
 }
 
 impl ToolSurface {
+    pub(crate) fn sync_browser_visibility(&self, visible: bool, cx: &App) {
+        if let Some(web) = &self.web {
+            let script=format!("localStorage.setItem('workspace:browser-visible','{visible}');window.dispatchEvent(new StorageEvent('storage',{{key:'workspace:browser-visible',newValue:'{visible}'}}))");
+            let _ = web.read(cx).raw().evaluate_script(&script);
+        }
+    }
     pub(super) fn new(
         tool: Tool,
         (folder, session, agent): (Option<i32>, Option<i32>, &str),
@@ -49,6 +78,12 @@ impl ToolSurface {
             .append_pair("section", tool.section())
             .append_pair("view", &key)
             .append_pair("agent", agent);
+        if tool == Tool::Auxiliary && session.is_none() {
+            query.append_pair("draftEditor", "1");
+        }
+        if tool == Tool::Auxiliary {
+            query.append_pair("pluginWindows", "1");
+        }
         if let Some(id) = folder {
             query.append_pair("folder", &id.to_string());
         }
@@ -60,6 +95,7 @@ impl ToolSurface {
             owner,
             epoch,
             scope: (folder, session),
+            agent: agent.to_owned(),
             tool,
             route: format!("/workspace/panel?{}", query.finish()),
             key,
@@ -67,11 +103,25 @@ impl ToolSurface {
             modal: None,
             error: None,
             visible: true,
+            expanded: false,
+            pending_plugin: None,
+            plugin_listener_ready: false,
         }
     }
 
-    pub(super) fn matches(&self, scope: (Option<i32>, Option<i32>), epoch: u64) -> bool {
-        self.scope == scope && self.epoch == epoch
+    pub(super) fn matches(&self, workspace: &Workspace) -> bool {
+        self.epoch == workspace.epoch
+            && self.scope == workspace.tool_scope()
+            && self.agent == workspace.selector_scope().0
+    }
+
+    pub(super) fn resume_editor(&mut self, slug: &str, version: &str) {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("openEditor", slug)
+            .append_pair("editorVersion", version)
+            .finish();
+        self.route.push('&');
+        self.route.push_str(&query);
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut App) {
@@ -95,6 +145,10 @@ impl ToolSurface {
                                 web.hide();
                             }
                             s.web = Some(cx.new(|_| web));
+                            if let Err(error) = s.flush_plugin_open(cx) {
+                                eprintln!("加载辅助面板后打开插件失败：{error}");
+                                s.error = Some(error);
+                            }
                         }
                         Err(e) => s.error = Some(format!("面板加载失败：{e}")),
                     }
@@ -136,56 +190,6 @@ impl ToolSurface {
                     })
                     .detach();
             }))
-    }
-
-    fn handle(&self, event: PanelEvent, w: &mut Window, cx: &mut App) {
-        if !self.visible
-            || self
-                .modal
-                .as_ref()
-                .is_some_and(|m| m.upgrade().is_none_or(|m| m.read(cx).is_closing()))
-        {
-            return;
-        }
-        let Some(owner) = self.owner.upgrade() else {
-            return;
-        };
-        if owner.read(cx).epoch != self.epoch {
-            return;
-        }
-        if matches!(event, PanelEvent::OpenBrowser) && self.tool == Tool::Auxiliary {
-            owner.update(cx, |s, cx| {
-                s.auxiliary.take();
-                if !s.browser.as_ref().is_some_and(|b| b.read(cx).opened()) {
-                    s.toggle_browser(w, cx);
-                }
-                cx.notify();
-            });
-            return;
-        }
-        if let PanelEvent::Attach { path, directory } = event {
-            let target = Path::new(&path);
-            let Some(name) = target.file_name().filter(|_| target.is_absolute()) else {
-                return;
-            };
-            let file = crate::attachment::Attachment {
-                id: uuid::Uuid::new_v4().to_string(),
-                name: name.to_string_lossy().into_owned(),
-                source: path.clone(),
-                path,
-                directory,
-                image: false,
-            };
-            owner.update(cx, |s, cx| s.insert_attachment(&file, w, cx));
-        }
-        if let Some(dialog) = &self.modal {
-            NativeDialog::dismiss(dialog, w, cx);
-        } else {
-            owner.update(cx, |s, cx| {
-                s.auxiliary.take();
-                cx.notify();
-            });
-        }
     }
 }
 

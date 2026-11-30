@@ -20,6 +20,11 @@ import {
   type PluginPanelChoice,
 } from "@/lib/plugin-panel"
 import { DetachedStudioPanel } from "./detached-studio-panel"
+import { nativePluginWindowView } from "@/lib/native-plugin-window"
+import {
+  useNativePluginWindowModel,
+  useNativePluginWindowClose,
+} from "./use-native-plugin-window"
 
 export function DetachedPluginPanel() {
   const params = useSearchParams()
@@ -47,18 +52,21 @@ function McpPluginWindow({
   input: PluginPanelChoice & { conversationId: number }
   relayId: string
 }) {
+  useNativePluginWindowModel(input.conversationId)
   const connected = usePluginWindowRelay(relayId, input.conversationId)
   const { tab, error } = useDetachedPluginLoad(input, connected)
   const t = useTranslations("PluginPanels")
   return (
     <main className="fixed inset-0 flex min-h-0 flex-col bg-background text-foreground">
-      <AppTitleBar
-        left={
-          <span data-tauri-drag-region className="truncate text-sm">
-            {input.label}
-          </span>
-        }
-      />
+      {!nativePluginWindowView() && (
+        <AppTitleBar
+          left={
+            <span data-tauri-drag-region className="truncate text-sm">
+              {input.label}
+            </span>
+          }
+        />
+      )}
       {error ? (
         <p role="alert" className="p-4 text-sm text-destructive">
           {error}
@@ -80,8 +88,10 @@ function DetachedContent({ tab }: { tab: McpPluginPanelTab }) {
   const sync = useDetachedPluginSync(tab)
   const unavailable = revoked || sync.forbidden === true
   const closeError = usePluginWindowClose(tab, unavailable)
+  const confirmation = useNativePluginWindowClose(tab, unavailable)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {confirmation}
       {closeError && (
         <p role="alert" className="p-2 text-sm text-destructive">
           {closeError}
