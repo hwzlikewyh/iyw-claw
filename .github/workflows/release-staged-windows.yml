@@ -307,7 +307,22 @@ jobs:
             $published = @($listing | Where-Object { $_ -like '*x64-setup.exe *' })
             if ($published.Count -eq 0) {
               Write-Host 'No published signed installer yet; uploading the existing signed installer first'
-              gh release upload "v$($env:TEST_VERSION)" --clobber --repo $env:GH_REPO $stagedSetup
+              $releaseId = gh api "repos/$env:GH_REPO/releases/tags/v$($env:TEST_VERSION)" --jq .id
+              $token = gh auth token
+              $info = [Diagnostics.ProcessStartInfo]::new((Get-Command curl.exe -ErrorAction Stop).Source)
+              $info.UseShellExecute = $false
+              $info.CreateNoWindow = $true
+              $info.RedirectStandardInput = $true
+              foreach ($argument in @('--config', '-', '--fail', '--silent', '--show-error', '--location', '--connect-timeout', '30', '--max-time', '900')) { $info.ArgumentList.Add($argument) }
+              $upload = [Diagnostics.Process]::Start($info)
+              $upload.StandardInput.WriteLine('url = "https://uploads.github.com/repos/' + $env:GH_REPO + '/releases/' + $releaseId + '/assets?name=iyw-claw_' + $env:TEST_VERSION + '_x64-setup.exe"')
+              $upload.StandardInput.WriteLine('header = "Authorization: Bearer ' + $token + '"')
+              $upload.StandardInput.WriteLine('header = "Accept: application/vnd.github+json"')
+              $upload.StandardInput.WriteLine('header = "Content-Type: application/octet-stream"')
+              $upload.StandardInput.WriteLine('upload-file = ' + $stagedSetup)
+              $upload.StandardInput.Close()
+              $upload.WaitForExit(900000) | Out-Null
+              if ($upload.ExitCode -ne 0) { throw 'signed installer upload failed' }
               if ($LASTEXITCODE -ne 0) { throw 'signed installer upload failed' }
             } elseif ([long]($published[0] -split ' ')[1] -ne (Get-Item -LiteralPath $stagedSetup).Length) {
               throw "published signed installer size differs: $($published[0])"
