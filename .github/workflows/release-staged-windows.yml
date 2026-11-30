@@ -552,7 +552,12 @@ jobs:
         run: |
           if ($env:RELEASE_TAG -ne ('v' + $env:RELEASE_VERSION)) { throw 'release tag mismatch' }
           $releaseId = gh api "repos/$env:RELEASE_REPO/releases/tags/$env:RELEASE_TAG" --jq .id
-          if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') { throw 'release lookup failed' }
+          if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') {
+            # 代理短暂不可用时改直连 GitHub API，再判定失败。
+            $env:NO_PROXY = 'api.github.com,github.com,uploads.github.com,objects.githubusercontent.com'
+            $releaseId = gh api "repos/$env:RELEASE_REPO/releases/tags/$env:RELEASE_TAG" --jq .id
+            if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') { throw 'release lookup failed' }
+          }
           $env:RELEASE_ID = $releaseId.Trim()
           $directDir = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
           $setup = @(Get-ChildItem -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter "*_$($env:RELEASE_VERSION)_x64-setup.exe" -File)
