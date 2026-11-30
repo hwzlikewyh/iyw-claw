@@ -584,6 +584,7 @@ jobs:
           if (!(Test-Path -LiteralPath (Join-Path $payloadRoot 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe') -PathType Leaf)) { throw 'staging payload inputs are missing' }
           $log = Join-Path $assets 'payload.log'
           $env:STAGING_PAYLOAD_ROOT = $payloadRoot
+          $env:PAYLOAD_LOG = $log
           $node = @'
           // 内联打包：按 tauri.conf.json 收集运行时文件，写清单后交给 PowerShell 压缩，
           // 不依赖随发布工具裁剪的脚本目录。
@@ -592,8 +593,8 @@ jobs:
           import { basename, dirname, join, resolve } from 'node:path'
           import { execFileSync } from 'node:child_process'
           const TARGET = 'x86_64-pc-windows-msvc'
-          const root = process.argv[1]
-          const log = process.argv[2]
+          const root = process.env.STAGING_PAYLOAD_ROOT
+          const log = process.env.PAYLOAD_LOG
           const write = (m) => { appendFileSync(log, m + '\n'); console.log(m) }
           const digest = async (file) => { const h = createHash('sha256'); for await (const b of createReadStream(file)) h.update(b); return h.digest('hex') }
           const safe = (value) => {
