@@ -258,10 +258,12 @@ jobs:
           # 发布工具的 payload 打包脚本位于 .release-tools/src-tauri，按仓库内路径补齐。
           foreach ($file in @('windows-payload.mjs', 'windows-payload-zip.ps1', 'verify-payload-inputs.ps1')) {
             # 发布工具的 payload 脚本位于 .release-tools/src-tauri，路径与仓库内 scripts 目录不同。
-            $source = Join-Path '.signing-tools/src-tauri/scripts' $file
+            $source = Join-Path '.signing-tools/.release-tools/src-tauri' $file
+            if (!(Test-Path -LiteralPath $source -PathType Leaf)) { $source = Join-Path '.signing-tools/src-tauri/scripts' $file }
             if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "payload script is missing: $file" }
             Copy-Item -LiteralPath $source -Destination (Join-Path 'src-tauri/scripts' $file) -Force
           }
+          Write-Host "payload packager: $((Test-Path -LiteralPath 'src-tauri/scripts/windows-payload.mjs'))"
 
       - uses: pnpm/action-setup@v4
         with:
@@ -583,40 +585,68 @@ jobs:
           $log = Join-Path $assets 'payload.log'
           $env:STAGING_PAYLOAD_ROOT = $payloadRoot
           $node = @'
-          import { appendFileSync } from 'node:fs'
-          import { readFileSync } from 'node:fs'
-          import { join } from 'node:path'
-          const root = process.env.STAGING_PAYLOAD_ROOT
-          if (!root) throw new Error('staging payload root is missing')
-          console.log('payload root resolved to', root)
-          // 优先使用本工作流补入的同一份打包脚本，避免依赖 staging 内的脚本目录。
-          const scriptRoot = process.argv[0].replace(/\\/g, '/').replace(/\/node_modules\/.*$/, '')
-          const payloadModule = 'file:///' + scriptRoot.replace(/^\//, '') + '/src-tauri/scripts/windows-payload.mjs'
-          let publishWindowsPayload
-          try {
-            ({ publishWindowsPayload } = await import(payloadModule))
-          } catch (error) {
-            console.log('primary payload module unavailable:', error.code || error.message)
-            ({ publishWindowsPayload } = await import('file:///' + scriptRoot.replace(/^\//, '') + '/.signing-tools/src-tauri/scripts/windows-payload.mjs'))
-          }
-          process.env.IYW_CLAW_STAGING_DIR ??= process.env.RUNNER_TEMP + '/iyw-windows-staging'
-          const webview = join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe')
-          process.env.IYW_WEBVIEW2_SETUP = webview
-          process.env.IYW_UNIFIED_INSTALLER = process.env.IYW_UNIFIED_INSTALLER ?? join(process.argv[1], 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis', `原助理_${process.env.RELEASE_VERSION}_x64-setup.exe`)
-          const versioned = JSON.parse(readFileSync(join(process.argv[1], 'src-tauri/tauri.conf.json'), 'utf8')).version
-          if (versioned !== process.env.RELEASE_VERSION) throw new Error(`source version ${versioned} does not match ${process.env.RELEASE_VERSION}`)
+          // 内联打包：按 tauri.conf.json 收集运行时文件，写清单后交给 PowerShell 压缩，
+          // 不依赖随发布工具裁剪的脚本目录。
+          import { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+          import { createHash } from 'node:crypto'
+          import { basename, dirname, join, resolve } from 'node:path'
+          import { execFileSync } from 'node:child_process'
+          const TARGET = 'x86_64-pc-windows-msvc'
+          const root = process.argv[1]
           const log = process.argv[2]
           const write = (m) => { appendFileSync(log, m + '\n'); console.log(m) }
-          // 从已签出的安装包里提取 bootstrapper：同一文件，无需再次更新签名。
-          const installerBytes = readFileSync(process.env.IYW_UNIFIED_INSTALLER)
-          await publishWindowsPayload({
-            root: process.argv[1],
-            version: process.env.RELEASE_VERSION,
-            sourceCommit: process.env.GITHUB_SHA,
-            context: { repo: process.env.GITHUB_REPOSITORY, releaseId: process.env.RELEASE_ID, tag: process.env.RELEASE_TAG },
-            assets: process.env.RUNNER_TEMP + '/signed-assets',
-            skipBootstrapper: true,
-          })
+          const digest = async (file) => { const h = createHash('sha256'); for await (const b of createReadStream(file)) h.update(b); return h.digest('hex') }
+          const safe = (value) => {
+            if (typeof value !== 'string' || /[\\:\x00-\x1f<>"|?*]/.test(value)) throw new Error('unsafe payload path')
+            if (value.split('/').some((p) => !p || p === '.' || p === '..' || /[. ]$/.test(p))) throw new Error('unsafe payload path segment')
+            return value
+          }
+          const collect = (source, destination, entries) => {
+            const stat = lstatSync(source)
+            if (stat.isSymbolicLink()) throw new Error('payload source cannot be a link')
+            if (stat.isDirectory()) for (const name of readdirSync(source).sort()) collect(join(source, name), `${destination}/${name}`, entries)
+            else if (stat.isFile()) entries.push({ source, path: safe(destination), size: stat.size })
+            else throw new Error('payload source must be a regular file')
+          }
+          const version = process.env.RELEASE_VERSION
+          const config = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
+          if (config.version !== version) throw new Error(`source version ${config.version} does not match ${version}`)
+          const entries = []
+          collect(join(root, `src-tauri/target/${TARGET}/release/iyw-claw.exe`), 'app/iyw-claw.exe', entries)
+          for (const bin of config.bundle.externalBin) collect(join(root, 'src-tauri', `${bin}-${TARGET}.exe`), `app/${basename(bin)}.exe`, entries)
+          for (const [source, destination] of Object.entries(config.bundle.resources)) collect(resolve(root, 'src-tauri', source), `app/${safe(destination.replace(/\/$/, ''))}`, entries)
+          collect(join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe'), 'app/installer/webview2-setup.exe', entries)
+          const names = new Set()
+          for (const entry of entries) {
+            const key = entry.path.toLowerCase()
+            if (names.has(key)) throw new Error(`duplicate payload path ${entry.path}`)
+            names.add(key)
+          }
+          for (const required of ['app/iyw-claw.exe', 'app/iyw-environment.exe', 'app/resources/bundle/index.html', 'app/xinghe-resources/runtime.json', 'app/native-share/config.json', 'app/installer/webview2-setup.exe']) if (!names.has(required)) throw new Error(`payload missing ${required}`)
+          const stage = join(process.env.RUNNER_TEMP, `payload-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`)
+          mkdirSync(stage, { recursive: true })
+          const files = []
+          for (const entry of entries.sort((a, b) => (a.path < b.path ? -1 : 1))) {
+            const target = join(stage, entry.path)
+            mkdirSync(dirname(target), { recursive: true })
+            copyFileSync(entry.source, target)
+            files.push({ path: entry.path, size: entry.size, sha256: await digest(target) })
+          }
+          writeFileSync(join(stage, 'payload-manifest.json'), JSON.stringify({ schemaVersion: 1, product: 'iyw-claw', version, sourceCommit: process.env.GITHUB_SHA, target: 'windows', arch: 'x86_64', files }) + '\n')
+          const archive = join(process.env.RUNNER_TEMP, `iyw-claw_${version}_x64-app-payload.zip`)
+          execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'src-tauri/scripts/windows-payload-zip.ps1'), '-Source', stage, '-Destination', archive], { stdio: 'inherit', windowsHide: true })
+          write(`[windows-payload] ${files.length} files, ${files.reduce((s, f) => s + f.size, 0)} bytes`)
+          write(`[windows-payload] archive ${archive} ${statSync(archive).size} ${await digest(archive)}`)
+          // 安装包本身就是引导包（与历史版本一致）。
+          const bootstrapper = join(process.env.RUNNER_TEMP, 'signed-assets', `iyw-claw_${version}_x64-bootstrapper.exe`)
+          copyFileSync(process.env.IYW_UNIFIED_INSTALLER, bootstrapper)
+          for (const file of [archive, bootstrapper]) {
+            execFileSync(process.execPath, [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'signer', 'sign', file], { stdio: 'inherit', windowsHide: true })
+            for (const item of [file, `${file}.sig`]) {
+              execFileSync('gh.exe', ['release', 'upload', process.env.RELEASE_TAG, '--clobber', '--repo', process.env.RELEASE_REPO, item], { stdio: 'inherit', windowsHide: true })
+              copyFileSync(item, join(root, `src-tauri/target/${TARGET}/release/bundle/direct`, basename(item)))
+            }
+          }
           write('published payload')
           '@
           $target = Join-Path $env:RUNNER_TEMP 'publish-windows-payload.mjs'
