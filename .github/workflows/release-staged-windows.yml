@@ -374,7 +374,7 @@ jobs:
           if (Test-Path -LiteralPath $env:SIGNED_INSTALLER_DIR -PathType Container) { Remove-Item -LiteralPath $env:SIGNED_INSTALLER_DIR -Recurse -Force -ErrorAction SilentlyContinue }
 
       - name: Download unsigned staging artifact
-        if: inputs.signed_artifact_id == ''
+        if: ${{ inputs.signed_artifact_id == '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -494,6 +494,7 @@ jobs:
           throw 'staging artifact download through local proxy failed after retries'
 
       - name: Extract unsigned staging artifact
+        if: ${{ inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
@@ -521,7 +522,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "frontend rebuild failed" }
 
       - name: Finalize, sign, and verify installer
-        if: inputs.signed_artifact_id == ''
+        if: ${{ inputs.signed_artifact_id == '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_SKIP_SIDECAR: "1"
