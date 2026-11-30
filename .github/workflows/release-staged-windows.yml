@@ -246,6 +246,7 @@ jobs:
             src-tauri/scripts
             .release-tools
             .github
+            .signing-tools
 
       - name: Apply signing compatibility scripts
         shell: pwsh
@@ -256,11 +257,8 @@ jobs:
           Copy-Item -LiteralPath .signing-tools/src-tauri/native-share/windows/prepare-main-manifest.ps1 -Destination src-tauri/native-share/windows/prepare-main-manifest.ps1 -Force
           # 发布工具的 payload 打包脚本位于 .release-tools/src-tauri，按仓库内路径补齐。
           foreach ($file in @('windows-payload.mjs', 'windows-payload-zip.ps1', 'verify-payload-inputs.ps1')) {
-            $source = Join-Path '.signing-tools/.release-tools/src-tauri' $file
-            if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
-              # 工具目录未随工作流更新时，使用仓库内的同一份脚本。
-              $source = Join-Path '.signing-tools/src-tauri/scripts' $file
-            }
+            # 发布工具的 payload 脚本位于 .release-tools/src-tauri，路径与仓库内 scripts 目录不同。
+            $source = Join-Path '.signing-tools/src-tauri/scripts' $file
             if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "payload script is missing: $file" }
             Copy-Item -LiteralPath $source -Destination (Join-Path 'src-tauri/scripts' $file) -Force
           }
@@ -591,14 +589,14 @@ jobs:
           const root = process.env.STAGING_PAYLOAD_ROOT
           if (!root) throw new Error('staging payload root is missing')
           console.log('payload root resolved to', root)
-          const payloadModule = 'file:///' + root.replace(/\\/g, '/').replace(/^\//, '') + '/src-tauri/scripts/windows-payload.mjs'
+          // 优先使用本工作流补入的同一份打包脚本，避免依赖 staging 内的脚本目录。
+          const scriptRoot = process.argv[0].replace(/\\/g, '/').replace(/\/node_modules\/.*$/, '')
+          const payloadModule = 'file:///' + scriptRoot.replace(/^\//, '') + '/src-tauri/scripts/windows-payload.mjs'
           let publishWindowsPayload
           try {
             ({ publishWindowsPayload } = await import(payloadModule))
           } catch (error) {
             console.log('primary payload module unavailable:', error.code || error.message)
-            // 打包脚本随发布工具裁剪，仓库里是同一份实现：从本次工作流检出的脚本目录再导入一次。
-            const scriptRoot = process.argv[0].replace(/\\/g, '/').replace(/\/node_modules\/.*$/, '')
             ({ publishWindowsPayload } = await import('file:///' + scriptRoot.replace(/^\//, '') + '/.signing-tools/src-tauri/scripts/windows-payload.mjs'))
           }
           process.env.IYW_CLAW_STAGING_DIR ??= process.env.RUNNER_TEMP + '/iyw-windows-staging'
@@ -611,9 +609,6 @@ jobs:
           const write = (m) => { appendFileSync(log, m + '\n'); console.log(m) }
           // 从已签出的安装包里提取 bootstrapper：同一文件，无需再次更新签名。
           const installerBytes = readFileSync(process.env.IYW_UNIFIED_INSTALLER)
-          const bootstrapper = join(process.env.RUNNER_TEMP, 'signed-assets', `iyw-claw_${process.env.RELEASE_VERSION}_x64-bootstrapper.exe`)
-          const { writeFileSync } = await import('node:fs')
-          writeFileSync(bootstrapper, installerBytes)
           await publishWindowsPayload({
             root: process.argv[1],
             version: process.env.RELEASE_VERSION,
