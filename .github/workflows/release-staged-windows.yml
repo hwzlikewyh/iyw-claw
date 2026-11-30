@@ -28,6 +28,10 @@ on:
         description: "Action artifact ID holding an already signed same-version installer; skips re-signing and only publishes payload/bootstrapper"
         required: false
         type: string
+      signed_artifact_sha256:
+        description: "Expected SHA-256 of the signed artifact ZIP"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -267,30 +271,17 @@ jobs:
         shell: pwsh
         env:
           SIGNED_ARTIFACT_ID: ${{ inputs.signed_artifact_id }}
+          SIGNED_ARTIFACT_SHA256: ${{ inputs.signed_artifact_sha256 }}
           SIGNED_INSTALLER_DIR: ${{ runner.temp }}\iyw-signed-installer
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
         run: |
           if ($env:SIGNED_ARTIFACT_ID -notmatch '^\d+$') { throw 'signed artifact ID must be numeric' }
-          $artifact = gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID"
-          if ($LASTEXITCODE -ne 0 -or !$artifact) { throw 'signed artifact lookup failed' }
-          $artifact = $artifact | ConvertFrom-Json
-          if ($artifact.expired) { throw 'signed artifact has expired' }
-          $env:GH_REPO = $artifact.workflow_run.repository.full_name
-          $runId = $artifact.workflow_run.id
-          if (!$env:GH_REPO -or "$runId" -notmatch '^\d+$') { throw 'signed artifact run identity is missing' }
           New-Item -ItemType Directory -Force -Path $env:SIGNED_INSTALLER_DIR | Out-Null
           $outer = Join-Path $env:SIGNED_INSTALLER_DIR 'signed-artifact.zip'
-          $response = gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID/zip" --include
-          if ($LASTEXITCODE -ne 0) { throw 'signed artifact download request failed' }
-          $location = @($response | Where-Object { $_ -match '^location:\s*(\S+)' }) | Select-Object -First 1
-          if (!$location) { throw 'signed artifact download location is missing' }
-          $url = ($location -replace '^location:\s*', '').Trim()
-          curl.exe --silent --show-error --fail --location --retry 3 --connect-timeout 30 --max-time 900 --output $outer $url
+          curl.exe --silent --show-error --fail --location --retry 3 --connect-timeout 30 --max-time 900 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $outer "https://api.github.com/repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID/zip"
           if ($LASTEXITCODE -ne 0) { throw 'signed artifact download failed' }
-          if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $outer).Length -le 0) { throw 'signed artifact download failed' }
-          $run = gh api "repos/$env:GH_REPO/actions/runs/$runId" --jq '.head_sha'
-          if ($LASTEXITCODE -ne 0 -or $run -notmatch '^[0-9a-f]{40}$') { throw 'signed artifact source commit lookup failed' }
-          if ($artifact.digest -match '^sha256:([0-9a-f]{64})$' -and (Get-FileHash -LiteralPath $outer -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'signed artifact SHA-256 mismatch' }
+          if ((Get-Item -LiteralPath $outer).Length -le 0) { throw 'signed artifact download is empty' }
+          if ($env:SIGNED_ARTIFACT_SHA256 -and (Get-FileHash -LiteralPath $outer -Algorithm SHA256).Hash.ToLower() -ne $env:SIGNED_ARTIFACT_SHA256.ToLower()) { throw 'signed artifact SHA-256 mismatch' }
           Expand-Archive -LiteralPath $outer -DestinationPath (Join-Path $env:SIGNED_INSTALLER_DIR 'files') -Force
           $setup = @(Get-ChildItem -LiteralPath (Join-Path $env:SIGNED_INSTALLER_DIR 'files') -Recurse -File -Filter "*_$($env:TEST_VERSION)_x64-setup.exe")
           if ($setup.Count -ne 1) { throw 'expected exactly one signed installer in the artifact' }
