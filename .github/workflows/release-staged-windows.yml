@@ -315,7 +315,7 @@ jobs:
               $info.RedirectStandardInput = $true
               foreach ($argument in @('--config', '-', '--fail', '--silent', '--show-error', '--location', '--connect-timeout', '30', '--max-time', '900')) { $info.ArgumentList.Add($argument) }
               $upload = [Diagnostics.Process]::Start($info)
-              $uploadUrl = "https://uploads.github.com/repos/$env:GH_REPO/releases/$releaseId/assets?name=iyw-claw_$($env:TEST_VERSION)_x64-setup.exe"
+              $uploadUrl = 'https://uploads.github.com/repos/' + $env:GH_REPO + '/releases/' + $releaseId + '/assets?name=iyw-claw_' + $env:TEST_VERSION + '_x64-setup.exe'
               $upload.StandardInput.WriteLine('url = "' + $uploadUrl + '"')
               $upload.StandardInput.WriteLine('header = "Authorization: Bearer ' + $token + '"')
               $upload.StandardInput.WriteLine('header = "Accept: application/vnd.github+json"')
