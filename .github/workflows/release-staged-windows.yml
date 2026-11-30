@@ -583,13 +583,24 @@ jobs:
           if (!(Test-Path -LiteralPath (Join-Path $payloadRoot 'src-tauri/binaries/iyw-environment-x86_64-pc-windows-msvc.exe') -PathType Leaf)) { $payloadRoot = $env:IYW_CLAW_STAGING_DIR }
           if (!(Test-Path -LiteralPath (Join-Path $payloadRoot 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe') -PathType Leaf)) { throw 'staging payload inputs are missing' }
           $log = Join-Path $assets 'payload.log'
+          $env:STAGING_PAYLOAD_ROOT = $payloadRoot
           $node = @'
           import { appendFileSync } from 'node:fs'
           import { readFileSync } from 'node:fs'
           import { join } from 'node:path'
           const root = process.env.STAGING_PAYLOAD_ROOT
           if (!root) throw new Error('staging payload root is missing')
-          const { publishWindowsPayload } = await import('file:///' + root.replace(/\\/g, '/').replace(/^\//, '') + '/src-tauri/scripts/windows-payload.mjs')
+          console.log('payload root resolved to', root)
+          const payloadModule = 'file:///' + root.replace(/\\/g, '/').replace(/^\//, '') + '/src-tauri/scripts/windows-payload.mjs'
+          let publishWindowsPayload
+          try {
+            ({ publishWindowsPayload } = await import(payloadModule))
+          } catch (error) {
+            console.log('primary payload module unavailable:', error.code || error.message)
+            // 打包脚本随发布工具裁剪，仓库里是同一份实现：从本次工作流检出的脚本目录再导入一次。
+            const scriptRoot = process.argv[0].replace(/\\/g, '/').replace(/\/node_modules\/.*$/, '')
+            ({ publishWindowsPayload } = await import('file:///' + scriptRoot.replace(/^\//, '') + '/.signing-tools/src-tauri/scripts/windows-payload.mjs'))
+          }
           process.env.IYW_CLAW_STAGING_DIR ??= process.env.RUNNER_TEMP + '/iyw-windows-staging'
           const webview = join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe')
           process.env.IYW_WEBVIEW2_SETUP = webview
@@ -618,7 +629,6 @@ jobs:
           Push-Location $payloadRoot
           try {
             $global:LASTEXITCODE = 0
-            $env:STAGING_PAYLOAD_ROOT = $payloadRoot
             node $target $payloadRoot $log
             if ($LASTEXITCODE -ne 0) { throw 'Windows payload upload failed' }
           } finally {
