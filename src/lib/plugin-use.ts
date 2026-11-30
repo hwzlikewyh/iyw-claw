@@ -94,8 +94,17 @@ export async function preparePluginSkills(
   const fresh = inventoryPluginChoices(data, tab.agentType).find(
     (item) => item.id === choice.id
   )
-  if (fresh?.blocked) throw Error("插件暂时不可用，请检查安装状态后重试")
-  return { ...choice, skills: fresh?.skills ?? [], blocked: false }
+  if (
+    !fresh ||
+    fresh.blocked ||
+    fresh.version !== choice.version ||
+    fresh.slug !== choice.slug ||
+    choice.skills.some(
+      (skill) => !fresh.skills.some((entry) => entry.id === skill.id)
+    )
+  )
+    throw Error("插件或技能状态已变化，请刷新后重试")
+  return { ...choice, skills: fresh.skills, blocked: false }
 }
 
 async function enableSkill(

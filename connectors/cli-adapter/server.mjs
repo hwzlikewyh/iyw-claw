@@ -37,6 +37,11 @@ async function callTool(context, tool, { args, signal }) {
 }
 
 function registerTool(server, context, tool) {
+  if (tool.fixedArgs) {
+    server.registerTool(tool.name, { description: tool.description, inputSchema: {} },
+      (_input, { signal }) => callTool(context, tool, { args: [], signal }))
+    return
+  }
   server.registerTool(
     tool.name,
     {

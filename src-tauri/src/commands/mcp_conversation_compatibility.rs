@@ -6,7 +6,10 @@ pub(crate) fn incompatibility(agent: AgentType, spec: &Value) -> Option<String> 
     if agent == AgentType::Codex && !crate::internal_xinghe_worker::is_desktop_agent(agent) {
         return Some("服务端星河尚未提供对话级连接器隔离，请使用桌面内置星河".into());
     }
-    if agent != AgentType::Codex && spec["cwd"].as_str().is_some_and(|cwd| !cwd.is_empty()) {
+    if agent != AgentType::Codex
+        && spec["cwd"].as_str().is_some_and(|cwd| !cwd.is_empty())
+        && !can_project_node_cwd(spec)
+    {
         return Some(
             "当前智能体的 ACP MCP 注入不能保留工作目录，请选用内置星河或无 cwd 的选项".into(),
         );
@@ -24,6 +27,30 @@ pub(crate) fn incompatibility(agent: AgentType, spec: &Value) -> Option<String> 
         return Some("发布者未声明此连接器兼容当前智能体".into());
     }
     None
+}
+
+// ACP stdio 没有 cwd 字段。仅处理绝对 Node 脚本入口，让原进程在加载入口前切换目录。
+fn can_project_node_cwd(spec: &Value) -> bool {
+    let command = std::path::Path::new(spec["command"].as_str().unwrap_or_default());
+    let program = command.file_name().and_then(|name| name.to_str());
+    let entry = spec["args"].get(0).and_then(Value::as_str).map(std::path::Path::new);
+    spec["type"] == "stdio"
+        && matches!(program, Some("node" | "node.exe"))
+        && spec["cwd"].as_str().is_some_and(|cwd| std::path::Path::new(cwd).is_absolute())
+        && entry.is_some_and(|path| path.is_absolute()
+            && matches!(path.extension().and_then(|ext| ext.to_str()), Some("js" | "cjs" | "mjs")))
+        && (spec["env"].is_null() || spec["env"].is_object())
+        && spec["env"].get("IYW_ACP_NODE_CWD").is_none()
+}
+
+pub(crate) fn project_cwd(agent: AgentType, spec: &mut Value) {
+    if agent == AgentType::Codex || !can_project_node_cwd(spec) {
+        return;
+    }
+    let cwd = spec.as_object_mut().expect("validated Node spec").remove("cwd");
+    spec["env"]["IYW_ACP_NODE_CWD"] = cwd.expect("validated absolute cwd");
+    let args = spec["args"].as_array_mut().expect("validated script arguments");
+    args.insert(0, serde_json::json!("--import=data:text/javascript,process.chdir(process.env.IYW_ACP_NODE_CWD)%3Bdelete%20process.env.IYW_ACP_NODE_CWD"));
 }
 
 fn agent_supports_conversation_mcp(agent: AgentType) -> bool {

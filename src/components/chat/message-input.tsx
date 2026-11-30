@@ -3657,7 +3657,11 @@ export function MessageInput({
           }
         : undefined
     return knowledgePrompt(
-      pluginPrompt(attachmentTabId, { blocks, displayText, skillPackage }),
+      pluginPrompt(
+        attachmentTabId,
+        { blocks, displayText, skillPackage },
+        skillPrefix
+      ),
       attachmentTabId
         ? useKnowledgeComposerContext.getState().entries[attachmentTabId]
             ?.selection
