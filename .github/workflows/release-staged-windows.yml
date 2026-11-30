@@ -40,7 +40,7 @@ env:
 
 jobs:
   build-staging:
-    if: ${{ inputs.staging_run_id == '' }}
+    if: ${{ inputs.staging_run_id == '' && inputs.staging_asset_id == '' }}
     name: Build unsigned Windows staging input
     runs-on: windows-2022
     timeout-minutes: 120
@@ -200,7 +200,7 @@ jobs:
   finalize-signing:
     name: Sign staged Windows bundle with SafeNet
     needs: build-staging
-    if: ${{ !cancelled() && (needs.build-staging.result == 'success' || (needs.build-staging.result == 'skipped' && inputs.staging_run_id != '')) }}
+    if: ${{ !cancelled() && (needs.build-staging.result == 'success' || (needs.build-staging.result == 'skipped' && (inputs.staging_run_id != '' || inputs.staging_asset_id != ''))) }}
     runs-on: [self-hosted, Windows, X64, iyw-signing]
     timeout-minutes: 120
     env:
