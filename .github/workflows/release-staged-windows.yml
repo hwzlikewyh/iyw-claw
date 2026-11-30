@@ -579,8 +579,8 @@ jobs:
             Get-ChildItem -LiteralPath $directDir -File | Where-Object { $_.Extension -ne '.json' } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $assets $_.Name) -Force }
           }
           $env:IYW_UNIFIED_INSTALLER = $setup[0].FullName
-          $payloadRoot = Join-Path $env:IYW_CLAW_STAGING_DIR 'iyw-claw'
-          if (!(Test-Path -LiteralPath (Join-Path $payloadRoot 'src-tauri/binaries/iyw-environment-x86_64-pc-windows-msvc.exe') -PathType Leaf)) { $payloadRoot = $env:IYW_CLAW_STAGING_DIR }
+          # 打包输入以当前工作区为准（signing job 已把 staging 还原到仓库目录，并且持有 tauri.conf.json）。
+          $payloadRoot = (Get-Location).Path
           if (!(Test-Path -LiteralPath (Join-Path $payloadRoot 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe') -PathType Leaf)) { throw 'staging payload inputs are missing' }
           $log = Join-Path $assets 'payload.log'
           $env:STAGING_PAYLOAD_ROOT = $payloadRoot
@@ -610,13 +610,18 @@ jobs:
             else throw new Error('payload source must be a regular file')
           }
           const version = process.env.RELEASE_VERSION
+          if (!existsSync(join(root, 'src-tauri/tauri.conf.json'))) throw new Error(`payload root lacks tauri.conf.json: ${root}`)
           const config = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
           if (config.version !== version) throw new Error(`source version ${config.version} does not match ${version}`)
           const entries = []
           collect(join(root, `src-tauri/target/${TARGET}/release/iyw-claw.exe`), 'app/iyw-claw.exe', entries)
           for (const bin of config.bundle.externalBin) collect(join(root, 'src-tauri', `${bin}-${TARGET}.exe`), `app/${basename(bin)}.exe`, entries)
           for (const [source, destination] of Object.entries(config.bundle.resources)) collect(resolve(root, 'src-tauri', source), `app/${safe(destination.replace(/\/$/, ''))}`, entries)
-          collect(join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe'), 'app/installer/webview2-setup.exe', entries)
+          const webview = existsSync(join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe'))
+            ? join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe')
+            : process.env.IYW_WEBVIEW2_SETUP
+          if (!existsSync(webview)) throw new Error('WebView2 bootstrapper is missing')
+          collect(webview, 'app/installer/webview2-setup.exe', entries)
           const names = new Set()
           for (const entry of entries) {
             const key = entry.path.toLowerCase()
