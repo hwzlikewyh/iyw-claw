@@ -34,12 +34,19 @@
   ],
   "tools": [
     {
-      "name": "connector_cli",
-      "description": "使用服务方官方命令行能力",
+      "name": "list_devices",
+      "description": "列出当前授权账号的设备",
+      "fixedArgs": true,
       "command": {
         "program": "awesun-cli",
-        "args": []
+        "args": ["device", "ls"]
       }
+    },
+    {
+      "name": "service_info",
+      "description": "查询当前账号的服务状态",
+      "fixedArgs": true,
+      "command": {"program": "awesun-cli", "args": ["service", "info"]}
     }
   ],
   "resources": [],

@@ -26,7 +26,7 @@ def load_archive_json(archive, name):
 def source_override(folder, source):
     """将供应商已有脚本的固定控制流转为结构化步骤。"""
     if folder.name == "feishu":
-        source["auth"][1]["command"]["win32"] = "lark-cli auth login --recommend"
+        source["auth"] = source["auth"][:1]
     if folder.name == "gaoding":
         source["status"]["win32"] = "gd-cli auth status --json"
         source["statusMatchJson"] = {"logged_in": True, "credential.valid": True}
@@ -40,8 +40,14 @@ def source_override(folder, source):
 
 def auth_overrides(recipe):
     name = recipe["id"]
+    if name == "awesun":
+        recipe["tools"] = [
+            {"name": "list_devices", "description": "列出当前授权账号的设备", "fixedArgs": True,
+             "command": command("awesun-cli", ["device", "ls"])},
+            {"name": "service_info", "description": "查询当前账号的服务状态", "fixedArgs": True,
+             "command": command("awesun-cli", ["service", "info"])},
+        ]
     if name == "feishu":
-        recipe["login"][1]["successCodes"] = [0, 3]
         recipe["env"]["LARKSUITE_CLI_CONFIG_DIR"] = "{{AUTH_DIR}}/.lark-cli"
         recipe["status"] = command("lark-cli", ["auth", "status", "--json"])
         recipe["statusJsonRoot"] = "data"
