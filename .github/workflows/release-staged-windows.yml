@@ -296,6 +296,7 @@ jobs:
             Move-Item -LiteralPath (Join-Path $env:STAGING_DOWNLOAD_DIR $sourceName) -Destination $direct -Force
             if ((Get-FileHash -LiteralPath $direct -Algorithm SHA256).Hash -ne $env:STAGING_ARCHIVE_SHA256) { throw 'downloaded staging ZIP SHA-256 mismatch' }
             Write-Host 'Reused the published staging ZIP; manifest validation follows.'
+            exit 0
           }
           if ($env:STAGING_RUN_ID -notmatch '^\d+$') { throw 'staging run ID must be numeric' }
           $expectedHash = $env:STAGING_ARCHIVE_SHA256
