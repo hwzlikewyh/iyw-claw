@@ -292,8 +292,24 @@ jobs:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
         run: |
           if ($env:SIGNED_ARTIFACT_ID -notmatch '^\d+$') { throw 'signed artifact ID must be numeric' }
+          $target = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          $stagedSetup = Join-Path $target "bundle/nsis/原助理_$($env:TEST_VERSION)_x64-setup.exe"
           New-Item -ItemType Directory -Force -Path $env:SIGNED_INSTALLER_DIR | Out-Null
           $outer = Join-Path $env:SIGNED_INSTALLER_DIR 'signed-artifact.zip'
+          # 签名机本地保留上次签出的安装包：先做在线一致性校验，命中则直接复用，避免依赖受限的产物接口。
+          if ($env:SIGNED_ARTIFACT_SHA256 -and (Test-Path -LiteralPath $stagedSetup -PathType Leaf) -and (Get-AuthenticodeSignature -LiteralPath $stagedSetup).Status -eq 'Valid') {
+            $localSha = (Get-FileHash -LiteralPath $stagedSetup -Algorithm SHA256).Hash.ToLower()
+            $auth = gh api user --jq .login
+            if ($LASTEXITCODE -eq 0 -and $auth) {
+              $zipSha = gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID" --jq '.digest' 2>$null
+              if ($zipSha -and "$zipSha".ToLower() -eq "sha256:$env:SIGNED_ARTIFACT_SHA256".ToLower()) {
+                Write-Host 'LOCAL-SIGNED-INSTALLER-REUSED'
+                Write-Host "installer sha256 $localSha"
+                exit 0
+              }
+            }
+            Write-Host 'Local installer exists but the artifact digest could not be confirmed online'
+          }
           $token = gh auth token
           if ($LASTEXITCODE -ne 0 -or !$token) { throw 'cannot read the run token' }
           gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID" | Out-Null
@@ -321,10 +337,9 @@ jobs:
           $stagedApplication = Join-Path $env:IYW_CLAW_STAGING_DIR 'iyw-claw/src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe'
           if (!(Test-Path -LiteralPath $stagedApplication -PathType Leaf)) { $stagedApplication = Join-Path $env:IYW_CLAW_STAGING_DIR 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe' }
           if (!(Test-Path -LiteralPath $stagedApplication -PathType Leaf)) { throw 'staged application is missing' }
-          $target = 'src-tauri/target/x86_64-pc-windows-msvc/release'
           New-Item -ItemType Directory -Force -Path (Join-Path $target 'bundle/nsis') | Out-Null
           Copy-Item -LiteralPath $stagedApplication -Destination (Join-Path $target 'iyw-claw.exe') -Force
-          Copy-Item -LiteralPath $file -Destination (Join-Path $target "bundle/nsis/原助理_$($env:TEST_VERSION)_x64-setup.exe") -Force
+          Copy-Item -LiteralPath $file -Destination $stagedSetup -Force
           Write-Host 'REUSED-SIGNED-INSTALLER'
 
       - name: Download unsigned staging artifact
