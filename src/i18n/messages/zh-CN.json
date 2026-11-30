@@ -902,6 +902,9 @@
     }
   },
   "SidebarDesign": {
+    "addProject": "添加项目",
+    "remoteProjectPath": "输入远程电脑上的项目文件夹路径",
+    "projectSelectionFailed": "项目尚未切换。请等待当前操作完成，或关闭多余会话标签后重试。",
     "workspace": "工作空间",
     "workbench": "工作台",
     "newProject": "新建项目",
@@ -1523,8 +1526,8 @@
         "description": "在当前文件夹中创建新的对话标签"
       },
       "open_folder": {
-        "title": "打开文件夹",
-        "description": "打开文件夹选择器并在新窗口中打开"
+        "title": "添加项目",
+        "description": "选择或新建文件夹，并将其设为当前项目"
       },
       "open_settings": {
         "title": "打开设置",
@@ -3411,7 +3414,7 @@
     },
     "folderNameDropdown": {
       "fallbackFolderName": "文件夹",
-      "openFolder": "打开文件夹",
+      "openFolder": "添加项目",
       "opened": "已打开",
       "recentOpen": "最近打开"
     },
@@ -5443,11 +5446,11 @@
       "showRemainingLines": "显示剩余 {count} 行"
     },
     "conversationContextBar": {
-      "folderTitle": "工作文件夹",
+      "folderTitle": "当前项目",
       "branchTitle": "工作分支",
-      "searchFolder": "搜索文件夹...",
+      "searchFolder": "搜索项目...",
       "searchBranch": "搜索分支...",
-      "noFolders": "暂无文件夹",
+      "noFolders": "暂无项目",
       "noBranches": "暂无分支",
       "noBranch": "（无分支）",
       "chatModeLabel": "无文件夹模式",
