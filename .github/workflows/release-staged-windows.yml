@@ -507,7 +507,7 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:IYW_CLAW_STAGING_DIR -Force
 
       - name: Rebuild frontend for legacy staging only
-        if: inputs.staging_run_id != ''
+        if: ${{ inputs.staging_run_id != '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
