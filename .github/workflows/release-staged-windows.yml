@@ -1,4 +1,4 @@
-name: Staged Windows Signing Test
+name: Signed Windows Release Rebuild
 
 on:
   workflow_dispatch:
