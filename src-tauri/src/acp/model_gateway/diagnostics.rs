@@ -8,6 +8,29 @@ use axum::http::Method;
 const MAX_ERROR_CHAIN_DEPTH: usize = 16;
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
+fn cloud_request_id(response: &reqwest::Response) -> Option<uuid::Uuid> {
+    response
+        .headers()
+        .get("x-request-id")?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()
+}
+
+pub(super) fn retry_reason(response: &reqwest::Response, elapsed: std::time::Duration) -> String {
+    let origin = response.url().origin().ascii_serialization();
+    let mut reason = format!(
+        "HTTP {} · {origin} · {} ms",
+        response.status().as_u16(),
+        elapsed.as_millis()
+    );
+    if let Some(id) = cloud_request_id(response) {
+        reason.push_str(&format!(" · ID {id}"));
+    }
+    reason
+}
+
 pub(super) fn request_span(runtime: &super::Runtime, method: &Method) -> tracing::Span {
     let method = match *method {
         Method::GET => "GET",
@@ -81,16 +104,23 @@ impl CloudAttempt {
             "cloud model response headers timed out");
     }
 
-    pub(super) fn responded(&self, status: u16) {
+    pub(super) fn responded(&self, response: &reqwest::Response) {
+        let status = response.status();
+        // Fusion 的请求 ID 为 UUID。仅在服务端错误时保留可用于查日志的合法值。
+        let cloud_request_id = if status.is_server_error() {
+            cloud_request_id(response).map(tracing::field::display)
+        } else {
+            None
+        };
         tracing::info!(target: "model_gateway", phase = "cloud_response",
             upstream_scheme = %self.scheme, upstream_host = %self.host,
-            upstream_port = self.port, proxy_mode = "direct", status,
+            upstream_port = self.port, proxy_mode = "direct", status = status.as_u16(), cloud_request_id,
             elapsed_ms = self.started.elapsed().as_millis() as u64,
             "cloud model response headers received");
     }
 }
 
-fn cause_class(error: &(dyn Error + 'static)) -> &'static str {
+pub(super) fn cause_class(error: &(dyn Error + 'static)) -> &'static str {
     let message = error.to_string().to_ascii_lowercase();
     let patterns = [
         ("certificate", "certificate"),

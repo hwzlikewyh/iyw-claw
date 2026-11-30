@@ -11,12 +11,21 @@ impl GatewayError {
     pub fn cloud(error: reqwest::Error) -> Self {
         // 只保留错误类别；reqwest 原文可能包含带签名的地址。
         use std::error::Error;
-        let cause = error.source().map(ToString::to_string).unwrap_or_default().to_lowercase();
+        let mut source = error.source();
+        let mut cause = "";
+        while let Some(inner) = source {
+            let category = super::diagnostics::cause_class(inner);
+            if matches!(category, "certificate" | "tls" | "dns") {
+                cause = category;
+                break;
+            }
+            source = inner.source();
+        }
         let (status, code, message) = if error.is_timeout() {
             (StatusCode::GATEWAY_TIMEOUT, "cloud_gateway_timeout", "Cloud model gateway request timed out")
-        } else if cause.contains("certificate") || cause.contains("tls") {
+        } else if matches!(cause, "certificate" | "tls") {
             (StatusCode::BAD_GATEWAY, "cloud_gateway_tls", "Cloud model gateway TLS connection failed")
-        } else if cause.contains("dns") || cause.contains("resolve") {
+        } else if cause == "dns" {
             (StatusCode::BAD_GATEWAY, "cloud_gateway_dns", "Cloud model gateway address could not be resolved")
         } else if error.is_connect() {
             (StatusCode::BAD_GATEWAY, "cloud_gateway_connect", "Cloud model gateway connection failed")
@@ -52,8 +61,19 @@ impl GatewayError {
 }
 
 impl From<std::io::Error> for GatewayError {
-    fn from(_: std::io::Error) -> Self {
-        Self::unavailable("Local request storage could not be accessed")
+    fn from(error: std::io::Error) -> Self {
+        use std::io::ErrorKind;
+        let (code, message) = match error.kind() {
+            ErrorKind::StorageFull => ("local_gateway_disk_full", "Local request storage is full"),
+            ErrorKind::QuotaExceeded => ("local_gateway_disk_quota", "Local request storage quota exceeded"),
+            ErrorKind::PermissionDenied => ("local_gateway_disk_denied", "Local request storage access denied"),
+            ErrorKind::ReadOnlyFilesystem => ("local_gateway_disk_readonly", "Local request storage is read-only"),
+            ErrorKind::OutOfMemory => ("local_gateway_memory", "Local request memory allocation failed"),
+            _ => ("local_gateway_io", "Local request storage could not be accessed"),
+        };
+        tracing::warn!(target: "model_gateway", code, os_code = error.raw_os_error(),
+            io_kind = ?error.kind(), "local request I/O failed");
+        Self { status: StatusCode::BAD_GATEWAY, code, message }
     }
 }
 
