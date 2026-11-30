@@ -36,6 +36,10 @@ on:
         description: "Run ID owning the signed installer artifact (fallback when the artifact API is restricted)"
         required: false
         type: string
+      assets_only:
+        description: "Set to 1 to only upload finished payload/bootstrapper assets from local build output"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -550,6 +554,7 @@ jobs:
           RELEASE_TAG: v${{ inputs.version }}
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
           IYW_WEBVIEW2_SETUP: ${{ runner.temp }}\webview2\MicrosoftEdgeWebview2Setup.exe
+          ASSETS_ONLY: ${{ inputs.assets_only }}
         run: |
           if ($env:RELEASE_TAG -ne ('v' + $env:RELEASE_VERSION)) { throw 'release tag mismatch' }
           $releaseId = gh api "repos/$env:RELEASE_REPO/releases/tags/$env:RELEASE_TAG" --jq .id
@@ -564,6 +569,30 @@ jobs:
           $setup = @(Get-ChildItem -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter "*_$($env:RELEASE_VERSION)_x64-setup.exe" -File)
           if ($setup.Count -ne 1) { throw 'expected exactly one signed installer' }
           if ((Get-AuthenticodeSignature -LiteralPath $setup[0].FullName).Status -ne 'Valid') { throw 'installer signature invalid' }
+          if (Test-Path -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct') {
+            $directDir = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
+            $payload = @(Get-ChildItem -LiteralPath $directDir -Filter "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip" -File)
+            $bootstrapper = @(Get-ChildItem -LiteralPath $directDir -Filter "iyw-claw_$($env:RELEASE_VERSION)_x64-bootstrapper.exe" -File)
+            if ($env:ASSETS_ONLY -eq '1' -and $payload.Count -ne 1) { throw 'expected one payload archive in direct output' }
+            if ($env:ASSETS_ONLY -eq '1' -and $bootstrapper.Count -ne 1) { throw 'expected one bootstrapper in direct output' }
+            if ($env:ASSETS_ONLY -eq '1' -and (!(Test-Path -LiteralPath "$($payload[0].FullName).sig") -or !(Test-Path -LiteralPath "$($bootstrapper[0].FullName).sig"))) { throw 'payload/bootstrapper signatures missing' }
+            if ($env:ASSETS_ONLY -eq '1') {
+              # 只补传资产：下载线路不稳定时避免重复打负载包，直接复用已签名产物，
+              # 逐个上传后用 GitHub 返回的 digest 核对本地 SHA-256。
+              $uploads = @($payload[0], $bootstrapper[0], (Get-Item -LiteralPath "$($payload[0].FullName).sig"), (Get-Item -LiteralPath "$($bootstrapper[0].FullName).sig"))
+              if (Test-Path -LiteralPath "$($setup[0].FullName).sig") { $uploads += Get-Item -LiteralPath "$($setup[0].FullName).sig" }
+              $uploads += $setup[0]
+              foreach ($item in $uploads) {
+                $local = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLower()
+                $response = gh api --method POST "repos/$env:RELEASE_REPO/releases/$($env:RELEASE_ID)/assets?name=$($item.Name)" -H 'Content-Type: application/octet-stream' --input $item.FullName
+                if ($LASTEXITCODE -ne 0) { throw "asset upload failed: $($item.Name)" }
+                $digest = ($response | ConvertFrom-Json).digest
+                if ($digest -ne "sha256:$local") { throw "uploaded digest mismatch: $($item.Name) $digest != sha256:$local" }
+                Write-Host "asset $($item.Name) $($item.Length) sha256:$local"
+              }
+              exit 0
+            }
+          }
           if (!(Test-Path -LiteralPath $env:IYW_WEBVIEW2_SETUP -PathType Leaf)) {
             $cache = Join-Path $env:LOCALAPPDATA 'tauri/MicrosoftEdgeWebview2Setup.exe'
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cache) | Out-Null
