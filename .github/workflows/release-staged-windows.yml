@@ -367,6 +367,7 @@ jobs:
           Copy-Item -LiteralPath $stagedApplication -Destination (Join-Path $target 'iyw-claw.exe') -Force
           Copy-Item -LiteralPath $file -Destination $stagedSetup -Force
           Write-Host 'REUSED-SIGNED-INSTALLER'
+          if (Test-Path -LiteralPath $env:SIGNED_INSTALLER_DIR -PathType Container) { Remove-Item -LiteralPath $env:SIGNED_INSTALLER_DIR -Recurse -Force -ErrorAction SilentlyContinue }
 
       - name: Download unsigned staging artifact
         if: inputs.signed_artifact_id == ''
@@ -597,12 +598,18 @@ jobs:
           if (versioned !== process.env.RELEASE_VERSION) throw new Error(`source version ${versioned} does not match ${process.env.RELEASE_VERSION}`)
           const log = process.argv[2]
           const write = (m) => { appendFileSync(log, m + '\n'); console.log(m) }
+          // 从已签出的安装包里提取 bootstrapper：同一文件，无需再次更新签名。
+          const installerBytes = readFileSync(process.env.IYW_UNIFIED_INSTALLER)
+          const bootstrapper = join(process.env.RUNNER_TEMP, 'signed-assets', `iyw-claw_${process.env.RELEASE_VERSION}_x64-bootstrapper.exe`)
+          const { writeFileSync } = await import('node:fs')
+          writeFileSync(bootstrapper, installerBytes)
           await publishWindowsPayload({
             root: process.argv[1],
             version: process.env.RELEASE_VERSION,
             sourceCommit: process.env.GITHUB_SHA,
             context: { repo: process.env.GITHUB_REPOSITORY, releaseId: process.env.RELEASE_ID, tag: process.env.RELEASE_TAG },
             assets: process.env.RUNNER_TEMP + '/signed-assets',
+            skipBootstrapper: true,
           })
           write('published payload')
           '@
