@@ -7,8 +7,7 @@ import { gitCheckout, resolveWorktreeFolder } from "@/lib/api"
 import { toErrorMessage } from "@/lib/app-error"
 import { planBranchSwitch } from "@/lib/branch-switch"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
-import { useTabActions } from "@/contexts/tab-context"
-import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
+import { useProjectActions } from "@/components/layout/use-new-project"
 import { useTaskContext } from "@/contexts/task-context"
 import type { FolderDetail, WorktreeResolution } from "@/lib/types"
 
@@ -50,8 +49,7 @@ export function useSwitchToBranch(): (
   args: SwitchToBranchArgs
 ) => Promise<void> {
   const t = useTranslations("Folder.branchDropdown")
-  const { openNewConversationTab } = useTabActions()
-  const { openConversations } = useWorkbenchRoute()
+  const { selectProject } = useProjectActions()
   const { addTask, updateTask } = useTaskContext()
 
   return useCallback(
@@ -115,13 +113,7 @@ export function useSwitchToBranch(): (
           if (!target) return
           try {
             await ensureOpen(target.id)
-            // Return to the conversation workspace if a route (e.g.
-            // Automations) was covering the content region.
-            openConversations()
-            openNewConversationTab(target.id, target.path, {
-              inheritFromActive: true,
-              folderDefaultAgent: target.default_agent_type,
-            })
+            if (!(await selectProject(target))) return
             toast.success(t("toasts.switchedToFolder", { name: target.name }))
           } catch (err) {
             toast.error(t("toasts.switchFailed"), {
@@ -134,11 +126,7 @@ export function useSwitchToBranch(): (
         case "navigateExternal": {
           try {
             const detail = await openWorktreeFolder(plan.path, plan.rootId)
-            openConversations()
-            openNewConversationTab(detail.id, detail.path, {
-              inheritFromActive: true,
-              folderDefaultAgent: detail.default_agent_type,
-            })
+            if (!(await selectProject(detail))) return
             toast.success(t("toasts.switchedToFolder", { name: detail.name }))
           } catch (err) {
             toast.error(t("toasts.switchFailed"), {
@@ -155,11 +143,7 @@ export function useSwitchToBranch(): (
           if (root.id !== activeFolder.id) {
             try {
               await ensureOpen(root.id)
-              openConversations()
-              openNewConversationTab(root.id, root.path, {
-                inheritFromActive: true,
-                folderDefaultAgent: root.default_agent_type,
-              })
+              if (!(await selectProject(root))) return
             } catch (err) {
               toast.error(t("toasts.switchFailed"), {
                 description: toErrorMessage(err),
@@ -190,6 +174,6 @@ export function useSwitchToBranch(): (
         }
       }
     },
-    [openConversations, openNewConversationTab, addTask, updateTask, t]
+    [selectProject, addTask, updateTask, t]
   )
 }
