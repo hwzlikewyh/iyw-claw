@@ -307,7 +307,7 @@ jobs:
             $published = @($listing | Where-Object { $_ -like '*x64-setup.exe *' })
             if ($published.Count -eq 0) {
               Write-Host 'No published signed installer yet; uploading the existing signed installer first'
-              gh release upload "v$($env:TEST_VERSION)" $stagedSetup --clobber --repo $env:GH_REPO
+              gh release upload "v$($env:TEST_VERSION)" --clobber --repo $env:GH_REPO $stagedSetup
               if ($LASTEXITCODE -ne 0) { throw 'signed installer upload failed' }
             } elseif ([long]($published[0] -split ' ')[1] -ne (Get-Item -LiteralPath $stagedSetup).Length) {
               throw "published signed installer size differs: $($published[0])"
