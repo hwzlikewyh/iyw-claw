@@ -582,7 +582,15 @@ jobs:
               # 逐个上传后用 GitHub 返回的 digest 核对本地 SHA-256。
               $uploads = @($payload[0], $bootstrapper[0], (Get-Item -LiteralPath "$($payload[0].FullName).sig"), (Get-Item -LiteralPath "$($bootstrapper[0].FullName).sig"))
               if (Test-Path -LiteralPath "$($setup[0].FullName).sig") { $uploads += Get-Item -LiteralPath "$($setup[0].FullName).sig" }
-              $uploads += $setup[0]
+              # 安装包在 release 上已存在（非 ASCII 文件名无法直接作为上传参数）时，只校验摘要后跳过。
+              $setupLocal = (Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLower()
+              $setupListing = (gh api "repos/$env:RELEASE_REPO/releases/$($env:RELEASE_ID)/assets?per_page=100" --jq '.' | Out-String)
+              $setupExisting = @($setupListing -replace '\x1B\[[0-?]*[ -/]*[@-~]', '' | ConvertFrom-Json | Where-Object { $_.digest -eq "sha256:$setupLocal" -and $_.state -eq 'uploaded' })
+              if ($setupExisting.Count -ge 1) {
+                Write-Host "installer already published as $($setupExisting[0].name) sha256:$setupLocal"
+              } else {
+                $uploads += $setup[0]
+              }
               foreach ($item in $uploads) {
                 $local = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLower()
                 # 已上传且摘要一致的资产直接跳过，避免重复传输大文件。
