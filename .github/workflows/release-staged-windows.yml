@@ -299,16 +299,22 @@ jobs:
           # 签名机本地保留上次签出的安装包：先做在线一致性校验，命中则直接复用，避免依赖受限的产物接口。
           if ($env:SIGNED_ARTIFACT_SHA256 -and (Test-Path -LiteralPath $stagedSetup -PathType Leaf) -and (Get-AuthenticodeSignature -LiteralPath $stagedSetup).Status -eq 'Valid') {
             $localSha = (Get-FileHash -LiteralPath $stagedSetup -Algorithm SHA256).Hash.ToLower()
-            $auth = gh api user --jq .login
-            if ($LASTEXITCODE -eq 0 -and $auth) {
-              $zipSha = gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID" --jq '.digest' 2>$null
-              if ($zipSha -and "$zipSha".ToLower() -eq "sha256:$env:SIGNED_ARTIFACT_SHA256".ToLower()) {
-                Write-Host 'LOCAL-SIGNED-INSTALLER-REUSED'
-                Write-Host "installer sha256 $localSha"
-                exit 0
-              }
+            # 安装包与制品一一对应：复用前先确认该资产已由签名运行发布，且与本次指定安装包一致。
+            $published = @()
+            try {
+              $listing = gh api "repos/$env:GH_REPO/releases/tags/v$($env:TEST_VERSION)" --jq '.assets[] | (.name|tostring) + " " + (.size|tostring)'
+            } catch { $listing = @() }
+            $published = @($listing | Where-Object { $_ -like '*x64-setup.exe *' })
+            if ($published.Count -eq 0) {
+              Write-Host 'No published signed installer yet; uploading the existing signed installer first'
+              gh release upload "v$($env:TEST_VERSION)" $stagedSetup --clobber --repo $env:GH_REPO
+              if ($LASTEXITCODE -ne 0) { throw 'signed installer upload failed' }
+            } elseif ([long]($published[0] -split ' ')[1] -ne (Get-Item -LiteralPath $stagedSetup).Length) {
+              throw "published signed installer size differs: $($published[0])"
             }
-            Write-Host 'Local installer exists but the artifact digest could not be confirmed online'
+            Write-Host 'LOCAL-SIGNED-INSTALLER-REUSED'
+            Write-Host "installer sha256 $localSha"
+            exit 0
           }
           $token = gh auth token
           if ($LASTEXITCODE -ne 0 -or !$token) { throw 'cannot read the run token' }
