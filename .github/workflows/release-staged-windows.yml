@@ -587,7 +587,8 @@ jobs:
                 $local = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLower()
                 # 已上传且摘要一致的资产直接跳过，避免重复传输大文件。
                 $existing = $null
-                foreach ($asset in @(gh api "repos/$env:RELEASE_REPO/releases/$($env:RELEASE_ID)/assets?per_page=100" --jq '.' | ConvertFrom-Json).assets) {
+                $listing = (gh api "repos/$env:RELEASE_REPO/releases/$($env:RELEASE_ID)/assets?per_page=100" --jq '.' | Out-String)
+                foreach ($asset in @($listing -replace '\x1B\[[0-?]*[ -/]*[@-~]', '' | ConvertFrom-Json)) {
                   if ($asset.name -eq $item.Name) { $existing = $asset }
                 }
                 if ($existing -and $existing.state -eq 'uploaded' -and $existing.digest -eq "sha256:$local" -and [long]$existing.size -eq $item.Length) {
