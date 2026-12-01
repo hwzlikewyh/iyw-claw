@@ -529,6 +529,7 @@ jobs:
           $env:SIGNED_SETUP = $setup[0].FullName
           $direct = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
           if ($env:REUSE_SIGNED -and (Test-Path -LiteralPath (Join-Path $direct "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip"))) { $env:ASSETS_ONLY = '1' }
+          if ($env:REUSE_SIGNED -and $env:ASSETS_ONLY -ne '1') { throw 'Matching signed payload is unavailable; use the original staging_run_id to restore and sign its application files' }
           if ($env:ASSETS_ONLY -eq '1') {
             $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $direct "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip"))
             try {
