@@ -66,6 +66,10 @@ Linux 双架构；缺少 Win7 制品不阻塞 Fusion 同步。已发布的 Win7 
 
 ## 重试
 
+排查 Fusion 上传问题时，用 `-CheckOnly` 核对登录和版本，再按已请求发布的版本查询原草稿及其制品。
+生产环境的 `POST /admin/api/app-releases` 会立即留下版本记录；调试上传协议时使用本地测试环境。
+恢复实际发布使用原草稿 ID 和对应的验证结果。
+
 只有 Windows 封装或签名失败、应用编译已成功时，使用现有草稿与原 Release 运行编号：
 
 ```powershell

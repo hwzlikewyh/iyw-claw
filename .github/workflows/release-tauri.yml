@@ -50,7 +50,7 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.name }}
-    timeout-minutes: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 360 || 180 }}
+    timeout-minutes: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 360 || endsWith(matrix.target, '-apple-darwin') && 225 || 180 }}
     continue-on-error: ${{ matrix.optional }}
     permissions:
       contents: write
@@ -137,19 +137,10 @@ jobs:
         id: pathdeps
         if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
         shell: bash
-        run: node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs harness/codex
-
-      - name: Rust cache
-        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
-        uses: swatinem/rust-cache@v2
-        with:
-          # Worker binaries have their own cache and artifact backup.
-          prefix-key: v1-desktop-app
-          workspaces: ./src-tauri -> target
-          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
-          cache-bin: "false"
-          cache-workspace-crates: "false"
-          cache-on-failure: "true"
+        run: |
+          roots=(harness/codex)
+          if [[ "$RUNNER_OS" == macOS ]]; then roots+=(src-tauri/vendor src-tauri/environment-core); fi
+          node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs "${roots[@]}"
 
       - name: Restore missing Linux V8 archive after Cargo cache restore
         if: contains(matrix.target, 'linux')
@@ -359,8 +350,27 @@ jobs:
         shell: bash
         run: bash .release-workflow/.github/scripts/release/prepare-linux-memory.sh
 
+      - name: Reuse identical desktop executable
+        id: executable
+        if: inputs.parallel_worker && runner.os == 'macOS' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
+        uses: ./.github/actions/compiled-desktop
+        with:
+          target: ${{ matrix.target }}
+      - name: Rust cache
+        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') && steps.executable.outputs.hit != 'true' }}
+        uses: swatinem/rust-cache@v2
+        with:
+          # Worker binaries have their own cache and artifact backup.
+          prefix-key: v1-desktop-app
+          workspaces: ./src-tauri -> target
+          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
+          cache-bin: "false"
+          cache-workspace-crates: ${{ runner.os == 'macOS' }}
+          cache-on-failure: "true"
+
       - name: Compile application alongside worker
-        if: inputs.parallel_worker
+        id: compile
+        if: inputs.parallel_worker && steps.executable.outputs.hit != 'true'
         shell: bash
         env:
           BUILD_TARGET: ${{ matrix.target }}
@@ -368,6 +378,12 @@ jobs:
           TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
         run: bash .github/scripts/release/compile-desktop.sh "$BUILD_TARGET"
 
+      - name: Preserve compiled desktop executable
+        if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
+        uses: ./.github/actions/save-compiled-desktop
+        with:
+          target: ${{ matrix.target }}
+          name: ${{ steps.executable.outputs.name }}
       - name: Archive application compile timings
         if: always() && inputs.parallel_worker
         continue-on-error: true
