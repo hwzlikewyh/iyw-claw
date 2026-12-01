@@ -88,7 +88,7 @@ function ContextUsage({ data }: { data: SessionUsageData }) {
           className={
             progress >= CONTEXT_WARNING_PERCENT
               ? "h-full bg-amber-500"
-              : "h-full bg-blue-500 dark:bg-blue-400"
+              : "h-full bg-primary"
           }
           style={{ width: `${progress}%` }}
         />

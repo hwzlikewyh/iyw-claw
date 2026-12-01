@@ -17,7 +17,6 @@ import {
   UpdateRecoveryNotice,
   hasUpdateTaskStatus,
 } from "@/components/layout/title-bar-update-tasks"
-import { AppIcon } from "@/components/app-icon"
 import { TitleBarUpdateReleaseDetails } from "@/components/layout/title-bar-update-release-details"
 import type { UpdateContextValue } from "@/components/providers/update-provider"
 import {
@@ -64,7 +63,7 @@ function StatusLine({
       aria-live="polite"
       className={cn(
         "flex items-start gap-2 text-sm text-muted-foreground",
-        tone === "success" && "text-emerald-600 dark:text-emerald-400",
+        tone === "success" && "text-primary-text",
         tone === "error" && "text-destructive"
       )}
     >
@@ -269,7 +268,10 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
     <DialogContent className="max-w-lg rounded-lg">
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
-          <AppIcon className="size-5" />
+          <ArrowUpCircle
+            aria-hidden="true"
+            className="size-5 text-primary-text"
+          />
           {t("versionTitle")}
         </DialogTitle>
         <DialogDescription>{t("updateDescription")}</DialogDescription>
