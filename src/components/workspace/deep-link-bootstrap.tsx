@@ -6,6 +6,9 @@ import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useTabStore, useTabActions } from "@/contexts/tab-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { isAgentType, type AgentType } from "@/lib/types"
+import { openPendingSharedConversation } from "@/lib/conversation-share/open-conversation"
+import { subscribeConversationTabLimit } from "@/lib/conversation-tab-preferences"
+import { isDesktop } from "@/lib/transport"
 
 /**
  * Handles `/workspace?folderId=X&conversationId=Y&agent=Z` URLs.
@@ -16,6 +19,21 @@ export function DeepLinkBootstrap() {
   const tabsHydrated = useTabStore((s) => s.tabsHydrated)
   const { openTab } = useTabActions()
   const ranRef = useRef(false)
+  const tabCount = useTabStore((state) => state.rawTabs.length)
+
+  useEffect(() => {
+    if (!tabsHydrated || !foldersHydrated || !isDesktop()) return
+    const open = () => {
+      void openPendingSharedConversation().catch(() => {
+        toast.error("无法打开分享的新对话", {
+          id: "conversation-share-open",
+          action: { label: "重试", onClick: open },
+        })
+      })
+    }
+    open()
+    return subscribeConversationTabLimit(open)
+  }, [foldersHydrated, tabsHydrated, tabCount])
 
   useEffect(() => {
     if (ranRef.current) return
