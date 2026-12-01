@@ -3000,6 +3000,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   const runtimeErrorMessages = useMemo<AgentRuntimeErrorMessages>(
     () => ({
       insufficientBalance: t("backendErrors.insufficientBalance"),
+      pointsBalanceUnavailable: t("backendErrors.pointsBalanceUnavailable"),
       authenticationFailed: t("backendErrors.authenticationFailed"),
       permissionDenied: t("backendErrors.permissionDenied"),
       rateLimited: t("backendErrors.rateLimited"),

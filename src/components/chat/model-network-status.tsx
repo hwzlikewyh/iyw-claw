@@ -82,9 +82,15 @@ export function ModelNetworkStatus({
   const retry = activity?.snapshot
   const retrying = status === "prompting" && Boolean(retry?.retrying_since)
   const attempt = retry?.retry_attempt
+  const retryReason = retry?.retry_reason
+  const pointsUnavailable =
+    classifyAgentRuntimeError(
+      recordedFailure ?? (retrying ? retryReason : error) ?? error ?? ""
+    ) === "pointsBalanceUnavailable"
   const reported = reportedRequestCause(recordedFailure ?? error)
   const networkError =
     !loadError &&
+    !pointsUnavailable &&
     (Boolean(reported) ||
       recordedCategory === "connection" ||
       isModelNetworkError(
@@ -104,13 +110,13 @@ export function ModelNetworkStatus({
           progress: { attempt, max: retry.retry_max_attempts },
         }
       : null
-  const retryReason = retry?.retry_reason
   const networkIssue =
-    networkError ||
-    Boolean(gatewayRetry) ||
-    (!recordedFailure &&
-      retrying &&
-      (!retryReason || NETWORK_RETRY_REASONS.has(retryReason)))
+    !pointsUnavailable &&
+    (networkError ||
+      Boolean(gatewayRetry) ||
+      (!recordedFailure &&
+        retrying &&
+        (!retryReason || NETWORK_RETRY_REASONS.has(retryReason))))
   const diagnosisScope = useMemo(
     () => ({ contextKey, networkIssue }),
     [contextKey, networkIssue]
@@ -165,7 +171,7 @@ export function ModelNetworkStatus({
       severe={severe}
       attempts={
         gatewayRetry
-          ? (retryReason ?? null)
+          ? (retryReason?.replace(" · points_balance_unavailable", "") ?? null)
           : retrying && !networkError && attempt != null && attempt > 0
             ? t("modelNetwork.attempts", { count: attempt })
             : null
@@ -176,6 +182,7 @@ export function ModelNetworkStatus({
           : null
       }
       gatewayStatus={gatewayRetry ? retryReason?.split(" · ", 1)[0] : null}
+      pointsUnavailable={pointsUnavailable}
       diagnosisLoading={networkIssue && diagnosisState.scope !== diagnosisScope}
     />
   )
@@ -215,6 +222,7 @@ function ModelNetworkBanner({
   diagnosis,
   diagnosisLoading,
   gatewayStatus,
+  pointsUnavailable,
 }: {
   message: ReactNode
   networkError: boolean
@@ -223,8 +231,10 @@ function ModelNetworkBanner({
   diagnosis: ModelNetworkDiagnosis | null
   diagnosisLoading: boolean
   gatewayStatus?: string | null
+  pointsUnavailable: boolean
 }) {
   const t = useTranslations("Folder.chat.acpConnections.modelNetwork")
+  const tError = useTranslations("Folder.chat.acpConnections.backendErrors")
   const gateway =
     gatewayStatus === "HTTP 504"
       ? "gateway.timeout"
@@ -259,7 +269,13 @@ function ModelNetworkBanner({
           {attempts && <span className="ms-2 opacity-80">{attempts}</span>}
         </p>
       </div>
-      {gateway && <p className="mt-2 leading-relaxed">{t(gateway)}</p>}
+      {pointsUnavailable ? (
+        <p className="mt-2 leading-relaxed">
+          {tError("pointsBalanceUnavailable")}
+        </p>
+      ) : gateway ? (
+        <p className="mt-2 leading-relaxed">{t(gateway)}</p>
+      ) : null}
       {finding && (
         <p className="mt-2 leading-relaxed">
           {t("host.observed", { finding: t(`host.${finding}`) })}

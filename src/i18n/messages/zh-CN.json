@@ -4016,7 +4016,8 @@
           "sdkMissing": "{agent} SDK 尚未安装"
         },
         "backendErrors": {
-          "insufficientBalance": "点数余额不足，请充值或切换空间后重试。",
+          "insufficientBalance": "当前空间没有点数，请切换到有点数的空间。",
+          "pointsBalanceUnavailable": "请检查当前空间是否有点数，或切换到有点数的空间。",
           "authenticationFailed": "登录或认证失败，请重新登录后重试；仍有问题请联系管理员。",
           "permissionDenied": "当前账号或空间没有访问权限，请切换空间或联系管理员。",
           "rateLimited": "请求过于频繁或并发过多，请稍后重试。",

@@ -33,6 +33,7 @@ function useTranscriptMessages(detail: ConversationDetail | null) {
         toolCallFailed: shared("toolCallFailed"),
         runtimeErrors: {
           insufficientBalance: errors("insufficientBalance"),
+          pointsBalanceUnavailable: errors("pointsBalanceUnavailable"),
           authenticationFailed: errors("authenticationFailed"),
           permissionDenied: errors("permissionDenied"),
           rateLimited: errors("rateLimited"),
