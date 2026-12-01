@@ -10,6 +10,12 @@ import { verifyHelperBinary } from "../../../src-tauri/scripts/xinghe-worker-bin
 
 const API_TIMEOUT_MS = 30_000
 const MAX_SOURCE_RUNS = 5
+const BUILD_ENV_PREFIXES = ["CARGO_PROFILE_RELEASE_", "IYW_CLAW_COMPUTER_"]
+const BUILD_ENV_NAMES = new Set([
+  "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "MACOSX_DEPLOYMENT_TARGET", "TAURI_CONFIG",
+  "APPLE_SIGNING_IDENTITY", "APPLE_TEAM_ID",
+  "IYW_AGENT_RELEASE_PUBLIC_KEY", "IYW_TOOLCHAIN_RELEASE_PUBLIC_KEY",
+])
 const api = path => github(path, [], { timeout: API_TIMEOUT_MS })
 const env = process.env
 const target = env.BUILD_TARGET
@@ -44,7 +50,7 @@ async function identity() {
     "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs", "src-tauri/build_computer.rs"])
   const hash = createHash("sha256")
   const settings = Object.fromEntries(Object.entries(env).filter(([name]) =>
-    /^(CARGO_PROFILE_RELEASE_|CARGO_ENCODED_RUSTFLAGS$|RUSTFLAGS$|MACOSX_DEPLOYMENT_TARGET$|TAURI_CONFIG$|APPLE_SIGNING_IDENTITY$|APPLE_TEAM_ID$|IYW_CLAW_COMPUTER_)/.test(name))
+    BUILD_ENV_NAMES.has(name) || BUILD_ENV_PREFIXES.some(prefix => name.startsWith(prefix)))
     .sort(([left], [right]) => left.localeCompare(right)))
   const inputs = {
     source: source(), target, rust: command("rustc", ["-vV"]),

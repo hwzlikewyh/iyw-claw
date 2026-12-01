@@ -14,6 +14,7 @@ macro_rules! command_handlers {
         let entries: &[(&str, Handler)] = &[
             $({
                 fn handle(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
+                    // 为原生宏的闭包提供参数类型，逐条注册时不依赖外层 Builder 推断。
                     let handler: Handler = tauri::generate_handler![$($path)::+];
                     handler(invoke)
                 }
