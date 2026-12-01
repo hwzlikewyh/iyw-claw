@@ -347,14 +347,67 @@ jobs:
         shell: bash
         run: bash .release-workflow/.github/scripts/release/prepare-linux-memory.sh
 
+      - name: Identify macOS compile inputs
+        id: mac_inputs
+        continue-on-error: true
+        if: inputs.parallel_worker && runner.os == 'macOS'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ASSETS: ${{ hashFiles('out/**', 'src-tauri/binaries/**', 'src-tauri/resources/**') }}
+        run: |
+          set -euo pipefail
+          test -n "$ASSETS"
+          identity=$( { git rev-parse HEAD; rustc -vV; xcodebuild -version; xcrun --show-sdk-build-version; printf '%s\n' "$ASSETS" "$TARGET" "$GITHUB_SHA" "${ImageVersion:-}"; } | shasum -a 256 )
+          echo "name=mac-compile-$TARGET-${identity%% *}" >> "$GITHUB_OUTPUT"
+      - name: Download previous attempt's macOS executable
+        id: mac_download
+        if: steps.mac_inputs.outputs.name != '' && github.run_attempt != '1'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.mac_inputs.outputs.name }}
+          path: ${{ runner.temp }}/mac-compile-recovery
+      - name: Restore verified macOS executable
+        id: mac_restore
+        if: steps.mac_download.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/mac-compile-recovery"
+          actual=$(shasum -a 256 iyw-claw)
+          test "${actual%% *}" = "$(cat sha256)"
+          arch="${TARGET%%-*}"; [[ "$arch" != aarch64 ]] || arch=arm64
+          test "$(lipo -archs iyw-claw)" = "$arch"
+          destination="$GITHUB_WORKSPACE/src-tauri/target/$TARGET/release"
+          mkdir -p "$destination"
+          install -m 755 iyw-claw "$destination/iyw-claw.restoring"
+          mv -f "$destination/iyw-claw.restoring" "$destination/iyw-claw"
+
       - name: Compile application alongside worker
-        if: inputs.parallel_worker
+        id: compile
+        if: inputs.parallel_worker && steps.mac_restore.outcome != 'success'
         shell: bash
         env:
           BUILD_TARGET: ${{ matrix.target }}
           IYW_CLAW_SKIP_SIDECAR: "1"
           TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
         run: bash .github/scripts/release/compile-desktop.sh "$BUILD_TARGET"
+
+      - name: Record compiled macOS executable digest
+        id: mac_digest
+        if: steps.mac_inputs.outputs.name != '' && steps.compile.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          digest=$(shasum -a 256 "src-tauri/target/$TARGET/release/iyw-claw")
+          echo "sha=${digest%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Archive application compile timings
         if: always() && inputs.parallel_worker
@@ -599,6 +652,36 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
+
+      - name: Preserve macOS compilation after packaging failure
+        id: mac_preserve
+        if: failure() && steps.mac_digest.outputs.sha != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXPECTED: ${{ steps.mac_digest.outputs.sha }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/mac-compile-recovery"
+          mkdir -p "$dir"
+          cp "src-tauri/target/$TARGET/release/iyw-claw" "$dir/iyw-claw"
+          digest=$(shasum -a 256 "$dir/iyw-claw")
+          test "${digest%% *}" = "$EXPECTED"
+          printf '%s\n' "$EXPECTED" > "$dir/sha256"
+      - name: Upload macOS executable for a same-run retry
+        if: failure() && steps.mac_preserve.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.mac_inputs.outputs.name }}
+          path: |
+            ${{ runner.temp }}/mac-compile-recovery/iyw-claw
+            ${{ runner.temp }}/mac-compile-recovery/sha256
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 1
+          retention-days: 2
 
       - name: Archive Cargo build timings
         if: always() && !inputs.parallel_worker && hashFiles('.github/actions/build-timings/action.yml') != ''

@@ -289,6 +289,8 @@ jobs:
         if: inputs.signed_artifact_id != ''
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           SIGNED_ARTIFACT_ID: ${{ inputs.signed_artifact_id }}
           SIGNED_ARTIFACT_SHA256: ${{ inputs.signed_artifact_sha256 }}
           SIGNED_RUN_ID: ${{ inputs.signed_run_id }}
@@ -300,56 +302,25 @@ jobs:
           $stagedSetup = Join-Path $target "bundle/nsis/原助理_$($env:TEST_VERSION)_x64-setup.exe"
           New-Item -ItemType Directory -Force -Path $env:SIGNED_INSTALLER_DIR | Out-Null
           $outer = Join-Path $env:SIGNED_INSTALLER_DIR 'signed-artifact.zip'
-          # 签名机本地保留上次签出的安装包：先做在线一致性校验，命中则直接复用，避免依赖受限的产物接口。
+          # 调用方指定的摘要命中本机签名包时直接复用。
           if ($env:SIGNED_ARTIFACT_SHA256 -and (Test-Path -LiteralPath $stagedSetup -PathType Leaf) -and (Get-AuthenticodeSignature -LiteralPath $stagedSetup).Status -eq 'Valid') {
             $localSha = (Get-FileHash -LiteralPath $stagedSetup -Algorithm SHA256).Hash.ToLower()
-            # 安装包与制品一一对应：复用前先确认该资产已由签名运行发布，且与本次指定安装包一致。
-            $published = @()
-            try {
-              $listing = gh api "repos/$env:GH_REPO/releases/tags/v$($env:TEST_VERSION)" --jq '.assets[] | (.name|tostring) + " " + (.size|tostring)'
-            } catch { $listing = @() }
-            $published = @($listing | Where-Object { $_ -like '*x64-setup.exe *' })
-            if ($published.Count -eq 0) {
-              Write-Host 'No published signed installer yet; uploading the existing signed installer first'
-              $releaseId = gh api "repos/$env:GH_REPO/releases/tags/v$($env:TEST_VERSION)" --jq .id
-              $token = (& (Get-Command gh -CommandType Application -ErrorAction Stop).Source auth token | Out-String).Trim()
-              $info = [Diagnostics.ProcessStartInfo]::new((Get-Command curl.exe -ErrorAction Stop).Source)
-              $info.UseShellExecute = $false
-              $info.CreateNoWindow = $true
-              $info.RedirectStandardInput = $true
-              foreach ($argument in @('--config', '-', '--fail', '--silent', '--show-error', '--location', '--connect-timeout', '30', '--max-time', '900')) { $info.ArgumentList.Add($argument) }
-              $release = gh api "repos/$env:GH_REPO/releases/tags/v$($env:TEST_VERSION)"
-              if ($LASTEXITCODE -ne 0 -or !$release) { throw 'release lookup failed' }
-              $release = $release | ConvertFrom-Json
-              $releaseId = $release.id
-              $upload = [Diagnostics.Process]::Start($info)
-              $uploadUrl = 'https://uploads.github.com/repos/' + $env:GH_REPO + '/releases/' + $releaseId + '/assets?name=iyw-claw_' + $env:TEST_VERSION + '_x64-setup.exe'
-              $upload.StandardInput.WriteLine('url = "' + $uploadUrl + '"')
-              $upload.StandardInput.WriteLine('header = "Authorization: Bearer ' + $token + '"')
-              $upload.StandardInput.WriteLine('header = "Accept: application/vnd.github+json"')
-              $upload.StandardInput.WriteLine('header = "Content-Type: application/octet-stream"')
-              $upload.StandardInput.WriteLine('upload-file = "' + $stagedSetup + '"')
-              $upload.StandardInput.Close()
-              $upload.WaitForExit(900000) | Out-Null
-              if ($upload.ExitCode -ne 0) { throw 'signed installer upload failed' }
-              if ($LASTEXITCODE -ne 0) { throw 'signed installer upload failed' }
-            } elseif ([long]($published[0] -split ' ')[1] -ne (Get-Item -LiteralPath $stagedSetup).Length) {
-              throw "published signed installer size differs: $($published[0])"
+            if ($localSha -eq $env:SIGNED_ARTIFACT_SHA256.ToLowerInvariant()) {
+              Write-Host 'Reusing signed installer after SHA-256 verification'
+              exit 0
             }
-            Write-Host 'LOCAL-SIGNED-INSTALLER-REUSED'
-            Write-Host "installer sha256 $localSha"
-            exit 0
           }
           $token = gh auth token
           if ($LASTEXITCODE -ne 0 -or !$token) { throw 'cannot read the run token' }
           gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID" | Out-Null
           if ($LASTEXITCODE -ne 0) {
             # 运行令牌只能读取本工作流自己的产物：回退到发起本次运行的签名运行。
-            $run = gh api "repos/$env:GH_REPO/actions/runs/$env:SIGNED_RUN_ID"
-            if ($LASTEXITCODE -ne 0 -or !$run) { throw 'signed run lookup failed' }
-            $run = $run | ConvertFrom-Json
-            $own = @($run.artifacts | Where-Object { $_.name -like "*$($env:TEST_VERSION)*" -and !$_.expired } | Select-Object -First 1)
-            if ($own.Count -ne 1) { throw 'signed run has no unexpired installer artifact' }
+            if ($env:SIGNED_RUN_ID -notmatch '^\d+$') { throw 'A signed run ID is required for artifact fallback' }
+            $name = "final-windows-x86_64-$($env:TEST_VERSION)"
+            $listing = gh api "repos/$env:GH_REPO/actions/runs/$env:SIGNED_RUN_ID/artifacts?name=$name" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'Signed run artifact lookup failed' }
+            $own = @($listing.artifacts | Where-Object { $_.name -ceq $name -and !$_.expired })
+            if ($own.Count -ne 1) { throw 'Expected one unexpired signed installer artifact' }
             Write-Host "Falling back to run $($env:SIGNED_RUN_ID) artifact $($own[0].id)"
             $url = $own[0].archive_download_url
           } else {
@@ -543,173 +514,52 @@ jobs:
           retention-days: 2
           compression-level: 0
 
-      # 主发布流程中断后补传：把已签名安装包同时作为引导包与更新载荷来源发到对应正式 release。
+      - name: Verify standalone Windows installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.signing-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.11
+
       - name: Publish signed Windows release assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          RELEASE_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ inputs.version }}
-          RELEASE_TAG: v${{ inputs.version }}
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
           IYW_WEBVIEW2_SETUP: ${{ runner.temp }}\webview2\MicrosoftEdgeWebview2Setup.exe
           ASSETS_ONLY: ${{ inputs.assets_only }}
         run: |
-          if ($env:RELEASE_TAG -ne ('v' + $env:RELEASE_VERSION)) { throw 'release tag mismatch' }
-          $releaseId = gh api "repos/$env:RELEASE_REPO/releases/tags/$env:RELEASE_TAG" --jq .id
-          if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') {
-            # 代理短暂不可用时改直连 GitHub API，再判定失败。
-            $env:NO_PROXY = 'api.github.com,github.com,uploads.github.com,objects.githubusercontent.com'
-            $releaseId = gh api "repos/$env:RELEASE_REPO/releases/tags/$env:RELEASE_TAG" --jq .id
-            if ($LASTEXITCODE -ne 0 -or $releaseId -notmatch '^\d+$') { throw 'release lookup failed' }
-          }
-          $env:RELEASE_ID = $releaseId.Trim()
-          $directDir = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
-          $setup = @(Get-ChildItem -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter "*_$($env:RELEASE_VERSION)_x64-setup.exe" -File)
-          if ($setup.Count -ne 1) { throw 'expected exactly one signed installer' }
-          if ((Get-AuthenticodeSignature -LiteralPath $setup[0].FullName).Status -ne 'Valid') { throw 'installer signature invalid' }
-          if (Test-Path -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct') {
-            $directDir = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
-            $payload = @(Get-ChildItem -LiteralPath $directDir -Filter "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip" -File)
-            $bootstrapper = @(Get-ChildItem -LiteralPath $directDir -Filter "iyw-claw_$($env:RELEASE_VERSION)_x64-bootstrapper.exe" -File)
-            if ($env:ASSETS_ONLY -eq '1' -and $payload.Count -ne 1) { throw 'expected one payload archive in direct output' }
-            if ($env:ASSETS_ONLY -eq '1' -and $bootstrapper.Count -ne 1) { throw 'expected one bootstrapper in direct output' }
-            if ($env:ASSETS_ONLY -eq '1' -and (!(Test-Path -LiteralPath "$($payload[0].FullName).sig") -or !(Test-Path -LiteralPath "$($bootstrapper[0].FullName).sig"))) { throw 'payload/bootstrapper signatures missing' }
-            if ($env:ASSETS_ONLY -eq '1') {
-              # 只补传资产：下载线路不稳定时避免重复打负载包，直接复用已签名产物，
-              # 逐个上传后用 GitHub 返回的 digest 核对本地 SHA-256。
-              $uploads = @($payload[0], $bootstrapper[0], (Get-Item -LiteralPath "$($payload[0].FullName).sig"), (Get-Item -LiteralPath "$($bootstrapper[0].FullName).sig"))
-              if (Test-Path -LiteralPath "$($setup[0].FullName).sig") { $uploads += Get-Item -LiteralPath "$($setup[0].FullName).sig" }
-              # 安装包在 release 上已存在（非 ASCII 文件名无法直接作为上传参数）时，只校验摘要后跳过。
-              $setupLocal = (Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLower()
-              $setupListing = (gh api "repos/$env:RELEASE_REPO/releases/$($env:RELEASE_ID)/assets?per_page=100" --jq '.' | Out-String)
-              $setupExisting = @($setupListing -replace '\x1B\[[0-?]*[ -/]*[@-~]', '' | ConvertFrom-Json | Where-Object { $_.digest -eq "sha256:$setupLocal" -and $_.state -eq 'uploaded' })
-              if ($setupExisting.Count -ge 1) {
-                Write-Host "installer already published as $($setupExisting[0].name) sha256:$setupLocal"
-              } else {
-                $uploads += $setup[0]
+          $setupDir = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $setup = @(Get-ChildItem -LiteralPath $setupDir -File -Filter "*_$($env:RELEASE_VERSION)_x64-setup.exe")
+          if ($setup.Count -ne 1) { throw 'Expected exactly one signed NSIS installer' }
+          $sig = Get-AuthenticodeSignature -LiteralPath $setup[0].FullName
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $env:IYW_CLAW_SIGN_THUMBPRINT -or !$sig.TimeStamperCertificate) { throw 'NSIS publisher or timestamp mismatch' }
+          $env:SIGNED_SETUP = $setup[0].FullName
+          if ($env:ASSETS_ONLY -eq '1') {
+            $direct = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
+            $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $direct "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip"))
+            try {
+              $entry = $zip.GetEntry('payload-manifest.json')
+              if (!$entry -or $entry.Length -gt 32MB) { throw 'Invalid cached payload manifest' }
+              $reader = [IO.StreamReader]::new($entry.Open())
+              try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+              if ($manifest.sourceCommit -cne (git rev-parse HEAD).Trim() -or $manifest.version -cne $env:RELEASE_VERSION -or $manifest.target -cne 'windows' -or $manifest.arch -cne 'x86_64') { throw 'Cached payload does not match checked out source' }
+            } finally { $zip.Dispose() }
+          } else {
+            if (!(Test-Path -LiteralPath $env:IYW_WEBVIEW2_SETUP)) {
+              $env:IYW_WEBVIEW2_SETUP = Join-Path $env:LOCALAPPDATA 'tauri/MicrosoftEdgeWebview2Setup.exe'
+              if (!(Test-Path -LiteralPath $env:IYW_WEBVIEW2_SETUP)) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $env:IYW_WEBVIEW2_SETUP) | Out-Null
+                curl.exe --fail --silent --show-error --location --retry 3 --output $env:IYW_WEBVIEW2_SETUP 'https://go.microsoft.com/fwlink/p/?LinkId=2124701'
+                if ($LASTEXITCODE -ne 0) { throw 'WebView2 bootstrapper download failed' }
               }
-              foreach ($item in $uploads) {
-                $local = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLower()
-                # 已上传且摘要一致的资产直接跳过，避免重复传输大文件。
-                $existing = $null
-                $listing = (gh api "repos/$env:RELEASE_REPO/releases/$($env:RELEASE_ID)/assets?per_page=100" --jq '.' | Out-String)
-                foreach ($asset in @($listing -replace '\x1B\[[0-?]*[ -/]*[@-~]', '' | ConvertFrom-Json)) {
-                  if ($asset.name -eq $item.Name) { $existing = $asset }
-                }
-                if ($existing -and $existing.state -eq 'uploaded' -and $existing.digest -eq "sha256:$local" -and [long]$existing.size -eq $item.Length) {
-                  Write-Host "asset $($item.Name) already published sha256:$local"
-                  continue
-                }
-                $response = gh api --method POST "repos/$env:RELEASE_REPO/releases/$($env:RELEASE_ID)/assets?name=$($item.Name)" -H 'Content-Type: application/octet-stream' --input $item.FullName
-                if ($LASTEXITCODE -ne 0) { throw "asset upload failed: $($item.Name)" }
-                $digest = ($response | ConvertFrom-Json).digest
-                if ($digest -ne "sha256:$local") { throw "uploaded digest mismatch: $($item.Name) $digest != sha256:$local" }
-                Write-Host "asset $($item.Name) $($item.Length) sha256:$local"
-              }
-              exit 0
             }
+            & ./.signing-tools/src-tauri/scripts/verify-payload-inputs.ps1 -Installer $env:IYW_UNIFIED_INSTALLER -WebView $env:IYW_WEBVIEW2_SETUP -Application 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe' -Helper 'src-tauri/binaries/iyw-environment-x86_64-pc-windows-msvc.exe'
           }
-          if (!(Test-Path -LiteralPath $env:IYW_WEBVIEW2_SETUP -PathType Leaf)) {
-            $cache = Join-Path $env:LOCALAPPDATA 'tauri/MicrosoftEdgeWebview2Setup.exe'
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cache) | Out-Null
-            if (!(Test-Path -LiteralPath $cache -PathType Leaf)) {
-              curl.exe --silent --show-error --fail --location --retry 3 --connect-timeout 30 --output $cache 'https://go.microsoft.com/fwlink/p/?LinkId=2124701'
-              if ($LASTEXITCODE -ne 0) { throw 'WebView2 bootstrapper download failed' }
-            }
-            $env:IYW_WEBVIEW2_SETUP = $cache
-          }
-          $assets = Join-Path $env:RUNNER_TEMP 'signed-assets'
-          New-Item -ItemType Directory -Force -Path $assets | Out-Null
-          $env:IYW_UNIFIED_INSTALLER = $setup[0].FullName
-          # 打包输入以当前工作区为准（signing job 已把 staging 还原到仓库目录，并且持有 tauri.conf.json）。
-          $payloadRoot = (Get-Location).Path
-          if (!(Test-Path -LiteralPath (Join-Path $payloadRoot 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe') -PathType Leaf)) { throw 'staging payload inputs are missing' }
-          $log = Join-Path $assets 'payload.log'
-          $env:STAGING_PAYLOAD_ROOT = $payloadRoot
-          $env:PAYLOAD_LOG = $log
-          $node = @'
-          // 内联打包：按 tauri.conf.json 收集运行时文件，写清单后交给 PowerShell 压缩，
-          // 不依赖随发布工具裁剪的脚本目录。
-          import { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-          import { createHash } from 'node:crypto'
-          import { basename, dirname, join, resolve } from 'node:path'
-          import { execFileSync } from 'node:child_process'
-          const TARGET = 'x86_64-pc-windows-msvc'
-          const root = process.env.STAGING_PAYLOAD_ROOT
-          const log = process.env.PAYLOAD_LOG
-          const write = (m) => { appendFileSync(log, m + '\n'); console.log(m) }
-          const digest = async (file) => { const h = createHash('sha256'); for await (const b of createReadStream(file)) h.update(b); return h.digest('hex') }
-          const safe = (value) => {
-            if (typeof value !== 'string' || /[\\:\x00-\x1f<>"|?*]/.test(value)) throw new Error('unsafe payload path')
-            if (value.split('/').some((p) => !p || p === '.' || p === '..' || /[. ]$/.test(p))) throw new Error('unsafe payload path segment')
-            return value
-          }
-          const collect = (source, destination, entries) => {
-            const stat = lstatSync(source)
-            if (stat.isSymbolicLink()) throw new Error('payload source cannot be a link')
-            if (stat.isDirectory()) for (const name of readdirSync(source).sort()) collect(join(source, name), `${destination}/${name}`, entries)
-            else if (stat.isFile()) entries.push({ source, path: safe(destination), size: stat.size })
-            else throw new Error('payload source must be a regular file')
-          }
-          const version = process.env.RELEASE_VERSION
-          if (!existsSync(join(root, 'src-tauri/tauri.conf.json'))) throw new Error(`payload root lacks tauri.conf.json: ${root}`)
-          const config = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
-          if (config.version !== version) throw new Error(`source version ${config.version} does not match ${version}`)
-          const entries = []
-          collect(join(root, `src-tauri/target/${TARGET}/release/iyw-claw.exe`), 'app/iyw-claw.exe', entries)
-          for (const bin of config.bundle.externalBin) collect(join(root, 'src-tauri', `${bin}-${TARGET}.exe`), `app/${basename(bin)}.exe`, entries)
-          for (const [source, destination] of Object.entries(config.bundle.resources)) collect(resolve(root, 'src-tauri', source), `app/${safe(destination.replace(/\/$/, ''))}`, entries)
-          const webview = existsSync(join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe'))
-            ? join(process.env.LOCALAPPDATA, 'tauri/MicrosoftEdgeWebview2Setup.exe')
-            : process.env.IYW_WEBVIEW2_SETUP
-          if (!existsSync(webview)) throw new Error('WebView2 bootstrapper is missing')
-          collect(webview, 'app/installer/webview2-setup.exe', entries)
-          const names = new Set()
-          for (const entry of entries) {
-            const key = entry.path.toLowerCase()
-            if (names.has(key)) throw new Error(`duplicate payload path ${entry.path}`)
-            names.add(key)
-          }
-          for (const required of ['app/iyw-claw.exe', 'app/iyw-environment.exe', 'app/resources/bundle/index.html', 'app/xinghe-resources/runtime.json', 'app/native-share/config.json', 'app/installer/webview2-setup.exe']) if (!names.has(required)) throw new Error(`payload missing ${required}`)
-          const stage = join(process.env.RUNNER_TEMP, `payload-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`)
-          mkdirSync(stage, { recursive: true })
-          const files = []
-          for (const entry of entries.sort((a, b) => (a.path < b.path ? -1 : 1))) {
-            const target = join(stage, entry.path)
-            mkdirSync(dirname(target), { recursive: true })
-            copyFileSync(entry.source, target)
-            files.push({ path: entry.path, size: entry.size, sha256: await digest(target) })
-          }
-          writeFileSync(join(stage, 'payload-manifest.json'), JSON.stringify({ schemaVersion: 1, product: 'iyw-claw', version, sourceCommit: process.env.GITHUB_SHA, target: 'windows', arch: 'x86_64', files }) + '\n')
-          const archive = join(process.env.RUNNER_TEMP, `iyw-claw_${version}_x64-app-payload.zip`)
-          execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'src-tauri/scripts/windows-payload-zip.ps1'), '-Source', stage, '-Destination', archive], { stdio: 'inherit', windowsHide: true })
-          write(`[windows-payload] ${files.length} files, ${files.reduce((s, f) => s + f.size, 0)} bytes`)
-          write(`[windows-payload] archive ${archive} ${statSync(archive).size} ${await digest(archive)}`)
-          // 安装包本身就是引导包（与历史版本一致）。
-          const bootstrapper = join(process.env.RUNNER_TEMP, 'signed-assets', `iyw-claw_${version}_x64-bootstrapper.exe`)
-          copyFileSync(process.env.IYW_UNIFIED_INSTALLER, bootstrapper)
-          for (const file of [archive, bootstrapper]) {
-            execFileSync(process.execPath, [join(root, 'node_modules/@tauri-apps/cli/tauri.js'), 'signer', 'sign', file], { stdio: 'inherit', windowsHide: true })
-            for (const item of [file, `${file}.sig`]) {
-              execFileSync('gh.exe', ['release', 'upload', process.env.RELEASE_TAG, '--clobber', '--repo', process.env.RELEASE_REPO, item], { stdio: 'inherit', windowsHide: true })
-              copyFileSync(item, join(root, `src-tauri/target/${TARGET}/release/bundle/direct`, basename(item)))
-            }
-          }
-          write('published payload')
-          '@
-          $target = Join-Path $env:RUNNER_TEMP 'publish-windows-payload.mjs'
-          [System.IO.File]::WriteAllText($target, $node, [System.Text.UTF8Encoding]::new($false))
-          Push-Location $payloadRoot
-          try {
-            $global:LASTEXITCODE = 0
-            node $target $payloadRoot $log
-            if ($LASTEXITCODE -ne 0) { throw 'Windows payload upload failed' }
-          } finally {
-            Pop-Location
-          }
+          node .signing-tools/.github/scripts/release/repair-windows-assets.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release asset verification or upload failed' }
 
       - name: Upload published Windows assets for retrieval
         uses: actions/upload-artifact@v4
