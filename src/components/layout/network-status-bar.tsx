@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useSyncExternalStore } from "react"
+import { TriangleAlert } from "lucide-react"
 import { useTranslations } from "next-intl"
 import {
   Popover,
@@ -23,14 +24,6 @@ import {
 const serverTransport = () => null
 const GOOD_LATENCY_LIMIT_MS = 200
 const SLOW_LATENCY_LIMIT_MS = 500
-
-function getLatencyColor(value: number | undefined, failed: boolean) {
-  if (failed) return "text-red-700 dark:text-red-400"
-  if (value === undefined) return "text-muted-foreground"
-  if (value < GOOD_LATENCY_LIMIT_MS) return "text-green-700 dark:text-green-400"
-  if (value < SLOW_LATENCY_LIMIT_MS) return "text-amber-700 dark:text-amber-400"
-  return "text-red-700 dark:text-red-400"
-}
 
 export function NetworkStatusBar() {
   const [open, setOpen] = useState(false)
@@ -76,18 +69,35 @@ function NetworkStatusPopover({
     latencyValue !== undefined
       ? `${latencyValue} ms`
       : t(latency?.error ? "failed" : "sampling")
-  const color = getLatencyColor(latencyValue, Boolean(latency?.error))
+  const color = latency?.error
+    ? "text-destructive"
+    : latencyValue === undefined
+      ? "text-muted-foreground"
+      : "text-primary-text"
+  const showWarning =
+    latencyValue !== undefined && latencyValue >= GOOD_LATENCY_LIMIT_MS
+  const openLabel = t("open", {
+    network: t(remote ? "serverNetwork" : "localNetwork"),
+  })
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={t("open", {
-            network: t(remote ? "serverNetwork" : "localNetwork"),
-          })}
+          aria-label={`${openLabel} · ${label}`}
           aria-busy={props.test.phase !== null}
-          className="flex h-6 shrink-0 items-center rounded-sm px-1 tabular-nums hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+          className="flex h-6 shrink-0 items-center gap-1 rounded-sm px-1 tabular-nums hover:bg-primary/10 aria-expanded:bg-primary/10 focus-visible:outline-2 focus-visible:outline-ring"
         >
+          {showWarning && (
+            <TriangleAlert
+              aria-hidden="true"
+              className={
+                latencyValue >= SLOW_LATENCY_LIMIT_MS
+                  ? "size-3 text-destructive"
+                  : "size-3 text-amber-700 dark:text-amber-400"
+              }
+            />
+          )}
           <span className={color}>{label}</span>
         </button>
       </PopoverTrigger>

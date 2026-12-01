@@ -83,15 +83,13 @@ pub fn handle_batch(cmd: BatchCommand, format: OutputFormat) -> Result<String, H
     let ops = batch.ops;
     let stop_on_error = cmd.stop_on_error || batch.stop_on_error.unwrap_or(false);
 
-    if !cmd.emit_map && !crate::resident_available(&cmd.file) {
+    if !stop_on_error && !cmd.emit_map && !crate::resident_available(&cmd.file) {
         if let Some(output) =
             try_handle_docx_range_set_batch(&cmd.file, &ops, format, cmd.best_effort)?
         {
             return Ok(output);
         }
-        if let Some(output) =
-            try_handle_docx_bookmark_add_batch(&cmd.file, &ops, format, cmd.best_effort)?
-        {
+        if let Some(output) = try_handle_docx_add_batch(&cmd.file, &ops, format, cmd.best_effort)? {
             return Ok(output);
         }
     }
@@ -133,7 +131,16 @@ pub fn handle_batch(cmd: BatchCommand, format: OutputFormat) -> Result<String, H
     let has_mutations = results.iter().any(|r| {
         matches!(
             r.op.as_str(),
-            "set" | "add" | "remove" | "move" | "copy" | "swap" | "raw-set" | "add-part" | "import"
+            "set"
+                | "add"
+                | "style"
+                | "remove"
+                | "move"
+                | "copy"
+                | "swap"
+                | "raw-set"
+                | "add-part"
+                | "import"
         ) && r.result.is_ok()
     });
     if has_mutations && (cmd.best_effort || !has_error) {
@@ -254,20 +261,24 @@ fn read_batch_stdin() -> Result<String, HandlerError> {
     Ok(input.trim_start_matches('\u{feff}').to_string())
 }
 
-fn try_handle_docx_bookmark_add_batch(
+fn try_handle_docx_add_batch(
     file: &str,
     ops: &[BatchOp],
     format: OutputFormat,
     best_effort: bool,
 ) -> Result<Option<String>, HandlerError> {
-    if ops.is_empty() || !is_docx_path(file) || !ops.iter().all(is_bookmark_add_op) {
+    if ops.is_empty() || !is_docx_path(file) || !ops.iter().all(is_bulk_add_op) {
         return Ok(None);
     }
 
-    let items = ops
+    let Ok(items) = ops
         .iter()
-        .map(bookmark_add_item)
-        .collect::<Vec<docx_handler::AddBatchItem>>();
+        .map(|op| bulk_add_item(file, op))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        // 普通批处理负责逐项报告无效样式，并遵循 best-effort 等选项。
+        return Ok(None);
+    };
     let handler = docx_handler::WordHandler::open(file, true)?;
     let add_results = handler.add_batch(&items)?;
     let mut results = add_results
@@ -367,7 +378,7 @@ fn is_range_set_op(op: &BatchOp) -> bool {
     properties.contains_key("range_paths")
 }
 
-fn is_bookmark_add_op(op: &BatchOp) -> bool {
+fn is_bulk_add_op(op: &BatchOp) -> bool {
     if op.command != "add" {
         return false;
     }
@@ -377,7 +388,16 @@ fn is_bookmark_add_op(op: &BatchOp) -> bool {
         .or_else(|| op.params.get("typeName"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    matches!(element_type, "bookmark" | "bookmarkStart" | "bookmarkstart")
+    if op.params.contains_key("from") {
+        return false;
+    }
+    if matches!(element_type, "p" | "paragraph") {
+        return op.params.get("parent").and_then(|v| v.as_str()) == Some("/body")
+            && !op.params.contains_key("wrap")
+            && !op.params.contains_key("range_paths");
+    }
+    !op.params.contains_key("look")
+        && matches!(element_type, "bookmark" | "bookmarkStart" | "bookmarkstart")
 }
 
 fn range_set_item(op: &BatchOp) -> docx_handler::SetRangeBatchItem {
@@ -406,7 +426,7 @@ fn format_set_result(unsupported: Vec<String>) -> String {
     }
 }
 
-fn bookmark_add_item(op: &BatchOp) -> docx_handler::AddBatchItem {
+fn bulk_add_item(file: &str, op: &BatchOp) -> Result<docx_handler::AddBatchItem, HandlerError> {
     let parent = op
         .params
         .get("parent")
@@ -426,7 +446,8 @@ fn bookmark_add_item(op: &BatchOp) -> docx_handler::AddBatchItem {
     if let Some(rp) = op.params.get("range_paths").and_then(|v| v.as_str()) {
         properties.insert("range_paths".to_string(), rp.to_string());
     }
-    docx_handler::AddBatchItem {
+    apply_add_look(file, op, &mut properties)?;
+    Ok(docx_handler::AddBatchItem {
         parent,
         element_type,
         position: parse_position(&op.params),
@@ -436,7 +457,34 @@ fn bookmark_add_item(op: &BatchOp) -> docx_handler::AddBatchItem {
             .get("wrap")
             .and_then(|v| v.as_str())
             .map(String::from),
+    })
+}
+
+fn apply_add_look(
+    file: &str,
+    op: &BatchOp,
+    properties: &mut HashMap<String, String>,
+) -> Result<(), HandlerError> {
+    if let Some(value) = op.params.get("look") {
+        let look = value
+            .as_str()
+            .ok_or_else(|| HandlerError::InvalidArgument("look must be a string".into()))?;
+        if op.params.contains_key("from") {
+            return Err(HandlerError::InvalidArgument(
+                "look cannot be used when copying".into(),
+            ));
+        }
+        let element = op
+            .params
+            .get("type")
+            .or_else(|| op.params.get("typeName"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        for (key, value) in super::style::add_look(file, element, look)? {
+            properties.entry(key).or_insert(value);
+        }
     }
+    Ok(())
 }
 
 /// Shift an original-coordinate offset by the deltas of edits that end at or
@@ -714,6 +762,9 @@ pub(crate) fn execute_batch_op(
         // C# dump streams start with a metadata/version marker. It is advisory
         // for this compatible reader and deliberately does not mutate the file.
         "meta" => Ok("OK".to_string()),
+        "style" => {
+            super::style::apply_batch(handler, file, &op.params).map_err(|error| error.to_string())
+        }
         "set" => {
             let path = op.params.get("path").and_then(|v| v.as_str()).unwrap_or("");
             let mut properties = string_map(&op.params, "properties")
@@ -782,6 +833,7 @@ pub(crate) fn execute_batch_op(
             let mut properties = string_map(&op.params, "properties")
                 .or_else(|| string_map(&op.params, "props"))
                 .unwrap_or_default();
+            apply_add_look(file, op, &mut properties).map_err(|e| e.to_string())?;
             if let Some(rp) = op.params.get("range_paths").and_then(|v| v.as_str()) {
                 // Bookmarks do not change text length, but their offsets still
                 // need remapping if earlier ops shifted the paragraph text.

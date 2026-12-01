@@ -12,6 +12,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { toErrorMessage } from "@/lib/app-error"
+import { cn } from "@/lib/utils"
 import type { IywLoginResult, IywWorkspace } from "@/lib/iyw-account-flow"
 import { WorkspaceRows } from "./account-workspace-rows"
 import { AccountFlowError } from "./account-flow-feedback"
@@ -107,20 +108,21 @@ function WorkspaceTrigger({ account, mobile }: WorkspaceScope) {
       <Button
         variant="ghost"
         disabled={account.actionLoading}
-        className={
+        className={cn(
+          "bg-primary/8 text-primary-text hover:bg-primary/15 hover:text-primary-text aria-expanded:bg-primary/15 aria-expanded:text-primary-text dark:hover:bg-primary/15",
           mobile
             ? "h-8 max-w-40 gap-1.5 rounded-lg px-2 text-xs"
             : "h-6 max-w-[188px] gap-1.5 rounded-md px-1.5 text-[11px]"
-        }
+        )}
         title={t("switchSpace")}
       >
-        <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
+        <Building2 className="size-3.5 shrink-0" />
         <span className="truncate">
           {account.profile?.workspace_pending
             ? t("spaceConfirming")
             : account.profile?.org_name || t("personalSpace")}
         </span>
-        <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+        <ChevronDown className="size-3 shrink-0" />
       </Button>
     </PopoverTrigger>
   )

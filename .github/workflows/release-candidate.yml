@@ -11,7 +11,32 @@ on:
       frontend_artifact:
         required: true
         type: string
+      installer_run_id:
+        required: false
+        type: string
+      staging_name:
+        required: false
+        type: string
+      external_macos_signing:
+        type: boolean
+        default: false
+      frontend_run_id:
+        required: false
+        type: string
+      windows_only:
+        required: false
+        type: boolean
+        default: false
 jobs:
+  archive-compatibility:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Verify Unix Git archive compatibility and traversal rejection
+        run: cargo test --locked --manifest-path src-tauri/environment-core/Cargo.toml archive::tests
   draft:
     runs-on: ubuntu-22.04
     outputs:
@@ -25,12 +50,22 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           SOURCE: ${{ inputs.source_ref }}
+          FRONTEND_RUN: ${{ inputs.frontend_run_id }}
+          FRONTEND_ARTIFACT: ${{ inputs.frontend_artifact }}
         with:
           script: |
             const fs = require('node:fs');
             const version = process.env.VERSION;
+            if (process.env.FRONTEND_RUN) {
+              if (!/^[1-9][0-9]*$/.test(process.env.FRONTEND_RUN)) throw new Error('Invalid frontend run');
+              const run_id = Number(process.env.FRONTEND_RUN);
+              const run = (await github.rest.actions.getWorkflowRun({...context.repo,run_id})).data;
+              if (run.head_sha !== process.env.SOURCE) throw new Error('Frontend belongs to another source');
+              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts,{...context.repo,run_id});
+              if (artifacts.filter(item => item.name === process.env.FRONTEND_ARTIFACT && !item.expired).length !== 1) throw new Error('Compiled frontend artifact is unavailable');
+            }
             if (JSON.parse(fs.readFileSync('package.json')).version !== version) throw new Error('Source version mismatch');
-            if (!/^\d+\.\d+\.\d+-[a-zA-Z0-9.-]+$/.test(version)) throw new Error('Candidate must have a prerelease version');
+            if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('Use the final version so verified bytes can be promoted unchanged');
             const tag = `v${version}`;
             const releases = await github.paginate(github.rest.repos.listReleases, {...context.repo, per_page:100});
             const matches = releases.filter(release => release.tag_name === tag);
@@ -38,6 +73,7 @@ jobs:
             const release = matches[0] || (await github.rest.repos.createRelease({...context.repo,tag_name:tag,target_commitish:process.env.SOURCE,name:`iyw-claw ${tag}`,draft:true,prerelease:true,body:`Signed build candidate from ${process.env.SOURCE}. Not published to Fusion.`})).data;
             core.setOutput('id', String(release.id));
   desktop:
+    if: ${{ !inputs.windows_only }}
     needs: draft
     uses: ./.github/workflows/release-tauri.yml
     with:
@@ -47,33 +83,41 @@ jobs:
       release_body: Signed build candidate
       prerelease: true
       frontend_artifact: ${{ inputs.frontend_artifact }}
-      build_matrix: '{"include":[{"name":"macOS x64","runner":"macos-latest","target":"x86_64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"macOS arm64","runner":"macos-latest","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}'
+      frontend_run_id: ${{ inputs.frontend_run_id }}
+      build_matrix: ${{ inputs.external_macos_signing && '{"include":[{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}' || '{"include":[{"name":"macOS x64","runner":"macos-latest","target":"x86_64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"macOS arm64","runner":"macos-latest","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}' }}
     secrets: inherit
   windows:
     needs: draft
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-pc-windows-msvc, i686-pc-windows-msvc]
+        target: [x86_64-pc-windows-msvc]
     uses: ./.github/workflows/release-windows-staged.yml
     with:
       target: ${{ matrix.target }}
+      installer_run_id: ${{ inputs.installer_run_id }}
+      staging_name: ${{ inputs.staging_name }}
       source_ref: ${{ inputs.source_ref }}
       release_id: ${{ needs.draft.outputs.release_id }}
       release_tag: v${{ inputs.version }}
       frontend_artifact: ${{ inputs.frontend_artifact }}
+      frontend_run_id: ${{ inputs.frontend_run_id }}
     secrets: inherit
   verify-windows:
     needs: windows
     uses: ./.github/workflows/release-windows-verification.yml
     with:
       source_ref: ${{ inputs.source_ref }}
+      verify_environment: false
+      verify_branding: true
   verify-macos:
+    if: ${{ !inputs.windows_only && !inputs.external_macos_signing }}
     needs: desktop
     uses: ./.github/workflows/release-macos-verification.yml
     with:
       source_ref: ${{ inputs.source_ref }}
   finish:
+    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.verify-windows.result == 'success' && (needs.verify-macos.result == 'success' || inputs.windows_only) }}
     needs: [draft, verify-windows, verify-macos]
     runs-on: ubuntu-22.04
     steps:

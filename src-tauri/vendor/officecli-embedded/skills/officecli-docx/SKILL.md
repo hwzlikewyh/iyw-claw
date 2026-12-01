@@ -5,6 +5,10 @@ description: "Use this skill any time a .docx file is involved -- as input, outp
 
 # OfficeCLI DOCX Skill
 
+For a new text report, memo or proposal, the embedded OfficeCLI can fill the `brief` layout in one call: `officecli create report.docx --template brief --input content.json`. The input is `{"title":"Roadmap","sections":[{"heading":"Next steps","paragraphs":["Pilot in June."]}]}`. Use `editorial` for a long read with serif headings or `memo` for a decision note. The same input supports all three layouts. Supply `--accent RRGGBB` or `--compact` when requested. Choose a layout only when the structure fits. Review the result once and correct concrete issues. Keep user-supplied designs and use custom authoring for other structures.
+
+For a single paragraph use `officecli style report.docx "/body/p[2]" pull-quote`. New paragraphs can carry `--look` on add, or a `look` field inside a batch. Group paragraph additions to parse and save once.
+
 ## Setup
 
 If `officecli` is missing:

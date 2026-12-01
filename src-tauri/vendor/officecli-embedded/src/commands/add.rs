@@ -24,6 +24,10 @@ pub struct AddCommand {
     #[arg(long)]
     pub from: Option<String>,
 
+    /// Word paragraph appearance (headline, pull-quote, section-label, caption)
+    #[arg(long, conflicts_with = "from")]
+    pub look: Option<String>,
+
     /// Position: index number, "after:/path", or "before:/path"
     #[arg(long)]
     pub position: Option<String>,
@@ -64,6 +68,13 @@ pub fn handle_add(cmd: AddCommand, format: OutputFormat) -> Result<String, Handl
 
     let position = resolve_position(&cmd)?;
     let mut properties = parse_properties(&cmd.properties);
+    if let Some(look) = &cmd.look {
+        for (key, value) in
+            super::style::add_look(&cmd.file, cmd.type_name.as_deref().unwrap_or(""), look)?
+        {
+            properties.entry(key).or_insert(value);
+        }
+    }
 
     if cmd.type_name.is_none() && cmd.from.is_none() {
         return Err(HandlerError::InvalidArgument(

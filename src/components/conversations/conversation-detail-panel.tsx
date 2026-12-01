@@ -4069,7 +4069,7 @@ export function ConversationDetailPanel() {
   // Disconnect the old connection immediately when a preview tab is replaced
   useEffect(() => {
     return onPreviewTabReplaced((replacedTabId) => {
-      disconnectByKey(replacedTabId).catch(() => {})
+      disconnectByKey(replacedTabId, "preview_replaced").catch(() => {})
     })
   }, [onPreviewTabReplaced, disconnectByKey])
 

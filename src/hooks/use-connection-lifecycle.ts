@@ -529,7 +529,7 @@ export function useConnectionLifecycle({
           transientUnmount: isTransientUnmountRef.current?.() === true,
         })
       ) {
-        connDisconnectRef.current().catch(() => {})
+        connDisconnectRef.current("view_unmount").catch(() => {})
       }
       if (taskIdRef.current) {
         removeTask(taskIdRef.current)

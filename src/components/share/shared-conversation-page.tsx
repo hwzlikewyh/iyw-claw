@@ -7,10 +7,14 @@ import { Button } from "@/components/ui/button"
 import {
   parseShareLocation,
   readShare,
+  shareAction,
   shareFileURL,
 } from "@/lib/conversation-share/client"
 import type { ShareLocation, ShareRecord } from "@/lib/conversation-share/types"
 import { ShareThread } from "./share-thread"
+import { APP_NAME, APP_SCHEME } from "@/lib/brand"
+import { stageSharedConversation } from "@/lib/conversation-share/prompt-draft"
+import { isDesktop } from "@/lib/transport"
 
 export function SharedConversationPage() {
   const [share, setShare] = useState<ShareRecord | null>(null)
@@ -34,13 +38,21 @@ export function SharedConversationPage() {
         await Promise.resolve()
         if (controller.signal.aborted) return
         setLocation(target)
-        readShare(target, controller.signal)
-          .then((value) => {
-            if (!controller.signal.aborted) setShare(value)
-          })
-          .catch((err) => {
-            if (!controller.signal.aborted) setError(err.message)
-          })
+        const value = await readShare(target, controller.signal)
+        if (controller.signal.aborted) return
+        if (isDesktop()) {
+          const { apiBase } = await shareAction<{ apiBase: string }>(
+            "configuration",
+            {}
+          )
+          if (controller.signal.aborted) return
+          if (target.apiBase === apiBase.replace(/\/$/, "")) {
+            stageSharedConversation(value)
+            window.location.replace("/workspace")
+            return
+          }
+        }
+        setShare(value)
       } catch (err) {
         if (!controller.signal.aborted)
           setError(err instanceof Error ? err.message : "分享链接无效")
@@ -58,7 +70,7 @@ export function SharedConversationPage() {
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs text-muted-foreground">
-              原助理 · 只读会话分享
+              {APP_NAME} · 只读会话分享
             </p>
             <h1 className="truncate text-lg font-semibold">
               {share?.title || "会话分享"}
@@ -75,7 +87,7 @@ export function SharedConversationPage() {
               >
                 <Share2 className="size-4" />
               </Button>
-              <OpenAssistant location={location} />
+              {!isDesktop() && <OpenAssistant location={location} />}
             </div>
           )}
         </div>
@@ -140,7 +152,7 @@ async function shareConversationURL(title: string) {
 function OpenAssistant({ location }: { location: ShareLocation }) {
   const [attempted, setAttempted] = useState(false)
   const open = () => {
-    const link = new URL("iyw-assistant://share")
+    const link = new URL(`${APP_SCHEME}://share`)
     link.hash = new URLSearchParams({
       token: location.token,
       api: location.apiBase,
@@ -152,11 +164,12 @@ function OpenAssistant({ location }: { location: ShareLocation }) {
     <div className="space-y-1 text-right">
       <Button onClick={open}>
         <ExternalLink className="mr-2 size-4" />
-        一键打开原助理
+        一键打开{APP_NAME}
       </Button>
       {attempted && (
         <p role="status" className="max-w-64 text-xs text-muted-foreground">
-          如未打开，请确认已安装新版原助理并允许浏览器唤起；仍可在此网页阅读。
+          如未打开，请确认已安装新版{APP_NAME}
+          并允许浏览器唤起；仍可在此网页阅读。
         </p>
       )}
     </div>

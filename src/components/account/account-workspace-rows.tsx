@@ -75,11 +75,11 @@ function WorkspaceRow({
       className={cn(
         "flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-3 text-left transition-colors disabled:opacity-40",
         selected === space.org_code || current === space.org_code
-          ? "bg-primary/6"
+          ? "bg-primary/10 text-primary-text"
           : "hover:bg-muted/60"
       )}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/5 bg-primary/5 text-primary/75">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 text-primary-text">
         {company ? (
           <Building2 className="size-4" />
         ) : (
@@ -88,7 +88,7 @@ function WorkspaceRow({
       </span>
       <WorkspaceRowCopy space={space} company={company} />
       {selected === space.org_code || current === space.org_code ? (
-        <Check className="size-3.5 shrink-0 text-primary" />
+        <Check className="size-3.5 shrink-0 text-primary-text" />
       ) : null}
       {!space.enabled ? (
         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground">
