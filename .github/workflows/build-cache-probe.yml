@@ -36,7 +36,7 @@ on:
       - .github/workflows/build-cache-probe.yml
 
 concurrency:
-  group: desktop-cache-warmup-${{ inputs.source_ref || github.ref }}
+  group: desktop-cache-warmup-${{ github.ref }}-${{ inputs.source_ref || 'latest' }}
   cancel-in-progress: true
 
 permissions:
