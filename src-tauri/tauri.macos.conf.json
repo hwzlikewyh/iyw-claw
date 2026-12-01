@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/iyw-environment"],
+    "targets": ["app", "dmg"],
+    "macOS": {
+      "minimumSystemVersion": "13.5",
+      "signingIdentity": "-",
+      "entitlements": "native-share/build/main.entitlements",
+      "files": {
+        "PlugIns/IywAssistantShare.appex": "native-share/build/IywAssistantShare.appex"
+      }
+    }
+  }
+}

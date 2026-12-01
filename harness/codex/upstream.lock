@@ -1,0 +1,46 @@
+{
+  "repository": "https://github.com/openai/codex.git",
+  "ref": "rust-v0.171.0",
+  "tagObject": "295eca93394bb83a6ec8e0841033f3997f97fcbd",
+  "commit": "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e",
+  "license": "Apache-2.0",
+  "components": [
+    "codex-rs/app-server",
+    "codex-rs/app-server-client",
+    "codex-rs/app-server-protocol"
+  ],
+  "cargoPatches": [
+    {
+      "repository": "https://github.com/openai-oss-forks/crossterm",
+      "commit": "37ca4a27a9424ec5dbe6451f48c339d7b45f8d63"
+    },
+    {
+      "repository": "https://github.com/openai-oss-forks/tokio-tungstenite",
+      "commit": "7447c427513cfe685f236e1ac0513c4ea3dd9c0b"
+    },
+    {
+      "repository": "https://github.com/openai-oss-forks/tungstenite-rs",
+      "commit": "bc589d684755a8c02da0fc7e58d0861cbfc306f1"
+    },
+    {
+      "repository": "https://github.com/transact-rs/sqlx",
+      "commit": "10462fa4414c6c7f1ed1d39bb31678e3b726878c"
+    }
+  ],
+  "localPatches": [
+    {
+      "crate": "codex-utils-pty",
+      "basePath": "codex-rs/utils/pty",
+      "reason": "Windows HANDLE pointer casts and hidden child-process windows",
+      "files": [
+        "src/pipe.rs",
+        "src/win/conpty.rs",
+        "src/win/mod.rs",
+        "src/win/procthreadattr.rs",
+        "src/win/psuedocon.rs"
+      ]
+    }
+  ],
+  "integration": "in-process",
+  "syncPolicy": "release-tag-and-commit-locked"
+}

@@ -1,0 +1,117 @@
+"use client"
+
+import { useEffect, useMemo, useState } from "react"
+import { useTranslations } from "next-intl"
+import { readWorkspaceFileBase64 } from "@/lib/api"
+import {
+  extractHtmlTitle,
+  inlineHtmlResources,
+  withSandboxCsp,
+} from "@/lib/html-preview-inline"
+
+// Scripts run by default, while the frame still has an opaque origin
+// (no allow-same-origin) and cannot navigate the top window
+// (no allow-top-navigation).
+const SANDBOX_TRUSTED = "allow-scripts allow-popups allow-forms allow-modals"
+
+export function HtmlPreview({
+  content,
+  path,
+  rootPath,
+}: {
+  content: string
+  path: string
+  // Sub-resource resolution root: the owning workspace folder when the
+  // file sits inside one (so ../-style and root-relative references keep
+  // working), else the file's own directory — a natural sandbox for
+  // outside-workspace files. The tab path itself is absolute.
+  rootPath: string | null
+}) {
+  const t = useTranslations("Folder.fileWorkspacePanel")
+  const [inlined, setInlined] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  // The document's own <title>, shown at the left of the header bar; falls back
+  // to the file name when the document has none. Parsed from the raw source
+  // (not the inlined output) so it updates immediately, without loading any
+  // resource.
+  const title = useMemo(() => extractHtmlTitle(content), [content])
+  const heading = title || path.split("/").pop() || path
+
+  useEffect(() => {
+    let cancelled = false
+    const root = rootPath ?? ""
+    // The tab path IS the absolute file location; its directory anchors
+    // relative references, while `root` anchors root-relative ones and
+    // confines every read.
+    const absFilePath = path || null
+    const fileDir = absFilePath ? absFilePath.replace(/\/[^/]*$/, "") : root
+    inlineHtmlResources(content, {
+      fileDir,
+      folderPath: root,
+      // The inliner hands us absolute, lexically in-root paths; convert to a
+      // root-relative path and read through the symlink-safe, confined
+      // backend command (defense-in-depth over the lexical check).
+      readFileBase64: (absPath) => {
+        const r = root.replace(/\\/g, "/").replace(/\/+$/, "")
+        const a = absPath.replace(/\\/g, "/")
+        const rel =
+          a === r ? "" : a.startsWith(r + "/") ? a.slice(r.length + 1) : a
+        return readWorkspaceFileBase64(root, rel)
+      },
+    })
+      .then((html) => {
+        if (!cancelled) {
+          setInlined(html)
+          setError(null)
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setInlined(null)
+          setError(String(err))
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [content, path, rootPath])
+
+  const srcDoc =
+    inlined != null ? withSandboxCsp(inlined, { trusted: true }) : ""
+  const loading = inlined == null && error == null
+
+  return (
+    <div className="h-full flex flex-col min-h-0">
+      <div className="h-9 shrink-0 flex items-center justify-between gap-3 px-3 border-b border-border bg-muted/20">
+        <span
+          className="min-w-0 truncate text-xs font-medium text-foreground/80"
+          title={heading || undefined}
+        >
+          {heading}
+        </span>
+      </div>
+      <div className="relative flex-1 min-h-0">
+        {loading && (
+          <div className="absolute top-2 right-3 z-10 rounded-md bg-background/70 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur-sm">
+            {t("loading")}
+          </div>
+        )}
+        {error ? (
+          <div className="h-full flex items-center justify-center px-6 text-center text-xs text-muted-foreground">
+            {error}
+          </div>
+        ) : (
+          inlined != null && (
+            <iframe
+              title={t("htmlPreviewTitle")}
+              sandbox={SANDBOX_TRUSTED}
+              srcDoc={srcDoc}
+              className="absolute inset-0 h-full w-full border-0 bg-white"
+            />
+          )
+        )}
+      </div>
+    </div>
+  )
+}

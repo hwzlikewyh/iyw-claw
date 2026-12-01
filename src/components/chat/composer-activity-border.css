@@ -1,0 +1,57 @@
+.conversation-composer-runner {
+  position: absolute;
+  inset: -1px;
+  z-index: 2;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  border-radius: inherit;
+  padding: 2px;
+  contain: paint;
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  color: var(--primary);
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+}
+.iyw-claw-composer-chrome:focus-within:has(> .conversation-composer-runner) {
+  --tw-ring-color: color-mix(in oklab, var(--primary) 20%, transparent);
+  border-color: color-mix(in oklab, var(--primary) 25%, var(--border));
+}
+.conversation-composer-marker {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+.conversation-composer-marker::before {
+  content: "";
+  position: absolute;
+  width: 56px;
+  height: 28px;
+  left: -28px;
+  top: -14px;
+  border-radius: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    currentColor 45%,
+    currentColor 90%,
+    transparent
+  );
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-composer-runner {
+    background: currentColor;
+    opacity: 0.35;
+  }
+  .conversation-composer-marker {
+    display: none;
+  }
+}

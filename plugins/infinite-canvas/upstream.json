@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/basketikun/infinite-canvas",
+  "commit": "9cd3deacbcc598361807afc16c059a80dd18b6f9",
+  "syncedAt": "2026-11-12",
+  "license": "MIT",
+  "upstreamTreeSha256": "073ab0e8530f0050f9aa170794fa9a07d446c4cc91766810c0424a71e947aad6",
+  "upstreamTreeSha256Format": "SHA-256 of sorted web/src and web/public Git path, NUL, blob SHA, LF records",
+  "vendoredPaths": [
+    "web/src",
+    "web/public"
+  ],
+  "localPatches": [
+    "MCP Apps workbench entry and host workspace storage",
+    "workspace scene and asset persistence",
+    "host-authenticated local model gateway for text and image calls",
+    "network and Canvas Agent removal",
+    "HTML sandbox hardening"
+  ]
+}

@@ -1,0 +1,170 @@
+name: Warm Desktop Build Cache
+
+# 依赖变化后在 main 提前执行真实 Release 编译，缓存可供后续发布复用。
+# 复用正式发布的 target、features、profile 和精确补丁身份；只编译。
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Optional exact application commit for a comparable benchmark
+        required: false
+        type: string
+  push:
+    branches: [main, ci/cache-probe]
+    paths:
+      - harness/codex/**
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/src/**
+      - src-tauri/build*.rs
+      - src-tauri/tauri*.json
+      - src/**
+      - public/**
+      - package.json
+      - pnpm-lock.yaml
+      - next.config.ts
+      - src-tauri/vendor/**
+      - src-tauri/environment-core/**
+      - .cargo/**
+      - .github/actions/setup-sccache/**
+      - .github/actions/save-sccache/**
+      - .github/actions/compiled-desktop/**
+      - .github/actions/save-compiled-desktop/**
+      - .github/scripts/release/compiled-desktop.mjs
+      - .github/scripts/release/compile-desktop.sh
+      - .github/scripts/release/pin-path-dep-mtimes.mjs
+      - .github/workflows/build-cache-probe.yml
+
+concurrency:
+  group: desktop-cache-warmup-${{ inputs.source_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RUST_BACKTRACE: short
+  HUSKY: 0
+
+jobs:
+  frontend:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 1
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/frontend-cache
+      - run: pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cache-probe-frontend-out
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  macos:
+    needs: frontend
+    name: Compile ${{ matrix.target }}
+    runs-on: macos-15
+    # 冷编译曾耗时 172 分钟，另留出收集与保存缓存的时间。
+    timeout-minutes: 225
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin]
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 1
+      - name: Checkout current verification tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .build-tools
+          sparse-checkout: src-tauri/scripts
+          sparse-checkout-cone-mode: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ matrix.target }}
+      - uses: ./.github/actions/setup-sccache
+        with:
+          cache-target: ${{ matrix.target }}
+      - id: pathdeps
+        name: Pin path dependency mtimes
+        run: node .github/scripts/release/pin-path-dep-mtimes.mjs harness/codex src-tauri/vendor src-tauri/environment-core
+      - uses: swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-desktop-app
+          workspaces: ./src-tauri -> target
+          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
+          cache-bin: "false"
+          cache-workspace-crates: "true"
+          cache-on-failure: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: cache-probe-frontend-out
+          path: out
+      - name: Stage desktop sidecars
+        run: pnpm tauri:prepare-sidecars --target ${{ matrix.target }}
+      - name: Verify staged sidecars
+        run: |
+          cp .build-tools/src-tauri/scripts/environment-helper-runtime.mjs src-tauri/scripts/environment-helper-runtime.mjs
+          node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
+      - name: Reuse identical desktop executable
+        id: executable
+        if: hashFiles('.github/actions/compiled-desktop/action.yml') != ''
+        uses: ./.github/actions/compiled-desktop
+        with:
+          target: ${{ matrix.target }}
+      - name: Compile application
+        id: compile
+        if: steps.executable.outputs.hit != 'true'
+        timeout-minutes: 200
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          IYW_CLAW_SKIP_SIDECAR: "1"
+          TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
+        run: bash .github/scripts/release/compile-desktop.sh "$BUILD_TARGET"
+      - name: Preserve compiled desktop executable
+        if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
+        uses: ./.github/actions/save-compiled-desktop
+        with:
+          target: ${{ matrix.target }}
+          name: ${{ steps.executable.outputs.name }}
+      - if: always()
+        uses: ./.github/actions/build-timings
+        with:
+          target: ${{ matrix.target }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache-probe-resources-${{ matrix.target }}
+          path: ${{ runner.temp }}/desktop-build-${{ matrix.target }}.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - if: always()
+        uses: ./.github/actions/save-sccache
+

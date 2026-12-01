@@ -1,0 +1,341 @@
+"use client"
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
+
+import { useAcpAgents } from "@/hooks/use-acp-agents"
+import { useAgentSdkTranslations } from "@/hooks/use-agent-sdk-translations"
+import { useFileTree, type FlatFileEntry } from "@/hooks/use-file-tree"
+import {
+  listAllConversations,
+  listAllTaskArtifacts,
+  type TaskArtifactInfo,
+} from "@/lib/api"
+import { presentAgentSdkAgents } from "@/lib/agent-sdk-presentation"
+import type { AcpAgentInfo, DbConversationSummary } from "@/lib/types"
+import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
+
+import {
+  agentToSuggestion,
+  artifactToSuggestion,
+  fileToSuggestion,
+  sessionToSuggestion,
+} from "./suggestion/adapters"
+import type {
+  ReferenceSearch,
+  SuggestionGroup,
+  SuggestionItem,
+} from "./suggestion/types"
+
+// Commit-synchronous on the client (so the guard-critical refs are updated
+// during commit, before any later macrotask/microtask can resolve a stale
+// in-flight fetch), but a no-op-safe passive effect during the static-export
+// prerender where `useLayoutEffect` would warn.
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect
+
+/** Max rows surfaced per group (mirrors the textarea `@` menu's file cap). */
+const MAX_PER_GROUP = 50
+/** Display headings for each group; injected so the host can localize them. */
+export interface ReferenceGroupLabels {
+  file: string
+  agent: string
+  session: string
+  skill: string
+  artifact: string
+}
+
+/**
+ * English fallbacks, matching the suggestion popup's `emptyLabel`/`loadingLabel`
+ * convention (the host passes localized strings at the integration layer).
+ */
+export const DEFAULT_GROUP_LABELS: ReferenceGroupLabels = {
+  file: "Files",
+  agent: "Agents",
+  session: "Sessions",
+  skill: "Skills",
+  artifact: "Artifacts",
+}
+
+/** Raw, already-loaded data the pure group builder turns into suggestions. */
+export interface ReferenceSearchSources {
+  files: FlatFileEntry[]
+  /** Workspace root the `files` were loaded under; null disables the group. */
+  workspaceRoot: string | null
+  agents: AcpAgentInfo[]
+  sessions: DbConversationSummary[]
+  artifacts: TaskArtifactInfo[]
+}
+
+/** Case-insensitive substring match against an adapted item's searchable text. */
+function suggestionMatches(item: SuggestionItem, lowerQuery: string): boolean {
+  if (!lowerQuery) return true
+  const ref = item.reference
+  return (
+    ref.label.toLowerCase().includes(lowerQuery) ||
+    ref.id.toLowerCase().includes(lowerQuery) ||
+    (item.keywords ?? "").toLowerCase().includes(lowerQuery) ||
+    (item.detail ?? "").toLowerCase().includes(lowerQuery)
+  )
+}
+
+/**
+ * Pure: filter + adapt the raw sources into the fixed-order grouped suggestions
+ * the `@` panel renders (artifacts → sessions → agents → files). Each group is
+ * independently capped at {@link MAX_PER_GROUP}; empty groups are kept
+ * (the popup hides them) so the order is always stable. Extracted from the hook
+ * so the matching/ordering/dedup logic is testable without React.
+ */
+export function buildReferenceGroups(
+  query: string,
+  sources: ReferenceSearchSources,
+  labels: ReferenceGroupLabels = DEFAULT_GROUP_LABELS
+): SuggestionGroup[] {
+  const q = query.trim().toLowerCase()
+
+  // Files: filter the (potentially large) list on its pre-lowered fields before
+  // paying to adapt the survivors. `truncated` is a cheap boolean — set when a
+  // match is found past the cap — so we never scan the whole list for a count.
+  const fileItems: SuggestionItem[] = []
+  let fileTruncated = false
+  const root = sources.workspaceRoot
+  if (root) {
+    for (const entry of sources.files) {
+      if (q && !entry.lowerName.includes(q) && !entry.lowerPath.includes(q)) {
+        continue
+      }
+      if (fileItems.length >= MAX_PER_GROUP) {
+        fileTruncated = true
+        break
+      }
+      fileItems.push(fileToSuggestion(entry, root))
+    }
+  }
+
+  // Only enabled agents are mentionable — a disabled agent (toggled off in
+  // settings) can't be referenced, so it never appears in the `@` panel (its
+  // tab count and `truncated` flag follow from this filtered set too).
+  const agentMatches = sources.agents
+    .filter((agent) => agent.enabled)
+    .map(agentToSuggestion)
+    .filter((item) => suggestionMatches(item, q))
+  const agentItems = agentMatches.slice(0, MAX_PER_GROUP)
+
+  const artifactPaths = new Set<string>()
+  const artifactMatches = sources.artifacts
+    .filter((item) => item.status === "available" && item.kind !== "url")
+    .map(artifactToSuggestion)
+    .filter((item) => {
+      const uri = item.reference.uri ?? item.reference.id
+      if (!suggestionMatches(item, q) || artifactPaths.has(uri)) return false
+      artifactPaths.add(uri)
+      return true
+    })
+  const artifactItems = artifactMatches.slice(0, MAX_PER_GROUP)
+
+  const sessionMatches = sources.sessions
+    .map(sessionToSuggestion)
+    .filter((item) => suggestionMatches(item, q))
+  const sessionItems = sessionMatches.slice(0, MAX_PER_GROUP)
+
+  return [
+    {
+      kind: "artifact",
+      label: labels.artifact,
+      items: artifactItems,
+      truncated: artifactMatches.length > MAX_PER_GROUP,
+    },
+    {
+      kind: "session",
+      label: labels.session,
+      items: sessionItems,
+      truncated: sessionMatches.length > MAX_PER_GROUP,
+    },
+    {
+      kind: "agent",
+      label: labels.agent,
+      items: agentItems,
+      truncated: agentMatches.length > MAX_PER_GROUP,
+    },
+    {
+      kind: "file",
+      label: labels.file,
+      items: fileItems,
+      truncated: fileTruncated,
+    },
+  ]
+}
+
+export interface UseReferenceSearchOptions {
+  /**
+   * Workspace root for the file group. When empty/null that group stays empty
+   * while artifacts/agents/sessions still resolve, so a brand-new draft tab
+   * still exposes workspace-level references (R8).
+   */
+  defaultPath?: string | null
+  /**
+   * Gates loading. When false the search resolves to empty groups and the file
+   * tree is never fetched — let the host pre-warm only the active composer.
+   */
+  enabled?: boolean
+  /** Localized group headings; English fallbacks when omitted. */
+  labels?: ReferenceGroupLabels
+}
+
+/**
+ * Compose the live data sources (artifacts, file tree, ACP agents and conversations)
+ * into a single {@link ReferenceSearch} for the composer's `@` panel. (Skills,
+ * commands and experts are inserted via the `/` / `$` triggers and the expert
+ * menu, not this panel.)
+ *
+ * Referential stability is the contract: the suggestion popup re-runs its fetch
+ * whenever the `search` identity changes (`suggestion-popup.tsx`), so the
+ * returned function is an empty-dependency `useCallback` that reads every source
+ * from a ref. A background refresh of any source (e.g. the agent list reloading
+ * on window focus) updates the refs but leaves `search` identity untouched — the
+ * open panel keeps its results and the user's selection (R7).
+ *
+ * 空查询仅读取当前目录，输入名称后才检索深层文件。
+ * 文件请求在当前输入框内复用；停用或切换目录时取消并释放。
+ * 会话列表缓存仍在窗口重新聚焦时失效。
+ */
+export function useReferenceSearch({
+  defaultPath,
+  enabled = true,
+  labels,
+}: UseReferenceSearchOptions): ReferenceSearch {
+  const path = defaultPath || null
+
+  const { load: loadFiles, loadRoot } = useFileTree({
+    folderPath: path ?? undefined,
+    enabled,
+    automatic: false,
+  })
+  const { agents } = useAcpAgents()
+  const tAgentSdk = useAgentSdkTranslations()
+  const presentedAgents = useMemo(
+    () =>
+      presentAgentSdkAgents(agents, (name) =>
+        tAgentSdk("agentAliasDescription", { name })
+      ),
+    [agents, tAgentSdk]
+  )
+
+  // Mirror every changing source into a ref so `search` can stay identity-stable
+  // (see the doc comment). Initialized from the first render so the refs are
+  // sane even before the sync effect below runs.
+  const loadFilesRef = useRef(loadFiles)
+  const loadRootRef = useRef(loadRoot)
+  const agentsRef = useRef(presentedAgents)
+  const pathRef = useRef(path)
+  const enabledRef = useRef(enabled)
+  const labelsRef = useRef(labels)
+
+  // `pathRef` and `enabledRef` gate the post-await freshness check in `search`,
+  // so they must reflect the *committed* folder/enabled state synchronously at
+  // commit — a passive effect can lag behind a stale in-flight fetch that
+  // resolves in the post-commit / pre-effect window, leaking the old folder's
+  // files into the new panel. A layout effect (not a render-phase write) keeps
+  // them commit-accurate without updating from an uncommitted transition render.
+  useIsomorphicLayoutEffect(() => {
+    pathRef.current = path
+    enabledRef.current = enabled
+    loadFilesRef.current = loadFiles
+    loadRootRef.current = loadRoot
+  }, [path, enabled, loadFiles, loadRoot])
+
+  useEffect(() => {
+    agentsRef.current = presentedAgents
+    labelsRef.current = labels
+  }, [presentedAgents, labels])
+
+  // Lazy network source, key-cached so repeat searches reuse the in-flight or
+  // resolved promise.
+  const sessionsRef = useRef<{
+    key: string
+    promise: Promise<DbConversationSummary[]>
+  } | null>(null)
+  const artifactsRef = useRef<Promise<TaskArtifactInfo[]> | null>(null)
+
+  // Bust the lazy cache when the window regains focus so a session created in
+  // another window shows up on the next `@` — matching the
+  // focus-refresh idiom of the other data hooks, without per-keystroke fetches.
+  useEffect(() => {
+    const onFocus = () => {
+      sessionsRef.current = null
+      artifactsRef.current = null
+    }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [])
+
+  return useCallback<ReferenceSearch>(async (query, signal) => {
+    if (signal?.aborted || !enabledRef.current) return []
+
+    const path = pathRef.current
+
+    // Lazy session fetch. On rejection the cache entry is cleared (not cached as
+    // an empty result) so the next `@` retries instead of wedging on `[]`.
+    const sessionsKey = "all"
+    const workspace = useAppWorkspaceStore.getState()
+    let sessionsEntry = sessionsRef.current
+    if (!workspace.conversationsLoading && !workspace.conversationsError) {
+      sessionsEntry = {
+        key: sessionsKey,
+        promise: Promise.resolve(workspace.conversations),
+      }
+    } else if (sessionsEntry?.key !== sessionsKey) {
+      const created: NonNullable<typeof sessionsRef.current> = {
+        key: sessionsKey,
+        promise: listAllConversations().catch(() => {
+          if (sessionsRef.current === created) sessionsRef.current = null
+          return [] as DbConversationSummary[]
+        }),
+      }
+      sessionsRef.current = created
+      sessionsEntry = created
+    }
+
+    // 成果属于工作区级资源，引用菜单不应按当前会话或文件夹缩小范围。
+    let artifactsPromise = artifactsRef.current
+    if (!artifactsPromise) {
+      artifactsPromise = listAllTaskArtifacts({ folderId: null }).catch(
+        (error) => {
+          artifactsRef.current = null
+          console.error("[composer-reference] artifact list failed", {
+            errorType: error instanceof Error ? error.name : typeof error,
+          })
+          return []
+        }
+      )
+      artifactsRef.current = artifactsPromise
+    }
+
+    // 首屏不等待整棵目录树；连续输入仍复用完整搜索请求。
+    const [sessions, files, artifacts] = await Promise.all([
+      sessionsEntry.promise,
+      query.trim() ? loadFilesRef.current() : loadRootRef.current(),
+      artifactsPromise,
+    ])
+    // Discard this result if it can no longer be trusted for the live panel: a
+    // newer query aborted us, the composer was disabled, or the workspace folder
+    // changed while the network fetch was in flight (the popup only aborts on a
+    // query change, so a folder switch would otherwise leak the old repo's
+    // file results into the new folder's panel). The next
+    // keystroke re-runs the search against the current folder.
+    if (signal?.aborted || !enabledRef.current || pathRef.current !== path) {
+      return []
+    }
+
+    return buildReferenceGroups(
+      query,
+      {
+        files,
+        workspaceRoot: path,
+        agents: agentsRef.current,
+        sessions,
+        artifacts,
+      },
+      labelsRef.current ?? DEFAULT_GROUP_LABELS
+    )
+  }, [])
+}

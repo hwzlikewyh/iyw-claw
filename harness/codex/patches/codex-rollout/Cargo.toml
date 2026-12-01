@@ -1,0 +1,109 @@
+[package]
+edition = "2024"
+license = "Apache-2.0"
+name = "codex-rollout"
+version = "0.171.0"
+autobins = false
+autotests = false
+autobenches = false
+
+[lib]
+doctest = false
+name = "codex_rollout"
+path = "src/lib.rs"
+
+[dependencies.codex-utils-process]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.anyhow]
+version = "1"
+
+[dependencies.chrono]
+version = "0.4.43"
+features = [ "serde",]
+
+[dependencies.codex-extension-items]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-file-search]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-git-utils]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-history]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-otel]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-protocol]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-state]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-utils-absolute-path]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-utils-output-truncation]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-utils-path]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.codex-utils-string]
+git = "https://github.com/openai/codex.git"
+rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+
+[dependencies.futures]
+version = "0.3"
+default-features = false
+features = [ "alloc",]
+
+[dependencies.memchr]
+version = "2.7.6"
+
+[dependencies.regex]
+version = "1.12.3"
+
+[dependencies.serde]
+version = "1"
+features = [ "rc", "derive",]
+
+[dependencies.serde_json]
+version = "1"
+
+[dependencies.tempfile]
+version = "3.23.0"
+
+[dependencies.time]
+version = "0.3.47"
+features = [ "formatting", "local-offset", "macros", "parsing",]
+
+[dependencies.tokio]
+version = "1"
+features = [ "fs", "io-util", "macros", "process", "rt", "sync", "time",]
+
+[dependencies.tracing]
+version = "0.1.44"
+
+[dependencies.uuid]
+version = "1"
+
+[dependencies.zstd]
+version = "0.13"
+
+[target."cfg(unix)".dependencies.libc]
+version = "0.2.182"

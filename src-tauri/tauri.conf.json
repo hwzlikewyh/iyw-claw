@@ -1,0 +1,69 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "原助理",
+  "mainBinaryName": "iyw-claw",
+  "version": "0.1.368",
+  "identifier": "app.iywclaw",
+  "build": {
+    "beforeDevCommand": "pnpm tauri:before-dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "pnpm tauri:before-build",
+    "frontendDist": "../out"
+  },
+  "app": {
+    "windows": [],
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "externalBin": ["binaries/iyw-environment"],
+    "targets": "nsis",
+    "publisher": "厦门市虹约产品设计有限公司",
+    "copyright": "Copyright (c) 厦门市虹约产品设计有限公司",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../out/index.html": "resources/bundle/index.html",
+      "resources/xinghe-worker": "xinghe-resources",
+      "resources/environment": "environment",
+      "native-share/resources/": "native-share/"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "compression": "zlib",
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "./windows/installer-hooks.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["iyw-assistant"]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUyMEM0ODREQTFDNERDMkMKUldRczNNU2hUVWdNVXFKSWdqNU56QkkvRVp5REpjalBuSUdnek5VdUJ2ZDIxcXRWMTUyT2pGOVgK",
+      "endpoints": [
+        "https://github.com/hwzlikewyh/iyw-claw/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

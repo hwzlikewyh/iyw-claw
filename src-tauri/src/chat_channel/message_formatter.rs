@@ -1,0 +1,145 @@
+use super::i18n::{self, Lang};
+use super::types::{MessageLevel, RichMessage};
+use crate::acp::question::QuestionSpec;
+
+/// Split text by UTF-8 byte size without tearing a code point.
+pub(crate) fn split_utf8_chunks(text: &str, max_bytes: usize) -> Vec<&str> {
+    assert!(max_bytes >= 4, "chunk size must fit any UTF-8 code point");
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while rest.len() > max_bytes {
+        let mut cut = max_bytes;
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let (head, tail) = rest.split_at(cut);
+        chunks.push(head);
+        rest = tail;
+    }
+    chunks.push(rest);
+    chunks
+}
+
+pub fn format_turn_complete(_agent_type: &str, _stop_reason: &str, lang: Lang) -> RichMessage {
+    let _ = lang;
+    RichMessage::info("")
+}
+
+pub fn format_agent_error(_agent_type: &str, _message: &str, lang: Lang) -> RichMessage {
+    let body = match lang {
+        Lang::ZhCn | Lang::ZhTw => "处理过程中出现错误，请在 iyw-claw 中查看详情。",
+        _ => "An error occurred. Check iyw-claw for details.",
+    };
+    RichMessage {
+        title: Some(i18n::agent_error_title(lang).to_string()),
+        body: body.to_string(),
+        fields: Vec::new(),
+        level: MessageLevel::Error,
+    }
+}
+
+/// Build the global-event-push notification for an agent permission request.
+///
+/// This is the passive, notification-only surface for sessions NOT initiated
+/// from a chat channel (desktop / web): it tells the user an agent is blocked
+/// waiting for approval and to act in iyw-claw. Chat-channel-initiated sessions
+/// keep their interactive `/approve`,`/deny` flow in `session_event_subscriber`
+/// and are suppressed here by the event subscriber (see `process_envelope`).
+///
+/// `tool_call` is intentionally ignored: external channels should not receive
+/// commands, file paths, tool names, or other implementation details.
+pub fn format_permission_request(_tool_call: &serde_json::Value, lang: Lang) -> RichMessage {
+    RichMessage {
+        title: Some(i18n::permission_request_title(lang).to_string()),
+        body: i18n::permission_request_body(lang).to_string(),
+        fields: Vec::new(),
+        level: MessageLevel::Warning,
+    }
+}
+
+/// Build the "user message" notification for a prompt the user submitted from
+/// the iyw-claw conversation UI. `text_preview` is the already-bounded message
+/// text (see `ConnectionManager::send_prompt_linked`); it becomes the body so a
+/// channel / webhook consumer sees what was sent.
+pub fn format_user_prompt_sent(text_preview: &str, lang: Lang) -> RichMessage {
+    RichMessage::info(text_preview.to_string()).with_title(i18n::user_message_title(lang))
+}
+
+/// Build the global-event-push notification for an agent's `ask_user_question`
+/// call. Like a permission request it is a blocking interactive gate — the
+/// agent is parked until the user answers — so it carries `Warning` level and,
+/// in the subscriber, bypasses the debounce (a blocked agent emits no further
+/// event to re-trigger a lost nudge).
+///
+/// Each question becomes one field: the label is its `header` chip (falling
+/// back to the localized "Question" when empty), and the value is the question
+/// text with its option labels appended on their own lines, so an IM / webhook
+/// consumer sees what is being asked and the available choices.
+pub fn format_question_request(questions: &[QuestionSpec], lang: Lang) -> RichMessage {
+    let fields: Vec<(String, String)> = questions
+        .iter()
+        .map(|q| {
+            let label = if q.header.trim().is_empty() {
+                i18n::question_label(lang).to_string()
+            } else {
+                q.header.clone()
+            };
+            let mut value = q.question.clone();
+            for opt in &q.options {
+                value.push_str("\n• ");
+                value.push_str(&opt.label);
+            }
+            (label, value)
+        })
+        .collect();
+
+    RichMessage {
+        title: Some(i18n::question_request_title(lang).to_string()),
+        body: i18n::question_request_body(lang).to_string(),
+        fields,
+        level: MessageLevel::Warning,
+    }
+}
+
+pub struct DailyReportData {
+    pub date: String,
+    pub conversations_by_agent: Vec<(String, u32)>,
+    pub total_conversations: u32,
+    pub projects_involved: Vec<String>,
+    pub key_activities: Vec<String>,
+}
+
+pub fn format_daily_report(report: &DailyReportData, lang: Lang) -> RichMessage {
+    let mut body = i18n::daily_report_summary(lang, &report.date);
+
+    body.push_str(&format!(
+        "\n\n{}",
+        i18n::total_sessions(lang, report.total_conversations)
+    ));
+
+    if !report.conversations_by_agent.is_empty() {
+        body.push_str(&format!("\n\n{}", i18n::by_agent_label(lang)));
+        for (agent, count) in &report.conversations_by_agent {
+            body.push_str(&format!(
+                "\n  {}",
+                i18n::agent_session_count(lang, agent, *count)
+            ));
+        }
+    }
+
+    if !report.projects_involved.is_empty() {
+        body.push_str(&format!(
+            "\n\n{}",
+            i18n::projects_label(lang, &report.projects_involved.join(", "))
+        ));
+    }
+
+    if !report.key_activities.is_empty() {
+        body.push_str(&format!("\n\n{}", i18n::key_activities_label(lang)));
+        for activity in &report.key_activities {
+            body.push_str(&format!("\n  • {}", activity));
+        }
+    }
+
+    RichMessage::info(body).with_title(i18n::daily_report_title(lang))
+}

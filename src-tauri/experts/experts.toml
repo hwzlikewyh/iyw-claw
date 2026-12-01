@@ -1,0 +1,171 @@
+# Bundled skill metadata. Every entry must have a matching skills/<id>/ directory.
+# Internal categories are hidden from Settings; computer_use is the only
+# user-selectable bundled skill family.
+
+[[expert]]
+id = "writing-plans"
+category = "planning"
+icon = "ListTodo"
+sort_order = 20
+
+[expert.display_name]
+en = "Writing Plans"
+"zh-CN" = "编写计划"
+
+[expert.description]
+en = "Creates detailed implementation plans for multi-step work."
+"zh-CN" = "为多步骤工作编写详细的实施计划。"
+
+[[expert]]
+id = "executing-plans"
+category = "planning"
+icon = "PlayCircle"
+sort_order = 30
+
+[expert.display_name]
+en = "Executing Plans"
+"zh-CN" = "执行计划"
+
+[expert.description]
+en = "Executes written implementation plans with review checkpoints."
+"zh-CN" = "按检查点执行已经确认的实施计划。"
+
+[[expert]]
+id = "using-superpowers"
+category = "meta"
+icon = "Sparkles"
+sort_order = 200
+
+[expert.display_name]
+en = "Using Superpowers"
+"zh-CN" = "使用 Superpowers"
+
+[expert.description]
+en = "Selects and applies the right workflow skills for each task."
+"zh-CN" = "为每项任务选择并应用合适的工作流技能。"
+
+[[expert]]
+id = "writing-skills"
+category = "meta"
+icon = "FileCode2"
+sort_order = 210
+
+[expert.display_name]
+en = "Writing Skills"
+"zh-CN" = "编写技能"
+
+[expert.description]
+en = "Creates, edits, and verifies reusable Agent skills."
+"zh-CN" = "创建、编辑并验证可复用的 Agent 技能。"
+
+[[expert]]
+id = "iyw-capability-gateway"
+category = "meta"
+icon = "Network"
+sort_order = 220
+
+[expert.display_name]
+en = "IYW Capability Gateway"
+"zh-CN" = "爱原物能力网关"
+
+[expert.description]
+en = "Primary router for concrete iyw-claw host state or actions; complete gateway discovery is authoritative, while explicit direct tools and owning domain Skills remain valid routes."
+"zh-CN" = "具体爱原物宿主状态与动作的主路由；网关发现结果是权威依据，但明确的直接工具和业务 Skill 仍可作为有效路径。"
+
+[[expert]]
+id = "agent-browser"
+category = "meta"
+icon = "Globe"
+sort_order = 222
+
+[expert.display_name]
+en = "Agent Browser"
+"zh-CN" = "Agent 浏览器"
+
+[expert.description]
+en = "Uses the unified browser broker for web pages and public web data: OpenCLI first for the user's connected Chrome, with managed-browser handoff only for human-only steps."
+"zh-CN" = "网页与公开数据任务使用统一浏览器代理：优先连接用户 Chrome 的 OpenCLI，仅在人工作业步骤切换到内置浏览器。"
+
+[[expert]]
+id = "wecom-unified"
+category = "workflow"
+icon = "Building2"
+sort_order = 225
+
+[expert.display_name]
+en = "WeCom Unified"
+"zh-CN" = "企业微信套件"
+
+[expert.description]
+en = "Works with WeCom contacts, documents, mail, schedules, tasks, and messages."
+"zh-CN" = "使用企业微信通讯录、文档、邮件、日程、待办和消息能力。"
+
+[[expert]]
+id = "plugin-creator"
+category = "codex_native"
+icon = "Puzzle"
+sort_order = 310
+
+[expert.display_name]
+en = "Plugin Creator"
+"zh-CN" = "插件创建"
+
+[expert.description]
+en = "Creates Codex plugin directories and valid manifests."
+"zh-CN" = "创建 Codex 插件目录和有效清单。"
+
+[[expert]]
+id = "skill-creator"
+category = "codex_native"
+icon = "Hammer"
+sort_order = 320
+
+[expert.display_name]
+en = "Skill Creator"
+"zh-CN" = "技能创建"
+
+[expert.description]
+en = "Creates or updates reusable Agent skills."
+"zh-CN" = "创建或更新可复用的 Agent 技能。"
+
+[[expert]]
+id = "skill-installer"
+category = "codex_native"
+icon = "Download"
+sort_order = 330
+
+[expert.display_name]
+en = "Skill Installer"
+"zh-CN" = "技能安装"
+
+[expert.description]
+en = "Installs Agent skills from curated or repository sources."
+"zh-CN" = "从精选来源或代码仓库安装 Agent 技能。"
+
+[[expert]]
+id = "computer-use"
+category = "computer_use"
+icon = "MonitorCog"
+sort_order = 500
+
+[expert.display_name]
+en = "Computer Use"
+"zh-CN" = "电脑操作"
+
+[expert.description]
+en = "Operates explicitly shared desktop windows through the native Computer Use tools."
+"zh-CN" = "让 Agent 配置和使用可选的 Open Computer Use MCP 服务。"
+
+[[expert]]
+id = "ui-render"
+category = "workflow"
+icon = "LayoutDashboard"
+sort_order = 230
+
+[expert.display_name]
+en = "Intelligent UI"
+"zh-CN" = "智能交互界面"
+
+[expert.description]
+en = "Renders interactive results, forms, charts and sandboxed illustrations in chat when enabled."
+"zh-CN" = "开启后在对话中呈现交互结果、表单、图表和隔离图解。"

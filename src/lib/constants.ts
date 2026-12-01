@@ -1,0 +1,6 @@
+export const IDLE_SWEEP_INTERVAL_MS = 60 * 1000 // 1 minute
+// Keepalive cadence for backend idle-sweep protection. Must be tighter
+// than the backend's IYW_CLAW_ACP_IDLE_TIMEOUT_SECS (default 180s) so each
+// retained connection gets at least one touch per backend timeout window — 30s
+// gives ample safety margin under network jitter.
+export const CONNECTION_KEEPALIVE_INTERVAL_MS = 30 * 1000 // 30 seconds
