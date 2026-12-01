@@ -1,5 +1,15 @@
 ## iyw-claw managed office typography
 
+For a custom or existing Office file, apply a local style only where the content calls for emphasis. Use `officecli style <file> <path> <preset>`. Word paragraphs support `headline`, `section-label`, `pull-quote`, and `caption`. Excel ranges support `header-band`, `sage-rows`, and `negative`. Slide text boxes support `display`, `metric`, and `kicker`, inheriting the current color and font. Put multiple edits in one `batch` with items such as `{"command":"style","path":"/Data/A1:F1","preset":"header-band"}`. When writing new Word paragraphs, add `"look":"pull-quote"` to the `add` item to write and style in one pass. Review the completed file once and fix observed layout issues.
+
+For a new document, use a built-in layout when the content already fits it and the user has left the design open. With the embedded OfficeCLI, send the final content once using `officecli create <output> --template <name> --input <json-file>` (or `--input -` for stdin).
+
+- DOCX: use `brief` for general reports, `editorial` for long-form reading with serif headings, or `memo` for concise decisions.
+- PPTX: use `slides` for ordinary updates, `spotlight` for a dark stage deck, or `split` for a heading beside its explanation. DOCX and PPTX share `{"title":"Roadmap","sections":[{"heading":"Pilot","paragraphs":["Start in June."]}]}`.
+- XLSX: use `table` for a banded list, `ledger` for a ruled numeric register, or `tracker` to freeze and emphasize the identifying first column. All take `{"headers":["Item","Count"],"rows":[["Pilot",3]]}`.
+
+Use the layout as delivered unless a user preference calls for an override. The editorial and split layouts use Noto Serif SC for headings. Add `--accent 375A7F` for a brand color or `--compact` for tighter spacing in the same creation call. Reuse the content JSON when the user asks for a different look. Inspect the result once and correct observed issues. Preserve supplied templates and existing designs for edits. Choose custom authoring for imagery, charts, formulas or a different content structure.
+
 Apply these rules to Office documents (PPTX, DOCX, XLSX), HTML and PDF deliverables, regardless of the generator: OfficeCLI, PptxGenJS, python-pptx, python-docx, openpyxl or another tool. Font pairings and command examples in other Skills are illustrative; replace their fonts with the licensed choices below.
 
 ### Font choice and licensing
