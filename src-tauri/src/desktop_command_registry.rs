@@ -14,7 +14,8 @@ macro_rules! command_handlers {
         let entries: &[(&str, Handler)] = &[
             $({
                 fn handle(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
-                    tauri::generate_handler![$($path)::+](invoke)
+                    let handler: Handler = tauri::generate_handler![$($path)::+];
+                    handler(invoke)
                 }
                 ($crate::desktop_command_registry::command_name!($($path)::+), handle)
             }),*

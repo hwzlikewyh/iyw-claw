@@ -122,7 +122,7 @@ jobs:
           shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
           cache-bin: "false"
           cache-workspace-crates: "true"
-          cache-on-failure: "false"
+          cache-on-failure: "true"
       - uses: actions/download-artifact@v4
         with:
           name: cache-probe-frontend-out

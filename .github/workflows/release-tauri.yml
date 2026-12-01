@@ -152,7 +152,7 @@ jobs:
           shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
           cache-bin: "false"
           cache-workspace-crates: ${{ runner.os == 'macOS' }}
-          cache-on-failure: ${{ runner.os != 'macOS' }}
+          cache-on-failure: "true"
 
       - name: Restore missing Linux V8 archive after Cargo cache restore
         if: contains(matrix.target, 'linux')
