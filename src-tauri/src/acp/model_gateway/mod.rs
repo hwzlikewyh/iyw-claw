@@ -29,6 +29,7 @@ mod json_scan;
 mod json_string;
 mod limits;
 mod media;
+mod media_string;
 mod retry;
 mod retry_progress;
 mod rewrite;
