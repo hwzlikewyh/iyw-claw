@@ -135,6 +135,7 @@ jobs:
           node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
       - name: Reuse identical desktop executable
         id: executable
+        if: hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
@@ -218,6 +219,7 @@ jobs:
         run: pnpm tauri:prepare-sidecars --target $env:TAURI_TARGET_TRIPLE
       - name: Reuse identical desktop executable
         id: executable
+        if: hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:
           target: x86_64-pc-windows-msvc

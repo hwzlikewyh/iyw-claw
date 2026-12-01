@@ -160,7 +160,7 @@ jobs:
           "IYW_WIN7_BUILD_CONFIG=$config" >> $env:GITHUB_ENV
       - name: Reuse identical desktop executable
         id: executable
-        if: inputs.parallel_worker && inputs.target == 'x86_64-pc-windows-msvc'
+        if: inputs.parallel_worker && inputs.target == 'x86_64-pc-windows-msvc' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ inputs.target }}

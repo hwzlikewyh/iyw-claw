@@ -8,6 +8,9 @@ import { dirname, join } from "node:path"
 import { github } from "./github-assets.mjs"
 import { verifyHelperBinary } from "../../../src-tauri/scripts/xinghe-worker-binary.mjs"
 
+const API_TIMEOUT_MS = 30_000
+const MAX_SOURCE_RUNS = 5
+const api = path => github(path, [], { timeout: API_TIMEOUT_MS })
 const env = process.env
 const target = env.BUILD_TARGET
 const allowed = new Set(["x86_64-pc-windows-msvc", "x86_64-apple-darwin", "aarch64-apple-darwin"])
@@ -37,20 +40,24 @@ async function hashFiles(hash, path) {
 }
 
 async function identity() {
+  command("git", ["diff", "--quiet", "HEAD", "--", "src-tauri/src", "harness", ".cargo",
+    "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs", "src-tauri/build_computer.rs"])
   const hash = createHash("sha256")
   const settings = Object.fromEntries(Object.entries(env).filter(([name]) =>
-    /^(CARGO_PROFILE_RELEASE_|CARGO_ENCODED_RUSTFLAGS$|RUSTFLAGS$|MACOSX_DEPLOYMENT_TARGET$|TAURI_CONFIG$)/.test(name))
+    /^(CARGO_PROFILE_RELEASE_|CARGO_ENCODED_RUSTFLAGS$|RUSTFLAGS$|MACOSX_DEPLOYMENT_TARGET$|TAURI_CONFIG$|APPLE_SIGNING_IDENTITY$|APPLE_TEAM_ID$|IYW_CLAW_COMPUTER_)/.test(name))
     .sort(([left], [right]) => left.localeCompare(right)))
   const inputs = {
     source: source(), target, rust: command("rustc", ["-vV"]),
-    os: env.RUNNER_OS, arch: env.RUNNER_ARCH, image: env.ImageVersion, settings,
+    os: env.RUNNER_OS, arch: env.RUNNER_ARCH, image: env.ImageVersion,
+    workflow: env.GITHUB_WORKFLOW_SHA || env.GITHUB_SHA,
+    settings: createHash("sha256").update(JSON.stringify(settings)).digest("hex"),
     version: JSON.parse(readFileSync("package.json", "utf8")).version,
   }
   if (env.RUNNER_OS === "macOS") inputs.sdk = command("xcrun", ["--show-sdk-build-version"])
   hash.update(JSON.stringify(inputs))
   // 当前编译脚本和生成资源都参与身份，来源提交相同仍需逐项匹配。
   for (const file of [
-    "out", "src-tauri/resources", "src-tauri/native-share/resources",
+    "out", "src-tauri/resources",
     ".github/scripts/release/compile-desktop.sh", ".github/workflows/build-cache-probe.yml",
     ".github/workflows/release-windows-staged.yml", "src-tauri/tauri.compile-only.conf.json",
   ]) if (existsSync(file)) await hashFiles(hash, file)
@@ -73,9 +80,9 @@ async function prepare() {
   const name = `compiled-desktop-${target}-${inputs.digest}`
   output("name", name)
   output("directory", directory.replaceAll("\\", "/"))
-  const catalog = github(`repos/${env.GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100`)
-  for (const item of catalog.artifacts.filter(a => !a.expired && a.name === name)) {
-    const run = github(`repos/${env.GITHUB_REPOSITORY}/actions/runs/${item.workflow_run.id}`)
+  const catalog = api(`repos/${env.GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100`)
+  for (const item of catalog.artifacts.filter(a => !a.expired && a.name === name).slice(0, MAX_SOURCE_RUNS)) {
+    const run = api(`repos/${env.GITHUB_REPOSITORY}/actions/runs/${item.workflow_run.id}`)
     if (!trustedRun(run)) continue
     output("artifact", item.id)
     output("run", run.id)

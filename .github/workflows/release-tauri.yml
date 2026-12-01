@@ -349,7 +349,7 @@ jobs:
 
       - name: Reuse identical desktop executable
         id: executable
-        if: inputs.parallel_worker && runner.os == 'macOS'
+        if: inputs.parallel_worker && runner.os == 'macOS' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
