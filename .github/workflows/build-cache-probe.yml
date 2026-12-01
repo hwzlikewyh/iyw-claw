@@ -15,11 +15,22 @@ on:
       - harness/codex/**
       - src-tauri/Cargo.toml
       - src-tauri/Cargo.lock
+      - src-tauri/src/**
+      - src-tauri/build*.rs
+      - src-tauri/tauri*.json
+      - src/**
+      - public/**
+      - package.json
+      - pnpm-lock.yaml
+      - next.config.ts
       - src-tauri/vendor/**
       - src-tauri/environment-core/**
       - .cargo/**
       - .github/actions/setup-sccache/**
       - .github/actions/save-sccache/**
+      - .github/actions/compiled-desktop/**
+      - .github/actions/save-compiled-desktop/**
+      - .github/scripts/release/compiled-desktop.mjs
       - .github/scripts/release/compile-desktop.sh
       - .github/scripts/release/pin-path-dep-mtimes.mjs
       - .github/workflows/build-cache-probe.yml
@@ -122,13 +133,26 @@ jobs:
         run: |
           cp .build-tools/src-tauri/scripts/environment-helper-runtime.mjs src-tauri/scripts/environment-helper-runtime.mjs
           node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
+      - name: Reuse identical desktop executable
+        id: executable
+        uses: ./.github/actions/compiled-desktop
+        with:
+          target: ${{ matrix.target }}
       - name: Compile application
+        id: compile
+        if: steps.executable.outputs.hit != 'true'
         timeout-minutes: 200
         env:
           BUILD_TARGET: ${{ matrix.target }}
           IYW_CLAW_SKIP_SIDECAR: "1"
           TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
         run: bash .github/scripts/release/compile-desktop.sh "$BUILD_TARGET"
+      - name: Preserve compiled desktop executable
+        if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
+        uses: ./.github/actions/save-compiled-desktop
+        with:
+          target: ${{ matrix.target }}
+          name: ${{ steps.executable.outputs.name }}
       - if: always()
         uses: ./.github/actions/build-timings
         with:
@@ -192,13 +216,26 @@ jobs:
           path: out
       - name: Stage sidecars
         run: pnpm tauri:prepare-sidecars --target $env:TAURI_TARGET_TRIPLE
+      - name: Reuse identical desktop executable
+        id: executable
+        uses: ./.github/actions/compiled-desktop
+        with:
+          target: x86_64-pc-windows-msvc
       - name: Compile application
+        id: compile
+        if: steps.executable.outputs.hit != 'true'
         timeout-minutes: 130
         env:
           IYW_CLAW_SKIP_SIDECAR: "1"
         run: |
           pnpm exec tauri build --target $env:TAURI_TARGET_TRIPLE --features tauri-runtime --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.compile-only.conf.json --no-bundle --no-sign -- --timings --config profile.release.package.iyw-claw.opt-level=1 --config profile.release.package.iyw-claw.codegen-units=16
           if ($LASTEXITCODE -ne 0) { throw 'Windows compilation failed' }
+      - name: Preserve compiled desktop executable
+        if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
+        uses: ./.github/actions/save-compiled-desktop
+        with:
+          target: x86_64-pc-windows-msvc
+          name: ${{ steps.executable.outputs.name }}
       - name: Verify Windows embedded runtime compatibility
         run: |
           node src-tauri/scripts/prepare-xinghe-worker.mjs --target $env:TAURI_TARGET_TRIPLE
