@@ -309,7 +309,10 @@ jobs:
           path: |
             src-tauri/target/${{ inputs.target }}/release/iyw-claw.exe
             src-tauri/target/${{ inputs.target }}/release/bundle/nsis/*_${{ env.RELEASE_VERSION }}_${{ startsWith(inputs.target, 'i686-') && 'x86' || 'x64' }}-setup.exe
-            src-tauri/target/${{ inputs.target }}/release/bundle/direct/*
+            src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-app-payload.zip
+            src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-app-payload.zip.sig
+            src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-bootstrapper.exe
+            src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-bootstrapper.exe.sig
             src-tauri/resources/xinghe-worker/*
             src-tauri/binaries/iyw-environment-${{ inputs.target }}.exe
           compression-level: 1

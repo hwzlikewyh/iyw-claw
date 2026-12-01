@@ -66,7 +66,8 @@ jobs:
     needs: frontend
     name: Compile ${{ matrix.target }}
     runs-on: macos-15-intel
-    timeout-minutes: 150
+    # 冷编译曾耗时 172 分钟，另留出收集与保存缓存的时间。
+    timeout-minutes: 225
     strategy:
       fail-fast: false
       matrix:
@@ -102,15 +103,15 @@ jobs:
           cache-target: ${{ matrix.target }}
       - id: pathdeps
         name: Pin path dependency mtimes
-        run: node .github/scripts/release/pin-path-dep-mtimes.mjs harness/codex
+        run: node .github/scripts/release/pin-path-dep-mtimes.mjs harness/codex src-tauri/vendor src-tauri/environment-core
       - uses: swatinem/rust-cache@v2
         with:
           prefix-key: v1-desktop-app
           workspaces: ./src-tauri -> target
           shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
           cache-bin: "false"
-          cache-workspace-crates: "false"
-          cache-on-failure: "true"
+          cache-workspace-crates: "true"
+          cache-on-failure: "false"
       - uses: actions/download-artifact@v4
         with:
           name: cache-probe-frontend-out
@@ -122,7 +123,7 @@ jobs:
           cp .build-tools/src-tauri/scripts/environment-helper-runtime.mjs src-tauri/scripts/environment-helper-runtime.mjs
           node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
       - name: Compile application
-        timeout-minutes: 130
+        timeout-minutes: 200
         env:
           BUILD_TARGET: ${{ matrix.target }}
           IYW_CLAW_SKIP_SIDECAR: "1"

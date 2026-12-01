@@ -232,24 +232,24 @@ jobs:
             });
 
   prepare-workers:
-    needs: create-draft-release
+    needs: prepare-release
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/build-xinghe-workers.yml
     with:
-      source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      source_ref: ${{ needs.prepare-release.outputs.source_ref }}
       release_artifacts: true
 
   prepare-frontend:
-    needs: create-draft-release
+    needs: prepare-release
     runs-on: ubuntu-22.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.create-draft-release.outputs.source_ref || needs.create-draft-release.outputs.release_tag }}
+          ref: ${{ needs.prepare-release.outputs.source_ref }}
           fetch-depth: 1
 
       - name: Setup pnpm

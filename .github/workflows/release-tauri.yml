@@ -50,7 +50,7 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.name }}
-    timeout-minutes: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 360 || 180 }}
+    timeout-minutes: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 360 || endsWith(matrix.target, '-apple-darwin') && 225 || 180 }}
     continue-on-error: ${{ matrix.optional }}
     permissions:
       contents: write
@@ -137,7 +137,10 @@ jobs:
         id: pathdeps
         if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
         shell: bash
-        run: node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs harness/codex
+        run: |
+          roots=(harness/codex)
+          if [[ "$RUNNER_OS" == macOS ]]; then roots+=(src-tauri/vendor src-tauri/environment-core); fi
+          node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs "${roots[@]}"
 
       - name: Rust cache
         if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
@@ -148,8 +151,8 @@ jobs:
           workspaces: ./src-tauri -> target
           shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
           cache-bin: "false"
-          cache-workspace-crates: "false"
-          cache-on-failure: "true"
+          cache-workspace-crates: ${{ runner.os == 'macOS' }}
+          cache-on-failure: ${{ runner.os != 'macOS' }}
 
       - name: Install Windows x86 assembler
         if: matrix.target == 'i686-pc-windows-msvc'

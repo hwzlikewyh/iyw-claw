@@ -623,9 +623,6 @@ jobs:
           }
           $assets = Join-Path $env:RUNNER_TEMP 'signed-assets'
           New-Item -ItemType Directory -Force -Path $assets | Out-Null
-          if (Test-Path -LiteralPath $directDir -PathType Container) {
-            Get-ChildItem -LiteralPath $directDir -File | Where-Object { $_.Extension -ne '.json' } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $assets $_.Name) -Force }
-          }
           $env:IYW_UNIFIED_INSTALLER = $setup[0].FullName
           # 打包输入以当前工作区为准（signing job 已把 staging 还原到仓库目录，并且持有 tauri.conf.json）。
           $payloadRoot = (Get-Location).Path
@@ -713,10 +710,6 @@ jobs:
           } finally {
             Pop-Location
           }
-          if (Test-Path -LiteralPath $directDir -PathType Container) {
-            Get-ChildItem -LiteralPath $directDir -File | Where-Object { $_.Extension -ne '.json' } | ForEach-Object { gh release upload $env:RELEASE_TAG $_.FullName --clobber --repo $env:RELEASE_REPO }
-            if ($LASTEXITCODE -ne 0) { throw 'Windows direct asset upload failed' }
-          }
 
       - name: Upload published Windows assets for retrieval
         uses: actions/upload-artifact@v4
@@ -725,7 +718,10 @@ jobs:
           path: |
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*_${{ inputs.version }}_x64-setup.exe
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*_${{ inputs.version }}_x64-setup.exe.sig
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/*
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-app-payload.zip
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-app-payload.zip.sig
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-bootstrapper.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-bootstrapper.exe.sig
           if-no-files-found: error
           retention-days: 2
           compression-level: 0
