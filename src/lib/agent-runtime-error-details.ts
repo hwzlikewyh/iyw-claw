@@ -5,6 +5,10 @@ export const FAILED_IMAGE_LOCATION =
 export const REQUEST_ERROR_PATTERNS = [
   ["imageDownloadFailed", [FAILED_IMAGE_LOCATION]],
   [
+    "pointsBalanceUnavailable",
+    [/points_balance_unavailable|点数余额暂时无法查询/i],
+  ],
+  [
     "workspaceSwitching",
     [/workspace_switch(?:ing|_pending)|空间正在切换|空间切换尚未确认/i],
   ],

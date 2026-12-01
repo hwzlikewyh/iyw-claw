@@ -19,6 +19,7 @@ mod auth;
 mod diagnostics;
 mod edit;
 mod error;
+mod error_response;
 mod forward;
 mod headers;
 mod json_image;

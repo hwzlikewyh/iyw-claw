@@ -66,6 +66,7 @@ function useTranscriptMessages(props: Props) {
           toolCallFailed: shared("toolCallFailed"),
           runtimeErrors: {
             insufficientBalance: errors("insufficientBalance"),
+            pointsBalanceUnavailable: errors("pointsBalanceUnavailable"),
             authenticationFailed: errors("authenticationFailed"),
             permissionDenied: errors("permissionDenied"),
             rateLimited: errors("rateLimited"),

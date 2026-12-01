@@ -4016,7 +4016,8 @@
           "sdkMissing": "{agent} SDK is not installed"
         },
         "backendErrors": {
-          "insufficientBalance": "Insufficient points. Add funds or switch workspace, then try again.",
+          "insufficientBalance": "The current workspace has no points. Switch to a workspace with points.",
+          "pointsBalanceUnavailable": "Check whether the current workspace has points, or switch to a workspace with points.",
           "authenticationFailed": "Sign-in or authentication failed. Sign in again and retry. If the issue persists, contact an administrator.",
           "permissionDenied": "This account or workspace does not have access. Switch workspace or contact an administrator.",
           "rateLimited": "Too many requests or concurrent tasks. Try again later.",

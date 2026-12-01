@@ -14,6 +14,7 @@ function useRuntimeErrorMessages() {
   const t = useTranslations("Folder.chat.acpConnections.backendErrors")
   return {
     insufficientBalance: t("insufficientBalance"),
+    pointsBalanceUnavailable: t("pointsBalanceUnavailable"),
     authenticationFailed: t("authenticationFailed"),
     permissionDenied: t("permissionDenied"),
     rateLimited: t("rateLimited"),

@@ -792,6 +792,7 @@ export function MessageListView({
       toolCallFailed: sharedT("toolCallFailed"),
       runtimeErrors: {
         insufficientBalance: backendErrorT("insufficientBalance"),
+        pointsBalanceUnavailable: backendErrorT("pointsBalanceUnavailable"),
         authenticationFailed: backendErrorT("authenticationFailed"),
         permissionDenied: backendErrorT("permissionDenied"),
         rateLimited: backendErrorT("rateLimited"),
