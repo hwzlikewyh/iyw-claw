@@ -21,12 +21,15 @@ mod edit;
 mod error;
 mod error_response;
 mod forward;
+mod file_input;
+pub(crate) mod file_upload;
 mod headers;
 mod json_image;
 mod json_scan;
 mod json_string;
 mod limits;
 mod media;
+mod media_string;
 mod retry;
 mod retry_progress;
 mod rewrite;
@@ -81,7 +84,6 @@ pub(super) struct Runtime {
     work: Arc<Semaphore>,
     sockets: Arc<Semaphore>,
     cache: assets::AssetCache,
-    transport: transport::TransportCache,
     token_counts: token_count::CountCache,
     asset_locks: Vec<tokio::sync::Mutex<()>>,
     shutdown: CancellationToken,
@@ -186,7 +188,6 @@ impl Runtime {
             work: Arc::new(Semaphore::new(limits::MAX_BLOCKING_WORK)),
             sockets: Arc::new(Semaphore::new(limits::MAX_WEBSOCKETS)),
             cache: assets::AssetCache::default(),
-            transport: transport::TransportCache::default(),
             token_counts: token_count::CountCache::default(),
             asset_locks: (0..limits::MAX_ASSET_LOCKS)
                 .map(|_| tokio::sync::Mutex::new(()))

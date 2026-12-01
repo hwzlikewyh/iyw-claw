@@ -4373,6 +4373,7 @@
         "attachImageFallbackFile": "Could not create a preview for {name}; the original was attached as a file.",
         "attachImageStagingRequired": "Upload {name} successfully or remove it before sending.",
         "attachUploading": "Uploading {name}",
+        "attachmentsUploading": "Uploading attachments…",
         "retryAttachment": "Retry uploading {name}",
         "mentionEmpty": "No matches",
         "mentionLoading": "Searching…",

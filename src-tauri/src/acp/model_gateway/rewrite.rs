@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
+use sha2::{Digest, Sha256};
 
 use super::{
     assets::{Asset, AssetCache},
@@ -35,7 +36,8 @@ pub(super) async fn prepare(
     (path, token): (&str, &str),
 ) -> Result<Output, GatewayError> {
     let editing = path.ends_with("/images/edits");
-    let scan_required = editing || path.ends_with("/images/input/prepare");
+    let scan_required =
+        editing || path.ends_with("/images/generations") || path.ends_with("/images/input/prepare");
     let scan_path = path.to_owned();
     let (body, scan) = super::work::blocking(runtime, move || {
         let scan = if scan_required || body.may_contain_images()? {
@@ -49,18 +51,8 @@ pub(super) async fn prepare(
     if scan.images.is_empty() && scan.edit_fields.is_empty() {
         return Ok(Output::Request(body));
     }
-    let ids = missing_references(runtime, token, &scan);
-    let urls = if editing {
-        runtime.edit_url_transport(token, &scan.model, &ids).await?;
-        true
-    } else {
-        scan.operation != "upload"
-            && runtime
-                .local_url_transport(token, (&scan.model, path), &ids)
-                .await
-    };
     let inline = scan.images.iter().any(|image| image.managed_id.is_none());
-    if !urls && !inline {
+    if !inline && scan.edit_fields.is_empty() {
         return Ok(Output::Request(body));
     }
     let _permit = if inline {
@@ -74,13 +66,13 @@ pub(super) async fn prepare(
     } else {
         None
     };
-    prepare_images(runtime, body, (scan, token, urls)).await
+    prepare_images(runtime, body, (scan, token)).await
 }
 
 async fn prepare_images(
     runtime: &Arc<Runtime>,
     mut body: Spool,
-    (scan, token, urls): (json_scan::Scan, &str, bool),
+    (scan, token): (json_scan::Scan, &str),
 ) -> Result<Output, GatewayError> {
     let mut replacements = scan
         .edit_fields
@@ -90,35 +82,16 @@ async fn prepare_images(
     let (original_bytes, image_count) = (body.len(), scan.images.len());
     let mut prepared_images = 0;
     for slot in scan.images {
-        if let Some(id) = &slot.managed_id {
-            if !urls {
-                continue;
-            }
-            if let Some(asset) = runtime.cache.get_reference(token, id) {
-                push_replacement(&mut replacements, &slot, (&asset, true))?;
-                prepared_images += 1;
-            } else if matches!(slot.format, ImageFormat::Edit) {
-                return Err(GatewayError::unavailable(
-                    "Edit image URL could not be resolved",
-                ));
-            }
+        if slot.managed_id.is_some() {
             continue;
         }
-        if matches!(slot.format, ImageFormat::Edit) && scan.model.trim().is_empty() {
-            let range = slot.replace.clone();
-            let (original, bytes) =
-                super::edit::upload_inline(runtime, body, (slot, token)).await?;
-            body = original;
-            replacements.push((range, Replacement::literal(bytes)));
-        } else {
-            let (returned, slot, asset) =
-                prepare_inline(runtime, body, (slot, token, &scan.model)).await?;
-            body = returned;
-            if scan.operation == "upload" && !matches!(slot.format, ImageFormat::Edit) {
-                return Ok(Output::Prepared(asset));
-            }
-            push_replacement(&mut replacements, &slot, (&asset, urls))?;
+        let (returned, slot, asset) =
+            prepare_inline(runtime, body, (slot, token, &scan.model)).await?;
+        body = returned;
+        if scan.operation == "upload" && !matches!(slot.format, ImageFormat::Edit) {
+            return Ok(Output::Prepared(asset));
         }
+        push_replacement(&mut replacements, &slot, &asset)?;
         prepared_images += 1;
     }
     if replacements.is_empty() {
@@ -126,7 +99,7 @@ async fn prepare_images(
     }
     let rewritten = super::work::blocking(runtime, move || apply(body, replacements)).await?;
     tracing::debug!(target: "model_gateway", model=scan.model, image_count, prepared_images,
-        deferred_images=image_count-prepared_images, url_transport=urls,
+        deferred_images=image_count-prepared_images,
         original_bytes, final_bytes=rewritten.len(), "local image request preparation complete");
     Ok(Output::Request(rewritten))
 }
@@ -137,7 +110,15 @@ async fn prepare_inline(
     (slot, token, model): (ImageSlot, &str, &str),
 ) -> Result<(Spool, ImageSlot, Asset), GatewayError> {
     let (body, slot, hash) = super::work::blocking(runtime, move || {
-        let hash = media::encoded_digest(&body, &slot)?;
+        let mut hash = media::encoded_digest(&body, &slot)?;
+        if let Some(file) = &slot.file {
+            let mut scoped = Sha256::new();
+            scoped.update(hash);
+            scoped.update(file.filename.as_bytes());
+            scoped.update([0]);
+            scoped.update(slot.mime.as_deref().unwrap_or_default().as_bytes());
+            hash = scoped.finalize().into();
+        }
         Ok::<_, GatewayError>((body, slot, hash))
     })
     .await?;
@@ -148,6 +129,9 @@ async fn prepare_inline(
     if let Some(asset) = runtime.cache.get(&key) {
         validate_cached(&slot, &asset)?;
         return Ok((body, slot, asset));
+    }
+    if slot.file.is_some() {
+        return prepare_file(runtime, body, (slot, token, key)).await;
     }
     let (body, slot, decoded) = super::work::blocking(runtime, move || {
         let prepared = media::decode(&body, &slot, hash)?;
@@ -171,12 +155,45 @@ fn validate_cached(slot: &ImageSlot, asset: &Asset) -> Result<(), GatewayError> 
     Ok(())
 }
 
-fn replacement(slot: &ImageSlot, asset: &Asset, urls: bool) -> Result<Replacement, GatewayError> {
-    let reference = if urls {
-        asset.image_url.clone()
-    } else {
-        format!("iyw-image:{}", asset.image_id)
+async fn prepare_file(
+    runtime: &Runtime,
+    body: Spool,
+    (slot, token, key): (ImageSlot, &str, [u8; 32]),
+) -> Result<(Spool, ImageSlot, Asset), GatewayError> {
+    let (body, slot, descriptor, file) = super::work::blocking(runtime, move || {
+        let (descriptor, file) = super::file_input::decode(&body, &slot)?;
+        Ok::<_, GatewayError>((body, slot, descriptor, file))
+    })
+    .await?;
+    let api_url = super::target::resolve(&runtime.upstream, "/v1/files")?;
+    let result = super::file_upload::FileTransfer {
+        client: &runtime.client,
+        api_url: &api_url,
+        token,
+    }
+    .upload(&descriptor, file)
+    .await?;
+    let asset = Asset {
+        image_id: result.file_id,
+        image_url: result.file_url,
+        sha256: result.sha256,
+        mime_type: result.mime_type,
+        size_bytes: result.size_bytes,
+        supported: true,
+        found: true,
     };
+    runtime.cache.insert(key, asset.clone());
+    Ok((body, slot, asset))
+}
+
+fn replacement(slot: &ImageSlot, asset: &Asset) -> Result<Replacement, GatewayError> {
+    if let Some(file) = &slot.file {
+        let value = serde_json::json!({"type":file.text_type,"text":format!("fusion-file:{}",asset.image_id)});
+        return serde_json::to_vec(&value)
+            .map(Replacement::literal)
+            .map_err(|_| GatewayError::unavailable("File reference encoding failed"));
+    }
+    let reference = format!("iyw-image:{}", asset.image_id);
     let value = match slot.format {
         ImageFormat::Messages => {
             serde_json::json!({"type":"url", "url":reference})
@@ -199,24 +216,12 @@ fn replacement(slot: &ImageSlot, asset: &Asset, urls: bool) -> Result<Replacemen
     Ok(Replacement { bytes, copy_fields })
 }
 
-fn missing_references(runtime: &Runtime, token: &str, scan: &json_scan::Scan) -> Vec<String> {
-    let mut ids = Vec::new();
-    for slot in &scan.images {
-        if let Some(id) = &slot.managed_id {
-            if runtime.cache.get_reference(token, id).is_none() && !ids.contains(id) {
-                ids.push(id.clone());
-            }
-        }
-    }
-    ids
-}
-
 fn push_replacement(
     replacements: &mut Vec<(std::ops::Range<u64>, Replacement)>,
     slot: &ImageSlot,
-    (asset, urls): (&Asset, bool),
+    asset: &Asset,
 ) -> Result<(), GatewayError> {
-    replacements.push((slot.replace.clone(), replacement(slot, asset, urls)?));
+    replacements.push((slot.replace.clone(), replacement(slot, asset)?));
     if let Some(range) = &slot.rename {
         replacements.push((
             range.clone(),

@@ -4938,7 +4938,37 @@ async fn apply_and_emit_session_config_options(
     preferred_config_values: &BTreeMap<String, String>,
     initial_config_options: Vec<SessionConfigOption>,
 ) -> Result<(), sacp::Error> {
-    apply_preferred_session_mode(session, (state, emitter), agent_type, preferred_mode_id).await;
+    use crate::automation::default_mode::{draft_permission_mode, task_permission_mode};
+    let task_mode = match state.read().await.owner_window_label.as_str() {
+        "automation" => task_permission_mode(agent_type, preferred_mode_id),
+        "automation-draft" => draft_permission_mode(agent_type),
+        _ => None,
+    };
+    let task_config;
+    let preferred_config_values = if let Some(mode) = task_mode {
+        let current =
+            validate_requested_session_mode(session.modes().as_ref(), agent_type, mode, "automation")
+                .ok_or_else(|| {
+                    sacp::util::internal_error(format!("Required automation mode '{mode}' unavailable"))
+                })?;
+        if current != mode {
+            set_session_mode(session, state, emitter, mode.to_string()).await?;
+        }
+        task_config = preferred_config_values
+            .iter()
+            .filter(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "model" | "reasoning_effort" | "effort" | "fast-mode" | "fast" | "collaboration_mode"
+                )
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        &task_config
+    } else {
+        apply_preferred_session_mode(session, (state, emitter), agent_type, preferred_mode_id).await;
+        preferred_config_values
+    };
     if agent_type == AgentType::Grok {
         let specs = grok_effort_specs.cloned().unwrap_or_default();
         let mut options =

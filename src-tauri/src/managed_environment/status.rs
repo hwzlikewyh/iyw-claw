@@ -134,6 +134,8 @@ fn component_status(root: &Path, component: &ManagedComponent) -> ManagedCompone
 fn component_error(root: &Path, component: &ManagedComponent) -> Option<String> {
     const RECHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
     let check = || {
+        crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version)?;
+        crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT))?;
         if component.files.is_empty() {
             return Err("组件安装记录为空".to_string());
         }
@@ -169,6 +171,8 @@ pub(super) fn component_entrypoint(
     component: &ManagedComponent,
     name: &str,
 ) -> Result<PathBuf, String> {
+    crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version)?;
+    crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT))?;
     let relative =
         if cfg!(windows) && component.component_id == "node" && matches!(name, "npm" | "npx") {
             let node = component

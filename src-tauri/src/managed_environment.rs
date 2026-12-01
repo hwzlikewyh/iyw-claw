@@ -69,6 +69,8 @@ struct Snapshot {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ManagedComponent {
+    #[serde(default)]
+    min_os_version: String,
     component_id: String,
     component_kind: String,
     version: String,
@@ -117,6 +119,7 @@ pub fn component_root(component: &str) -> Option<PathBuf> {
         .iter()
         .find(|item| item.component_id == component)?;
     let path = snapshot::component_path(&root, &component.relative_path)?;
+    crate::system_compatibility::require_macos(&component.min_os_version).ok()?;
     path.is_dir().then_some(path)
 }
 

@@ -25,6 +25,7 @@ import {
   knowledgeSelectionFromBlocks,
 } from "@/lib/knowledge-prompt"
 import type { KnowledgeSelection } from "@/lib/cloud-knowledge"
+import { useConversationFileUpload } from "./use-conversation-file-upload"
 import { useNativeShareComposer } from "@/components/native-share/use-native-share-composer"
 import { ComposerActivityBorder } from "./composer-activity-border"
 import { PluginComposerChip } from "./plugin-composer-chip"
@@ -453,6 +454,17 @@ const MIME_BY_EXT: Record<string, string> = {
   xml: "application/xml",
   toml: "application/toml",
   pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  ogg: "audio/ogg",
   ...CHAT_IMAGE_MIME_BY_EXTENSION,
 }
 
@@ -492,7 +504,6 @@ function isPublicImageUrl(value: string | null | undefined): value is string {
       Boolean(url.hostname) &&
       !url.username &&
       !url.password &&
-      !url.search &&
       !url.hash
     )
   } catch {
@@ -1960,6 +1971,22 @@ export function MessageInput({
     [insertFileReferences]
   )
 
+  const onFileUploadFailure = useCallback(
+    (name: string, error: unknown) => {
+      toast.error(tAttach("attachUploadFailed", { names: name }), {
+        description: extractAppCommandError(error)?.message,
+      })
+    },
+    [tAttach]
+  )
+  const { pending: pendingFileUploads, upload: uploadFileLinks } =
+    useConversationFileUpload({
+      contextKey: attachmentTabId,
+      resourceContext: chatImageStorage.resourceContext,
+      onReady: appendResourceLinks,
+      onFailure: onFileUploadFailure,
+    })
+
   const appendResourceAttachments = useCallback(
     (paths: string[], opts: { atCaret?: boolean } = {}) => {
       const normalized = paths
@@ -1969,15 +1996,20 @@ export function MessageInput({
         .map((path) => {
           const uri = buildFileUri(path)
           return {
+            path,
             uri,
             name: fileNameFromPath(path),
             mimeType: mimeTypeFromPath(path),
             dedupeKey: uri,
           }
         })
-      appendResourceLinks(normalized, opts)
+      if (!agentType || !["codex", "claude_code"].includes(agentType)) {
+        appendResourceLinks(normalized, opts)
+        return
+      }
+      uploadFileLinks(normalized, opts)
     },
-    [appendResourceLinks]
+    [agentType, appendResourceLinks, uploadFileLinks]
   )
 
   const appendImageAttachment = useCallback(
@@ -3498,6 +3530,7 @@ export function MessageInput({
   )
 
   const buildDraft = useCallback((): PromptDraft | null => {
+    if (pendingFileUploads > 0) return null
     const editor = editorRef.current?.getEditor()
     const attachmentSnapshot = attachmentsRef.current
     const imageAttachments = attachmentSnapshot.filter(
@@ -3667,7 +3700,7 @@ export function MessageInput({
             ?.selection
         : undefined
     )
-  }, [attachmentTabId, skillPrefix, t, tAttach])
+  }, [attachmentTabId, pendingFileUploads, skillPrefix, t, tAttach])
 
   // Clear the accepted draft immediately. Invalidate the pre-send debounce so
   // it cannot write the old document back after the visible composer is empty.
@@ -4370,7 +4403,12 @@ export function MessageInput({
       </Button>
       <Button
         onClick={handleSend}
-        disabled={sendPending || !hasSendableContent || hasUnstagedImage}
+        disabled={
+          sendPending ||
+          !hasSendableContent ||
+          hasUnstagedImage ||
+          pendingFileUploads > 0
+        }
         size="icon"
         className="h-8 w-8"
         title={tQueue("saveEdit")}
@@ -4403,6 +4441,7 @@ export function MessageInput({
             accountRequestsBlocked ||
             sendPending ||
             hasUnstagedImage ||
+            pendingFileUploads > 0 ||
             voice.status !== "idle"
           }
           title={tQueue(
@@ -4438,7 +4477,8 @@ export function MessageInput({
           disabled ||
           voice.status !== "idle" ||
           !hasSendableContent ||
-          hasUnstagedImage
+          hasUnstagedImage ||
+          pendingFileUploads > 0
         }
         size="icon"
         className="iyw-claw-send-button h-8 w-8 rounded-r-none"
@@ -4456,7 +4496,8 @@ export function MessageInput({
               disabled ||
               voice.status !== "idle" ||
               !hasSendableContent ||
-              hasUnstagedImage
+              hasUnstagedImage ||
+              pendingFileUploads > 0
             }
             size="icon"
             className="h-8 w-5 rounded-l-none border-l border-primary-foreground/20"
@@ -4483,7 +4524,8 @@ export function MessageInput({
         disabled ||
         voice.status !== "idle" ||
         !hasSendableContent ||
-        hasUnstagedImage
+        hasUnstagedImage ||
+        pendingFileUploads > 0
       }
       size="icon"
       className="iyw-claw-send-button h-8 w-8"
@@ -4502,6 +4544,11 @@ export function MessageInput({
       onDragLeave={handleContainerDragLeave}
       onDrop={handleContainerDrop}
     >
+      {pendingFileUploads > 0 && (
+        <div role="status" className="mb-2 text-xs text-muted-foreground">
+          {tAttach("attachmentsUploading")}
+        </div>
+      )}
       <ComputerWindowPicker
         open={
           computerSharing.open &&

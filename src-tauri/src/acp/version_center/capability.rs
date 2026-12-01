@@ -78,6 +78,9 @@ fn valid_platform_id(value: &str) -> bool {
 }
 
 pub fn validate_agent_offer(offer: &AgentOffer) -> Result<(), String> {
+    if !offer.delivery.node_required.is_empty() {
+        crate::system_compatibility::require_macos(crate::system_compatibility::node_requirement_minimum(&offer.delivery.node_required))?;
+    }
     let agent = registry::from_registry_id(&offer.registry_id)
         .ok_or_else(|| "unknown Agent registry id".to_string())?;
     validate_version(&offer.version)?;
@@ -145,6 +148,9 @@ fn validate_trusted_node_requirement(
 }
 
 pub fn validate_tool_offer(offer: &ToolOffer) -> Result<(), String> {
+    if offer.tool_id == "node" {
+        crate::system_compatibility::require_macos(crate::system_compatibility::node_minimum(&offer.version))?;
+    }
     if !known_tool(&offer.tool_id) {
         return Err("unknown managed tool".to_string());
     }

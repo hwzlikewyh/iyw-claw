@@ -26,10 +26,17 @@ pub(super) fn container(key: &str) -> bool {
             | "source"
             | "image_url"
             | "response"
+            | "file"
+            | "input_audio"
     )
 }
 
 pub(super) fn slot(object: &Value, editing: bool, prepare: bool) -> Option<ImageSlot> {
+    if !editing && !prepare {
+        if let Some(slot) = super::file_input::slot(object) {
+            return Some(slot);
+        }
+    }
     let format = match object.text("type") {
         _ if editing => ImageFormat::Edit,
         Some("input_image") => ImageFormat::Responses,
@@ -69,6 +76,7 @@ fn image_slot(
         object.get("source")
     };
     ImageSlot {
+        file: None,
         encoded: value.span.clone(),
         replace: source
             .map(|source| source.span.clone())
@@ -109,7 +117,10 @@ fn image_value(object: &Value, format: ImageFormat, prepare: bool) -> Option<&Va
                 object.get("file_id")
             }
         }
-        ImageFormat::Edit => object.get("image_url").or_else(|| object.get("url")),
+        ImageFormat::Edit => object
+            .get("image_url")
+            .or_else(|| object.get("url"))
+            .or_else(|| object.get("file_id")),
         _ => object
             .get("image_url")
             .map(|url| url.get("url").unwrap_or(url)),
@@ -157,10 +168,17 @@ pub(super) fn string_slot(value: &Value, key: &str, editing: bool) -> Option<Ima
         .as_deref()
         .filter(|value| managed(value))
         .map(|value| value.trim_start_matches("iyw-image:").to_owned());
-    if !editing || !matches!(key, "images" | "mask") || !value.inline && managed_id.is_none() {
+    if !editing
+        || !matches!(
+            key,
+            "images" | "mask" | "image" | "image_url" | "reference_images"
+        )
+        || !value.inline && managed_id.is_none()
+    {
         return None;
     }
     Some(ImageSlot {
+        file: None,
         encoded: value.span.clone(),
         replace: value.span.clone(),
         mime: None,

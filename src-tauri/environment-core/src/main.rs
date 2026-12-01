@@ -6,10 +6,13 @@ mod client;
 mod computer_driver;
 #[path = "../../distribution-platform.rs"]
 mod distribution_platform;
+#[path = "../../system-compatibility.rs"]
+mod system_compatibility;
 mod download;
 mod failure;
 mod install;
 mod inventory;
+mod macos_git;
 mod maintenance;
 mod model;
 mod paths;

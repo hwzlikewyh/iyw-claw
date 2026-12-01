@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseTarget } from "./prepare-xinghe-worker.mjs"
 import { isWin7Target, verifyWin7Imports } from "./build-desktop-windows.mjs"
+import { verifyMacOSDeployment } from "./macos-deployment-verification.mjs"
 import {
   verifyHelperBinary,
   windowsRuntimeImports,
@@ -64,6 +65,8 @@ export function verifyWorkerBundle(resourceRoot, target) {
       : join(resourceRoot, "xinghe-resources")
   const manifest = verifyRuntimeManifest(directory, target)
   const executable = executableFor(resourceRoot, target)
+  if (target.endsWith("-apple-darwin") && process.platform === "darwin")
+    verifyMacOSDeployment(executable)
   const bytes = readFileSync(executable)
   if (isWin7Target(target) && !bytes.includes(Buffer.from(target)))
     throw new Error("Win7 application is missing its compiled target identity")

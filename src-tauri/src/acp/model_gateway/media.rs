@@ -154,6 +154,4 @@ fn detect_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 // 流式移除 JSON 对 Base64 的斜杠转义，不复制大字符串。
-#[path = "media_string.rs"]
-mod string;
-use string::JsonStringReader;
+use super::media_string::JsonStringReader;
