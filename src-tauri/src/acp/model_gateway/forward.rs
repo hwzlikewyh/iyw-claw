@@ -207,7 +207,7 @@ fn log_forwarded(bytes: (u64, u64), started: Instant, status: u16) {
     }
 }
 
-fn rewritable(headers: &axum::http::HeaderMap) -> bool {
+pub(super) fn rewritable(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get("content-type")
         .and_then(|value| value.to_str().ok())

@@ -28,6 +28,12 @@ pub(super) fn retry_reason(response: &reqwest::Response, elapsed: std::time::Dur
     if let Some(id) = cloud_request_id(response) {
         reason.push_str(&format!(" · ID {id}"));
     }
+    if let Some(error) = response
+        .extensions()
+        .get::<super::error_response::PointError>()
+    {
+        reason.push_str(&format!(" · {}", error.0));
+    }
     reason
 }
 

@@ -46,6 +46,7 @@ impl CloudRequest<'_> {
             let Some(delay) = retry_delay(&response, attempt, previous_delay) else {
                 return Ok(response);
             };
+            let response = super::error_response::inspect(response, deadline).await;
             let wake = Instant::now() + delay;
             if wake >= deadline {
                 return Ok(response);
@@ -65,6 +66,7 @@ impl CloudRequest<'_> {
             tracing::warn!(target: "model_gateway", phase = "cloud_retry",
                 status = response.status().as_u16(), retry = attempt,
                 max_retries = MAX_RETRIES, delay_ms = delay.as_millis() as u64,
+                point_error_code = response.extensions().get::<super::error_response::PointError>().map(|error| error.0),
                 "retrying cloud model request after upstream error");
             sleep_until(wake).await;
             if Instant::now() >= deadline {
