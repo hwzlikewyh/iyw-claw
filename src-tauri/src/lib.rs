@@ -1536,6 +1536,7 @@ mod tauri_app {
                 crate::commands::native_share::native_share_register,
                 chat_attachment_commands::stage_chat_attachment_bytes,
                 chat_image_commands::prepare_chat_image,
+                crate::commands::conversation_file::prepare_conversation_file,
                 conversations::update_conversation_status,
                 conversations::update_conversation_model,
                 conversations::update_conversation_title,

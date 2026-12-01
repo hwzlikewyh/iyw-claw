@@ -4371,6 +4371,7 @@
         "attachImageFallbackFile": "无法为 {name} 生成预览，已按文件附加原图。",
         "attachImageStagingRequired": "请先成功上传或移除图片 {name}，再发送消息。",
         "attachUploading": "正在上传 {name}",
+        "attachmentsUploading": "正在上传附件…",
         "retryAttachment": "重新上传 {name}",
         "mentionEmpty": "无匹配项",
         "mentionLoading": "搜索中…",

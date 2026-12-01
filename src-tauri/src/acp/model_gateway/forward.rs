@@ -168,6 +168,15 @@ async fn prepare_body(
     (headers, body): (&mut axum::http::HeaderMap, Spool),
     (path, token): (&str, &str),
 ) -> Result<Output, GatewayError> {
+    if matches!(path,"/v1/files"|"/anthropic/v1/files") {
+        const MAX_FILE_DESCRIPTOR_BYTES: u64 = 4096;
+        if !rewritable(headers) || body.len() > MAX_FILE_DESCRIPTOR_BYTES {
+            return Err(GatewayError::input(
+                "Files API accepts direct-upload metadata only",
+            ));
+        }
+        return Ok(Output::Request(body));
+    }
     if super::edit::is_multipart(path, headers) {
         return super::edit::prepare(runtime, body, (headers, token))
             .await

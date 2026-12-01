@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-pub(super) struct GatewayError {
+pub(crate) struct GatewayError {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: &'static str,

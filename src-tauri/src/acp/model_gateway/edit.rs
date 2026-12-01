@@ -6,6 +6,7 @@ use axum::{
     http::{HeaderMap, HeaderValue},
 };
 use serde_json::{json, Map, Value};
+use super::file_upload::{FileDescriptor, FileTransfer};
 use tokio::io::AsyncWriteExt;
 
 use super::{
@@ -223,71 +224,51 @@ async fn upload(
         Ok(prepared)
     })
     .await?;
-    if model.trim().is_empty() {
-        return upload_prepared(runtime, token, prepared).await;
-    }
     let key = AssetCache::key(token, &prepared.encoded_digest);
     let _same_asset = runtime.asset_locks[usize::from(key[0]) % runtime.asset_locks.len()]
         .lock()
         .await;
-    Ok(runtime.upload((token, model), prepared).await?.image_url)
-}
-
-async fn upload_prepared(
-    runtime: &Runtime,
-    token: &str,
-    image: media::Prepared,
-) -> Result<String, GatewayError> {
-    super::auth::check(token)?;
-    let file = tokio::fs::File::from_std(image.file);
-    let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
-    upload_edit_body(&runtime.client, token, (image.mime, image.size, body))
-        .await
-        .map_err(|error| {
-            tracing::warn!(target: "model_gateway", reason=%error.message, "edit input upload failed before model execution");
-            GatewayError::unavailable("Edit image upload failed before model execution")
-        })
+    Ok(format!(
+        "iyw-image:{}",
+        runtime.upload((token, model), prepared).await?.image_id
+    ))
 }
 
 pub(crate) async fn upload_edit_body(
-    client: &reqwest::Client,
+    _client: &reqwest::Client,
     token: &str,
     (mime, size, body): (&str, u64, reqwest::Body),
 ) -> Result<String, crate::app_error::AppCommandError> {
     use crate::app_error::AppCommandError;
-    let (signed, url) = crate::commands::image_upload_urls(client, token, mime).await?;
-    let response = client
-        .put(signed)
-        .header(reqwest::header::CONTENT_TYPE, mime)
-        .header(reqwest::header::CONTENT_LENGTH, size)
-        .body(body)
-        .send()
+    let spool = Spool::receive(Body::new(body))
         .await
-        .map_err(|error| {
-            AppCommandError::network("Image upload failed")
-                .with_detail(error.without_url().to_string())
-        })?;
-    if !response.status().is_success() {
-        return Err(AppCommandError::network("Image upload was rejected")
-            .with_detail(response.status().to_string()));
+        .map_err(|error| AppCommandError::io_error(error.message))?;
+    if spool.len() != size {
+        return Err(AppCommandError::invalid_input("Image upload size changed"));
     }
-    tracing::debug!(target: "model_gateway", size, mime, "image storage accepted input");
-    Ok(url)
-}
-
-pub(super) async fn upload_inline(
-    runtime: &Runtime,
-    body: Spool,
-    (slot, token): (super::json_scan::ImageSlot, &str),
-) -> Result<(Spool, Vec<u8>), GatewayError> {
-    let (body, image) = super::work::blocking(runtime, move || {
-        let hash = media::encoded_digest(&body, &slot)?;
-        let image = media::decode(&body, &slot, hash)?;
-        Ok((body, image))
-    })
-    .await?;
-    let url = upload_prepared(runtime, token, image).await?;
-    let bytes = serde_json::to_vec(&url)
-        .map_err(|_| GatewayError::unavailable("Edit image URL encoding failed"))?;
-    Ok((body, bytes))
+    let mime = mime.to_owned();
+    let prepared = tokio::task::spawn_blocking(move || media::prepare_file(&spool, &mime))
+        .await
+        .map_err(|_| AppCommandError::io_error("Image preparation task failed"))?
+        .map_err(|error| AppCommandError::invalid_input(error.message))?;
+    let descriptor = FileDescriptor {
+        filename: format!(
+            "image.{}",
+            prepared.mime.split('/').next_back().unwrap_or("bin")
+        ),
+        mime_type: prepared.mime.to_owned(),
+        sha256: prepared.digest,
+        size_bytes: prepared.size,
+    };
+    let api_url = crate::commands::skill_market::client::endpoint("/v1/files")?.to_string();
+    let client = crate::commands::skill_market::client::http_client()?;
+    let registered = FileTransfer {
+        client: &client,
+        api_url: &api_url,
+        token,
+    }
+    .upload(&descriptor, prepared.file)
+    .await
+    .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
+    Ok(registered.file_url)
 }
