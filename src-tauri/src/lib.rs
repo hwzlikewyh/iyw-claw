@@ -18,8 +18,6 @@ pub mod computer;
 mod context_governor;
 pub mod db;
 pub mod desktop_bootstrap;
-#[cfg(feature = "tauri-runtime")]
-mod desktop_command_registry;
 #[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
 mod desktop_runtime;
 #[cfg(feature = "tauri-runtime")]
@@ -1484,7 +1482,7 @@ mod tauri_app {
                     crate::update::silent_safety::reset_window(webview.label());
                 }
             })
-            .invoke_handler(crate::desktop_command_registry::command_handlers![
+            .invoke_handler(tauri::generate_handler![
                 crate::computer::bootstrap::computer_available,
                 crate::commands::computer::computer_status,
                 crate::commands::computer::computer_request_permission,
