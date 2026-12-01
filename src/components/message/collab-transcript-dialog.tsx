@@ -51,6 +51,7 @@ function useTranscriptMessages(detail: ConversationDetail | null) {
           toolProtocolError: errors("toolProtocolError"),
           outputLimitReached: errors("outputLimitReached"),
           modelStreamInterrupted: errors("modelStreamInterrupted"),
+          imageDownloadFailed: errors("imageDownloadFailed"),
           invalidRequest: errors("invalidRequest"),
         },
       }),

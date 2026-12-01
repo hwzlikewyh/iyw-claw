@@ -37,6 +37,7 @@ import {
   acpAnswerQuestion,
   acpRespondChannelConfirmation,
   acpDisconnect,
+  type DisconnectSource,
   acpDisconnectForReplacement,
   acpDisconnectForReplacementDetailed,
   acpTouchConnection,
@@ -2786,7 +2787,7 @@ export interface AcpActionsValue {
       continuationContext?: string
     }
   ): Promise<void>
-  disconnect(contextKey: string): Promise<void>
+  disconnect(contextKey: string, source?: DisconnectSource): Promise<void>
   attachWindowConnection(connection: ConnectionState): Promise<void>
   setWindowConnectionViewer(contextKey: string, isViewer: boolean): void
   releaseWindowConnection(contextKey: string): void
@@ -3015,6 +3016,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       toolProtocolError: t("backendErrors.toolProtocolError"),
       outputLimitReached: t("backendErrors.outputLimitReached"),
       modelStreamInterrupted: t("backendErrors.modelStreamInterrupted"),
+      imageDownloadFailed: t("backendErrors.imageDownloadFailed"),
       invalidRequest: t("backendErrors.invalidRequest"),
     }),
     [t]
@@ -5110,7 +5112,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         }
       }
       for (const connectionId of disconnected) {
-        acpDisconnect(connectionId).catch(() => {})
+        acpDisconnect(connectionId, "provider_unmount").catch(() => {})
       }
       for (const [, sub] of attachSubs) {
         try {
@@ -5594,7 +5596,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           try {
             await resumeAgentInputs(connectionId, conversationId)
           } catch (error) {
-            await acpDisconnect(connectionId).catch(() => {})
+            await acpDisconnect(connectionId, "input_resume_failed").catch(
+              () => {}
+            )
             throw error
           }
         }
@@ -5602,12 +5606,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         // If disconnect was requested while connect was in flight,
         // tear down immediately instead of registering the connection.
         if (abandonedKeysRef.current.delete(contextKey)) {
-          acpDisconnect(connectionId).catch(() => {})
+          acpDisconnect(connectionId, "connect_abandoned").catch(() => {})
           return
         }
         const pendingRequest = pendingConnectRequestsRef.current.get(contextKey)
         if (pendingRequest && !sameConnectRequest(pendingRequest, request)) {
-          acpDisconnect(connectionId).catch(() => {})
+          acpDisconnect(connectionId, "connect_superseded").catch(() => {})
           return
         }
 
@@ -5794,7 +5798,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   connectRef.current = connect
 
   const disconnect = useCallback(
-    async (contextKey: string) => {
+    async (
+      contextKey: string,
+      source: DisconnectSource = "session_disconnect"
+    ) => {
       clearPendingReplacement(contextKey)
       setReplacementState(contextKey, false)
       pendingConnectRequestsRef.current.delete(contextKey)
@@ -5820,7 +5827,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "CONNECTION_REMOVED", contextKey })
         return
       }
-      await acpDisconnect(conn.connectionId)
+      await acpDisconnect(conn.connectionId, source)
       releaseConnectionRoute(conn.connectionId, contextKey)
       teardownAttachSubscription(contextKey)
       lastActivityRef.current.delete(contextKey)
@@ -5984,7 +5991,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       // read-only subscription but never acpDisconnect (that would kill the
       // owner's agent). Owners are torn down normally.
       if (!conn.isViewer) {
-        promises.push(acpDisconnect(conn.connectionId).catch(() => {}))
+        promises.push(
+          acpDisconnect(conn.connectionId, "disconnect_all").catch(() => {})
+        )
       }
       releaseConnectionRoute(conn.connectionId, contextKey)
       teardownAttachSubscription(contextKey)

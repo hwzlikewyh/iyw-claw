@@ -1,5 +1,9 @@
+export const FAILED_IMAGE_LOCATION =
+  /\b(input\[\d+\]\.(?:output|content)\[\d+\])\s*:\s*failed to download image from /i
+
 /** 具体请求错误优先于通用 HTTP 状态与网络分类。 */
 export const REQUEST_ERROR_PATTERNS = [
+  ["imageDownloadFailed", [FAILED_IMAGE_LOCATION]],
   [
     "workspaceSwitching",
     [/workspace_switch(?:ing|_pending)|空间正在切换|空间切换尚未确认/i],
