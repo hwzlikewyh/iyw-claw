@@ -142,18 +142,6 @@ jobs:
           if [[ "$RUNNER_OS" == macOS ]]; then roots+=(src-tauri/vendor src-tauri/environment-core); fi
           node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs "${roots[@]}"
 
-      - name: Rust cache
-        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
-        uses: swatinem/rust-cache@v2
-        with:
-          # Worker binaries have their own cache and artifact backup.
-          prefix-key: v1-desktop-app
-          workspaces: ./src-tauri -> target
-          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
-          cache-bin: "false"
-          cache-workspace-crates: ${{ runner.os == 'macOS' }}
-          cache-on-failure: "true"
-
       - name: Restore missing Linux V8 archive after Cargo cache restore
         if: contains(matrix.target, 'linux')
         env:
@@ -368,6 +356,18 @@ jobs:
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
+      - name: Rust cache
+        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') && steps.executable.outputs.hit != 'true' }}
+        uses: swatinem/rust-cache@v2
+        with:
+          # Worker binaries have their own cache and artifact backup.
+          prefix-key: v1-desktop-app
+          workspaces: ./src-tauri -> target
+          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
+          cache-bin: "false"
+          cache-workspace-crates: ${{ runner.os == 'macOS' }}
+          cache-on-failure: "true"
+
       - name: Compile application alongside worker
         id: compile
         if: inputs.parallel_worker && steps.executable.outputs.hit != 'true'

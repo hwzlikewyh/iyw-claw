@@ -115,14 +115,6 @@ jobs:
       - id: pathdeps
         name: Pin path dependency mtimes
         run: node .github/scripts/release/pin-path-dep-mtimes.mjs harness/codex src-tauri/vendor src-tauri/environment-core
-      - uses: swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-desktop-app
-          workspaces: ./src-tauri -> target
-          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
-          cache-bin: "false"
-          cache-workspace-crates: "true"
-          cache-on-failure: "true"
       - uses: actions/download-artifact@v4
         with:
           name: cache-probe-frontend-out
@@ -139,6 +131,15 @@ jobs:
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        if: steps.executable.outputs.hit != 'true'
+        with:
+          prefix-key: v1-desktop-app
+          workspaces: ./src-tauri -> target
+          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
+          cache-bin: "false"
+          cache-workspace-crates: "true"
+          cache-on-failure: "true"
       - name: Compile application
         id: compile
         if: steps.executable.outputs.hit != 'true'
@@ -203,13 +204,6 @@ jobs:
       - id: pathdeps
         name: Pin path dependency mtimes
         run: node .github/scripts/release/pin-path-dep-mtimes.mjs harness/codex
-      - uses: swatinem/rust-cache@v2
-        with:
-          prefix-key: v1-desktop-app
-          workspaces: src-tauri -> target
-          shared-key: desktop-x86_64-pc-windows-msvc-${{ steps.pathdeps.outputs.hash }}
-          cache-bin: "false"
-          cache-workspace-crates: "false"
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v4
         with:
@@ -223,6 +217,14 @@ jobs:
         uses: ./.github/actions/compiled-desktop
         with:
           target: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        if: steps.executable.outputs.hit != 'true'
+        with:
+          prefix-key: v1-desktop-app
+          workspaces: src-tauri -> target
+          shared-key: desktop-x86_64-pc-windows-msvc-${{ steps.pathdeps.outputs.hash }}
+          cache-bin: "false"
+          cache-workspace-crates: "false"
       - name: Compile application
         id: compile
         if: steps.executable.outputs.hit != 'true'
