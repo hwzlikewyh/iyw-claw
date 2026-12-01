@@ -15,6 +15,7 @@ pub(super) fn resolve(base: &str, path: &str) -> Result<String, GatewayError> {
         .ok_or_else(|| GatewayError::input("Unsupported model endpoint"))?;
     let allowed = [
         "models",
+        "files",
         "chat/completions",
         "responses",
         "responses/compact",

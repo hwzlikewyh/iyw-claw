@@ -266,18 +266,7 @@ export async function acpPrompt(
   const transport = conversationId
     ? await prepareUiInput(conversationId)
     : getTransport()
-  const agentBlocks = blocks.flatMap((block): PromptInputBlock[] => {
-    if (block.type === "text") {
-      return [
-        { type: "text", text: rewriteFileReferencesForPrompt(block.text) },
-      ]
-    }
-    if (block.type === "resource_link") {
-      const text = localFileReferenceForPrompt(block.uri)
-      if (text) return [{ type: "text", text }]
-    }
-    return [block]
-  })
+  const agentBlocks = normalizeAgentInputBlocks(blocks)
   try {
     await transport.call("acp_prompt", {
       connectionId,
@@ -302,6 +291,13 @@ function normalizeAgentInputBlocks(
       ]
     }
     if (block.type === "resource_link") {
+      if (
+        /^fusion-file:iyw-(?:file|image)-v1-[a-f0-9]{64}\.[a-f0-9]{64}\.[a-z0-9]{1,16}$/.test(
+          block.uri
+        )
+      ) {
+        return [{ type: "text", text: block.uri }]
+      }
       const text = localFileReferenceForPrompt(block.uri)
       if (text) return [{ type: "text", text }]
     }
@@ -2877,6 +2873,19 @@ export async function stageLocalChatAttachment(
     { sourcePath, chatDir }
   )
   return result.path
+}
+
+export async function prepareConversationFile(
+  path: string,
+  mimeType: string,
+  resourceContext?: ChatImageStorageOptions["resourceContext"]
+) {
+  await requireFileUploadCapability()
+  return getTransport().call<string | null>("prepare_conversation_file", {
+    path,
+    mimeType,
+    resourceContext,
+  })
 }
 
 async function stageLocalChatAttachmentFile(

@@ -766,6 +766,10 @@ pub fn build_router(
         )
         .route("/read_file_base64", post(handlers::files::read_file_base64))
         .route(
+            "/prepare_conversation_file",
+            post(handlers::chat_image::prepare_conversation_file),
+        )
+        .route(
             "/prepare_chat_image",
             post(handlers::chat_image::prepare_chat_image),
         )
