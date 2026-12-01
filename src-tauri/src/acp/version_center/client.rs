@@ -180,10 +180,14 @@ impl AgentPlatformClient {
         if installation_id.is_empty() {
             tracing::warn!("[AgentPlatform] installation_id is empty — server may reject request");
         }
-        Ok(http_client()?
+        let os_version = crate::system_compatibility::current_version()
+            .map_err(|error| AppCommandError::configuration_invalid(&error))?;
+        let mut request = http_client()?
             .request(method, url)
             .header("token", token.expose())
-            .header(INSTALLATION_HEADER, &installation_id))
+            .header(INSTALLATION_HEADER, &installation_id);
+        if let Some(version) = os_version { request = request.header("X-IYW-OS-Version", version); }
+        Ok(request)
     }
 }
 
@@ -233,10 +237,19 @@ async fn decode_response<T: DeserializeOwned>(
         );
         return Err(envelope_error(envelope));
     }
+    validate_system_metadata(&envelope.data)?;
     serde_json::from_value(envelope.data).map_err(|error| {
         AppCommandError::configuration_invalid("Invalid Agent platform response data")
             .with_detail(error.to_string())
     })
+}
+
+fn validate_system_metadata(data: &serde_json::Value) -> Result<(), AppCommandError> {
+    if let Some(metadata) = data.get("delivery").or_else(|| data.get("artifact")) {
+        let minimum = metadata.get("minOsVersion").and_then(|value| value.as_str()).unwrap_or_default();
+        crate::system_compatibility::require_macos(minimum).map_err(rejected_offer)?;
+    }
+    Ok(())
 }
 
 fn text_preview(value: &str, max_chars: usize) -> String {

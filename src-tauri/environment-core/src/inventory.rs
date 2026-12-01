@@ -85,6 +85,8 @@ pub fn check_component(
     component: &InstalledComponent,
     full_check: bool,
 ) -> Result<()> {
+    crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version).map_err(anyhow::Error::msg)?;
+    crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT)).map_err(anyhow::Error::msg)?;
     let started = std::time::Instant::now();
     let mode = if full_check { "full" } else { "quick" };
     let result = check::component(layout, component, full_check);

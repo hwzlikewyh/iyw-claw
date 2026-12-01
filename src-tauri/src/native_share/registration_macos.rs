@@ -6,6 +6,7 @@ use std::{
 };
 
 const EXTENSION_ID: &str = "app.iywclaw.share";
+const MINIMUM_MACOS: &str = "14.0";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -52,6 +53,9 @@ pub fn election() -> Result<Option<char>> {
 }
 
 pub fn status() -> Result<super::ShareStatus> {
+    if crate::system_compatibility::require_macos(MINIMUM_MACOS).is_err() {
+        return Ok(super::ShareStatus { platform: "macos", installed: false, can_register: false });
+    }
     let can_register = extension_path()?.is_dir();
     let installed = can_register && election()? == Some('+');
     Ok(super::ShareStatus {
@@ -62,6 +66,7 @@ pub fn status() -> Result<super::ShareStatus> {
 }
 
 pub fn register() -> Result<()> {
+    crate::system_compatibility::require_macos(MINIMUM_MACOS).map_err(invalid)?;
     let path = extension_path()?;
     if !path.is_dir() {
         return Err(invalid("当前应用没有内嵌分享扩展，请重新安装正式应用"));

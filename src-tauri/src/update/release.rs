@@ -37,6 +37,8 @@ impl CheckReason {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ReleaseExtensions {
+    #[serde(default, alias = "minOsVersion")]
+    pub min_os_version: String,
     #[serde(default, deserialize_with = "deserialize_artifact_limit")]
     pub max_artifact_bytes: Option<u64>,
     #[serde(default)]
@@ -172,6 +174,10 @@ pub fn desktop_updater(
             &request.preferences.installation_id,
         )
         .map_err(updater_error)?;
+    if let Some(version) = crate::system_compatibility::current_version()
+        .map_err(|error| AppCommandError::configuration_invalid(&error))? {
+        builder = builder.header("X-IYW-OS-Version", version).map_err(updater_error)?;
+    }
     if let Some(access_token) = request.access_token {
         builder = builder
             .header("token", access_token)
@@ -231,6 +237,8 @@ fn validated_extensions(
     preferences: &UpdatePreferences,
 ) -> Result<ReleaseExtensions, AppCommandError> {
     let extensions = extensions(update)?;
+    crate::system_compatibility::require_macos(&extensions.min_os_version)
+        .map_err(|error| AppCommandError::configuration_invalid(&error))?;
     super::download_policy::validate_release(&extensions)
         .map_err(AppCommandError::configuration_invalid)?;
     if extensions

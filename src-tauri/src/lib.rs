@@ -27,6 +27,8 @@ mod desktop_startup_gate;
 pub mod display_assets;
 #[path = "../distribution-platform.rs"]
 mod distribution_platform;
+#[path = "../system-compatibility.rs"]
+mod system_compatibility;
 pub mod git_credential;
 pub mod git_repo;
 pub mod github_mirror;

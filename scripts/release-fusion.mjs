@@ -1,4 +1,5 @@
 import { createReadStream, readFileSync, statSync } from "node:fs"
+import { macOSArchiveMinimum } from "./macos-archive-minimum.mjs"
 import { connectFusion } from "./release-fusion-client.mjs"
 import { submitArtifactReceipt } from "./release-fusion-receipts.mjs"
 export { connectFusion } from "./release-fusion-client.mjs"
@@ -134,7 +135,9 @@ async function artifactInputs(context, release, directory) {
       size: statSync(path).size,
       sha256: await sha256(path),
       signature: normalizeSignature(readFileSync(signaturePath, "utf8")),
-      ...(target === "darwin" ? { minOsVersion: "13.5" } : {}),
+      ...(target === "darwin"
+        ? { minOsVersion: macOSArchiveMinimum(path, release.tag_name.slice(1)) }
+        : {}),
     })
     console.log(`[release] verified source asset: ${target}/${arch}`)
   }

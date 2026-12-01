@@ -105,6 +105,7 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
             value.pc_version != app_version || value.target != target || value.arch != arch
         });
     let request = ResolveRequest {
+        os_version: crate::system_compatibility::current_version().map_err(anyhow::Error::msg)?,
         schema_version: 1,
         installation_id: installation_id(&layout)?,
         client_version: app_version.to_string(),
@@ -143,6 +144,7 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
 }
 
 fn validate_action(action: &EnvironmentAction) -> Result<()> {
+    crate::system_compatibility::require_component(&action.component_id, &action.version, &action.artifact.min_os_version).map_err(anyhow::Error::msg)?;
     crate::paths::safe_segment(&action.component_id, "component")?;
     crate::paths::safe_segment(&action.version, "version")?;
     if !matches!(action.action.as_str(), "keep" | "install" | "update") {
@@ -247,6 +249,10 @@ pub fn commit(transaction: Option<&str>) -> Result<()> {
             .map(|value| value.component.clone())
             .collect(),
     };
+    for entry in &state.components {
+        crate::system_compatibility::require_component(&entry.component.component_id, &entry.component.version, &entry.component.min_os_version).map_err(anyhow::Error::msg)?;
+        crate::system_compatibility::require_git_profile(&entry.component.component_id, entry.component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT)).map_err(anyhow::Error::msg)?;
+    }
     crate::maintenance::install(&layout, &state)?;
     activation::commit(&layout, &state, &snapshot)?;
     if let Err(error) = prepare_shared_python(&layout, &snapshot) {

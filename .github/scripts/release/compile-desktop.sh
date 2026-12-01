@@ -2,6 +2,7 @@
 set -euo pipefail
 
 target="${1:?usage: compile-desktop.sh <target>}"
+if [[ "$target" == *-apple-darwin ]]; then export MACOSX_DEPLOYMENT_TARGET=11.0; fi
 configs=(--config src-tauri/tauri.ci.conf.json)
 cargo_args=(--timings --config profile.release.package.iyw-claw.opt-level=1)
 case "$target" in

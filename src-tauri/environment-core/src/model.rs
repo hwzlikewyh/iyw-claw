@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
     pub schema_version: u8,
     pub installation_id: String,
     pub client_version: String,
@@ -62,6 +64,8 @@ pub struct EnvironmentAction {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentArtifact {
+    #[serde(default)]
+    pub min_os_version: String,
     pub version_id: String,
     pub artifact_id: String,
     pub package_kind: String,
@@ -86,6 +90,8 @@ pub struct FileRecord {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledComponent {
+    #[serde(default)]
+    pub min_os_version: String,
     pub component_id: String,
     pub component_kind: String,
     pub optional: bool,

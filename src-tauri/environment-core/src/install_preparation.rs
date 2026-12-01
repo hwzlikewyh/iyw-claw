@@ -119,6 +119,7 @@ impl Context<'_> {
                 && component.artifact_sha256 == action.artifact.sha256
         }) {
             component.optional = action.optional;
+            component.min_os_version = action.artifact.min_os_version.clone();
             emit(&action.component_id, "reused", 0, 0);
             return Ok(PreparedComponent {
                 component,
@@ -179,17 +180,22 @@ impl Context<'_> {
             &action.artifact.package_kind,
             &action.artifact.file_name,
         )?;
+        crate::macos_git::prepare(action, &staged)?;
         Ok(staged)
     }
 
     fn describe(&self, action: &EnvironmentAction, staged: PathBuf) -> Result<PreparedComponent> {
-        let (files, entrypoints) =
+        let (files, mut entrypoints) =
             inventory::describe_component(self.layout, &action.component_id, &staged)?;
+        if action.component_id == "git" && crate::system_compatibility::basic_git_only().map_err(anyhow::Error::msg)? {
+            entrypoints.insert(crate::system_compatibility::BASIC_GIT_ENTRYPOINT.into(), crate::macos_git::PROFILE_FILE.into());
+        }
         let final_dir =
             self.layout
                 .component_dir(&action.component_id, &action.version, self.platform)?;
         Ok(PreparedComponent {
             component: InstalledComponent {
+                min_os_version: action.artifact.min_os_version.clone(),
                 component_id: action.component_id.clone(),
                 component_kind: action.component_kind.clone(),
                 optional: action.optional,
