@@ -56,7 +56,7 @@ env:
 
 jobs:
   build-staging:
-    if: ${{ inputs.staging_run_id == '' && inputs.staging_asset_id == '' && !(inputs.signed_artifact_id != '' && inputs.signed_artifact_sha256 != '') }}
+    if: ${{ inputs.assets_only != '1' && inputs.staging_run_id == '' && inputs.staging_asset_id == '' && inputs.signed_artifact_id == '' }}
     name: Build unsigned Windows staging input
     runs-on: windows-2022
     timeout-minutes: 120
@@ -216,7 +216,7 @@ jobs:
   finalize-signing:
     name: Sign staged Windows bundle with SafeNet
     needs: build-staging
-    if: ${{ !cancelled() && (needs.build-staging.result == 'success' || (needs.build-staging.result == 'skipped' && (inputs.staging_run_id != '' || inputs.staging_asset_id != '' || inputs.signed_artifact_id != ''))) }}
+    if: ${{ !cancelled() && (needs.build-staging.result == 'success' || (needs.build-staging.result == 'skipped' && (inputs.staging_run_id != '' || inputs.staging_asset_id != '' || inputs.signed_artifact_id != '' || inputs.assets_only == '1'))) }}
     runs-on: [self-hosted, Windows, X64, iyw-signing]
     timeout-minutes: 120
     env:
@@ -302,14 +302,6 @@ jobs:
           $stagedSetup = Join-Path $target "bundle/nsis/原助理_$($env:TEST_VERSION)_x64-setup.exe"
           New-Item -ItemType Directory -Force -Path $env:SIGNED_INSTALLER_DIR | Out-Null
           $outer = Join-Path $env:SIGNED_INSTALLER_DIR 'signed-artifact.zip'
-          # 调用方指定的摘要命中本机签名包时直接复用。
-          if ($env:SIGNED_ARTIFACT_SHA256 -and (Test-Path -LiteralPath $stagedSetup -PathType Leaf) -and (Get-AuthenticodeSignature -LiteralPath $stagedSetup).Status -eq 'Valid') {
-            $localSha = (Get-FileHash -LiteralPath $stagedSetup -Algorithm SHA256).Hash.ToLower()
-            if ($localSha -eq $env:SIGNED_ARTIFACT_SHA256.ToLowerInvariant()) {
-              Write-Host 'Reusing signed installer after SHA-256 verification'
-              exit 0
-            }
-          }
           $token = gh auth token
           if ($LASTEXITCODE -ne 0 -or !$token) { throw 'cannot read the run token' }
           gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID" | Out-Null
@@ -319,7 +311,7 @@ jobs:
             $name = "final-windows-x86_64-$($env:TEST_VERSION)"
             $listing = gh api "repos/$env:GH_REPO/actions/runs/$env:SIGNED_RUN_ID/artifacts?name=$name" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0) { throw 'Signed run artifact lookup failed' }
-            $own = @($listing.artifacts | Where-Object { $_.name -ceq $name -and !$_.expired })
+            $own = @($listing.artifacts | Where-Object { [string]$_.id -ceq $env:SIGNED_ARTIFACT_ID -and $_.name -ceq $name -and !$_.expired })
             if ($own.Count -ne 1) { throw 'Expected one unexpired signed installer artifact' }
             Write-Host "Falling back to run $($env:SIGNED_RUN_ID) artifact $($own[0].id)"
             $url = $own[0].archive_download_url
@@ -335,11 +327,7 @@ jobs:
           if ($setup.Count -ne 1) { throw 'expected exactly one signed installer in the artifact' }
           $file = $setup[0].FullName
           if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'Valid') { throw 'signed installer signature is invalid' }
-          $stagedApplication = Join-Path $env:IYW_CLAW_STAGING_DIR 'iyw-claw/src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe'
-          if (!(Test-Path -LiteralPath $stagedApplication -PathType Leaf)) { $stagedApplication = Join-Path $env:IYW_CLAW_STAGING_DIR 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe' }
-          if (!(Test-Path -LiteralPath $stagedApplication -PathType Leaf)) { throw 'staged application is missing' }
           New-Item -ItemType Directory -Force -Path (Join-Path $target 'bundle/nsis') | Out-Null
-          Copy-Item -LiteralPath $stagedApplication -Destination (Join-Path $target 'iyw-claw.exe') -Force
           Copy-Item -LiteralPath $file -Destination $stagedSetup -Force
           Write-Host 'REUSED-SIGNED-INSTALLER'
           if (Test-Path -LiteralPath $env:SIGNED_INSTALLER_DIR -PathType Container) { Remove-Item -LiteralPath $env:SIGNED_INSTALLER_DIR -Recurse -Force -ErrorAction SilentlyContinue }
@@ -465,7 +453,7 @@ jobs:
           throw 'staging artifact download through local proxy failed after retries'
 
       - name: Extract unsigned staging artifact
-        if: ${{ inputs.assets_only != '1' }}
+        if: ${{ inputs.signed_artifact_id == '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
@@ -478,7 +466,7 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:IYW_CLAW_STAGING_DIR -Force
 
       - name: Rebuild frontend for legacy staging only
-        if: ${{ inputs.staging_run_id != '' && inputs.assets_only != '1' }}
+        if: ${{ inputs.signed_artifact_id == '' && inputs.staging_run_id != '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
@@ -530,15 +518,18 @@ jobs:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
           IYW_WEBVIEW2_SETUP: ${{ runner.temp }}\webview2\MicrosoftEdgeWebview2Setup.exe
           ASSETS_ONLY: ${{ inputs.assets_only }}
+          REUSE_SIGNED: ${{ inputs.signed_artifact_id }}
         run: |
           $setupDir = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
           $setup = @(Get-ChildItem -LiteralPath $setupDir -File -Filter "*_$($env:RELEASE_VERSION)_x64-setup.exe")
           if ($setup.Count -ne 1) { throw 'Expected exactly one signed NSIS installer' }
           $sig = Get-AuthenticodeSignature -LiteralPath $setup[0].FullName
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $env:IYW_CLAW_SIGN_THUMBPRINT -or !$sig.TimeStamperCertificate) { throw 'NSIS publisher or timestamp mismatch' }
+          if ($setup[0].VersionInfo.ProductVersion -notin @($env:RELEASE_VERSION, "$($env:RELEASE_VERSION).0")) { throw 'NSIS version mismatch' }
           $env:SIGNED_SETUP = $setup[0].FullName
+          $direct = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
+          if ($env:REUSE_SIGNED -and (Test-Path -LiteralPath (Join-Path $direct "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip"))) { $env:ASSETS_ONLY = '1' }
           if ($env:ASSETS_ONLY -eq '1') {
-            $direct = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
             $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $direct "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip"))
             try {
               $entry = $zip.GetEntry('payload-manifest.json')
