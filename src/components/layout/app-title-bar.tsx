@@ -60,6 +60,7 @@ export function AppTitleBar({
         {...(draggable ? { "data-tauri-drag-region": true } : {})}
         className={cn(
           "relative z-10 flex h-full items-center",
+          "[&_button]:[-webkit-app-region:no-drag]",
           rowPadding,
           rowClassName
         )}
