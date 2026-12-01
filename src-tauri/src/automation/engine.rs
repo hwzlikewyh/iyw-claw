@@ -488,7 +488,9 @@ impl AutomationEngine {
                 runtime_env,
                 "automation".to_string(),
                 self.emitter.clone(),
-                cfg.mode_id.clone(),
+                super::default_mode::task_permission_mode(agent_type, cfg.mode_id.as_deref())
+                    .map(str::to_owned)
+                    .or_else(|| cfg.mode_id.clone()),
                 cfg.config_values.clone(),
             )
             .await

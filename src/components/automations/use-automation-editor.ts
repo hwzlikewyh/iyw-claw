@@ -209,7 +209,10 @@ export function useAutomationEditor({
       const persistedAgentType = fellBackToSubstitute
         ? automation.agent_type
         : agentType
-      const automaticMode = automaticAgentMode(persistedAgentType)
+      const automaticMode = automaticAgentMode(
+        persistedAgentType,
+        automation?.agent_type === persistedAgentType ? automation.config?.mode_id : null
+      )
       const label_snapshot = {
         agent_label: getAgentDisplayName(agentType),
         ...(folderName ? { folder_label: folderName } : {}),
@@ -239,8 +242,10 @@ export function useAutomationEditor({
               display_text: displayText,
               mode_id: automaticMode?.id ?? null,
               config_values: automation.config?.config_values ?? {},
-              label_snapshot:
-                automation.config?.label_snapshot ?? label_snapshot,
+              label_snapshot: {
+                ...(automation.config?.label_snapshot ?? label_snapshot),
+                mode_label: automaticMode?.name,
+              },
             }
           : {
               prompt_blocks: blocks,
