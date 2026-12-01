@@ -40,7 +40,9 @@ impl CloudRequest<'_> {
         };
         let mut previous_delay = Duration::ZERO;
         for attempt in 1..=max_retries {
+            let started = Instant::now();
             let response = self.send_once(body.open(), deadline).await?;
+            let elapsed = started.elapsed();
             let Some(delay) = retry_delay(&response, attempt, previous_delay) else {
                 return Ok(response);
             };
@@ -53,7 +55,7 @@ impl CloudRequest<'_> {
                 let progress = RetryProgress {
                     attempt: Some(attempt),
                     max_attempts: Some(MAX_RETRIES),
-                    reason: Some(format!("HTTP {}", response.status().as_u16())),
+                    reason: Some(super::diagnostics::retry_reason(&response, elapsed)),
                     retry_at: Some(chrono::Utc::now() + delay),
                 };
                 if !turn.notify(progress).await {
@@ -111,7 +113,7 @@ impl CloudRequest<'_> {
                 message: "Cloud model response headers timed out",
             }
         })??;
-        diagnostic.responded(response.status().as_u16());
+        diagnostic.responded(&response);
         Ok(response)
     }
 }

@@ -21,6 +21,7 @@ import {
 import { checkAppUpdate, normalizeAppUpdateError } from "@/lib/updater"
 import { toErrorMessage } from "@/lib/app-error"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
+import { useProjectActions } from "./use-new-project"
 
 function isTrayActionPayload(value: unknown): value is TrayActionPayload {
   if (!value || typeof value !== "object") return false
@@ -43,7 +44,8 @@ function isTrayActionPayload(value: unknown): value is TrayActionPayload {
 
 export function TrayActionBridge() {
   const t = useTranslations("SystemSettings")
-  const { openNewConversationTab, openChatModeTab, switchTab } = useTabActions()
+  const { switchTab } = useTabActions()
+  const { newConversation, selectProject } = useProjectActions()
   const { openConversations } = useWorkbenchRoute()
   const update = useAppUpdate()
   const allFolders = useAppWorkspaceStore((state) => state.allFolders)
@@ -67,8 +69,7 @@ export function TrayActionBridge() {
       }
 
       if (payload.action === "new") {
-        openConversations()
-        openChatModeTab()
+        await newConversation()
         return
       }
 
@@ -104,7 +105,7 @@ export function TrayActionBridge() {
         if (existingTab) {
           switchTab(existingTab.id)
         } else {
-          openNewConversationTab(folder.id, folder.path)
+          await selectProject(folder)
         }
       } catch (error) {
         toast.error(toErrorMessage(error))
@@ -113,9 +114,9 @@ export function TrayActionBridge() {
     },
     [
       addFolderToWorkspaceById,
-      openChatModeTab,
+      newConversation,
       openConversations,
-      openNewConversationTab,
+      selectProject,
       switchTab,
       t,
       update?.isBusy,

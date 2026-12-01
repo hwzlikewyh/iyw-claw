@@ -44,6 +44,7 @@ import { useTaskContext } from "@/contexts/task-context"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import { isLocalDesktop } from "@/lib/platform"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
+import { useProjectActions } from "@/components/layout/use-new-project"
 import { cn, copyTextFromMenu, randomUUID } from "@/lib/utils"
 import { useConnectionLifecycle } from "@/hooks/use-connection-lifecycle"
 import { useContextWindowSync } from "@/hooks/use-context-window-sync"
@@ -66,7 +67,7 @@ import type { MessageScrollPosition } from "@/components/message/virtualized-mes
 import { ConversationShell } from "@/components/chat/conversation-shell"
 import { SessionForkButton } from "@/components/chat/session-fork-button"
 import { SessionConfigStaleBanner } from "@/components/chat/session-config-stale-banner"
-import { ModelNetworkStatus } from "@/components/chat/model-network-status"
+import { ConversationRequestStatus } from "@/components/chat/conversation-request-status"
 import { BackgroundTasksChip } from "@/components/chat/background-tasks-chip"
 import { FeedbackNotesDisplay } from "@/components/chat/feedback-notes-display"
 import { FeedbackDialog } from "@/components/chat/feedback-dialog"
@@ -3753,7 +3754,7 @@ const ConversationTabView = memo(function ConversationTabView({
               onOpenAgentsSettings={handleOpenAgentsSettings}
               disabled={hasSentMessage || dbConversationId != null}
             />
-            <ModelNetworkStatus contextKey={tabId} />
+            <ConversationRequestStatus contextKey={tabId} />
             <ChatInput
               // composerConnStatus (not connStatus): a chat draft mid-reconnect
               // reads "connecting" until the connection's cwd matches, while
@@ -4030,6 +4031,7 @@ export function ConversationDetailPanel() {
   } = useTabActions()
   const isMobile = useIsMobile()
   const { isConversations } = useWorkbenchRoute()
+  const { newConversation } = useProjectActions()
   const { disconnect: disconnectByKey } = useAcpActions()
   const { addTask, updateTask } = useTaskContext()
   const [reloadByTabId, setReloadByTabId] = useState<Record<string, number>>({})
@@ -4212,8 +4214,8 @@ export function ConversationDetailPanel() {
   }, [contextMenuSelectedText, t])
 
   const handleNewConversation = useCallback(() => {
-    openChatModeTab()
-  }, [openChatModeTab])
+    void newConversation()
+  }, [newConversation])
 
   const handleCloseActiveTab = useCallback(() => {
     if (!activeTabId) return

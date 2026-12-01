@@ -7,6 +7,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import {
   Dialog,
   DialogContent,
@@ -32,7 +33,10 @@ import {
 } from "@/lib/api"
 import type { AgentType, ChatChannelInfo } from "@/lib/types"
 import { toErrorMessage } from "@/lib/app-error"
-import { buildChatChannelConfigPatch } from "@/lib/chat-channel-config"
+import {
+  buildChatChannelConfigPatch,
+  readGroupAutoReplyEnabled,
+} from "@/lib/chat-channel-config"
 
 interface EditChatChannelDialogProps {
   open: boolean
@@ -65,6 +69,10 @@ export function EditChatChannelDialog({
   )
   const [appId, setAppId] = useState(config.app_id ?? "")
   const [botId, setBotId] = useState(config.bot_id ?? "")
+  const savedGroupAutoReply =
+    readGroupAutoReplyEnabled(channel.config_json) ?? false
+  const [groupAutoReplyEnabled, setGroupAutoReplyEnabled] =
+    useState(savedGroupAutoReply)
   const [clientId, setClientId] = useState(config.client_id ?? "")
   const [baseUrl] = useState(config.base_url ?? "")
   const [defaultAgentType, setDefaultAgentType] = useState<AgentType | null>(
@@ -127,6 +135,10 @@ export function EditChatChannelDialog({
           chatId,
           clientId,
           defaultAgentType,
+          groupAutoReplyEnabled:
+            groupAutoReplyEnabled === savedGroupAutoReply
+              ? undefined
+              : groupAutoReplyEnabled,
         }
       )
 
@@ -173,6 +185,8 @@ export function EditChatChannelDialog({
     baseUrl,
     clientId,
     defaultAgentType,
+    groupAutoReplyEnabled,
+    savedGroupAutoReply,
     dailyReportEnabled,
     dailyReportTime,
     onOpenChange,
@@ -256,6 +270,22 @@ export function EditChatChannelDialog({
             onEnabledChange={setDailyReportEnabled}
             onTimeChange={setDailyReportTime}
           />
+          {channel.channel_type === "wecom_ai_bot" && (
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="wecom-group-auto-reply"
+                className="text-xs font-medium"
+              >
+                {t("groupAutoReply")}
+              </label>
+              <Switch
+                id="wecom-group-auto-reply"
+                checked={groupAutoReplyEnabled}
+                onCheckedChange={setGroupAutoReplyEnabled}
+                disabled={loading}
+              />
+            </div>
+          )}
 
           {error && (
             <div className="rounded-md border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-400">

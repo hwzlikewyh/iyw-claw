@@ -902,6 +902,9 @@
     }
   },
   "SidebarDesign": {
+    "addProject": "Add project",
+    "remoteProjectPath": "Enter the project folder path on the remote computer",
+    "projectSelectionFailed": "The project could not be selected. Wait for the current operation to finish or close extra conversation tabs, then retry.",
     "workspace": "Workspace",
     "workbench": "Workbench",
     "newProject": "New project",
@@ -1523,8 +1526,8 @@
         "description": "Create a new conversation tab in current folder"
       },
       "open_folder": {
-        "title": "Open Folder",
-        "description": "Open folder picker and open in a new window"
+        "title": "Add project",
+        "description": "Choose or create a folder and use it as the current project"
       },
       "open_settings": {
         "title": "Open Settings",
@@ -3411,7 +3414,7 @@
     },
     "folderNameDropdown": {
       "fallbackFolderName": "Folder",
-      "openFolder": "Open Folder",
+      "openFolder": "Add project",
       "opened": "Opened",
       "recentOpen": "Recently Opened"
     },
@@ -4013,16 +4016,25 @@
           "sdkMissing": "{agent} SDK is not installed"
         },
         "backendErrors": {
-          "insufficientBalance": "Insufficient balance. Add funds and try again.",
-          "authenticationFailed": "Authentication failed. Check your account settings.",
-          "permissionDenied": "This account does not have permission to access the service.",
-          "rateLimited": "Too many requests. Try again later.",
-          "quotaExceeded": "The available quota has been used. Adjust it and try again.",
-          "modelUnavailable": "This model is unavailable. Activate it or choose another model.",
+          "insufficientBalance": "Insufficient points. Add funds or switch workspace, then try again.",
+          "authenticationFailed": "Sign-in or authentication failed. Sign in again and retry. If the issue persists, contact an administrator.",
+          "permissionDenied": "This account or workspace does not have access. Switch workspace or contact an administrator.",
+          "rateLimited": "Too many requests or concurrent tasks. Try again later.",
+          "quotaExceeded": "The available quota has been used. Adjust it, switch workspace, or contact your workspace administrator.",
+          "modelUnavailable": "This model is unavailable. Choose another model or contact an administrator to confirm access.",
           "requestTimeout": "The request timed out. Try again later.",
           "networkError": "No complete response was received from the service. Try again later.",
           "serviceUnavailable": "The service is temporarily unavailable. Try again later.",
           "requestFailed": "The request failed. Try again later.",
+          "workspaceSwitching": "The workspace switch is pending. Wait for it to finish, or refresh your account information and try again.",
+          "contextTooLong": "The conversation or input exceeds the model's context limit. Compact the context, reduce the input, or start a new conversation.",
+          "requestTooLarge": "This message or its attachments are too large. Reduce the content, use smaller files, or send them in batches.",
+          "contentRejected": "The model service rejected this request due to content restrictions. Adjust the input or attachments and try again.",
+          "modelOverloaded": "The model is busy. Try again later or choose another model.",
+          "sessionUnavailable": "This session has expired or cannot be restored. Reopen it, or start a new conversation if that fails.",
+          "toolProtocolError": "The model returned an incompatible tool call. Retry or choose a model that supports tools.",
+          "outputLimitReached": "This reply reached its length limit. Continue generating or split the task into smaller parts.",
+          "invalidRequest": "This model could not process the request. Adjust the input or attachments, or choose another model and try again.",
           "modelStreamInterrupted": "The model service disconnected mid-response, so this turn didn't finish. The connection is still usable, so you can retry or continue. If it keeps happening, try another model or try again later.",
           "sessionRebindRequired": "The runtime exited unexpectedly right after this conversation forked. The assistant couldn't determine which session to restore, so it didn't reconnect automatically. Reopen the conversation to continue.",
           "workerContentRecoveryFailed": "This turn has ended, but the complete output could not be verified. Open the conversation history to check the result.",
@@ -4064,6 +4076,76 @@
           "continuePrompt": "Continue completing the current task."
         },
         "modelNetwork": {
+          "host": {
+            "sample": "Application host · sampled at {time}",
+            "gateway": "Current route to model gateway",
+            "dns": "DNS {time} ms",
+            "tcp": "TCP handshake {time} ms",
+            "http": "HEAD / returned HTTP {code} in {time} ms",
+            "cpu": "Host CPU {percent}% over {time} ms",
+            "cpuUnknown": "Host CPU · no sample",
+            "ram": "Available memory {free} of {total} GiB · {state}",
+            "ramUnknown": "Memory · no sample",
+            "space": "Request temporary volume · {free} of {total} GiB free",
+            "spaceUnknown": "Request temporary volume · capacity unavailable",
+            "diskOk": "Temporary file, {bytes} bytes · write and flush {write} ms · read and verify {read} ms",
+            "diskError": "Temporary file {stage} failed · {reason}",
+            "osCode": "OS error {code}",
+            "unavailable": "Could not collect diagnostics from the application host",
+            "observed": "Current observation: {finding}",
+            "recorded": "Host checks for this failed request",
+            "highCpu": "CPU usage reached 90% in this sample",
+            "lowSpace": "Less than 256 MiB available on the request temporary volume",
+            "slowDisk": "Writing and flushing or reading the 4 KiB temporary file took at least 1 second",
+            "sampleFailure": {
+              "busy": "Previous disk check is still waiting for the OS",
+              "timeout": "Temporary volume check did not finish within 4 seconds",
+              "unavailable": "Disk read/write result unavailable"
+            },
+            "stage": {
+              "create": "creation",
+              "write": "write",
+              "sync": "flush",
+              "read": "read",
+              "verify": "verification"
+            },
+            "io": {
+              "full": "Temporary volume is full",
+              "denied": "Temporary file access denied",
+              "readonly": "Temporary filesystem is read-only",
+              "quota": "Temporary volume quota exhausted",
+              "io": "Temporary file I/O error"
+            },
+            "memory": {
+              "comfortable": "Memory reserve sufficient",
+              "shrinking": "Available memory below the app reserve",
+              "emergency": "Available memory below the emergency threshold",
+              "unknown": "Memory pressure unavailable"
+            },
+            "network": {
+              "configuration": "Gateway target or probe client unavailable",
+              "dns": "Gateway DNS lookup failed",
+              "dnsTimeout": "Gateway DNS lookup timed out after 2 s",
+              "tcp": "Could not connect to the gateway TCP port",
+              "tcpTimeout": "Gateway TCP handshake timed out after 2 s",
+              "tls": "Gateway TLS handshake or certificate verification failed",
+              "http": "No HTTP response headers from the gateway origin",
+              "httpTimeout": "No HTTP headers within the 3 s gateway probe deadline"
+            },
+            "reported": {
+              "full": "The request failed with a disk-full error.",
+              "quota": "The request failed because its storage quota was exhausted.",
+              "denied": "The local model gateway was denied access to request storage.",
+              "readonly": "The write failed because the filesystem is read-only.",
+              "memory": "The request reported a memory allocation failure.",
+              "storage": "The local model gateway encountered a request storage I/O error.",
+              "budget": "The local gateway exhausted its spool budget for concurrent requests.",
+              "dns": "The request reported a DNS lookup failure.",
+              "tls": "The request reported a TLS handshake or certificate failure.",
+              "connect": "The request failed to connect to its destination.",
+              "timeout": "The local gateway timed out requesting the cloud service."
+            }
+          },
           "reconnectWait": "Reconnect attempt {attempt}/{max}",
           "retryIn": "in {seconds, plural, one {# second} other {# seconds}}",
           "reconnectNow": "Reconnecting (attempt {attempt}/{max})…",
@@ -4075,43 +4157,45 @@
           "target": {
             "internet": "This computer to the test endpoint",
             "app_server": "This computer to the app server",
-            "server_outbound": "App server network"
+            "server_outbound": "App server to test endpoint"
           },
           "status": {
             "healthy": "Reachable",
             "slow": "Slow response",
             "failed": "Check failed",
-            "unknown": "Unknown"
+            "unknown": "Unknown",
+            "busy": "Another measurement was running. No sample was taken."
           },
           "latency": "{value} ms",
           "failure": {
-            "dns": "Name lookup failed. DNS on the current network may be unavailable.",
-            "timeout": "The connection timed out. The network may be congested or unstable.",
-            "tls": "A secure connection could not be established. Check the system clock and local security software.",
-            "refused": "The connection was refused. The destination service or proxy may not be running.",
-            "reset": "The connection was interrupted. Check the network path or proxy connection.",
-            "unavailable": "The network check did not complete, so the exact cause is unknown."
-          },
-          "action": {
-            "internet": "Check Wi-Fi or Ethernet, the router, and this computer’s VPN or proxy connection, then retry.",
-            "app_server": "Check this computer’s network, Wi-Fi or Ethernet, and proxy software.",
-            "server_outbound": "The app server or model service may be temporarily unavailable. Try again later."
+            "dns": "Name lookup failed",
+            "timeout": "The probe timed out",
+            "tls": "TLS handshake or certificate verification failed",
+            "refused": "Connection refused",
+            "reset": "Connection interrupted",
+            "unavailable": "The probe did not complete with a classified error"
           },
           "applicationProxy": "原助理 app proxy",
           "proxy": {
-            "enabled": "Enabled. If this computer’s check failed, make sure the proxy software is running and its settings are correct.",
-            "disabled": "The app proxy switch is off. System proxy and VPN/TUN status could not be confirmed.",
-            "unknown": "The app proxy setting could not be read. System proxy and VPN/TUN status could not be confirmed either."
+            "enabled": "On",
+            "disabled": "Off",
+            "unknown": "Could not read app settings"
           },
-          "summary": {
-            "localNetworkAndProxy": "This computer could not reach the test endpoint, and the 原助理 app proxy is enabled. First check that the proxy software is running and configured correctly, then check Wi-Fi or Ethernet and the router.",
-            "localNetwork": "This computer could not reach the test endpoint. Check Wi-Fi or Ethernet, the router, and this computer’s VPN or proxy, then retry.",
-            "clientOrServer": "This computer could not connect to the app server, so the local network and server connection cannot be distinguished. Check Wi-Fi or Ethernet and the proxy, then retry.",
-            "remoteConnection": "This computer can reach the test endpoint but not the app server. Check the remote address or this computer’s proxy, then try again later.",
-            "server": "This computer’s network check completed. The issue may be with the app server or model service. Try again later.",
-            "slow": "This computer is reachable, but responses are slow and may affect model connections. Check the current network or proxy route.",
-            "unknown": "The exact cause is unknown. Check this computer’s network and retry.",
-            "reachable": "This computer’s network check passed. The interruption may be at the app server or model service."
+          "gateway": {
+            "timeout": "The local model gateway received HTTP 504 from the cloud. The cloud gateway reported a timeout waiting for its upstream. Identifying the service that timed out requires the server log for this request.",
+            "unavailable": "The local model gateway received HTTP 503 from the cloud. The service reported that it could not handle this model request.",
+            "badResponse": "The local model gateway received HTTP 502 from the cloud. The cloud gateway reported an invalid upstream response."
+          },
+          "windows": {
+            "on": "On",
+            "off": "Off",
+            "unreadable": "Could not read",
+            "manual": "Windows manual proxy · {state}",
+            "pac": "Windows automatic configuration script (PAC) · {state}",
+            "listening": "Proxy {address} · TCP connection succeeded",
+            "unreachable": "Proxy {address} · TCP connection failed",
+            "tunnelReadFailed": "Windows tunnel interfaces · Could not read interface list",
+            "tunnels": "Active VPN, PPP or tunnel interfaces identified by Windows · {count}"
           }
         },
         "claudeApiRetry": {
@@ -5435,11 +5519,11 @@
       "showRemainingLines": "Show {count} more lines"
     },
     "conversationContextBar": {
-      "folderTitle": "Working folder",
+      "folderTitle": "Current project",
       "branchTitle": "Working branch",
-      "searchFolder": "Search folder...",
+      "searchFolder": "Search projects...",
       "searchBranch": "Search branch...",
-      "noFolders": "No folders",
+      "noFolders": "No projects",
       "noBranches": "No branches",
       "noBranch": "(no branch)",
       "chatModeLabel": "No-folder mode",
@@ -5627,6 +5711,8 @@
     "defaultAgent": "Default Agent",
     "defaultAgentNone": "Follow folder default",
     "defaultAgentHint": "Messages in this channel chat with this agent — no commands needed. Only installed agents are listed.",
+    "groupAutoReply": "Automatically reply in group chats",
+    "groupAutoReplyHint": "When off, group mentions are still saved to the local message log.",
     "dailyReport": "Daily Report",
     "dailyReportTime": "Report Time",
     "nameRequired": "Channel name is required.",

@@ -1,19 +1,23 @@
 "use client"
 
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { AlertTriangle, ChevronDown, Loader2 } from "lucide-react"
+import { AlertTriangle, Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 
+import { NetworkDiagnosisDetails } from "./model-network-details"
 import { useConnection } from "@/hooks/use-connection"
 import { useSessionActivity } from "@/hooks/use-session-activity"
 import { useVisibleNow } from "@/hooks/use-visible-now"
 import type { ObservedSessionActivity } from "@/lib/session-activity"
+import {
+  hostFinding,
+  reportedRequestCause,
+} from "@/lib/request-host-diagnostics"
 import { classifyAgentRuntimeError } from "@/lib/agent-runtime-error"
 import {
   clearModelNetworkDiagnosis,
   getModelNetworkDiagnosis,
   type ModelNetworkDiagnosis,
-  type NetworkProbeStatus,
 } from "@/lib/model-network-diagnostics"
 import { cn } from "@/lib/utils"
 
@@ -23,6 +27,8 @@ const NETWORK_ERROR_KINDS = new Set([
   "networkError",
   "requestTimeout",
   "serviceUnavailable",
+  "modelOverloaded",
+  "modelStreamInterrupted",
 ])
 const NETWORK_ERROR_KEYS = [
   "backendErrors.networkError",
@@ -61,20 +67,32 @@ function isModelNetworkError(
   )
 }
 
-export function ModelNetworkStatus({ contextKey }: { contextKey: string }) {
+export function ModelNetworkStatus({
+  contextKey,
+  recordedFailure,
+  recordedCategory,
+}: {
+  contextKey: string
+  recordedFailure?: string
+  recordedCategory?: string
+}) {
   const t = useTranslations("Folder.chat.acpConnections")
   const { error, loadError, status } = useConnection(contextKey)
   const activity = useSessionActivity(contextKey)
   const retry = activity?.snapshot
   const retrying = status === "prompting" && Boolean(retry?.retrying_since)
   const attempt = retry?.retry_attempt
+  const reported = reportedRequestCause(recordedFailure ?? error)
   const networkError =
     !loadError &&
-    isModelNetworkError(
-      error,
-      NETWORK_ERROR_KEYS.map((key) => t(key))
-    )
+    (Boolean(reported) ||
+      recordedCategory === "connection" ||
+      isModelNetworkError(
+        recordedFailure ?? error,
+        NETWORK_ERROR_KEYS.map((key) => t(key))
+      ))
   const gatewayRetry =
+    !recordedFailure &&
     retrying &&
     activity &&
     retry?.retry_at &&
@@ -90,16 +108,18 @@ export function ModelNetworkStatus({ contextKey }: { contextKey: string }) {
   const networkIssue =
     networkError ||
     Boolean(gatewayRetry) ||
-    (retrying && (!retryReason || NETWORK_RETRY_REASONS.has(retryReason)))
+    (!recordedFailure &&
+      retrying &&
+      (!retryReason || NETWORK_RETRY_REASONS.has(retryReason)))
   const diagnosisScope = useMemo(
     () => ({ contextKey, networkIssue }),
     [contextKey, networkIssue]
   )
 
   const [diagnosisState, setDiagnosisState] = useState<{
-    scope: typeof diagnosisScope
+    scope: typeof diagnosisScope | null
     diagnosis: ModelNetworkDiagnosis | null
-  }>({ scope: diagnosisScope, diagnosis: null })
+  }>({ scope: null, diagnosis: null })
 
   useEffect(() => {
     let cancelled = false
@@ -119,9 +139,9 @@ export function ModelNetworkStatus({ contextKey }: { contextKey: string }) {
     return () => {
       cancelled = true
     }
-  }, [contextKey, diagnosisScope, networkIssue])
+  }, [contextKey, diagnosisScope, networkIssue, attempt])
 
-  if (!retrying && !networkError) return null
+  if ((recordedFailure || !retrying) && !networkError) return null
 
   const severe = (attempt ?? 0) >= SEVERE_RETRY_ATTEMPTS
   const message = networkError
@@ -131,7 +151,15 @@ export function ModelNetworkStatus({ contextKey }: { contextKey: string }) {
   return (
     <ModelNetworkBanner
       message={
-        gatewayRetry ? <GatewayRetryMessage {...gatewayRetry} /> : message
+        reported && !recordedFailure ? (
+          t(`modelNetwork.host.reported.${reported}`)
+        ) : gatewayRetry ? (
+          <GatewayRetryMessage {...gatewayRetry} />
+        ) : recordedFailure ? (
+          t("modelNetwork.host.recorded")
+        ) : (
+          message
+        )
       }
       networkError={networkError && !gatewayRetry}
       severe={severe}
@@ -147,6 +175,7 @@ export function ModelNetworkStatus({ contextKey }: { contextKey: string }) {
           ? diagnosisState.diagnosis
           : null
       }
+      gatewayStatus={gatewayRetry ? retryReason?.split(" · ", 1)[0] : null}
       diagnosisLoading={networkIssue && diagnosisState.scope !== diagnosisScope}
     />
   )
@@ -185,6 +214,7 @@ function ModelNetworkBanner({
   attempts,
   diagnosis,
   diagnosisLoading,
+  gatewayStatus,
 }: {
   message: ReactNode
   networkError: boolean
@@ -192,9 +222,19 @@ function ModelNetworkBanner({
   attempts: string | null
   diagnosis: ModelNetworkDiagnosis | null
   diagnosisLoading: boolean
+  gatewayStatus?: string | null
 }) {
   const t = useTranslations("Folder.chat.acpConnections.modelNetwork")
+  const gateway =
+    gatewayStatus === "HTTP 504"
+      ? "gateway.timeout"
+      : gatewayStatus === "HTTP 503"
+        ? "gateway.unavailable"
+        : gatewayStatus === "HTTP 502"
+          ? "gateway.badResponse"
+          : null
   const Icon = networkError || severe ? AlertTriangle : Loader2
+  const finding = diagnosis?.host && hostFinding(diagnosis.host)
   return (
     <div
       role={networkError || severe ? "alert" : "status"}
@@ -219,86 +259,14 @@ function ModelNetworkBanner({
           {attempts && <span className="ms-2 opacity-80">{attempts}</span>}
         </p>
       </div>
+      {gateway && <p className="mt-2 leading-relaxed">{t(gateway)}</p>}
+      {finding && (
+        <p className="mt-2 leading-relaxed">
+          {t("host.observed", { finding: t(`host.${finding}`) })}
+        </p>
+      )}
       {diagnosisLoading ? <p className="mt-2">{t("checking")}</p> : null}
       {diagnosis ? <NetworkDiagnosisDetails diagnosis={diagnosis} /> : null}
     </div>
   )
-}
-
-function NetworkDiagnosisDetails({
-  diagnosis,
-}: {
-  diagnosis: ModelNetworkDiagnosis
-}) {
-  const t = useTranslations("Folder.chat.acpConnections.modelNetwork")
-  return (
-    <details className="mt-2 border-t border-current/15 pt-2">
-      <summary className="flex cursor-pointer list-none items-center gap-1 font-medium">
-        <ChevronDown aria-hidden="true" className="size-3.5" />
-        {t("details")}
-      </summary>
-      <div className="mt-2 space-y-2 ps-5 leading-relaxed">
-        <ProbeDetail status={diagnosis.client} />
-        {diagnosis.appServer && <ProbeDetail status={diagnosis.appServer} />}
-        {diagnosis.server && <ProbeDetail status={diagnosis.server} />}
-        <p>
-          <span className="font-medium">{t("applicationProxy")}</span>{" "}
-          {t(`proxy.${diagnosis.applicationProxy}`)}
-        </p>
-        <p className="text-muted-foreground">
-          {t(summarizeDiagnosis(diagnosis))}
-        </p>
-      </div>
-    </details>
-  )
-}
-
-function ProbeDetail({ status }: { status: NetworkProbeStatus }) {
-  const t = useTranslations("Folder.chat.acpConnections.modelNetwork")
-  const value = t(`status.${status.status}`)
-  const latency =
-    status.elapsedMs === undefined
-      ? ""
-      : t("latency", { value: status.elapsedMs })
-  const failure = status.failure ? t(`failure.${status.failure}`) : ""
-  return (
-    <p>
-      <span className="font-medium">{t(`target.${status.target}`)}</span>{" "}
-      {value}
-      {latency ? ` (${latency})` : ""}
-      {failure ? `: ${failure}` : ""}
-      {status.status === "failed" ? ` ${t(`action.${status.target}`)}` : ""}
-    </p>
-  )
-}
-
-function summarizeDiagnosis(diagnosis: ModelNetworkDiagnosis) {
-  if (
-    diagnosis.client.target === "app_server" &&
-    diagnosis.client.status === "failed"
-  ) {
-    return "summary.clientOrServer" as const
-  }
-  if (
-    diagnosis.appServer?.status === "failed" &&
-    diagnosis.client.status !== "failed" &&
-    diagnosis.client.status !== "unknown"
-  ) {
-    return "summary.remoteConnection" as const
-  }
-  if (
-    diagnosis.client.status === "failed" &&
-    diagnosis.applicationProxy === "enabled"
-  ) {
-    return "summary.localNetworkAndProxy" as const
-  }
-  if (diagnosis.client.status === "failed") {
-    return "summary.localNetwork" as const
-  }
-  if (diagnosis.server?.status === "failed") {
-    return "summary.server" as const
-  }
-  if (diagnosis.client.status === "slow") return "summary.slow" as const
-  if (diagnosis.client.status === "unknown") return "summary.unknown" as const
-  return "summary.reachable" as const
 }

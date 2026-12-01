@@ -32,20 +32,6 @@
           "show"
         ]
       }
-    },
-    {
-      "command": {
-        "program": "lark-cli",
-        "args": [
-          "auth",
-          "login",
-          "--recommend"
-        ]
-      },
-      "successCodes": [
-        0,
-        3
-      ]
     }
   ],
   "logout": [

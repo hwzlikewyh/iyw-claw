@@ -24,6 +24,8 @@ pub struct ChatChannelConfigPatch {
     #[serde(deserialize_with = "deserialize_double_option")]
     pub bot_id: Option<Option<String>>,
     #[serde(deserialize_with = "deserialize_double_option")]
+    pub group_auto_reply_enabled: Option<Option<bool>>,
+    #[serde(deserialize_with = "deserialize_double_option")]
     pub client_id: Option<Option<String>>,
     #[serde(deserialize_with = "deserialize_double_option")]
     pub corp_id: Option<Option<String>>,
@@ -100,6 +102,7 @@ pub fn apply_config_patch(
     set_or_clear(&mut map, "app_id", patch.app_id.as_ref());
     set_or_clear(&mut map, "lark_region", patch.lark_region.as_ref());
     set_or_clear(&mut map, "bot_id", patch.bot_id.as_ref());
+    set_or_clear(&mut map, super::group_replies::CONFIG_KEY, patch.group_auto_reply_enabled.as_ref());
     set_or_clear(&mut map, "client_id", patch.client_id.as_ref());
     set_or_clear(&mut map, "corp_id", patch.corp_id.as_ref());
     set_or_clear(&mut map, "agent_id", patch.agent_id.as_ref());

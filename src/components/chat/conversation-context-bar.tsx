@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronRight,
   Folder,
+  FolderPlus,
   GitBranch,
   Loader2,
   MessageSquare,
@@ -57,6 +58,7 @@ import {
   resolvePickerSelectedFolderId,
 } from "@/lib/folder-display"
 import { useSwitchToBranch } from "@/hooks/use-switch-to-branch"
+import { useProjectActions } from "@/components/layout/use-new-project"
 
 interface ConversationContextBarProps {
   extraContent?: React.ReactNode
@@ -139,7 +141,8 @@ export const ConversationFolderBranchPicker = memo(
     const t = useTranslations("Folder.conversationContextBar")
     const tabs = useTabStore((s) => s.tabs)
     const activeTabId = useTabStore((s) => s.activeTabId)
-    const { openNewConversationTab, openChatModeTab } = useTabActions()
+    const { openChatModeTab, switchTab } = useTabActions()
+    const { pending, addProject, selectProject } = useProjectActions()
     const folders = useAppWorkspaceStore((s) => s.folders)
     const allFolders = useAppWorkspaceStore((s) => s.allFolders)
     const branches = useAppWorkspaceStore((s) => s.branches)
@@ -205,17 +208,10 @@ export const ConversationFolderBranchPicker = memo(
             const target = folders.find((f) => f.id === folderId)
             if (!target) return
             try {
-              // Route through openNewConversationTab so the target folder's
-              // saved default agent is applied. The function's existing-
-              // draft branch reuses ownTab via the singleton invariant and
-              // runs the disconnect-then-patch dance for folder+agent
-              // changes. `inheritFromActive: true` preserves the user's
-              // current agent when the target folder has no pinned default
-              // — "I'm switching folders, keep my workflow".
-              openNewConversationTab(target.id, target.path, {
-                inheritFromActive: true,
-              })
-              toast.success(t("toasts.folderChanged", { name: target.name }))
+              switchTab(ownTab.id)
+              if (await selectProject(target)) {
+                toast.success(t("toasts.folderChanged", { name: target.name }))
+              }
             } catch (err) {
               console.error(
                 "[ConversationFolderBranchPicker] switch folder failed:",
@@ -228,10 +224,15 @@ export const ConversationFolderBranchPicker = memo(
           labelSearch={t("searchFolder")}
           labelChatMode={t("chatModeLabel")}
           isChatMode={isChatMode}
+          pending={pending}
+          onAddProject={() => {
+            switchTab(ownTab.id)
+            void addProject()
+          }}
           onSelectChatMode={() => {
             try {
+              switchTab(ownTab.id)
               openChatModeTab()
-              toast.success(t("toasts.switchedToChatMode"))
             } catch (err) {
               console.error(
                 "[ConversationFolderBranchPicker] switch to chat mode failed:",
@@ -314,6 +315,8 @@ interface FolderPickerProps {
   isChatMode: boolean
   /** Select folderless chat mode. */
   onSelectChatMode: () => void
+  pending: boolean
+  onAddProject: () => void
 }
 
 const FolderPicker = memo(function FolderPicker({
@@ -327,13 +330,18 @@ const FolderPicker = memo(function FolderPicker({
   labelChatMode,
   isChatMode,
   onSelectChatMode,
+  pending,
+  onAddProject,
 }: FolderPickerProps) {
+  const t = useTranslations("SidebarDesign")
   const [open, setOpen] = useState(false)
 
   const trigger = (
     <Button
       variant="ghost"
       size="xs"
+      disabled={pending}
+      aria-busy={pending}
       title={title}
       // `px-1.5` (rem scale, so it tracks UI zoom) matches the composer "+"
       // button's icon breathing room; paired with the row's `pl-2` it lands the
@@ -359,6 +367,7 @@ const FolderPicker = memo(function FolderPicker({
                 <CommandItem
                   key={f.id}
                   value={`${f.name} ${f.path}`}
+                  disabled={pending}
                   onSelect={() => {
                     setOpen(false)
                     void onSelect(f.id)
@@ -381,8 +390,21 @@ const FolderPicker = memo(function FolderPicker({
               <CommandSeparator />
               <CommandGroup forceMount>
                 <CommandItem
+                  value="__add_project__"
+                  forceMount
+                  disabled={pending}
+                  onSelect={() => {
+                    setOpen(false)
+                    onAddProject()
+                  }}
+                >
+                  <FolderPlus className="h-4 w-4" />
+                  <span>{t("addProject")}</span>
+                </CommandItem>
+                <CommandItem
                   value="__chat_mode__ no folder chat mode"
                   forceMount
+                  disabled={pending}
                   onSelect={() => {
                     setOpen(false)
                     onSelectChatMode()

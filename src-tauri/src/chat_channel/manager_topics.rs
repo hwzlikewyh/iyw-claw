@@ -75,7 +75,7 @@ impl ChatChannelManager {
         super::outbound::send(
             self,
             target,
-            super::outbound::Content::Text(message.clone()),
+            super::outbound::Content::Text(message.clone().for_delivery()?),
         )
         .await
     }
@@ -88,7 +88,10 @@ impl ChatChannelManager {
         super::outbound::send(
             self,
             target,
-            super::outbound::Content::Progress(RichMessage::info(progress.0), progress.1),
+            super::outbound::Content::Progress(
+                RichMessage::info(progress.0).for_delivery()?,
+                progress.1,
+            ),
         )
         .await
     }
@@ -98,11 +101,16 @@ impl ChatChannelManager {
         target: &ChannelMessageTarget,
         message: &InteractiveMessage,
     ) -> Result<SentMessageId, ChatChannelError> {
+        let mut message = message.clone();
+        message.remove_internal_comments();
+        if message.base.is_silent() && message.buttons.is_empty() {
+            return Err(ChatChannelError::ConfigurationInvalid("EMPTY_MESSAGE".into()));
+        }
         match self.backend_for(target.channel_id).await {
             Ok(backend)
                 if backend.status().await == super::types::ChannelConnectionStatus::Connected =>
             {
-                backend.send_interactive_message_to(message, target).await
+                backend.send_interactive_message_to(&message, target).await
             }
             _ => {
                 self.send_to_target(target, &message.to_rich_fallback())

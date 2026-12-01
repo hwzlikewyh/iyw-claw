@@ -1397,7 +1397,7 @@ async fn flush_progress(
 }
 
 fn sanitize_channel_content(content: &str) -> String {
-    content
+    crate::user_memory::visible_text(content)
         .lines()
         .filter(|line| !is_internal_process_line(line))
         .collect::<Vec<_>>()

@@ -123,6 +123,7 @@ pub fn build_router(
         )
         .merge(handlers::computer_routes::routes())
         .route("/health", post(health_check))
+        .route("/inspect_request_host", post(handlers::network_diagnostics::inspect_request_host))
         .route(
             "/get_network_traffic",
             post(handlers::network_diagnostics::get_network_traffic),

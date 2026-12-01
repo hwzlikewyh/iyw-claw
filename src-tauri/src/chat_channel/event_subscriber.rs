@@ -263,7 +263,7 @@ async fn process_envelope(
     last_push: &mut HashMap<(i32, String), Instant>,
     webhook_client: &reqwest::Client,
 ) {
-    let Some((event_type, msg)) = parse_acp_event(&envelope.payload, config.lang) else {
+    let Some((event_type, mut msg)) = parse_acp_event(&envelope.payload, config.lang) else {
         return;
     };
 
@@ -293,6 +293,7 @@ async fn process_envelope(
     if !im_allowed && !webhook_allowed {
         return;
     }
+    msg.remove_internal_comments();
 
     // A permission request from a session that was started FROM a chat channel
     // is already handled interactively (with `/approve`, `/deny`) by the session

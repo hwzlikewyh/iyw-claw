@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect } from "react"
 import {
   EllipsisVertical,
   Menu,
@@ -10,18 +10,15 @@ import {
   SquareTerminal,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useActiveFolder } from "@/contexts/active-folder-context"
-import { isDesktop, isLocalDesktop, openFileDialog } from "@/lib/platform"
+import { isLocalDesktop } from "@/lib/platform"
 import { openSettingsWindow } from "@/lib/api"
-import { getActiveRemoteConnectionId } from "@/lib/transport"
 import { Button } from "@/components/ui/button"
 import { AppIcon } from "@/components/app-icon"
 import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useRightPanelToggle } from "@/hooks/use-right-panel-toggle"
 import { useTerminalContext } from "@/contexts/terminal-context"
-import { useTabActions } from "@/contexts/tab-context"
-import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
+import { useProjectActions } from "./use-new-project"
 import { useSearchDialog } from "@/contexts/search-dialog-context"
 import { useIsMac } from "@/hooks/use-is-mac"
 import { useShortcutSettings } from "@/hooks/use-shortcut-settings"
@@ -37,7 +34,6 @@ import { TitleBarUpdateControl } from "./title-bar-update-control"
 import { BrowserTitleButton } from "./folder-title-bar-browser-button"
 import { NetworkStatusBar } from "./network-status-bar"
 import { SearchCommandDialog } from "@/components/conversations/search-command-dialog"
-import { DirectoryBrowserDialog } from "@/components/shared/directory-browser-dialog"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useBrowser } from "@/contexts/browser-context"
 import { useBrowserVisibility } from "@/hooks/use-browser-visibility"
@@ -54,19 +50,16 @@ const APP_BRAND_WITH_VERSION = `${APP_NAME} v${packageJson.version}`
 
 export function FolderTitleBar() {
   const tTitleBar = useTranslations("Folder.folderTitleBar")
-  const openFolder = useAppWorkspaceStore((s) => s.openFolder)
+  const { addProject: handleOpenFolder, newConversation } = useProjectActions()
   const { activeFolder } = useActiveFolder()
   const { toggle } = useSidebarContext()
   const { isOpen: auxPanelOpen, toggle: toggleAuxPanel } = useRightPanelToggle()
   const { toggle: toggleTerminal } = useTerminalContext()
-  const { openChatModeTab } = useTabActions()
-  const { openConversations } = useWorkbenchRoute()
   const isMac = useIsMac()
   const { shortcuts } = useShortcutSettings()
   // Search open-state is shared (see search-dialog-context): this always-mounted
   // title bar owns the trigger, dialog, and the ⌘K shortcut.
   const { open: searchOpen, setOpen: setSearchOpen } = useSearchDialog()
-  const [directoryBrowserOpen, setDirectoryBrowserOpen] = useState(false)
   const browserVisible = useBrowserVisibility()
   const {
     isOpen: sharedBrowserOpen,
@@ -81,29 +74,6 @@ export function FolderTitleBar() {
     label: tTitleBar("toggleAuxPanel"),
     shortcut: formatShortcutLabel(shortcuts.toggle_aux_panel, isMac),
   })
-
-  const handleOpenFolder = useCallback(async () => {
-    // See NewFolderDropdown / SidebarConversationList for the same logic:
-    // the native Tauri dialog browses the LOCAL filesystem, so when the
-    // user is bound to a remote workspace we must fall through to the
-    // in-app DirectoryBrowserDialog (which browses the remote host via
-    // the proxied `list_directory_entries`).
-    if (isDesktop() && getActiveRemoteConnectionId() === null) {
-      try {
-        const result = await openFileDialog({
-          directory: true,
-          multiple: false,
-        })
-        if (!result) return
-        const selected = Array.isArray(result) ? result[0] : result
-        await openFolder(selected)
-      } catch (err) {
-        console.error("[FolderTitleBar] failed to open folder:", err)
-      }
-    } else {
-      setDirectoryBrowserOpen(true)
-    }
-  }, [openFolder])
 
   const handleOpenSettings = useCallback(() => {
     openSettingsWindow("appearance").catch((err) => {
@@ -130,10 +100,7 @@ export function FolderTitleBar() {
       }
       if (matchShortcutEvent(e, shortcuts.new_conversation)) {
         e.preventDefault()
-        // Return to the conversation workspace if a route (e.g. Automations)
-        // was covering the content region, else the new tab opens unseen.
-        openConversations()
-        openChatModeTab()
+        void newConversation()
         return
       }
       if (matchShortcutEvent(e, shortcuts.open_folder)) {
@@ -151,8 +118,7 @@ export function FolderTitleBar() {
   }, [
     handleOpenFolder,
     handleOpenSettings,
-    openConversations,
-    openChatModeTab,
+    newConversation,
     setSearchOpen,
     shortcuts,
     toggle,
@@ -290,15 +256,6 @@ export function FolderTitleBar() {
         }
       />
       <SearchCommandDialog open={searchOpen} onOpenChange={setSearchOpen} />
-      <DirectoryBrowserDialog
-        open={directoryBrowserOpen}
-        onOpenChange={setDirectoryBrowserOpen}
-        onSelect={(path) => {
-          openFolder(path).catch((err) => {
-            console.error("[FolderTitleBar] failed to open folder:", err)
-          })
-        }}
-      />
     </>
   )
 }
