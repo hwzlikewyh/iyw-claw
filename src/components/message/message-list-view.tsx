@@ -810,6 +810,7 @@ export function MessageListView({
         toolProtocolError: backendErrorT("toolProtocolError"),
         outputLimitReached: backendErrorT("outputLimitReached"),
         modelStreamInterrupted: backendErrorT("modelStreamInterrupted"),
+        imageDownloadFailed: backendErrorT("imageDownloadFailed"),
         invalidRequest: backendErrorT("invalidRequest"),
       },
     }),

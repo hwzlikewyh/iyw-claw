@@ -680,7 +680,17 @@ impl AgentConnection {
         }
     }
 
-    pub fn request_disconnect(&self) {
+    pub fn request_disconnect(&self, source: &str) {
+        {
+            let state = self.state.try_read().ok();
+            tracing::info!(
+                connection_id = self.id, source,
+                conversation_id = state.as_ref().and_then(|s| s.conversation_id),
+                turn_active = state.as_ref().map(|s| s.turn_in_flight || s.turn_completion_pending),
+                state_available = state.is_some(),
+                "[ACP] disconnect requested"
+            );
+        }
         let command_queued = match self.cmd_tx.try_send(ConnectionCommand::Disconnect) {
             Ok(()) => true,
             Err(error) => {

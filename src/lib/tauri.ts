@@ -189,8 +189,11 @@ export async function acpRespondPermission(
   })
 }
 
-export async function acpDisconnect(connectionId: string): Promise<void> {
-  return invoke("acp_disconnect", { connectionId })
+export async function acpDisconnect(
+  connectionId: string,
+  source?: import("./api").DisconnectSource
+): Promise<void> {
+  return invoke("acp_disconnect", { connectionId, source })
 }
 
 export async function acpListConnections(): Promise<ConnectionInfo[]> {

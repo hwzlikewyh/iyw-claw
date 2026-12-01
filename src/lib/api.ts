@@ -554,8 +554,21 @@ export async function acpRespondChannelConfirmation(
   })
 }
 
-export async function acpDisconnect(connectionId: string): Promise<void> {
-  return getTransport().call("acp_disconnect", { connectionId })
+export type DisconnectSource =
+  | "session_disconnect"
+  | "view_unmount"
+  | "provider_unmount"
+  | "preview_replaced"
+  | "input_resume_failed"
+  | "connect_abandoned"
+  | "connect_superseded"
+  | "disconnect_all"
+
+export async function acpDisconnect(
+  connectionId: string,
+  source?: DisconnectSource
+): Promise<void> {
+  return getTransport().call("acp_disconnect", { connectionId, source })
 }
 
 export async function acpDisconnectForReplacement(
