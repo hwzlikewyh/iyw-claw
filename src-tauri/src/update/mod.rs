@@ -13,6 +13,8 @@
 
 #[cfg(feature = "tauri-runtime")]
 pub mod desktop;
+#[cfg(all(feature = "tauri-runtime", target_os = "linux"))]
+mod linux_extracted;
 #[cfg(feature = "tauri-runtime")]
 pub mod manual;
 #[cfg(feature = "tauri-runtime")]
@@ -39,6 +41,7 @@ pub mod digest;
 pub mod install;
 pub mod offer;
 pub mod preferences;
+pub mod promotion;
 pub mod release;
 pub mod runtime;
 pub mod scheduler;

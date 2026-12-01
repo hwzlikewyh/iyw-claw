@@ -5,6 +5,10 @@ description: "Use this skill any time a .pptx file is involved -- as input, outp
 
 # OfficeCLI PPTX Skill
 
+For a new text presentation, the embedded OfficeCLI can fill the `slides` layout in one call: `officecli create deck.pptx --template slides --input content.json`. The input is `{"title":"Roadmap","sections":[{"heading":"Next steps","paragraphs":["Pilot in June."]}]}`. Longer sections flow onto additional slides. Use `spotlight` for a dark stage deck or `split` for side-by-side headings and explanations. The same input supports all three layouts. Supply `--accent RRGGBB` or `--compact` when requested. Choose a layout only when the structure fits. Review the result once and correct concrete issues. Keep user-supplied designs and use custom authoring for other structures.
+
+For one text box, use `officecli style deck.pptx "/slide[1]/shape[2]" display`. Metric emphasizes a number and kicker sets a short label. Multiple styles can share a batch with content edits.
+
 ## Setup
 
 If `officecli` is missing:

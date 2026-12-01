@@ -64,6 +64,7 @@ pub fn bundled_skill(name: &str) -> Result<String, HandlerError> {
 #[command(after_help = "\
 EXAMPLES:
   officecli create demo.docx                  Create a blank Word document
+  officecli create demo.docx --template brief --input content.json  Fill a built-in layout
   officecli convert old.doc                   Convert legacy .doc to .docx
   officecli convert old.xls -o new.xlsx       Convert with explicit output path
   officecli convert page.html -o report.docx  Convert semantic HTML to a new document
@@ -156,6 +157,7 @@ pub fn run(args: Vec<std::ffi::OsString>) {
         commands::Command::Get(cmd) => commands::handle_get(cmd, format),
         commands::Command::Query(cmd) => commands::handle_query(cmd, format),
         commands::Command::Set(cmd) => commands::handle_set(cmd, format),
+        commands::Command::Style(cmd) => commands::style::handle(cmd),
         commands::Command::Add(cmd) => commands::handle_add(cmd, format),
         commands::Command::AddPart(cmd) => commands::handle_add_part(cmd, format),
         commands::Command::Remove(cmd) => commands::handle_remove(cmd, format),
