@@ -32,6 +32,7 @@ function useRuntimeErrorMessages() {
     toolProtocolError: t("toolProtocolError"),
     outputLimitReached: t("outputLimitReached"),
     modelStreamInterrupted: t("modelStreamInterrupted"),
+    imageDownloadFailed: t("imageDownloadFailed"),
     invalidRequest: t("invalidRequest"),
   }
 }

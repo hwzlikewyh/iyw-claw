@@ -511,7 +511,7 @@ impl AutomationEngine {
         {
             Ok(id) => id,
             Err(error) => {
-                let _ = self.manager.disconnect(&conn_id).await;
+                let _ = self.manager.disconnect_with_source(&conn_id, "automation_conversation_failed").await;
                 return Err(format!("failed to create automation conversation: {error}"));
             }
         };
@@ -548,7 +548,7 @@ impl AutomationEngine {
         // not when it ran before this row existed); the run stays cancelled.
         if run_no_longer_running(&self.db.conn, run_id).await {
             self.index.lock().await.remove(&conn_id);
-            let _ = self.manager.disconnect(&conn_id).await;
+            let _ = self.manager.disconnect_with_source(&conn_id, "automation_cancelled").await;
             self.cancel_conversation(conversation_id).await;
             return Ok(());
         }
@@ -569,7 +569,7 @@ impl AutomationEngine {
             Ok(_) => Ok(()),
             Err(e) => {
                 self.index.lock().await.remove(&conn_id);
-                let _ = self.manager.disconnect(&conn_id).await;
+                let _ = self.manager.disconnect_with_source(&conn_id, "automation_prompt_failed").await;
                 // The conversation row was created `InProgress`; with the prompt
                 // never sent and the connection gone, no TurnComplete will flip it
                 // and reconcile won't revisit a Failed run — so flip it terminal
@@ -777,7 +777,7 @@ impl AutomationEngine {
         // One prompt, one turn, then disconnect (last_assistant_text is cleared
         // at the next turn start, so an automation connection is never reused).
         self.index.lock().await.remove(&conn_id);
-        let _ = self.manager.disconnect(&conn_id).await;
+        let _ = self.manager.disconnect_with_source(&conn_id, "automation_turn_cleanup").await;
 
         if let Ok(true) = settled {
             if status == AutomationRunStatus::Succeeded {
@@ -1096,7 +1096,7 @@ impl AutomationEngine {
         if let Some(conn_id) = conn_id {
             let _ = self.manager.cancel(&self.db.conn, &conn_id).await;
             self.index.lock().await.remove(&conn_id);
-            let _ = self.manager.disconnect(&conn_id).await;
+            let _ = self.manager.disconnect_with_source(&conn_id, "automation_cancelled").await;
         }
 
         // Converge the produced conversation. A run with no live worker (lost

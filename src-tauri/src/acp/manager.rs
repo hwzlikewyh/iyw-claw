@@ -3076,21 +3076,40 @@ impl ConnectionManager {
     }
 
     pub async fn disconnect(&self, conn_id: &str) -> Result<(), AcpError> {
+        self.disconnect_with_source(conn_id, "runtime_request").await
+    }
+
+    pub(crate) async fn disconnect_from_client(
+        &self,
+        conn_id: &str,
+        source: Option<&str>,
+    ) -> Result<(), AcpError> {
+        let source = match source {
+            Some(
+                s @ ("session_disconnect" | "view_unmount" | "provider_unmount" | "preview_replaced"
+                | "input_resume_failed" | "connect_abandoned" | "connect_superseded" | "disconnect_all"),
+            ) => s,
+            _ => "explicit_request",
+        };
+        self.disconnect_with_source(conn_id, source).await
+    }
+
+    pub(crate) async fn disconnect_with_source(
+        &self,
+        conn_id: &str,
+        source: &str,
+    ) -> Result<(), AcpError> {
         let connection = {
             let mut connections = self.connections.lock().await;
             connections.remove(conn_id)
         };
         if let Some(connection) = connection {
-            tracing::info!(
-                connection_id = conn_id,
-                source = "explicit_request",
-                "[ACP] disconnect requested"
-            );
-            connection.request_disconnect();
+            connection.request_disconnect(source);
             Ok(())
         } else {
             tracing::warn!(
                 connection_id = conn_id,
+                source,
                 "[ACP] disconnect ignored because connection was not found"
             );
             Err(AcpError::ConnectionNotFound(conn_id.into()))
@@ -3103,10 +3122,8 @@ impl ConnectionManager {
             std::mem::take(&mut *connections)
         };
         let disconnected = connections.len();
-        for (connection_id, connection) in connections {
-            tracing::info!(connection_id, source = "account_session_change",
-                "[ACP] disconnect requested");
-            connection.request_disconnect();
+        for connection in connections.into_values() {
+            connection.request_disconnect("account_session_change");
         }
         disconnected
     }
@@ -3148,12 +3165,7 @@ impl ConnectionManager {
     ) -> Result<ReplacementResult, AcpError> {
         match self.take_replaceable_connection(conn_id).await {
             Ok(Some(connection)) => {
-                tracing::info!(
-                    connection_id = conn_id,
-                    source = "target_replacement",
-                    "[ACP] disconnect requested"
-                );
-                connection.request_disconnect();
+                connection.request_disconnect("target_replacement");
                 Ok(ReplacementResult::new(true, ReplacementReason::Replaced))
             }
             Ok(None) => Ok(ReplacementResult::new(
@@ -3332,7 +3344,7 @@ impl ConnectionManager {
         // Always disconnect — including on Err — so a failed probe doesn't
         // leak an agent process. Ignore disconnect errors (best-effort
         // cleanup; the agent will exit when its stdio is dropped anyway).
-        let _ = self.disconnect(&conn_id).await;
+        let _ = self.disconnect_with_source(&conn_id, "capability_probe_cleanup").await;
         snapshot
     }
 
@@ -3446,7 +3458,7 @@ impl ConnectionManager {
 
         let disconnected = removed.len();
         for connection in removed {
-            connection.request_disconnect();
+            connection.request_disconnect("owner_window_cleanup");
         }
         tracing::info!(
             owner_window = owner_window_label,
@@ -3469,7 +3481,7 @@ impl ConnectionManager {
         let pending: Vec<(String, Arc<AtomicBool>)> = {
             let connections = self.connections.lock().await;
             for connection in connections.values() {
-                connection.request_disconnect();
+                connection.request_disconnect("manager_shutdown");
             }
             connections
                 .values()
@@ -4494,7 +4506,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         conn_id: &str,
     ) -> Result<(), crate::acp::delegation::spawner::SpawnerError> {
         self.manager
-            .disconnect(conn_id)
+            .disconnect_with_source(conn_id, "delegation_cleanup")
             .await
             .map_err(|e| crate::acp::delegation::spawner::SpawnerError::Disconnect(e.to_string()))
     }

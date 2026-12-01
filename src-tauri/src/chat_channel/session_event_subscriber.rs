@@ -1315,7 +1315,7 @@ async fn disconnect_rejected_session(request: SessionStartRequest<'_>, session: 
 
 async fn disconnect_if_channel_owned(manager: &ConnectionManager, session: &ActiveSession) {
     if session.ownership.owns_connection() {
-        let _ = manager.disconnect(&session.connection_id).await;
+        let _ = manager.disconnect_with_source(&session.connection_id, "channel_session_cleanup").await;
         return;
     }
     tracing::info!(

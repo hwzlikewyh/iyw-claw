@@ -1,6 +1,7 @@
 "use client"
 
 import type { InteractiveHtmlState } from "@/lib/types"
+import type { DisconnectSource } from "@/lib/api"
 import { runtimeBackgroundState } from "@/lib/runtime-tasks"
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 import {
@@ -105,7 +106,7 @@ export interface UseConnectionReturn {
       preferredConfigValues?: Record<string, string> | null
     }
   ) => Promise<void>
-  disconnect: () => Promise<void>
+  disconnect: (source?: DisconnectSource) => Promise<void>
   /** Restart the session (disconnect + resume same sessionId) so it picks up
    *  current agent/model settings. Returns `true` if it actually restarted,
    *  `false` on a no-op (viewer / delegation child / no connection). */
@@ -277,7 +278,7 @@ export function useConnection(contextKey: string): UseConnectionReturn {
   )
 
   const disconnect = useCallback(
-    () => actions.disconnect(contextKey),
+    (source?: DisconnectSource) => actions.disconnect(contextKey, source),
     [actions, contextKey]
   )
 

@@ -1,5 +1,6 @@
 import { maskAgentSdkBrandText } from "@/lib/agent-sdk-presentation"
 import {
+  FAILED_IMAGE_LOCATION,
   REQUEST_ERROR_PATTERNS,
   startsWithRequestError,
   type DetailedRuntimeErrorKind,
@@ -237,6 +238,12 @@ export function formatAgentRuntimeError(
   messages: AgentRuntimeErrorMessages
 ): string | null {
   const kind = classifyAgentRuntimeError(message)
+  if (kind === "imageDownloadFailed" && messages.imageDownloadFailed) {
+    const location = message.match(FAILED_IMAGE_LOCATION)?.[1]
+    return location
+      ? `${messages.imageDownloadFailed} (${location})`
+      : messages.imageDownloadFailed
+  }
   if (kind === "quotaExceeded" && message.includes(SPACE_QUOTA_MESSAGE)) {
     return SPACE_QUOTA_MESSAGE
   }

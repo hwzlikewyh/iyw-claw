@@ -9468,9 +9468,10 @@ pub async fn acp_respond_channel_confirmation(
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn acp_disconnect(
     connection_id: String,
+    source: Option<String>,
     manager: State<'_, ConnectionManager>,
 ) -> Result<(), AcpError> {
-    manager.disconnect(&connection_id).await
+    manager.disconnect_from_client(&connection_id, source.as_deref()).await
 }
 
 #[cfg(feature = "tauri-runtime")]
