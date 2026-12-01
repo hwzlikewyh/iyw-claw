@@ -27,6 +27,7 @@ mod refresh;
 mod remove;
 mod save;
 mod set;
+pub(crate) mod style;
 mod skills;
 mod swap;
 mod validate;
@@ -334,6 +335,8 @@ pub enum Command {
     Query(QueryCommand),
     /// Set properties on a specific element (text, font, size, color, style)
     Set(SetCommand),
+    /// Apply a local appearance to a paragraph, cells or one slide text box
+    Style(style::StyleCommand),
     /// Add a new element (paragraph, table, slide, image)
     Add(AddCommand),
     /// Create a new document part and return its relationship ID

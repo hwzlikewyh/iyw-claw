@@ -5,6 +5,10 @@ description: "Use this skill any time a .xlsx file is involved -- as input, outp
 
 # OfficeCLI XLSX Skill
 
+For a new single-sheet table, the embedded OfficeCLI can fill the `table` layout in one call: `officecli create data.xlsx --template table --input content.json`. The input is `{"headers":["Item","Count"],"rows":[["Pilot",3]]}`. It supplies a styled header, filters, frozen header row and alternating bands. Use `ledger` for ruled data or `tracker` when the first column should stay visible while scrolling. The same input supports all three layouts. Supply `--accent RRGGBB` or `--compact` when requested. Choose a layout only when the structure fits. Review the result once and correct concrete issues. Keep user-supplied designs and use custom authoring for other structures.
+
+For local styling, use `officecli style book.xlsx "/Data/A1:F1" header-band`. Use sage-rows for banding and negative for negative numbers. One native conditional-format rule covers the supplied range.
+
 ## Setup
 
 If `officecli` is missing:
