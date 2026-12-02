@@ -69,7 +69,6 @@ pub(crate) fn resolve_usage_hints(
         }
         Some(MultiAgentRoleInstructions::Composed {
             base: format!("{base}\n\n{DELEGATION_USAGE_HINT}"),
-            marked: message.catalog_override().is_some(),
             omit_update_plan_instructions,
             max_concurrency: config.max_concurrent_threads_per_session,
             wait_agent_enabled: config.wait_agent_enabled,

@@ -177,6 +177,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for HistoryTool {
                     native_image_items: Vec::new(),
                     tool_input: arguments,
                     result_metadata_capture_allowed: false,
+                    result_capture: Default::default(),
                     wall_time: started.elapsed(),
                     original_image_detail_supported: false,
                     truncation_policy,

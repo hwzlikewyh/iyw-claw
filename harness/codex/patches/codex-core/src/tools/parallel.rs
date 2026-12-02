@@ -16,15 +16,22 @@ use crate::function_tool::OrCancelToolExt;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::tools::call_trace;
+use crate::tools::code_mode::PUBLIC_TOOL_NAME;
+use crate::tools::code_mode::WAIT_TOOL_NAME;
 use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::context::ToolCallState;
 use crate::tools::context::ToolPayload;
 use crate::tools::lifecycle::notify_tool_aborted;
 use crate::tools::registry::AnyToolResult;
+use crate::tools::registry::RegisteredTool;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::router::ToolCall;
 use crate::tools::router::ToolCallSource;
+use codex_analytics::IncompleteReason;
+use codex_analytics::IncompleteReason::CodeModeUnsupported;
+use codex_analytics::IncompleteReason::Unclassified;
+use codex_analytics::IncompleteReason::UnsupportedOperation;
 use codex_direct_tool_timing::ToolAdmission;
 use codex_direct_tool_timing::ToolBatchTiming;
 use codex_direct_tool_timing::ToolGateTiming;
@@ -32,7 +39,6 @@ use codex_extension_api::ToolCallOutcome;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseInputItem;
-use codex_protocol::models::ToolResultMetadata;
 
 struct ToolCallTimingGuard {
     started_at: Option<Instant>,
@@ -79,15 +85,32 @@ impl From<FunctionCallError> for ToolDispatchError {
 
 // Direct spawn and wait calls use this turn's tool time; child work stays on its own turn.
 // CodeMode and follow-up agent operations still lack runtime capture.
-fn direct_path_supported(tool_name: &codex_tools::ToolName, source: &ToolCallSource) -> bool {
-    !(matches!(source, ToolCallSource::CodeMode { .. })
-        || (tool_name.is_default_namespace()
-            && matches!(tool_name.name.as_str(),
-                crate::tools::code_mode::PUBLIC_TOOL_NAME | crate::tools::code_mode::WAIT_TOOL_NAME))
-        // Multi-agent tool namespaces can be overridden by the tool catalog.
-        || matches!(tool_name.name.as_str(), "send_input"
-            | "close_agent" | "resume_agent" | "list_agents"
-            | "followup_task" | "interrupt_agent" | "send_message"))
+fn direct_path_incomplete_reasons(
+    tool_name: &codex_tools::ToolName,
+    registered_tool: Option<&RegisteredTool>,
+    source: &ToolCallSource,
+) -> &'static [IncompleteReason] {
+    // The registry resolves the call by this name, normalizing only the default namespace.
+    // Keep legacy name-based invalidation even when the name resolves to an external tool.
+    let reasons: &[_] = match tool_name.name.as_str() {
+        PUBLIC_TOOL_NAME | WAIT_TOOL_NAME if tool_name.is_default_namespace() => {
+            &[CodeModeUnsupported]
+        }
+        "send_input" | "close_agent" | "resume_agent" | "list_agents" | "followup_task"
+        | "interrupt_agent" | "send_message" => &[UnsupportedOperation],
+        _ => &[],
+    };
+    let trusted = registered_tool.is_some_and(|tool| tool.is_trusted);
+    match (source, reasons, trusted) {
+        (ToolCallSource::CodeMode { .. }, [UnsupportedOperation], true) => {
+            &[CodeModeUnsupported, UnsupportedOperation]
+        }
+        (ToolCallSource::CodeMode { .. }, [_], false) => &[CodeModeUnsupported, Unclassified],
+        (ToolCallSource::CodeMode { .. }, _, _) => &[CodeModeUnsupported],
+        (_, [], _) => &[],
+        (_, reasons, true) => reasons,
+        (_, _, false) => &[Unclassified],
+    }
 }
 
 impl ToolCallRuntime {
@@ -142,7 +165,7 @@ impl ToolCallRuntime {
             .features
             .enabled(codex_features::Feature::FileBackedToolAudio);
         let recorder = self.session.services.executed_tool_calls.clone();
-        let item_id_generator = Arc::clone(&self.session.item_id_generator);
+        let context_ids = self.session.context_ids.clone();
         let recorded_call = recorder.prepare_direct_call(&call, &source, &self.step_context);
         let step_context = Arc::clone(&self.step_context);
         let call_state = Arc::new(ToolCallState::default());
@@ -159,10 +182,8 @@ impl ToolCallRuntime {
                 recorded_call.filter(|(_, recording)| recording.strong_count() > 0);
             let mut response = match result {
                 Ok(result) => {
-                    if let Some((call, _)) = recorded_call.as_mut()
-                        && let Some(metadata) = result.result.tool_result_metadata()
-                    {
-                        call.set_tool_result_metadata(ToolResultMetadata::new(metadata));
+                    if let Some((call, _)) = recorded_call.as_mut() {
+                        call.set_tool_result_metadata(result.result.tool_result_metadata());
                     }
                     result.into_response(file_backed_tool_audio)
                 }
@@ -177,11 +198,7 @@ impl ToolCallRuntime {
                     .get_or_insert_default()
                     .delivered_assistant_message = Some(text.clone());
             }
-            recorder.attach_direct_call_to_output(
-                &mut response.item,
-                recorded_call,
-                &item_id_generator,
-            );
+            recorder.attach_direct_call_to_output(&mut response.item, recorded_call, &context_ids);
             Ok(response)
         }
     }
@@ -210,9 +227,8 @@ impl ToolCallRuntime {
             .record_tool_call(&call, &source, &step_context);
         let router = &step_context.tool_router;
         let supports_parallel = router.tool_supports_parallel(&call);
-        let tool_runtime = router
-            .registered_tool(&call.tool_name)
-            .map(|tool| Arc::clone(&tool.runtime));
+        let registered_tool = router.registered_tool(&call.tool_name);
+        let tool_runtime = registered_tool.map(|tool| Arc::clone(&tool.runtime));
         let finishes_on_cancellation = tool_runtime
             .as_ref()
             .is_some_and(|runtime| runtime.finishes_on_cancellation());
@@ -227,14 +243,11 @@ impl ToolCallRuntime {
             .config
             .features
             .enabled(codex_features::Feature::CriticalPathTiming)
-            && !direct_path_supported(
-                &tool_runtime
-                    .as_ref()
-                    .map_or_else(|| call.tool_name.clone(), |runtime| runtime.tool_name()),
-                &source,
-            )
         {
-            turn.turn_timing_state.invalidate_critical_path();
+            let reasons = direct_path_incomplete_reasons(&call.tool_name, registered_tool, &source);
+            if !reasons.is_empty() {
+                turn.turn_timing_state.invalidate_critical_path(reasons);
+            }
         }
         let work_timing = self.timing.and_then(|timing| match &source {
             ToolCallSource::Direct | ToolCallSource::DirectPlaintextMessage => {

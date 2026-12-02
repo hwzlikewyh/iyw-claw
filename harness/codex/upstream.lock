@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/openai/codex.git",
-  "ref": "rust-v0.171.0",
-  "tagObject": "295eca93394bb83a6ec8e0841033f3997f97fcbd",
-  "commit": "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e",
+  "ref": "rust-v0.173.0",
+  "tagObject": "1920a2494b8717bb64337a9b49a3fac4af586109",
+  "commit": "fcff6f6317b59220fa4a928b10c8f75cc706960d",
   "license": "Apache-2.0",
   "components": [
     "codex-rs/app-server",
@@ -16,11 +16,11 @@
     },
     {
       "repository": "https://github.com/openai-oss-forks/tokio-tungstenite",
-      "commit": "7447c427513cfe685f236e1ac0513c4ea3dd9c0b"
+      "commit": "7a920470d62138955446b64220c7609e46ad770e"
     },
     {
       "repository": "https://github.com/openai-oss-forks/tungstenite-rs",
-      "commit": "bc589d684755a8c02da0fc7e58d0861cbfc306f1"
+      "commit": "e19950ef7828cb311e6d51a6bedcebf0192e055c"
     },
     {
       "repository": "https://github.com/transact-rs/sqlx",
