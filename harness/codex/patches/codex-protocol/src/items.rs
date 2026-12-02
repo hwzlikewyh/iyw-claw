@@ -9,7 +9,6 @@ pub use display::HelplineSubject;
 pub use display::TrustedContacts;
 
 use crate::AgentPath;
-use crate::ItemIdGenerator;
 use crate::ThreadId;
 use crate::dynamic_tools::DynamicToolCallOutputContentItem;
 use crate::mcp::CallToolResult;
@@ -759,10 +758,7 @@ impl HookPromptFragment {
     }
 }
 
-pub fn build_hook_prompt_message(
-    fragments: &[HookPromptFragment],
-    item_id_generator: &ItemIdGenerator,
-) -> Option<ResponseItem> {
+pub fn build_hook_prompt_message(fragments: &[HookPromptFragment]) -> Option<ResponseItem> {
     let mut content = Vec::new();
     let mut metadata = Vec::new();
     for fragment in fragments {
@@ -779,7 +775,7 @@ pub fn build_hook_prompt_message(
     Some(ResponseItem::Message {
         status: None,
         encrypted_content: None,
-        id: Some(item_id_generator("msg")),
+        id: None,
         role: "user".to_string(),
         content,
         phase: None,

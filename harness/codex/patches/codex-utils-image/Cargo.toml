@@ -1,6 +1,6 @@
 [package]
 name = "codex-utils-image"
-version = "0.171.0"
+version = "0.173.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -27,7 +27,7 @@ features = [ "zlib-rs",]
 
 [dependencies.codex-utils-cache]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.mime_guess]
 version = "2.0.5"
