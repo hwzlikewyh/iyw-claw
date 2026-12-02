@@ -16,7 +16,7 @@ export type UserMessageSegment =
   | { kind: "text"; text: string }
   | { kind: "reference"; attrs: ReferenceAttrs }
 
-const REFERENCE_SCHEME = /^(?:file:|iyw-claw:)/i
+const REFERENCE_SCHEME = /^(?:file:|iyw-claw:|fusion-file:)/i
 
 function unwrapDestination(destination: string): string {
   const trimmed = destination.trim()

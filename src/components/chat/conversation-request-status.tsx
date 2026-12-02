@@ -36,6 +36,8 @@ function useRuntimeErrorMessages() {
     imageDownloadFailed: t("imageDownloadFailed"),
     imageAccessDenied: t("imageAccessDenied"),
     imageAuthorizationUnavailable: t("imageAuthorizationUnavailable"),
+    documentInputUnsupported: t("documentInputUnsupported"),
+    localFileFallbackFailed: t("localFileFallbackFailed"),
     invalidRequest: t("invalidRequest"),
   }
 }

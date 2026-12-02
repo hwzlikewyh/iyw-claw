@@ -128,12 +128,26 @@ impl Spool {
     }
 }
 
+#[derive(Clone)]
 pub(super) enum UploadBody {
     Memory(Bytes, Arc<SpoolBudget>),
     File(Arc<Mutex<tokio::fs::File>>, Arc<SpoolBudget>),
 }
 
 impl UploadBody {
+    pub(super) async fn snapshot(&self) -> Result<Spool, GatewayError> {
+        match self {
+            Self::Memory(bytes, budget) => Ok(Spool::Memory(bytes.clone(), budget.clone())),
+            Self::File(file, budget) => {
+                // 等待前一次上传释放句柄后，再读取被拒绝的请求。
+                let file = file.lock().await;
+                let size = file.metadata().await?.len();
+                let copy = file.try_clone().await?.into_std().await;
+                Ok(Spool::File(copy, size, budget.clone()))
+            }
+        }
+    }
+
     pub async fn open(&self) -> Result<reqwest::Body, GatewayError> {
         let (chunks, budget) = match self {
             Self::Memory(bytes, budget) => {

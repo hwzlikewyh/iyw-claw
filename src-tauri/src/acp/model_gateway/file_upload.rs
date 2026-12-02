@@ -9,6 +9,7 @@ use super::error::GatewayError;
 
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 const FILE_METADATA_BYTES: usize = 64 * 1024;
+const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 pub(crate) struct FileDescriptor {
@@ -79,7 +80,6 @@ pub(super) fn snapshot(
 ) -> Result<(std::fs::File, String, u64), GatewayError> {
     use sha2::{Digest, Sha256};
     use std::io::{Seek, Write};
-    const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
     let mut file = tempfile::tempfile()?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; super::limits::IO_BUFFER_BYTES];
@@ -104,6 +104,26 @@ pub(super) fn snapshot(
 }
 
 impl FileTransfer<'_> {
+    pub(super) async fn resolve(&self, id: &str) -> Result<RegisteredFile, GatewayError> {
+        let value = self
+            .metadata(&json!({"operation": "resolve", "file_id": id}))
+            .await?;
+        let file: RegisteredFile = serde_json::from_value(value)
+            .map_err(|_| GatewayError::unavailable("Invalid file resolution response"))?;
+        let digest = id.split('.').nth(1).unwrap_or_default();
+        let expected = FileDescriptor {
+            filename: id.to_owned(),
+            mime_type: file.mime_type.clone(),
+            sha256: digest.to_owned(),
+            size_bytes: file.size_bytes,
+        };
+        validate_registration(&file, &expected)?;
+        if file.file_id != id || file.size_bytes == 0 || file.size_bytes > MAX_FILE_BYTES {
+            return Err(GatewayError::input("Invalid resolved attachment"));
+        }
+        Ok(file)
+    }
+
     pub(crate) async fn upload(
         &self,
         descriptor: &FileDescriptor,
