@@ -649,6 +649,28 @@ fn append_matcher_groups(
             }
         };
         for (handler_index, handler) in group.hooks.iter().cloned().enumerate() {
+            let on_failure = match &handler {
+                HookHandlerConfig::Command { on_failure, .. }
+                | HookHandlerConfig::McpTool { on_failure, .. } => *on_failure,
+                HookHandlerConfig::Prompt {} | HookHandlerConfig::Agent {} => None,
+            };
+            if on_failure == Some(codex_config::HookFailurePolicy::Block)
+                && (matches!(
+                    event_name,
+                    HookEventName::SessionEnd
+                        | HookEventName::PreModelRequest
+                        | HookEventName::PostModelRequest
+                ) || matches!(handler, HookHandlerConfig::Command { r#async: true, .. }))
+            {
+                source.record_load_failure(
+                    format!(
+                        "onFailure:block requires a synchronous hook that supports blocking in {}",
+                        source.path.display()
+                    ),
+                    warnings,
+                );
+                continue;
+            }
             let expected_app_connector_id = source.plugin_id.as_deref().and_then(|plugin_id| {
                 bundled_hook_app_connector_id(
                     plugin_id,
@@ -664,6 +686,7 @@ fn append_matcher_groups(
                     timeout_sec,
                     r#async,
                     status_message,
+                    on_failure,
                     additional_context_limit,
                 } => {
                     let command = if cfg!(windows) {
@@ -718,6 +741,7 @@ fn append_matcher_groups(
                         timeout_sec: Some(timeout_sec),
                         r#async,
                         status_message: status_message.clone(),
+                        on_failure,
                         additional_context_limit: normalized_additional_context_limit,
                     };
                     let command = source.env.iter().fold(command, |command, (key, value)| {
@@ -741,6 +765,7 @@ fn append_matcher_groups(
                     input,
                     timeout_sec,
                     status_message,
+                    on_failure,
                 } => {
                     if event_name == HookEventName::SessionEnd {
                         source.record_load_failure(
@@ -775,6 +800,7 @@ fn append_matcher_groups(
                         input: input.clone(),
                         timeout_sec: Some(timeout_sec),
                         status_message: status_message.clone(),
+                        on_failure,
                     };
                     NormalizedHandler {
                         config,
@@ -940,6 +966,7 @@ fn append_matcher_groups(
                     matcher: compiled_matcher.clone(),
                     timeout_sec,
                     status_message,
+                    on_failure: on_failure.unwrap_or_default(),
                     additional_context_limit: AdditionalContextLimit::from_config(
                         additional_context_limit,
                     ),

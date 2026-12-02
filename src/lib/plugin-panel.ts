@@ -6,6 +6,9 @@ import { useTabStore } from "@/stores/tab-store"
 export const OPENFILM_STUDIO_APP_KEY = "iyw-openfilm-studio"
 const PLUGIN_APP_REQUEST_TIMEOUT_MS = 660_000
 
+export const isRetiredPluginSlug = (slug: string) =>
+  slug.startsWith("iyw-zcode-")
+
 export interface PluginPanelUpdate {
   cursor: string
   arguments: unknown

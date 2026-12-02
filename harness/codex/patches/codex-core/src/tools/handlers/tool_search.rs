@@ -243,11 +243,10 @@ impl ToolSearchHandler {
         }
 
         let model_messages = ResolvedModelMessages::from_model(&step_context.settings.model_info);
-        let indirect_prefixes = IndirectNamespacePrefixes::new(
-            model_messages.indirect_description_prefixes(),
-            step_context.tool_router.mcp_namespaces(),
-        )
-        .map_err(|error| FunctionCallError::Fatal(error.to_string()))?;
+        let indirect_prefixes = step_context
+            .tool_router
+            .indirect_namespace_prefixes(model_messages.indirect_description_prefixes())
+            .map_err(|error| FunctionCallError::Fatal(error.to_string()))?;
 
         if nested {
             let tools = self.search_code_mode(
