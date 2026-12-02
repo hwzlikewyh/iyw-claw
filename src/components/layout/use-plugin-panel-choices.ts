@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
-import { readPluginPanels, type PluginPanelChoice } from "@/lib/plugin-panel"
+import {
+  isRetiredPluginSlug,
+  readPluginPanels,
+  type PluginPanelChoice,
+} from "@/lib/plugin-panel"
 import { extractAppCommandError } from "@/lib/app-error"
 import type { getTransport } from "@/lib/transport"
 import { onSkillMarketInstallationsChanged } from "@/lib/skill-market-installation-events"
@@ -31,7 +35,10 @@ export function usePluginPanelChoices(
       setError("")
       void readPluginPanels(conversationId, transport)
         .then((value) => {
-          if (alive) setChoices(value)
+          if (alive)
+            setChoices(
+              value.filter((app) => !isRetiredPluginSlug(app.pluginSlug))
+            )
         })
         .catch((cause) => {
           if (alive) {

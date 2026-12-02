@@ -7,7 +7,7 @@ import type {
 } from "@/lib/types"
 import type { SkillMarketV2Item } from "@/lib/skill-market"
 import { getSkillMarketSource } from "@/lib/skill-market-source"
-import { readInstalledPlugins } from "@/lib/plugin-panel"
+import { isRetiredPluginSlug, readInstalledPlugins } from "@/lib/plugin-panel"
 
 const PLUGIN_DISPLAY_NAMES: Record<string, string> = {
   "iyw-openfilm": "OpenFilm Studio",
@@ -48,7 +48,10 @@ export function inventoryPluginChoices(
   const groups = new Map<string, ComposerPluginChoice>()
   for (const skill of data.inventory.skills) {
     const observation = skill.observations.find(
-      (item) => item.pluginSlug && item.marketSkillId
+      (item) =>
+        item.pluginSlug &&
+        item.marketSkillId &&
+        !isRetiredPluginSlug(item.pluginSlug)
     )
     if (!observation?.pluginSlug || !observation.marketSkillId) continue
     const id = observation.marketSkillId
@@ -82,7 +85,8 @@ export function inventoryPluginChoices(
     groups.set(id, group)
   }
   for (const app of data.apps) {
-    if (groups.has(app.pluginId)) continue
+    if (isRetiredPluginSlug(app.pluginSlug) || groups.has(app.pluginId))
+      continue
     groups.set(app.pluginId, {
       id: app.pluginId,
       slug: app.pluginSlug,
