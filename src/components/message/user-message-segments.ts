@@ -40,6 +40,11 @@ function pushProseSegments(value: string, output: UserMessageSegment[]): void {
       `iyw-claw://skill/${encodeURIComponent(slug)}`,
       token
     )
+    if (attrs)
+      attrs.meta = {
+        ...attrs.meta,
+        invocationPrefix: token.startsWith("$") ? "$" : "/",
+      }
     output.push(
       attrs ? { kind: "reference", attrs } : { kind: "text", text: token }
     )

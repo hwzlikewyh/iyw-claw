@@ -1,6 +1,8 @@
 import { isAgentType, type AgentType } from "@/lib/types"
 import { randomUUID } from "@/lib/utils"
 import type { ShareRecord, ShareSnapshot } from "./types"
+import { visibleUserText } from "./visible-text"
+import { shareTextForComposer } from "./history-reference"
 
 const PENDING_DRAFT = "iyw-claw:conversation-share:pending-draft"
 
@@ -17,7 +19,8 @@ function firstUserPrompt(snapshot: ShareSnapshot): string {
     if (message.role !== "user") continue
     const text = message.blocks
       .filter((block) => block.type === "text" && block.text?.trim())
-      .map((block) => block.text)
+      .map((block) => shareTextForComposer(visibleUserText(block.text ?? "")))
+      .filter((text) => text.trim())
       .join("\n\n")
     if (text.trim()) return text
   }
