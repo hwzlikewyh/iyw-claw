@@ -2,7 +2,7 @@
 edition = "2024"
 license = "Apache-2.0"
 name = "codex-core"
-version = "0.171.0"
+version = "0.173.0"
 autobins = false
 autotests = false
 autobenches = false
@@ -12,9 +12,13 @@ name = "codex_core"
 path = "src/lib.rs"
 doctest = false
 
+[dependencies.codex-thread-context-ids]
+git = "https://github.com/openai/codex.git"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+
 [dependencies.codex-utils-process]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.anyhow]
 version = "1"
@@ -37,287 +41,287 @@ features = [ "serde",]
 
 [dependencies.codex-analytics]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-agent-graph-store]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-agent-roles]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-api]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-app-server-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-apply-patch]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-async-utils]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-attachment-store]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-client]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-code-mode]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-connectors]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-context-fragments]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-config]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-core-plugins]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-diagnostics]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-direct-tool-timing]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-exec-server]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-extension-api]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-extension-items]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-features]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-feedback]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-file-system]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-login]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-memories-read]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-mcp]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-model-provider-info]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-models-manager]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-shell-command]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-execpolicy]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-git-utils]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-guardian-context]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-guardian-reviewer]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-history]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-hooks]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-http-client]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-install-context]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-network-proxy]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-otel]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-plugin]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-model-provider]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-response-debug-context]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-prompts]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-rollout]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-rollout-trace]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-runtime-agent-instance]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-rmcp-client]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-sandboxing]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-skills]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-skills-extension]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-state]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-terminal-detection]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-thread-store]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-tools]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-user-input]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-audio]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-cache]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-critical-path]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-git-discovery]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-head-tail-buffer]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-image]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-home-dir]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-output-truncation]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-path]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-path-uri]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-plugins]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-pty]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-string]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-utils-stream-parser]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.codex-windows-sandbox]
 git = "https://github.com/openai/codex.git"
-rev = "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e"
+rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
 
 [dependencies.dirs]
 version = "6"
