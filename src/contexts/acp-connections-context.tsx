@@ -3023,6 +3023,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       imageDownloadFailed: t("backendErrors.imageDownloadFailed"),
       imageAccessDenied: t("backendErrors.imageAccessDenied"),
       imageAuthorizationUnavailable: t("backendErrors.imageAuthorizationUnavailable"),
+      documentInputUnsupported: t("backendErrors.documentInputUnsupported"),
+      localFileFallbackFailed: t("backendErrors.localFileFallbackFailed"),
       invalidRequest: t("backendErrors.invalidRequest"),
     }),
     [t]
@@ -4325,6 +4327,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
                 return t("backendErrors.imageAccessDenied")
               case "image_authorization_unavailable":
                 return t("backendErrors.imageAuthorizationUnavailable")
+              case "file_type_unsupported":
+                return t("backendErrors.documentInputUnsupported")
+              case "file_local_fallback_failed":
+                return t("backendErrors.localFileFallbackFailed")
               case "initialize_timeout":
                 return t("backendErrors.initializeTimeout", {
                   agent: agentLabel,

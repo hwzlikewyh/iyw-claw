@@ -40,7 +40,7 @@ pub async fn prepare_conversation_file(
         .map_err(AppCommandError::io)?;
     crate::commands::conversation_file::prepare(&state.db.conn, &path, &params.mime_type)
         .await
-        .map(|id| Json(Some(id)))
+        .map(Json)
 }
 
 pub async fn prepare_chat_image(

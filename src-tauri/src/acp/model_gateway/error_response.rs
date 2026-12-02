@@ -11,11 +11,17 @@ const ERROR_READ_TIMEOUT: Duration = Duration::from_millis(500);
 #[derive(Clone)]
 pub(super) struct PointError(pub &'static str);
 
+#[derive(Clone)]
+pub(super) struct FileInputError(pub &'static str);
+
 // 仅探测有界的 JSON 错误；已读取的正文和读取错误均交还原响应流。
 pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Response {
     if !matches!(
         response.status(),
-        StatusCode::PAYMENT_REQUIRED | StatusCode::SERVICE_UNAVAILABLE
+        StatusCode::PAYMENT_REQUIRED
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::UNPROCESSABLE_ENTITY
+            | StatusCode::BAD_GATEWAY
     ) || !super::forward::rewritable(response.headers())
     {
         return response;
@@ -31,7 +37,11 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
     }
     let mut response = replay(response, prefix);
     if let Some(code) = code {
-        response.extensions_mut().insert(PointError(code));
+        if code.starts_with("points_") || code == "insufficient_points" {
+            response.extensions_mut().insert(PointError(code));
+        } else {
+            response.extensions_mut().insert(FileInputError(code));
+        }
     }
     response
 }
@@ -65,6 +75,16 @@ async fn read_code(
         "points_balance_unavailable" => Some("points_balance_unavailable"),
         "points_quota_exceeded" => Some("points_quota_exceeded"),
         "insufficient_points" => Some("insufficient_points"),
+        "file_type_unsupported" => Some("file_type_unsupported"),
+        "deepseek_file_invalid_request" => Some("deepseek_file_invalid_request"),
+        "deepseek_file_capacity_exceeded" => Some("deepseek_file_capacity_exceeded"),
+        "deepseek_file_upload_result_unknown" => Some("deepseek_file_upload_result_unknown"),
+        "deepseek_file_transport" => Some("deepseek_file_transport"),
+        "deepseek_file_response" => Some("deepseek_file_response"),
+        "deepseek_file_upload" => Some("deepseek_file_upload"),
+        "deepseek_file_verify" => Some("deepseek_file_verify"),
+        "deepseek_file_list" => Some("deepseek_file_list"),
+        "deepseek_file_rate_limit" => Some("deepseek_file_rate_limit"),
         _ => None,
     }
 }

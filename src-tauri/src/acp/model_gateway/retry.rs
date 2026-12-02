@@ -46,6 +46,13 @@ impl CloudRequest<'_> {
             let response = self.send_once(body.open(), deadline).await?;
             let elapsed = started.elapsed();
             let response = super::error_response::inspect(response, deadline).await;
+            if response
+                .extensions()
+                .get::<super::error_response::FileInputError>()
+                .is_some()
+            {
+                return Ok(response);
+            }
             let retry_limit = if let Some(error) = response
                 .extensions()
                 .get::<super::error_response::PointError>()
@@ -95,8 +102,10 @@ impl CloudRequest<'_> {
             }
         }
         // 最后一次上传使用完即可释放暂存额度，无需持有到云端返回响应头。
-        self.send_once(async move { body.open().await }, deadline)
-            .await
+        let response = self
+            .send_once(async move { body.open().await }, deadline)
+            .await?;
+        Ok(super::error_response::inspect(response, deadline).await)
     }
 
     async fn send_once(

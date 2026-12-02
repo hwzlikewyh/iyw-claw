@@ -13,7 +13,7 @@ pub(crate) async fn prepare(
     db: &DatabaseConnection,
     path: &Path,
     mime: &str,
-) -> Result<String, AppCommandError> {
+) -> Result<Option<String>, AppCommandError> {
     let monitor = monitor_file_upload(None).await?;
     monitor.run_until_revoked(register(db, path, mime)).await?
 }
@@ -44,7 +44,7 @@ async fn register(
     db: &DatabaseConnection,
     path: &Path,
     mime: &str,
-) -> Result<String, AppCommandError> {
+) -> Result<Option<String>, AppCommandError> {
     let _permit = UPLOADS
         .acquire()
         .await
@@ -63,16 +63,26 @@ async fn register(
             .await
             .map_err(|_| AppCommandError::io_error("附件读取任务失败"))?
             .map_err(|error| AppCommandError::io_error(error.message))?;
-    let registered = FileTransfer {
+    let result = FileTransfer {
         client: &client,
         api_url: &api_url,
         token: token.expose(),
         scope,
     }
     .upload(&descriptor, file)
-    .await
-    .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
-    Ok(registered.file_id)
+    .await;
+    scope
+        .check(token.expose())
+        .map_err(|error| AppCommandError::authentication_failed(error.message))?;
+    match result {
+        Ok(registered) => Ok(Some(registered.file_id)),
+        Err(error) => {
+            tracing::warn!(target: "model_gateway", code = error.code,
+                status = error.status.as_u16(), reason = error.message,
+                "attachment upload failed; retaining verified local file reference");
+            Ok(None)
+        }
+    }
 }
 
 #[cfg(feature = "tauri-runtime")]
@@ -86,7 +96,5 @@ pub async fn prepare_conversation_file(
     if !managed_context(resource_context.as_ref()) {
         return Ok(None);
     }
-    prepare(&db.conn, Path::new(&path), &mime_type)
-        .await
-        .map(Some)
+    prepare(&db.conn, Path::new(&path), &mime_type).await
 }

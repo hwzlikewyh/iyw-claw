@@ -63,6 +63,13 @@ impl RetryTurn {
         self.matches(&*self.state.read().await)
     }
 
+    pub(super) async fn working_dir(&self) -> Option<std::path::PathBuf> {
+        let state = self.state.read().await;
+        self.matches(&state)
+            .then(|| state.working_dir.clone())
+            .flatten()
+    }
+
     pub(super) async fn notify(&self, progress: RetryProgress) -> bool {
         let event = AcpEvent::RuntimeObservation {
             observation: RuntimeObservation::Retry(progress),

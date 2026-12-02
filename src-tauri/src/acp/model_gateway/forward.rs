@@ -153,7 +153,8 @@ async fn forward_http(
         content_length: final_bytes,
         retry_turn,
     };
-    let response = request.send(body.into_upload(), &path).await?;
+    let response =
+        super::file_fallback::send(&runtime, request, (body.into_upload(), &path)).await?;
     if let Some(key) = count_key {
         runtime.token_counts.observe(key, &response);
     }

@@ -3,6 +3,18 @@ export const FAILED_IMAGE_LOCATION =
 
 /** 具体请求错误优先于通用 HTTP 状态与网络分类。 */
 export const REQUEST_ERROR_PATTERNS = [
+  [
+    "documentInputUnsupported",
+    [
+      /file_type_unsupported|selected channel has not enabled this document type|当前模型通道未启用此类附件输入/i,
+    ],
+  ],
+  [
+    "localFileFallbackFailed",
+    [
+      /file_local_fallback_failed|local file recovery failed|附件的本地副本恢复失败/i,
+    ],
+  ],
   ["imageDownloadFailed", [FAILED_IMAGE_LOCATION]],
   [
     "imageAccessDenied",
