@@ -83,14 +83,19 @@ export function ModelNetworkStatus({
   const retrying = status === "prompting" && Boolean(retry?.retrying_since)
   const attempt = retry?.retry_attempt
   const retryReason = retry?.retry_reason
-  const pointsUnavailable =
-    classifyAgentRuntimeError(
-      recordedFailure ?? (retrying ? retryReason : error) ?? error ?? ""
-    ) === "pointsBalanceUnavailable"
+  const runtimeErrorKind = classifyAgentRuntimeError(
+    recordedFailure ?? (retrying ? retryReason : error) ?? error ?? ""
+  )
+  const pointsUnavailable = runtimeErrorKind === "pointsBalanceUnavailable"
+  const authorizationError =
+    pointsUnavailable ||
+    runtimeErrorKind === "insufficientBalance" ||
+    runtimeErrorKind === "quotaExceeded" ||
+    runtimeErrorKind === "imageAccessDenied"
   const reported = reportedRequestCause(recordedFailure ?? error)
   const networkError =
     !loadError &&
-    !pointsUnavailable &&
+    !authorizationError &&
     (Boolean(reported) ||
       recordedCategory === "connection" ||
       isModelNetworkError(

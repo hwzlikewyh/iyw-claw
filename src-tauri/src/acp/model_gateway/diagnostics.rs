@@ -112,8 +112,8 @@ impl CloudAttempt {
 
     pub(super) fn responded(&self, response: &reqwest::Response) {
         let status = response.status();
-        // Fusion 的请求 ID 为 UUID。仅在服务端错误时保留可用于查日志的合法值。
-        let cloud_request_id = if status.is_server_error() {
+        // Fusion 的请求 ID 为 UUID；业务拒绝与服务错误都保留合法值用于定位。
+        let cloud_request_id = if status.is_client_error() || status.is_server_error() {
             cloud_request_id(response).map(tracing::field::display)
         } else {
             None

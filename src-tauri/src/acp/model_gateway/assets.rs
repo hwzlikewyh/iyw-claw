@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
+    auth::AccountScope,
     error::GatewayError,
     limits::{MAX_CACHE_ENTRIES, URL_REUSE},
     media::Prepared,
@@ -29,20 +30,44 @@ fn yes() -> bool {
     true
 }
 
+impl From<super::file_upload::RegisteredFile> for Asset {
+    fn from(file: super::file_upload::RegisteredFile) -> Self {
+        Self {
+            image_id: file.file_id,
+            image_url: file.file_url,
+            sha256: file.sha256,
+            mime_type: file.mime_type,
+            size_bytes: file.size_bytes,
+            supported: true,
+            found: true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct AssetCache {
-    encoded: Mutex<HashMap<[u8; 32], (Instant, Asset)>>,
+    encoded: Mutex<HashMap<AssetKey, (Instant, Asset)>>,
+    authorized: Mutex<HashMap<(AccountScope, String), Instant>>,
+}
+
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+pub(super) struct AssetKey {
+    pub scope: AccountScope,
+    pub digest: [u8; 32],
 }
 
 impl AssetCache {
-    pub fn key(token: &str, encoded: &[u8; 32]) -> [u8; 32] {
+    pub fn key(scope: AccountScope, encoded: &[u8; 32]) -> AssetKey {
         let mut hash = Sha256::new();
-        hash.update(token.as_bytes());
+        hash.update(scope.0);
         hash.update(encoded);
-        hash.finalize().into()
+        AssetKey {
+            scope,
+            digest: hash.finalize().into(),
+        }
     }
 
-    pub fn get(&self, key: &[u8; 32]) -> Option<Asset> {
+    pub fn get(&self, key: &AssetKey) -> Option<Asset> {
         self.encoded
             .lock()
             .ok()?
@@ -51,7 +76,7 @@ impl AssetCache {
             .map(|(_, asset)| asset.clone())
     }
 
-    pub(super) fn insert(&self, key: [u8; 32], asset: Asset) {
+    pub(super) fn insert(&self, key: AssetKey, asset: Asset) {
         let Ok(mut cache) = self.encoded.lock() else {
             return;
         };
@@ -66,16 +91,49 @@ impl AssetCache {
         }
         cache.insert(key, (Instant::now(), asset));
     }
+
+    pub(super) fn owns(&self, scope: AccountScope, id: &str) -> bool {
+        let uploaded = self.encoded.lock().is_ok_and(|cache| {
+            cache.iter().any(|(key, (created, asset))| {
+                key.scope == scope && created.elapsed() < URL_REUSE && asset.image_id == id
+            })
+        });
+        uploaded
+            || self.authorized.lock().is_ok_and(|cache| {
+                cache
+                    .get(&(scope, id.to_owned()))
+                    .is_some_and(|created| created.elapsed() < URL_REUSE)
+            })
+    }
+
+    pub(super) fn remember_authorized(&self, scope: AccountScope, ids: &[String]) {
+        let Ok(mut cache) = self.authorized.lock() else {
+            return;
+        };
+        cache.retain(|_, created| created.elapsed() < URL_REUSE);
+        for id in ids {
+            if cache.len() >= MAX_CACHE_ENTRIES {
+                if let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, created)| **created)
+                    .map(|(key, _)| key.clone())
+                {
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert((scope, id.clone()), Instant::now());
+        }
+    }
 }
 
 impl Runtime {
     pub(super) async fn upload(
         &self,
-        (token, _model): (&str, &str),
+        (token, key): (&str, AssetKey),
         prepared: Prepared,
     ) -> Result<Asset, GatewayError> {
         let started = Instant::now();
-        let key = AssetCache::key(token, &prepared.encoded_digest);
+        key.scope.check(token)?;
         if let Some(asset) = self.cache.get(&key) {
             return Ok(asset);
         }
@@ -93,18 +151,11 @@ impl Runtime {
             client: &self.client,
             api_url: &api_url,
             token,
+            scope: key.scope,
         }
         .upload(&descriptor, prepared.file)
         .await?;
-        let asset = Asset {
-            image_id: file.file_id,
-            image_url: file.file_url,
-            sha256: file.sha256,
-            mime_type: file.mime_type,
-            size_bytes: file.size_bytes,
-            supported: true,
-            found: true,
-        };
+        let asset = Asset::from(file);
         if !super::transport::valid_asset(&asset)
             || asset.sha256 != prepared.digest
             || asset.mime_type != prepared.mime
@@ -114,6 +165,7 @@ impl Runtime {
                 "Image resource identity does not match",
             ));
         }
+        key.scope.check(token)?;
         self.cache.insert(key, asset.clone());
         tracing::info!(target: "model_gateway", image_bytes = prepared.size,
             elapsed_ms = started.elapsed().as_millis(),
