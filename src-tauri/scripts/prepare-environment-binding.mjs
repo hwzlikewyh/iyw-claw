@@ -90,6 +90,10 @@ const response = await fetch(endpoint, {
 if (!response.ok) throw new Error(`Fusion HTTP ${response.status}`)
 const envelope = await response.json()
 if (envelope.code !== 1) {
+  const detail = envelope.data?.error
+  if (detail?.code === "AGENT_DISTRIBUTION_INCOMPLETE" && detail.message) {
+    throw new Error(`${detail.code}: ${detail.message}`)
+  }
   throw new Error(
     envelope.data?.error?.code ||
       envelope.data?.errorCode ||
