@@ -105,6 +105,7 @@ async fn forward_http(
     ),
 ) -> Result<Response, GatewayError> {
     let started = Instant::now();
+    let scope = super::auth::scope(&token)?;
     let retry_turn =
         super::retry_progress::RetryTurn::bind(&runtime.connections, &parts.headers).await;
     let deadline = tokio::time::Instant::now() + super::limits::PREPARE_TIMEOUT;
@@ -117,7 +118,7 @@ async fn forward_http(
         && rewritable(&parts.headers)
         && target.query().is_none()
     {
-        super::token_count::CountKey::from_request(&body, &token, &path)
+        super::token_count::CountKey::from_request(&body, scope, &path)
     } else {
         None
     };
@@ -125,18 +126,18 @@ async fn forward_http(
         .as_ref()
         .and_then(|key| runtime.token_counts.rejection(key))
     {
-        super::auth::check(&token)?;
+        scope.check(&token)?;
         return Ok(cached);
     }
     let prepared = tokio::time::timeout_at(
         deadline,
-        prepare_body(&runtime, (&mut parts.headers, body), (&path, &token)),
+        prepare_body(&runtime, (&mut parts.headers, body), (&path, &token, scope)),
     )
     .await
     .map_err(|_| {
         GatewayError::unavailable("Image preparation exceeded the request time budget")
     })??;
-    super::auth::check(&token)?;
+    scope.check(&token)?;
     let body = match prepared {
         Output::Request(body) => body,
         Output::Prepared(asset) => return Ok(prepared_response(asset, original_bytes, started)),
@@ -148,6 +149,7 @@ async fn forward_http(
         target,
         headers: headers::filtered(&parts.headers),
         token: &token,
+        scope,
         content_length: final_bytes,
         retry_turn,
     };
@@ -166,9 +168,9 @@ async fn forward_http(
 async fn prepare_body(
     runtime: &Arc<Runtime>,
     (headers, body): (&mut axum::http::HeaderMap, Spool),
-    (path, token): (&str, &str),
+    (path, token, scope): (&str, &str, super::auth::AccountScope),
 ) -> Result<Output, GatewayError> {
-    if matches!(path,"/v1/files"|"/anthropic/v1/files") {
+    if matches!(path, "/v1/files" | "/anthropic/v1/files") {
         const MAX_FILE_DESCRIPTOR_BYTES: u64 = 4096;
         if !rewritable(headers) || body.len() > MAX_FILE_DESCRIPTOR_BYTES {
             return Err(GatewayError::input(
@@ -178,7 +180,7 @@ async fn prepare_body(
         return Ok(Output::Request(body));
     }
     if super::edit::is_multipart(path, headers) {
-        return super::edit::prepare(runtime, body, (headers, token))
+        return super::edit::prepare(runtime, body, (headers, token, scope))
             .await
             .map(Output::Request);
     }
@@ -188,7 +190,7 @@ async fn prepare_body(
         ));
     }
     if rewritable(headers) && body.len() > 0 {
-        rewrite::prepare(runtime, body, (path, token)).await
+        rewrite::prepare(runtime, body, (path, token, scope)).await
     } else {
         Ok(Output::Request(body))
     }

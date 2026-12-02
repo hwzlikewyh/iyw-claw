@@ -117,6 +117,8 @@ fn can_retry(input: &UpstreamFailure<'_>, code: &str, stage: &str) -> bool {
         "invalid_api_key"
             | "insufficient_quota"
             | "insufficient_balance"
+            | "insufficient_points"
+            | "points_quota_exceeded"
             | "permission_denied"
             | "points_balance_unavailable"
             | "points_auth_rejected"
@@ -139,6 +141,14 @@ fn execution_status(input: &UpstreamFailure<'_>, code: &str) -> &'static str {
     if input.source == "catalog" {
         return "not_started";
     }
+    if input.source == "fusion"
+        && matches!(
+            code,
+            "insufficient_points" | "points_quota_exceeded" | "points_balance_unavailable"
+        )
+    {
+        return "not_started";
+    }
     if input.source != "fusion"
         || matches!(
             code,
@@ -157,6 +167,9 @@ fn execution_status(input: &UpstreamFailure<'_>, code: &str) -> &'static str {
 
 fn failure_stage(code: &str) -> &'static str {
     match code {
+        "insufficient_points" | "points_quota_exceeded" | "points_balance_unavailable" => {
+            "admission"
+        }
         "upstream_image_download_failed" => "output_download",
         "image_persist_failed" | "image_storage_unavailable" => "output_persist",
         _ => "upstream",

@@ -12,6 +12,7 @@ use super::{
 };
 
 const MAX_RETRIES: u32 = 10;
+const MAX_POINTS_RETRIES: u32 = 2;
 const MAX_BACKOFF: Duration = Duration::from_secs(15);
 const JITTER_MS: u64 = 400;
 const BACKOFF_STEP_SECS: u64 = 2;
@@ -22,6 +23,7 @@ pub(super) struct CloudRequest<'a> {
     pub target: Url,
     pub headers: HeaderMap,
     pub token: &'a str,
+    pub scope: auth::AccountScope,
     pub content_length: u64,
     pub retry_turn: Option<RetryTurn>,
 }
@@ -43,10 +45,24 @@ impl CloudRequest<'_> {
             let started = Instant::now();
             let response = self.send_once(body.open(), deadline).await?;
             let elapsed = started.elapsed();
+            let response = super::error_response::inspect(response, deadline).await;
+            let retry_limit = if let Some(error) = response
+                .extensions()
+                .get::<super::error_response::PointError>()
+            {
+                if error.0 != "points_balance_unavailable" {
+                    return Ok(response);
+                }
+                MAX_POINTS_RETRIES
+            } else {
+                max_retries
+            };
+            if attempt > retry_limit {
+                return Ok(response);
+            }
             let Some(delay) = retry_delay(&response, attempt, previous_delay) else {
                 return Ok(response);
             };
-            let response = super::error_response::inspect(response, deadline).await;
             let wake = Instant::now() + delay;
             if wake >= deadline {
                 return Ok(response);
@@ -55,7 +71,7 @@ impl CloudRequest<'_> {
             if let Some(turn) = &self.retry_turn {
                 let progress = RetryProgress {
                     attempt: Some(attempt),
-                    max_attempts: Some(MAX_RETRIES),
+                    max_attempts: Some(retry_limit),
                     reason: Some(super::diagnostics::retry_reason(&response, elapsed)),
                     retry_at: Some(chrono::Utc::now() + delay),
                 };
@@ -65,7 +81,7 @@ impl CloudRequest<'_> {
             }
             tracing::warn!(target: "model_gateway", phase = "cloud_retry",
                 status = response.status().as_u16(), retry = attempt,
-                max_retries = MAX_RETRIES, delay_ms = delay.as_millis() as u64,
+                max_retries = retry_limit, delay_ms = delay.as_millis() as u64,
                 point_error_code = response.extensions().get::<super::error_response::PointError>().map(|error| error.0),
                 "retrying cloud model request after upstream error");
             sleep_until(wake).await;
@@ -91,7 +107,7 @@ impl CloudRequest<'_> {
         let diagnostic = CloudAttempt::new(&self.target);
         let sending = async {
             let body = upload.await?;
-            auth::check(self.token)?;
+            self.scope.check(self.token)?;
             self.client
                 .request(self.method.clone(), self.target.clone())
                 .headers(self.headers.clone())

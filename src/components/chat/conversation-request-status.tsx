@@ -34,6 +34,8 @@ function useRuntimeErrorMessages() {
     outputLimitReached: t("outputLimitReached"),
     modelStreamInterrupted: t("modelStreamInterrupted"),
     imageDownloadFailed: t("imageDownloadFailed"),
+    imageAccessDenied: t("imageAccessDenied"),
+    imageAuthorizationUnavailable: t("imageAuthorizationUnavailable"),
     invalidRequest: t("invalidRequest"),
   }
 }

@@ -41,7 +41,7 @@ impl PublicationGuard {
 impl Drop for PublicationGuard {
     fn drop(&mut self) {
         if !self.0 {
-            crate::acp::model_gateway::update_credentials(None, None, false);
+            crate::acp::model_gateway::update_credentials(None, None, None);
             invalidate();
         }
     }

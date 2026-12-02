@@ -44,6 +44,7 @@ pub(crate) struct FileTransfer<'a> {
     pub client: &'a Client,
     pub api_url: &'a str,
     pub token: &'a str,
+    pub scope: super::auth::AccountScope,
 }
 
 impl FileDescriptor {
@@ -108,6 +109,7 @@ impl FileTransfer<'_> {
         descriptor: &FileDescriptor,
         file: std::fs::File,
     ) -> Result<RegisteredFile, GatewayError> {
+        self.scope.check(self.token)?;
         let mut payload = serde_json::to_value(descriptor)
             .map_err(|_| GatewayError::input("Invalid file metadata"))?;
         payload["operation"] = json!("init");
@@ -121,6 +123,7 @@ impl FileTransfer<'_> {
                 .upload
                 .ok_or_else(|| GatewayError::unavailable("Missing direct upload ticket"))?;
             let uploaded = self.put(ticket, file, descriptor.size_bytes).await;
+            self.scope.check(self.token)?;
             payload["operation"] = json!("complete");
             match self.metadata(&payload).await {
                 Ok(value) => value,
@@ -131,6 +134,7 @@ impl FileTransfer<'_> {
         let result: RegisteredFile = serde_json::from_value(completed)
             .map_err(|_| GatewayError::unavailable("Invalid file registration response"))?;
         validate_registration(&result, descriptor)?;
+        self.scope.check(self.token)?;
         tracing::info!(target: "model_gateway", file_bytes = result.size_bytes,
             reused = ticket.found, "TOS file verified and registered");
         Ok(result)
@@ -138,6 +142,7 @@ impl FileTransfer<'_> {
 
     async fn metadata(&self, payload: &Value) -> Result<Value, GatewayError> {
         use futures_util::StreamExt;
+        self.scope.check(self.token)?;
         let response = self
             .client
             .post(self.api_url)
@@ -147,6 +152,7 @@ impl FileTransfer<'_> {
             .send()
             .await
             .map_err(GatewayError::cloud)?;
+        self.scope.check(self.token)?;
         if !response.status().is_success() {
             return Err(GatewayError {
                 status: response.status(),
@@ -163,6 +169,7 @@ impl FileTransfer<'_> {
             }
             data.extend_from_slice(&chunk);
         }
+        self.scope.check(self.token)?;
         serde_json::from_slice(&data)
             .map_err(|_| GatewayError::unavailable("Invalid file metadata response"))
     }

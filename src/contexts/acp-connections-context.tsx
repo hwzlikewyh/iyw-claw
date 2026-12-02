@@ -111,6 +111,7 @@ import {
   sanitizeAgentRuntimeErrorDetails,
   type AgentRuntimeErrorMessages,
 } from "@/lib/agent-runtime-error"
+import { fusionPointErrorCode } from "@/lib/fusion-point-error"
 import {
   getSavedPrefsForConnect,
   saveModePreference,
@@ -3020,6 +3021,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       outputLimitReached: t("backendErrors.outputLimitReached"),
       modelStreamInterrupted: t("backendErrors.modelStreamInterrupted"),
       imageDownloadFailed: t("backendErrors.imageDownloadFailed"),
+      imageAccessDenied: t("backendErrors.imageAccessDenied"),
+      imageAuthorizationUnavailable: t("backendErrors.imageAuthorizationUnavailable"),
       invalidRequest: t("backendErrors.invalidRequest"),
     }),
     [t]
@@ -4278,6 +4281,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           break
         }
         case "error": {
+          const businessCode = fusionPointErrorCode(e) ?? e.code
           // Stream disconnect is completed by the following TurnComplete event.
           // Keep this transport detail silent in the user-facing UI.
           // A stall timeout is also non-terminal: the backend has only sent a
@@ -4293,7 +4297,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           }
           flushStreamingQueue()
           if (
-            isInsufficientBalanceError(e.message, e.code) &&
+            isInsufficientBalanceError(e.message, businessCode) &&
             !balanceRefreshConnectionsRef.current.has(e.connection_id)
           ) {
             balanceRefreshConnectionsRef.current.add(e.connection_id)
@@ -4310,9 +4314,17 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           // Prefer stable backend codes, then classify common provider errors.
           // Unknown protocol details stay hidden behind a generic prompt.
           const localizedMessage = (() => {
-            switch (e.code) {
+            switch (businessCode) {
               case "insufficient_points":
                 return t("backendErrors.insufficientBalance")
+              case "points_quota_exceeded":
+                return t("backendErrors.quotaExceeded")
+              case "points_balance_unavailable":
+                return t("backendErrors.pointsBalanceUnavailable")
+              case "image_access_denied":
+                return t("backendErrors.imageAccessDenied")
+              case "image_authorization_unavailable":
+                return t("backendErrors.imageAuthorizationUnavailable")
               case "initialize_timeout":
                 return t("backendErrors.initializeTimeout", {
                   agent: agentLabel,

@@ -40,6 +40,8 @@ pub(super) async fn prepare_managed(
     let Some(token) = crate::commands::iyw_account::iyw_account_access_token_core(db).await? else {
         return Ok(None);
     };
+    let scope = crate::acp::model_gateway::account_scope(token.expose())
+        .map_err(|error| AppCommandError::authentication_failed(error.message))?;
     let agent_type = context.agent_type.unwrap_or(crate::models::AgentType::Codex);
     let default_model = crate::acp::provider_overlay::managed_default_model_for(agent_type);
     let model = context
@@ -53,24 +55,28 @@ pub(super) async fn prepare_managed(
     {
         return Ok(None); // 自带渠道继续沿原有附件路径，不改变其文件契约。
     }
-    let Some(resource) = lookup_or_upload(token.expose(), image, model).await? else {
+    let Some(resource) = lookup_or_upload((token.expose(), scope), image, model).await? else {
         return Ok(Some(ImageUploadOutcome::Unavailable(
             AppCommandError::network("图片资源服务暂时不可用"),
         )));
     };
+    scope.check(token.expose())
+        .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
     finish_resource(db, image, resource).await?;
+    scope.check(token.expose())
+        .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
     Ok(Some(ImageUploadOutcome::Managed))
 }
 
 async fn lookup_or_upload(
-    token: &str,
+    identity: (&str, crate::acp::model_gateway::AccountScope),
     image: &EncodedChatImage,
     model: &str,
 ) -> Result<Option<ResourceResponse>, AppCommandError> {
     let digest = format!("{:x}", Sha256::digest(&image.bytes));
     let mut payload =
         json!({"operation":"lookup", "model":model, "sha256":digest, "mime_type":image.mime_type});
-    let Some(resource) = request(token, &payload).await? else {
+    let Some(resource) = request(identity, &payload).await? else {
         return Ok(None);
     };
     if resource.found {
@@ -78,7 +84,7 @@ async fn lookup_or_upload(
     }
     payload["operation"] = "upload".into();
     payload["data"] = STANDARD.encode(&image.bytes).into();
-    request(token, &payload).await
+    request(identity, &payload).await
 }
 
 async fn finish_resource(
@@ -103,9 +109,11 @@ async fn finish_resource(
 }
 
 async fn request(
-    token: &str,
+    (token, scope): (&str, crate::acp::model_gateway::AccountScope),
     payload: &serde_json::Value,
 ) -> Result<Option<ResourceResponse>, AppCommandError> {
+    scope.check(token)
+        .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
     static CLIENT: OnceLock<Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
     let client = CLIENT
         .get_or_init(|| {
@@ -126,7 +134,10 @@ async fn request(
         .send()
         .await
         .map_err(|_| AppCommandError::network("本地图片资源准备请求失败"))?;
-    read_response(response, payload["operation"].as_str().unwrap_or("unknown")).await
+    let result = read_response(response, payload["operation"].as_str().unwrap_or("unknown")).await;
+    scope.check(token)
+        .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
+    result
 }
 
 async fn read_response(

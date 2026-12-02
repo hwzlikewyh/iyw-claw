@@ -1,13 +1,32 @@
 import { SPACE_QUOTA_MESSAGE } from "@/lib/agent-runtime-error"
+import { fusionPointErrorCode } from "./fusion-point-error"
 
 export type ImageErrorLabel =
   | "imageSpaceQuotaExceeded"
   | "imageServiceAccessFailed"
+  | "imageInsufficientBalance"
+  | "imagePointsBalanceUnavailable"
+  | "imageAccessDenied"
+  | "imageAuthorizationUnavailable"
   | "imageSourceRequired"
   | "imageRequestInvalid"
   | "imageGenerationFailed"
 
 function errorLabel(message: string): ImageErrorLabel {
+  const pointError = pointErrorLabel(message)
+  if (pointError) return pointError
+  if (
+    /\bimage_authorization_unavailable\b|Image ownership could not be verified/i.test(
+      message
+    )
+  )
+    return "imageAuthorizationUnavailable"
+  if (
+    /\bimage_access_denied\b|image resource does not belong to the current user/i.test(
+      message
+    )
+  )
+    return "imageAccessDenied"
   if (message.includes(SPACE_QUOTA_MESSAGE)) return "imageSpaceQuotaExceeded"
   if (message.includes("接口访问失败")) return "imageServiceAccessFailed"
   if (/(-32602|ImageToolRequest|invalid.*parameter)/i.test(message)) {
@@ -19,6 +38,19 @@ function errorLabel(message: string): ImageErrorLabel {
     return "imageSourceRequired"
   }
   return "imageGenerationFailed"
+}
+
+function pointErrorLabel(value: unknown): ImageErrorLabel | null {
+  switch (fusionPointErrorCode(value)) {
+    case "insufficient_points":
+      return "imageInsufficientBalance"
+    case "points_quota_exceeded":
+      return "imageSpaceQuotaExceeded"
+    case "points_balance_unavailable":
+      return "imagePointsBalanceUnavailable"
+    default:
+      return null
+  }
 }
 
 function textErrors(value: string, failed: boolean): ImageErrorLabel[] {
@@ -48,9 +80,22 @@ function collectImageErrors(
   if (!value || typeof value !== "object") return []
   const record = value as Record<string, unknown>
   if (record.status === "succeeded") return []
-  const details = record.error_details as { message?: unknown } | null
-  const error = details?.message ?? record.error ?? record.failure
-  if (error) return collectImageErrors(error, true)
+  if (
+    record.code === "image_authorization_unavailable" ||
+    record.error_code === "image_authorization_unavailable"
+  )
+    return ["imageAuthorizationUnavailable"]
+  if (
+    record.code === "image_access_denied" ||
+    record.error_code === "image_access_denied"
+  )
+    return ["imageAccessDenied"]
+  const pointError = pointErrorLabel(record)
+  if (pointError) return [pointError]
+  const errors = [record.error_details, record.error, record.failure].flatMap(
+    (error) => (error == null ? [] : collectImageErrors(error, true))
+  )
+  if (errors.length) return errors
   const hasError =
     failed ||
     record.status === "failed" ||
@@ -81,6 +126,10 @@ export function imageGenerationErrors(
   return labels.filter(
     (label) =>
       label === "imageSpaceQuotaExceeded" ||
+      label === "imageInsufficientBalance" ||
+      label === "imagePointsBalanceUnavailable" ||
+      label === "imageAccessDenied" ||
+      label === "imageAuthorizationUnavailable" ||
       label === "imageServiceAccessFailed"
   )
 }

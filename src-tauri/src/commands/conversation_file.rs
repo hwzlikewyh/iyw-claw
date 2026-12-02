@@ -52,6 +52,8 @@ async fn register(
     let token = crate::commands::iyw_account::iyw_account_access_token_core(db)
         .await?
         .ok_or_else(|| AppCommandError::authentication_failed("请先登录"))?;
+    let scope = crate::acp::model_gateway::account_scope(token.expose())
+        .map_err(|error| AppCommandError::authentication_failed(error.message))?;
     let api_url = client::endpoint("/v1/files")?.to_string();
     let client = client::http_client()?;
     let path = path.to_owned();
@@ -65,6 +67,7 @@ async fn register(
         client: &client,
         api_url: &api_url,
         token: token.expose(),
+        scope,
     }
     .upload(&descriptor, file)
     .await

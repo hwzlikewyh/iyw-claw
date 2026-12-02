@@ -5,8 +5,22 @@ export const FAILED_IMAGE_LOCATION =
 export const REQUEST_ERROR_PATTERNS = [
   ["imageDownloadFailed", [FAILED_IMAGE_LOCATION]],
   [
+    "imageAccessDenied",
+    [
+      /\bimage_access_denied\b|image resource does not belong to the current user|该图片不属于当前账号或空间|This image belongs to a different account or workspace/i,
+    ],
+  ],
+  [
+    "imageAuthorizationUnavailable",
+    [
+      /\bimage_authorization_unavailable\b|Image ownership could not be verified|图片归属暂时无法校验/i,
+    ],
+  ],
+  [
     "pointsBalanceUnavailable",
-    [/points_balance_unavailable|点数余额暂时无法查询/i],
+    [
+      /points_balance_unavailable|点数余额暂时无法查询|The points balance cannot be checked right now/i,
+    ],
   ],
   [
     "workspaceSwitching",

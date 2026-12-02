@@ -7,15 +7,16 @@ use tokio::time::{timeout_at, Instant};
 
 const MAX_ERROR_BYTES: usize = 8 * 1024;
 const ERROR_READ_TIMEOUT: Duration = Duration::from_millis(500);
-const POINTS_BALANCE_UNAVAILABLE: &str = "points_balance_unavailable";
 
 #[derive(Clone)]
 pub(super) struct PointError(pub &'static str);
 
 // 仅探测有界的 JSON 错误；已读取的正文和读取错误均交还原响应流。
 pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Response {
-    if response.status() != StatusCode::SERVICE_UNAVAILABLE
-        || !super::forward::rewritable(response.headers())
+    if !matches!(
+        response.status(),
+        StatusCode::PAYMENT_REQUIRED | StatusCode::SERVICE_UNAVAILABLE
+    ) || !super::forward::rewritable(response.headers())
     {
         return response;
     }
@@ -60,8 +61,12 @@ async fn read_code(
         }
     }
     let value: serde_json::Value = serde_json::from_slice(&body).ok()?;
-    (value.pointer("/error/code")?.as_str()? == POINTS_BALANCE_UNAVAILABLE)
-        .then_some(POINTS_BALANCE_UNAVAILABLE)
+    match value.pointer("/error/code")?.as_str()? {
+        "points_balance_unavailable" => Some("points_balance_unavailable"),
+        "points_quota_exceeded" => Some("points_quota_exceeded"),
+        "insufficient_points" => Some("insufficient_points"),
+        _ => None,
+    }
 }
 
 fn replay(response: Response, prefix: Vec<Result<Bytes, reqwest::Error>>) -> Response {
