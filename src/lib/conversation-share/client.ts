@@ -2,6 +2,7 @@ import { getTransport } from "@/lib/transport"
 import type { ShareLocation, ShareRecord } from "./types"
 
 export const DEFAULT_SHARE_PAGE = "https://ai.iyw.cn/#/share"
+const DEFAULT_SHARE_API = "https://gateway.iyw.cn/iyw-fusion-api"
 
 export function shareAction<T>(action: string, data: unknown): Promise<T> {
   return getTransport().call("conversation_share_action", { action, data })
@@ -36,7 +37,9 @@ export function sharePageURL(location: ShareLocation, webBase: string) {
   if (route.hash === "#/share" || route.hash === "#/share/") {
     route.hash = ""
     validateShareBase(route.href)
-    route.hash = "/share?" + shareParameters(location)
+    route.hash =
+      "/share?" +
+      shareParameters(location, route.origin === "https://ai.iyw.cn")
     return route.href
   }
   const base = validateShareBase(webBase)
@@ -45,10 +48,10 @@ export function sharePageURL(location: ShareLocation, webBase: string) {
     [
       "https://ai.iyw.cn",
       "https://ai.iyw.cn/share.html",
-      "https://gateway.iyw.cn/iyw-fusion-api/conversation-shares/view",
+      DEFAULT_SHARE_API + "/conversation-shares/view",
     ].includes(base)
   ) {
-    return DEFAULT_SHARE_PAGE + "?" + shareParameters(location)
+    return DEFAULT_SHARE_PAGE + "?" + shareParameters(location, true)
   }
   const root = `${base.replace(/\/+$/, "")}/`
   const url = new URL(base)
@@ -61,11 +64,12 @@ export function sharePageURL(location: ShareLocation, webBase: string) {
   return buildSharePageURL(location, url)
 }
 
-function shareParameters(location: ShareLocation) {
-  return new URLSearchParams({
-    token: location.token,
-    api: location.apiBase,
-  }).toString()
+function shareParameters(location: ShareLocation, officialPage = false) {
+  const params = new URLSearchParams({ token: location.token })
+  if (!officialPage || location.apiBase !== DEFAULT_SHARE_API) {
+    params.set("api", location.apiBase)
+  }
+  return params.toString()
 }
 
 function buildSharePageURL(location: ShareLocation, url: URL) {

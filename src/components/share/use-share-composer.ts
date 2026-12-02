@@ -70,8 +70,11 @@ export function useShareComposer(
         }
         return next
       }),
-    toggleFile: (id: string) =>
-      setFileIDs((current) => toggleSelection(current, id)),
+    toggleFile: (id: string) => {
+      if (publication.editFiles()) {
+        setFileIDs((current) => toggleSelection(current, id))
+      }
+    },
     toggleAll: () =>
       setIDs(
         new Set(
@@ -81,7 +84,7 @@ export function useShareComposer(
     publish: () => publication.publish(fallbackTitle),
     addFiles: (files: FileList) => {
       const messageID = snapshot?.messages[snapshot.messages.length - 1]?.id
-      if (!source || !messageID) return
+      if (!source || !messageID || !publication.editFiles()) return
       const addition = appendFiles({ files, source, messageID })
       setSource(addition.source)
       setFileIDs(

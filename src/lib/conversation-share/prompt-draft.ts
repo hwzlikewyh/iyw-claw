@@ -6,12 +6,10 @@ import { shareTextForComposer } from "./history-reference"
 
 const PENDING_DRAFT = "iyw-claw:conversation-share:pending-draft"
 
-export type SharedDraft = {
+type SharedDraft = {
   id: string
   agentType: AgentType
   text: string
-  title?: string
-  created?: { conversationId: number; folderId: number }
 }
 
 function firstUserPrompt(snapshot: ShareSnapshot): string {
@@ -27,19 +25,15 @@ function firstUserPrompt(snapshot: ShareSnapshot): string {
   return ""
 }
 
-export function stageSharedConversation({
-  snapshot,
-  title,
-}: ShareRecord): void {
+export function stageSharedConversation({ snapshot }: ShareRecord): void {
   saveSharedPrompt({
     id: `new-share-${randomUUID()}`,
     agentType: isAgentType(snapshot.agentType) ? snapshot.agentType : "codex",
     text: firstUserPrompt(snapshot),
-    title,
   })
 }
 
-export function saveSharedPrompt(draft: SharedDraft): void {
+function saveSharedPrompt(draft: SharedDraft): void {
   sessionStorage.setItem(PENDING_DRAFT, JSON.stringify(draft))
 }
 
@@ -52,10 +46,7 @@ export function pendingSharedPrompt(): SharedDraft | null {
       typeof draft?.id === "string" &&
       draft.id.startsWith("new-share-") &&
       isAgentType(draft.agentType) &&
-      typeof draft.text === "string" &&
-      (draft.created == null ||
-        (Number.isSafeInteger(draft.created.conversationId) &&
-          Number.isSafeInteger(draft.created.folderId)))
+      typeof draft.text === "string"
     ) {
       return draft
     }

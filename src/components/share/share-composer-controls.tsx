@@ -14,12 +14,20 @@ export function FileSelection({ state }: { state: Composer }) {
     state.fileIDs.has(file.reference)
   ).length
   return (
-    <details className="mx-auto w-full max-w-4xl py-2">
+    <details
+      open={
+        state.candidates.some((file) =>
+          file.reference.startsWith("artifact_")
+        ) || undefined
+      }
+      className="mx-auto w-full max-w-4xl py-2"
+    >
       <summary className="cursor-pointer text-sm font-medium">
         成果文件（已选 {count}/{state.candidates.length}）
       </summary>
       <p className="my-2 text-xs text-muted-foreground">
-        全选对话不会自动上传文件。补充成果归到最后一条所选消息。
+        勾选要一起分享的文件。补充成果归到最后一条所选消息。
+        {state.result && " 修改文件后，重新复制链接即可分享新内容。"}
       </p>
       <div className="space-y-2">
         {state.candidates.map((file) => (
@@ -29,7 +37,7 @@ export function FileSelection({ state }: { state: Composer }) {
           >
             <Checkbox
               checked={state.fileIDs.has(file.reference)}
-              disabled={!!state.status || !!state.result}
+              disabled={!!state.status}
               onCheckedChange={() => state.toggleFile(file.reference)}
             />
             <span className="truncate">{file.name}</span>
@@ -42,7 +50,7 @@ export function FileSelection({ state }: { state: Composer }) {
           type="file"
           multiple
           className="sr-only"
-          disabled={!state.ids.size || !!state.status || !!state.result}
+          disabled={!state.ids.size || !!state.status}
           onChange={(event) => {
             if (event.target.files) state.addFiles(event.target.files)
             event.target.value = ""
@@ -139,9 +147,9 @@ function PublishActions({
           disabled={!!state.status}
           onChange={(event) => state.setDays(Number(event.target.value))}
         >
-          {[1, 7, 15, 30, 0].map((days) => (
+          {[1, 7, 15, 30].map((days) => (
             <option key={days} value={days}>
-              {days ? `${days} 天` : "长期"}
+              {`${days} 天`}
             </option>
           ))}
         </select>

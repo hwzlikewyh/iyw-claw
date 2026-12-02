@@ -24,12 +24,14 @@ export function DeepLinkBootstrap() {
   useEffect(() => {
     if (!tabsHydrated || !foldersHydrated || !isDesktop()) return
     const open = () => {
-      void openPendingSharedConversation().catch(() => {
-        toast.error("无法打开分享的新对话", {
+      try {
+        openPendingSharedConversation()
+      } catch {
+        toast.error("无法打开分享草稿", {
           id: "conversation-share-open",
           action: { label: "重试", onClick: open },
         })
-      })
+      }
     }
     open()
     return subscribeConversationTabLimit(open)
