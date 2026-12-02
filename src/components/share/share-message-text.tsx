@@ -71,6 +71,17 @@ export function ShareMessageText({
     []
   )
   if (user) return <SharedUserText text={text} />
+  const timing = /^\[(\d+)\]\(#share-duration\)$/.exec(text)
+  if (timing) {
+    const seconds = Math.max(1, Math.round(Number(timing[1]) / 1000))
+    const minutes = Math.floor(seconds / 60)
+    return (
+      <span className="text-xs text-muted-foreground">
+        回复结束{" "}
+        {minutes ? `${minutes} 分钟 ${seconds % 60} 秒` : `${seconds} 秒`}
+      </span>
+    )
+  }
   return (
     <MessageResponse readOnly components={components} softBreaks={user}>
       {text}

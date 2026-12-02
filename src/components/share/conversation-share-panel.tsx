@@ -149,9 +149,9 @@ function ShareHeading({
           onChange={(event) => state.setDays(Number(event.target.value))}
           className="h-8 shrink-0 rounded-md bg-muted/40 px-2 text-xs"
         >
-          {[1, 7, 15, 30, 0].map((days) => (
+          {[1, 7, 15, 30].map((days) => (
             <option key={days} value={days}>
-              {days ? `${days} 天有效` : "长期有效"}
+              {`${days} 天有效`}
             </option>
           ))}
         </select>
