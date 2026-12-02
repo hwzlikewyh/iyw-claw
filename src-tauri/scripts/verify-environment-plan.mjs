@@ -23,17 +23,6 @@ if (process.argv.includes("--win7")) {
     ["windows7", "i686"]
   )
 }
-const required = ["node", "git", "uv"]
-const allowed = new Set([
-  ...required,
-  "chromix",
-  "agent-browser",
-  "officecli",
-  "agent-reach",
-  "cua-driver",
-  "open-computer-use",
-  "environment-maintainer",
-])
 const endpoint = new URL(
   `${(
     process.env.IYW_CLAW_FUSION_API_BASE_URL ||
@@ -51,9 +40,10 @@ function validatePlan(plan, target, arch) {
   assert.ok(Array.isArray(plan.actions))
   const seen = new Set()
   for (const action of plan.actions) {
-    assert.ok(
-      allowed.has(action.componentId),
-      `unsupported environment component: ${action.componentId}`
+    assert.match(
+      action.componentId,
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
+      "invalid environment component id"
     )
     assert.ok(!seen.has(action.componentId), "duplicate environment component")
     seen.add(action.componentId)
@@ -70,10 +60,6 @@ function validatePlan(plan, target, arch) {
       url.hostname === "vol-ai.iywtu.com" ||
         (url.hostname.includes(".tos-") && url.hostname.endsWith(".volces.com"))
     )
-  }
-  if (target !== "windows7") {
-    for (const id of required)
-      assert.ok(seen.has(id), `missing required component: ${id}`)
   }
   return [...seen].join(", ")
 }

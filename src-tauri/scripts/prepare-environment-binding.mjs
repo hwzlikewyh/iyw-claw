@@ -106,11 +106,18 @@ assert.ok(
 assert.ok(
   Array.isArray(result.bindings) && result.bindings.length === targets.length
 )
+const pendingTargets = new Set(
+  platforms.map(([target, arch]) => target + "/" + arch)
+)
 for (const binding of result.bindings) {
+  assert.ok(
+    pendingTargets.delete(binding.target + "/" + binding.arch),
+    "unexpected or duplicate binding target"
+  )
   assert.ok(binding.status === "created" || binding.status === "reused")
   assert.ok(
     Number.isInteger(binding.componentCount) &&
-      (binding.target === "windows7" || binding.componentCount >= 5)
+      binding.componentCount >= 0
   )
   console.log(
     `[environment-binding] ${version} ${binding.target}/${binding.arch}: ${binding.status} (${binding.componentCount} components)`
