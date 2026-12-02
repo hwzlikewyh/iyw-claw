@@ -2,8 +2,41 @@ import { parseUserMessageSegments } from "@/components/message/user-message-segm
 import { extractUserResourcesFromText } from "@/lib/adapters/ai-elements-adapter"
 import { knowledgeSourceKind } from "@/lib/knowledge-source-display"
 import { fileUriToPath } from "@/lib/reference-link"
+import { resolveTurnDuration, sumTurnDurations } from "@/lib/turn-duration"
+import type { MessageTurn } from "@/lib/types"
+import type { ShareMessage } from "./types"
 
 export type ShareCatalog = ReadonlyMap<string, { kind: string; label: string }>
+
+export function includeReplyDurations(
+  messages: ShareMessage[],
+  turns: MessageTurn[]
+) {
+  const byId = new Map(turns.map((turn) => [turn.id, turn]))
+  let startedAt: string | undefined
+  let reply: MessageTurn[] = []
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "user") {
+      startedAt = message.timestamp
+      continue
+    }
+    const turn = byId.get(message.id)
+    if (turn) reply.push(turn)
+    if (messages[index + 1]?.role === "assistant") continue
+    const duration = resolveTurnDuration({
+      duration_ms: sumTurnDurations(reply),
+      startedAt,
+      completedAt: turn?.completed_at,
+    })
+    if (duration !== null) {
+      message.blocks.unshift({
+        type: "text",
+        text: historyBadge("duration", String(Math.round(duration))),
+      })
+    }
+    reply = []
+  }
+}
 
 // 片段仅表示公开的显示类别，不能用于打开原会话或本机文件。
 export function historyBadge(kind: string, name: string, invocation?: string) {
