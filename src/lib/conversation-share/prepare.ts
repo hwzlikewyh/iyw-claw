@@ -3,7 +3,14 @@ import {
   listAllTaskArtifacts,
   readFileBase64,
 } from "@/lib/api"
-import type { AgentType, MessageTurn } from "@/lib/types"
+import type {
+  AgentType,
+  ContentBlock,
+  ImageData,
+  MessageTurn,
+} from "@/lib/types"
+import { visibleUserText } from "./visible-text"
+import { historyBadge, publicUserText, type ShareCatalog } from "./history-text"
 import {
   fetchDisplayAsset,
   isDisplayAssetUri,
@@ -11,16 +18,22 @@ import {
 import type {
   ShareCandidate,
   ShareMessage,
+  ShareBlock,
   ShareFileSpec,
   ShareSnapshot,
 } from "./types"
 
 export const SHARE_MAX_FILE_BYTES = 128 * 1024 * 1024
 const SHARE_MAX_TOTAL_BYTES = 512 * 1024 * 1024
+interface HistoryPresentation {
+  catalog: ShareCatalog
+  toolLabel: (name: string) => string
+}
 
 export async function loadShareSource(
   conversationId: number,
-  agentType: AgentType
+  agentType: AgentType,
+  presentation: HistoryPresentation
 ) {
   let detail = await getFolderConversation(conversationId)
   const inFlightID = detail.in_flight_user_turn_id
@@ -43,7 +56,10 @@ export async function loadShareSource(
     seen.add(turn.id)
     return true
   })
-  const messages = uniqueTurns.flatMap(toShareMessage)
+  const attachments: ShareCandidate[] = []
+  const messages = uniqueTurns.flatMap((turn) =>
+    toShareMessage(turn, presentation, attachments)
+  )
   const artifacts = await listAllTaskArtifacts({
     conversationId,
     latestTurnOnly: false,
@@ -81,7 +97,8 @@ export async function loadShareSource(
         ]
       : []
   )
-  collectImages(uniqueTurns, messages, candidates)
+  candidates.push(...attachments)
+
   if (!messages.length) throw new Error("当前会话没有可分享的消息")
   return {
     title: detail.summary.title || "会话分享",
@@ -90,52 +107,92 @@ export async function loadShareSource(
   }
 }
 
-function toShareMessage(turn: MessageTurn): ShareMessage[] {
+function toShareMessage(
+  turn: MessageTurn,
+  presentation: HistoryPresentation,
+  attachments: ShareCandidate[]
+): ShareMessage[] {
   if (turn.role !== "user" && turn.role !== "assistant") return []
-  const blocks = turn.blocks.flatMap((block) =>
-    block.type === "text"
-      ? [{ type: "text" as const, text: cleanShareText(block.text) }]
-      : []
+  const files = new Map<string, string>()
+  const results = new Map(
+    turn.blocks.flatMap((block) =>
+      block.type === "tool_result" && block.tool_use_id
+        ? [[block.tool_use_id, block.is_error] as const]
+        : []
+    )
   )
-  const hasImage = turn.blocks.some((block) =>
-    ["image", "image_generation", "display_image"].includes(block.type)
-  )
-  return blocks.length || hasImage
+  const blocks = turn.blocks.flatMap((block): ShareBlock[] => {
+    if (turn.role === "assistant" && block.type === "tool_use") {
+      const failed = block.tool_use_id
+        ? results.get(block.tool_use_id)
+        : undefined
+      const state =
+        failed === undefined ? "tool" : failed ? "tool-error" : "tool-done"
+      const label = /^[\w.:-]+$/.test(block.tool_name)
+        ? presentation.toolLabel(block.tool_name)
+        : "工具调用"
+      return [{ type: "text", text: historyBadge(state, label) }]
+    }
+    if (block.type !== "text") {
+      return imageAttachments(block, turn.id, attachments)
+    }
+    const text =
+      turn.role === "user"
+        ? publicUserText(
+            visibleUserText(block.text),
+            presentation.catalog,
+            files
+          )
+        : block.text
+    return text.trim() ? [{ type: "text", text: cleanShareText(text) }] : []
+  })
+  for (const [path, name] of files) {
+    attachments.push({
+      reference: `attachment_${attachments.length}`,
+      messageId: turn.id,
+      path,
+      name,
+    })
+  }
+  return blocks.length
     ? [{ id: turn.id, role: turn.role, timestamp: turn.timestamp, blocks }]
     : []
 }
 
-function collectImages(
-  turns: MessageTurn[],
-  messages: ShareMessage[],
+function imagesIn(block: ContentBlock): ImageData[] {
+  if (block.type === "image") return [block]
+  if (block.type === "tool_result") return block.images || []
+  if (block.type === "display_image" || block.type === "image_generation")
+    return block.image ? [block.image] : []
+  return []
+}
+
+function imageAttachments(
+  block: ContentBlock,
+  messageId: string,
   candidates: ShareCandidate[]
-) {
-  const byID = new Map(messages.map((message) => [message.id, message]))
-  for (const turn of turns) {
-    const message = byID.get(turn.id)
-    if (!message) continue
-    turn.blocks.forEach((block, index) => {
-      const image =
-        block.type === "image"
-          ? block
-          : block.type === "image_generation" || block.type === "display_image"
-            ? block.image
-            : null
-      if (!image?.data && !image?.uri) return
-      const reference = `image_${candidates.length}_${index}`
+): ShareBlock[] {
+  return imagesIn(block)
+    .filter((image) => image.data || image.uri)
+    .map((image) => {
+      const reference = `image_${candidates.length}`
       const extension =
         image.mime_type.split("/")[1]?.replace("jpeg", "jpg") || "png"
+      const fallback = `图片-${candidates.length + 1}.${extension}`
+      const name =
+        block.type === "display_image"
+          ? block.name.split(/[\\/]/).pop() || fallback
+          : fallback
       candidates.push({
         reference,
-        messageId: turn.id,
-        name: `图片-${index + 1}.${extension}`,
+        messageId,
+        name,
         data: image.data || undefined,
         uri: image.uri || undefined,
         mimeType: image.mime_type,
       })
-      message.blocks.push({ type: "file", reference })
+      return { type: "file", reference }
     })
-  }
 }
 
 export function cleanShareText(text: string) {

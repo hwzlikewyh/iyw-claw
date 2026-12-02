@@ -13,7 +13,7 @@ pub async fn action_core(conn: &DatabaseConnection, action: String, data: Value)
             .ok()
             .map(|value| value.trim().trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| format!("{api_base}/conversation-shares/view"));
+            .unwrap_or_else(|| "https://ai.iyw.cn/#/share".to_owned());
         return Ok(serde_json::json!({"apiBase": api_base, "webBase": web_base}));
     }
     let path = match action.as_str() {
