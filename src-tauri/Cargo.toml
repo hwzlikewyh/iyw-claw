@@ -1,6 +1,6 @@
 [package]
 name = "iyw-claw"
-version = "0.1.417"
+version = "0.1.418"
 description = "Agent Code Generation App"
 authors = ["feitao"]
 edition = "2021"
