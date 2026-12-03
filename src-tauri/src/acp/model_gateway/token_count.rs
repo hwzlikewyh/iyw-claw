@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use super::spool::Spool;
 
@@ -27,7 +26,11 @@ pub(super) struct CountKey {
 }
 
 impl CountKey {
-    pub(super) fn from_request(body: &Spool, token: &str, path: &str) -> Option<Self> {
+    pub(super) fn from_request(
+        body: &Spool,
+        scope: super::auth::AccountScope,
+        path: &str,
+    ) -> Option<Self> {
         // 常规计数请求留在内存；大包沿原流式路径发送，不为识别模型重读临时文件。
         let Spool::Memory(bytes, _) = body else {
             return None;
@@ -45,7 +48,7 @@ impl CountKey {
             return None;
         }
         Some(Self {
-            account: Sha256::digest(token.as_bytes()).into(),
+            account: scope.0,
             model: request.model.to_owned(),
             anthropic_route: path.starts_with("/anthropic/"),
             generation: CATALOG_GENERATION.load(Ordering::Relaxed),

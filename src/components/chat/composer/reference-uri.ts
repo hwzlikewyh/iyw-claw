@@ -1,5 +1,6 @@
 import { ALL_AGENT_TYPES, isAgentType } from "@/lib/types"
 import { randomUUID } from "@/lib/utils"
+import { fusionFileId } from "@/lib/fusion-file-reference"
 
 import type { ReferenceAttrs } from "./types"
 import { parseElementReferenceUri } from "./element-reference"
@@ -47,6 +48,17 @@ export function parseIywClawReferenceUri(
   uri: string,
   label: string
 ): ReferenceAttrs | null {
+  const fileId = fusionFileId(uri)
+  if (fileId) {
+    const filename = label || `attachment.${fileId.split(".").pop()}`
+    return {
+      refType: "file",
+      id: fileId,
+      label: filename,
+      uri,
+      meta: { fileKind: "file" },
+    }
+  }
   const lower = uri.toLowerCase()
   if (lower.startsWith("iyw-claw://element/")) {
     return parseElementReferenceUri(uri, label)

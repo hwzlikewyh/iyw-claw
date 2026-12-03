@@ -3,10 +3,36 @@ export const FAILED_IMAGE_LOCATION =
 
 /** 具体请求错误优先于通用 HTTP 状态与网络分类。 */
 export const REQUEST_ERROR_PATTERNS = [
+  [
+    "documentInputUnsupported",
+    [
+      /file_type_unsupported|selected channel has not enabled this document type|当前模型通道未启用此类附件输入/i,
+    ],
+  ],
+  [
+    "localFileFallbackFailed",
+    [
+      /file_local_fallback_failed|local file recovery failed|附件的本地副本恢复失败/i,
+    ],
+  ],
   ["imageDownloadFailed", [FAILED_IMAGE_LOCATION]],
   [
+    "imageAccessDenied",
+    [
+      /\bimage_access_denied\b|image resource does not belong to the current user|该图片不属于当前账号或空间|This image belongs to a different account or workspace/i,
+    ],
+  ],
+  [
+    "imageAuthorizationUnavailable",
+    [
+      /\bimage_authorization_unavailable\b|Image ownership could not be verified|图片归属暂时无法校验/i,
+    ],
+  ],
+  [
     "pointsBalanceUnavailable",
-    [/points_balance_unavailable|点数余额暂时无法查询/i],
+    [
+      /points_balance_unavailable|点数余额暂时无法查询|The points balance cannot be checked right now/i,
+    ],
   ],
   [
     "workspaceSwitching",

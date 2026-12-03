@@ -78,6 +78,13 @@ export function useSharePublication(input: PublicationInput) {
     result,
     previewFiles: preview?.urls ?? new Map<string, string>(),
     reset,
+    editFiles: () => {
+      if (pending.current) return false
+      setResult(null)
+      setPreview(null)
+      setError("")
+      return true
+    },
     back: () => {
       if (!pending.current && !result) {
         setPreview(null)

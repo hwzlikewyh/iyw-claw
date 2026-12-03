@@ -10,7 +10,14 @@ import type {
   MessageTurn,
 } from "@/lib/types"
 import { visibleUserText } from "./visible-text"
-import { historyBadge, publicUserText, type ShareCatalog } from "./history-text"
+import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
+import { shareResultFiles } from "./result-files"
+import {
+  historyBadge,
+  includeReplyDurations,
+  publicUserText,
+  type ShareCatalog,
+} from "./history-text"
 import {
   fetchDisplayAsset,
   isDisplayAssetUri,
@@ -64,13 +71,19 @@ export async function loadShareSource(
     conversationId,
     latestTurnOnly: false,
   })
+  const candidates = shareResultFiles(
+    uniqueTurns,
+    artifacts,
+    useAppWorkspaceStore.getState().getFolder(detail.summary.folder_id)?.path
+  )
+  const resultMessages = new Set(candidates.map((file) => file.messageId))
   for (const turn of uniqueTurns) {
     if (
       turn.role !== "assistant" ||
       messages.some((message) => message.id === turn.id)
     )
       continue
-    if (artifacts.some((artifact) => artifact.messageId === turn.id)) {
+    if (resultMessages.has(turn.id)) {
       messages.push({
         id: turn.id,
         role: "assistant",
@@ -81,22 +94,7 @@ export async function loadShareSource(
   }
   const order = new Map(uniqueTurns.map((turn, index) => [turn.id, index]))
   messages.sort((left, right) => order.get(left.id)! - order.get(right.id)!)
-  const ids = new Set(messages.map((message) => message.id))
-  const candidates: ShareCandidate[] = artifacts.flatMap((item) =>
-    (item.kind === "file" || item.kind === "url") &&
-    item.status === "available" &&
-    item.messageId &&
-    ids.has(item.messageId)
-      ? [
-          {
-            reference: `artifact_${item.id}`,
-            messageId: item.messageId,
-            name: item.displayName,
-            ...(item.kind === "url" ? { uri: item.path } : { path: item.path }),
-          },
-        ]
-      : []
-  )
+  includeReplyDurations(messages, uniqueTurns)
   candidates.push(...attachments)
 
   if (!messages.length) throw new Error("当前会话没有可分享的消息")
@@ -242,8 +240,9 @@ export async function prepareShareFiles(candidates: ShareCandidate[]) {
 
 async function candidateBlob(candidate: ShareCandidate): Promise<Blob> {
   if (candidate.file) return candidate.file
-  if (isDisplayAssetUri(candidate.uri))
-    return fetchDisplayAsset(candidate.uri!, candidate.mimeType)
+  const uri = candidate.uri ?? candidate.path
+  if (uri && isDisplayAssetUri(uri))
+    return fetchDisplayAsset(uri, candidate.mimeType)
   if (candidate.uri && /^https?:\/\//i.test(candidate.uri)) {
     const response = await fetch(candidate.uri, {
       credentials: "omit",

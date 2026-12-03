@@ -9,6 +9,7 @@ use super::error::GatewayError;
 
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 const FILE_METADATA_BYTES: usize = 64 * 1024;
+const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 pub(crate) struct FileDescriptor {
@@ -44,6 +45,7 @@ pub(crate) struct FileTransfer<'a> {
     pub client: &'a Client,
     pub api_url: &'a str,
     pub token: &'a str,
+    pub scope: super::auth::AccountScope,
 }
 
 impl FileDescriptor {
@@ -78,7 +80,6 @@ pub(super) fn snapshot(
 ) -> Result<(std::fs::File, String, u64), GatewayError> {
     use sha2::{Digest, Sha256};
     use std::io::{Seek, Write};
-    const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
     let mut file = tempfile::tempfile()?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; super::limits::IO_BUFFER_BYTES];
@@ -103,11 +104,32 @@ pub(super) fn snapshot(
 }
 
 impl FileTransfer<'_> {
+    pub(super) async fn resolve(&self, id: &str) -> Result<RegisteredFile, GatewayError> {
+        let value = self
+            .metadata(&json!({"operation": "resolve", "file_id": id}))
+            .await?;
+        let file: RegisteredFile = serde_json::from_value(value)
+            .map_err(|_| GatewayError::unavailable("Invalid file resolution response"))?;
+        let digest = id.split('.').nth(1).unwrap_or_default();
+        let expected = FileDescriptor {
+            filename: id.to_owned(),
+            mime_type: file.mime_type.clone(),
+            sha256: digest.to_owned(),
+            size_bytes: file.size_bytes,
+        };
+        validate_registration(&file, &expected)?;
+        if file.file_id != id || file.size_bytes == 0 || file.size_bytes > MAX_FILE_BYTES {
+            return Err(GatewayError::input("Invalid resolved attachment"));
+        }
+        Ok(file)
+    }
+
     pub(crate) async fn upload(
         &self,
         descriptor: &FileDescriptor,
         file: std::fs::File,
     ) -> Result<RegisteredFile, GatewayError> {
+        self.scope.check(self.token)?;
         let mut payload = serde_json::to_value(descriptor)
             .map_err(|_| GatewayError::input("Invalid file metadata"))?;
         payload["operation"] = json!("init");
@@ -121,6 +143,7 @@ impl FileTransfer<'_> {
                 .upload
                 .ok_or_else(|| GatewayError::unavailable("Missing direct upload ticket"))?;
             let uploaded = self.put(ticket, file, descriptor.size_bytes).await;
+            self.scope.check(self.token)?;
             payload["operation"] = json!("complete");
             match self.metadata(&payload).await {
                 Ok(value) => value,
@@ -131,6 +154,7 @@ impl FileTransfer<'_> {
         let result: RegisteredFile = serde_json::from_value(completed)
             .map_err(|_| GatewayError::unavailable("Invalid file registration response"))?;
         validate_registration(&result, descriptor)?;
+        self.scope.check(self.token)?;
         tracing::info!(target: "model_gateway", file_bytes = result.size_bytes,
             reused = ticket.found, "TOS file verified and registered");
         Ok(result)
@@ -138,6 +162,7 @@ impl FileTransfer<'_> {
 
     async fn metadata(&self, payload: &Value) -> Result<Value, GatewayError> {
         use futures_util::StreamExt;
+        self.scope.check(self.token)?;
         let response = self
             .client
             .post(self.api_url)
@@ -147,6 +172,7 @@ impl FileTransfer<'_> {
             .send()
             .await
             .map_err(GatewayError::cloud)?;
+        self.scope.check(self.token)?;
         if !response.status().is_success() {
             return Err(GatewayError {
                 status: response.status(),
@@ -163,6 +189,7 @@ impl FileTransfer<'_> {
             }
             data.extend_from_slice(&chunk);
         }
+        self.scope.check(self.token)?;
         serde_json::from_slice(&data)
             .map_err(|_| GatewayError::unavailable("Invalid file metadata response"))
     }

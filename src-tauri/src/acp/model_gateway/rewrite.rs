@@ -1,9 +1,9 @@
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::sync::Arc;
-use sha2::{Digest, Sha256};
 
 use super::{
-    assets::{Asset, AssetCache},
+    assets::{Asset, AssetCache, AssetKey},
     error::GatewayError,
     json_scan::{self, ImageFormat, ImageSlot},
     media,
@@ -33,8 +33,9 @@ impl Replacement {
 pub(super) async fn prepare(
     runtime: &Arc<Runtime>,
     body: Spool,
-    (path, token): (&str, &str),
+    (path, token, scope): (&str, &str, super::auth::AccountScope),
 ) -> Result<Output, GatewayError> {
+    scope.check(token)?;
     let editing = path.ends_with("/images/edits");
     let scan_required =
         editing || path.ends_with("/images/generations") || path.ends_with("/images/input/prepare");
@@ -48,6 +49,7 @@ pub(super) async fn prepare(
         Ok::<_, GatewayError>((body, scan))
     })
     .await?;
+    super::reference_access::validate(runtime, &scan, (token, scope)).await?;
     if scan.images.is_empty() && scan.edit_fields.is_empty() {
         return Ok(Output::Request(body));
     }
@@ -66,13 +68,13 @@ pub(super) async fn prepare(
     } else {
         None
     };
-    prepare_images(runtime, body, (scan, token)).await
+    prepare_images(runtime, body, (scan, token, scope)).await
 }
 
 async fn prepare_images(
     runtime: &Arc<Runtime>,
     mut body: Spool,
-    (scan, token): (json_scan::Scan, &str),
+    (scan, token, scope): (json_scan::Scan, &str, super::auth::AccountScope),
 ) -> Result<Output, GatewayError> {
     let mut replacements = scan
         .edit_fields
@@ -85,8 +87,7 @@ async fn prepare_images(
         if slot.managed_id.is_some() {
             continue;
         }
-        let (returned, slot, asset) =
-            prepare_inline(runtime, body, (slot, token, &scan.model)).await?;
+        let (returned, slot, asset) = prepare_inline(runtime, body, (slot, token, scope)).await?;
         body = returned;
         if scan.operation == "upload" && !matches!(slot.format, ImageFormat::Edit) {
             return Ok(Output::Prepared(asset));
@@ -107,7 +108,7 @@ async fn prepare_images(
 async fn prepare_inline(
     runtime: &Runtime,
     body: Spool,
-    (slot, token, model): (ImageSlot, &str, &str),
+    (slot, token, scope): (ImageSlot, &str, super::auth::AccountScope),
 ) -> Result<(Spool, ImageSlot, Asset), GatewayError> {
     let (body, slot, hash) = super::work::blocking(runtime, move || {
         let mut hash = media::encoded_digest(&body, &slot)?;
@@ -122,10 +123,11 @@ async fn prepare_inline(
         Ok::<_, GatewayError>((body, slot, hash))
     })
     .await?;
-    let key = AssetCache::key(token, &hash);
-    let _same_asset = runtime.asset_locks[usize::from(key[0]) % runtime.asset_locks.len()]
+    let key = AssetCache::key(scope, &hash);
+    let _same_asset = runtime.asset_locks[usize::from(key.digest[0]) % runtime.asset_locks.len()]
         .lock()
         .await;
+    key.scope.check(token)?;
     if let Some(asset) = runtime.cache.get(&key) {
         validate_cached(&slot, &asset)?;
         return Ok((body, slot, asset));
@@ -138,7 +140,7 @@ async fn prepare_inline(
         Ok::<_, GatewayError>((body, slot, prepared))
     })
     .await?;
-    let asset = runtime.upload((token, model), decoded).await?;
+    let asset = runtime.upload((token, key), decoded).await?;
     Ok((body, slot, asset))
 }
 
@@ -158,7 +160,7 @@ fn validate_cached(slot: &ImageSlot, asset: &Asset) -> Result<(), GatewayError> 
 async fn prepare_file(
     runtime: &Runtime,
     body: Spool,
-    (slot, token, key): (ImageSlot, &str, [u8; 32]),
+    (slot, token, key): (ImageSlot, &str, AssetKey),
 ) -> Result<(Spool, ImageSlot, Asset), GatewayError> {
     let (body, slot, descriptor, file) = super::work::blocking(runtime, move || {
         let (descriptor, file) = super::file_input::decode(&body, &slot)?;
@@ -170,18 +172,12 @@ async fn prepare_file(
         client: &runtime.client,
         api_url: &api_url,
         token,
+        scope: key.scope,
     }
     .upload(&descriptor, file)
     .await?;
-    let asset = Asset {
-        image_id: result.file_id,
-        image_url: result.file_url,
-        sha256: result.sha256,
-        mime_type: result.mime_type,
-        size_bytes: result.size_bytes,
-        supported: true,
-        found: true,
-    };
+    let asset = Asset::from(result);
+    key.scope.check(token)?;
     runtime.cache.insert(key, asset.clone());
     Ok((body, slot, asset))
 }

@@ -1,5 +1,9 @@
 import { maskAgentSdkBrandText } from "@/lib/agent-sdk-presentation"
 import {
+  FUSION_POINT_ERROR_KINDS,
+  fusionPointErrorCode,
+} from "./fusion-point-error"
+import {
   FAILED_IMAGE_LOCATION,
   REQUEST_ERROR_PATTERNS,
   startsWithRequestError,
@@ -31,6 +35,7 @@ const UPSTREAM_BILLING_ERROR_RE =
 
 function isUpstreamBillingError(message: string): boolean {
   return (
+    !fusionPointErrorCode(message) &&
     !/insufficient_points|点数余额不足/i.test(message) &&
     UPSTREAM_BILLING_ERROR_RE.test(message)
   )
@@ -48,7 +53,13 @@ type AgentRuntimeErrorKind = keyof AgentRuntimeErrorMessages
 const CATEGORY_PATTERNS: ReadonlyArray<
   readonly [AgentRuntimeErrorKind, readonly RegExp[]]
 > = [
-  ["insufficientBalance", [/insufficient_points/i, /点数余额不足/]],
+  [
+    "insufficientBalance",
+    [
+      /insufficient_points/i,
+      /点数余额不足|可用点数不足|Available points are insufficient/i,
+    ],
+  ],
   [
     "modelUnavailable",
     [
@@ -181,6 +192,8 @@ function extractHttpStatus(message: string): number | null {
 export function classifyAgentRuntimeError(
   message: string
 ): AgentRuntimeErrorKind | null {
+  const pointCode = fusionPointErrorCode(message)
+  if (pointCode) return FUSION_POINT_ERROR_KINDS[pointCode]
   const normalized = message
     .trim()
     .replace(/^(?:Internal error|ACP protocol error):\s*["']?/i, "")

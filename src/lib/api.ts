@@ -1,4 +1,5 @@
 import { APP_NAME } from "@/lib/brand"
+import { fusionFileId } from "./fusion-file-reference"
 import {
   getActiveRemoteConnectionId,
   getShellTransport,
@@ -291,11 +292,7 @@ function normalizeAgentInputBlocks(
       ]
     }
     if (block.type === "resource_link") {
-      if (
-        /^fusion-file:iyw-(?:file|image)-v1-[a-f0-9]{64}\.[a-f0-9]{64}\.[a-z0-9]{1,16}$/.test(
-          block.uri
-        )
-      ) {
+      if (fusionFileId(block.uri)) {
         return [{ type: "text", text: block.uri }]
       }
       const text = localFileReferenceForPrompt(block.uri)
