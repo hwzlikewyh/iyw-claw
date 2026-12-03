@@ -37,6 +37,7 @@ const NETWORK_ERROR_KEYS = [
   "backendErrors.modelStreamInterrupted",
 ] as const
 const NETWORK_RETRY_REASONS = new Set([
+  "windowsLoopbackConnectTimeout",
   "networkError",
   "serverError",
   "streamDisconnected",
@@ -162,7 +163,11 @@ export function ModelNetworkStatus({
   return (
     <ModelNetworkBanner
       message={
-        reported && !recordedFailure ? (
+        retrying &&
+        !recordedFailure &&
+        retryReason === "windowsLoopbackConnectTimeout" ? (
+          t("modelNetwork.windowsLoopbackConnectTimeout")
+        ) : reported && !recordedFailure ? (
           t(`modelNetwork.host.reported.${reported}`)
         ) : gatewayRetry ? (
           <GatewayRetryMessage {...gatewayRetry} />

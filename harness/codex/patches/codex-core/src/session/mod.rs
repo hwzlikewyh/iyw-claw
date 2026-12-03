@@ -6155,7 +6155,12 @@ impl Session {
         message: impl Into<String>,
         codex_error: CodexErr,
     ) {
-        let additional_details = codex_error.to_string();
+        let additional_details =
+            if crate::responses_retry::is_windows_loopback_connect_timeout(turn_context, &codex_error) {
+                format!("[windows_loopback_connect_timeout] {codex_error}")
+            } else {
+                codex_error.to_string()
+            };
         let codex_error_info = CodexErrorInfo::ResponseStreamDisconnected {
             http_status_code: codex_error.http_status_code_value(),
         };
