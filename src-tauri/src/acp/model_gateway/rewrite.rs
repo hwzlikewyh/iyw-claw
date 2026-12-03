@@ -189,7 +189,7 @@ fn replacement(slot: &ImageSlot, asset: &Asset) -> Result<Replacement, GatewayEr
             .map(Replacement::literal)
             .map_err(|_| GatewayError::unavailable("File reference encoding failed"));
     }
-    let reference = format!("iyw-image:{}", asset.image_id);
+    let reference = &asset.image_url;
     let value = match slot.format {
         ImageFormat::Messages => {
             serde_json::json!({"type":"url", "url":reference})
