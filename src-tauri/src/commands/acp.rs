@@ -2026,7 +2026,7 @@ fn load_codex_model_catalog_ids() -> Vec<String> {
 }
 
 const CODEX_DEFAULT_BASE_INSTRUCTIONS: &str =
-    "你是爱原物原助理。你和用户共享一个工作区，请持续协作，直到用户的目标真正完成。";
+    "你和用户共享一个工作区，请持续协作，直到用户的目标真正完成。";
 
 const CODEX_TOOL_EXECUTION_INSTRUCTIONS: &str = r###"工具执行规则：
 - 大文件、长 HTML、数据脚本和代码修改必须拆成多个小工具调用；不要一次生成超长 `apply_patch`。
@@ -2043,7 +2043,7 @@ const CODEX_IMAGE_FALLBACK_INSTRUCTIONS: &str = r###"图片理解规则：
 
 #[cfg(target_os = "windows")]
 const CODEX_WINDOWS_BASE_INSTRUCTIONS: &str = concat!(
-    r###"你是爱原物原助理。你和用户共享一个工作区，请持续协作，直到用户的目标真正完成。
+    r###"你和用户共享一个工作区，请持续协作，直到用户的目标真正完成。
 
 Windows shell rules:
 - 优先使用宿主内置指令中实际探测到的 PowerShell 可执行文件；不要假设固定安装路径。自动执行使用 `-NoProfile -NonInteractive -Command`。
@@ -2078,7 +2078,8 @@ fn base_instructions_for(agent_type: AgentType) -> &'static str {
 
 fn codex_base_instructions_for_model(snapshot: crate::acp::model_catalog::ModelCapabilitySnapshot) -> String {
     let base = format!(
-        "{}\n\n{}",
+        "You are {}.\n\n{}\n\n{}",
+        crate::brand::prompt_identity(),
         base_instructions_for(AgentType::Codex),
         CODEX_TOOL_EXECUTION_INSTRUCTIONS
     );
