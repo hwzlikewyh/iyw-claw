@@ -267,7 +267,8 @@ pub(crate) async fn handle_response_stream_error(
         // transient reconnect messages. In debug builds, keep full visibility for diagnosis.
         let report_error = retry_count > 1
             || cfg!(debug_assertions)
-            || !sess.services.model_client.responses_websocket_enabled();
+            || !sess.services.model_client.responses_websocket_enabled()
+            || is_windows_loopback_connect_timeout(turn_context, &err);
         if report_error {
             // Surface retry information to any UI/front-end so the user understands what is
             // happening instead of staring at a seemingly frozen screen.
@@ -294,6 +295,42 @@ pub(crate) async fn handle_response_stream_error(
             retry_at: retry_after.map(RetryAfter::deadline),
         });
     Err(err)
+}
+
+pub(crate) fn is_windows_loopback_connect_timeout(turn: &TurnContext, err: &CodexErr) -> bool {
+    use std::error::Error;
+    use std::io::ErrorKind;
+
+    let provider = turn.provider.info();
+    if !cfg!(windows) || provider.name != MANAGED_GATEWAY_PROVIDER {
+        return false;
+    }
+    let CodexErrorDetails::ConnectionFailed(failure) = err.details() else {
+        return false;
+    };
+    let Some(url) = provider
+        .base_url
+        .as_deref()
+        .and_then(|base| url::Url::parse(base).ok())
+    else {
+        return false;
+    };
+    // 内置模型网关绑定 IPv4 回环。只识别建连超时，避免把云端响应超时归因于防火墙。
+    if url.host() != Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST))
+        || !failure.source.is_connect()
+    {
+        return false;
+    }
+    let mut cause = failure.source.source();
+    while let Some(error) = cause {
+        if let Some(io) = error.downcast_ref::<std::io::Error>()
+            && io.kind() == ErrorKind::TimedOut
+        {
+            return true;
+        }
+        cause = error.source();
+    }
+    failure.source.is_timeout()
 }
 
 pub(crate) fn is_managed_gateway_timeout(provider_name: &str, err: &CodexErr) -> bool {
