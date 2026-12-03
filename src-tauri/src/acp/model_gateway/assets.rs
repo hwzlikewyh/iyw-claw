@@ -1,7 +1,6 @@
 use std::{collections::HashMap, sync::Mutex, time::Instant};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::{
     auth::AccountScope,
@@ -46,11 +45,11 @@ impl From<super::file_upload::RegisteredFile> for Asset {
 
 #[derive(Default)]
 pub(super) struct AssetCache {
-    encoded: Mutex<HashMap<AssetKey, (Instant, Asset)>>,
-    authorized: Mutex<HashMap<(AccountScope, String), Instant>>,
+    encoded: Mutex<HashMap<[u8; 32], (Instant, Asset)>>,
+    verified: Mutex<HashMap<String, Instant>>,
 }
 
-#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub(super) struct AssetKey {
     pub scope: AccountScope,
     pub digest: [u8; 32],
@@ -58,12 +57,9 @@ pub(super) struct AssetKey {
 
 impl AssetCache {
     pub fn key(scope: AccountScope, encoded: &[u8; 32]) -> AssetKey {
-        let mut hash = Sha256::new();
-        hash.update(scope.0);
-        hash.update(encoded);
         AssetKey {
             scope,
-            digest: hash.finalize().into(),
+            digest: *encoded,
         }
     }
 
@@ -71,7 +67,7 @@ impl AssetCache {
         self.encoded
             .lock()
             .ok()?
-            .get(key)
+            .get(&key.digest)
             .filter(|(created, _)| created.elapsed() < URL_REUSE)
             .map(|(_, asset)| asset.clone())
     }
@@ -89,25 +85,25 @@ impl AssetCache {
                 cache.remove(&oldest);
             }
         }
-        cache.insert(key, (Instant::now(), asset));
+        cache.insert(key.digest, (Instant::now(), asset));
     }
 
-    pub(super) fn owns(&self, scope: AccountScope, id: &str) -> bool {
+    pub(super) fn contains(&self, id: &str) -> bool {
         let uploaded = self.encoded.lock().is_ok_and(|cache| {
-            cache.iter().any(|(key, (created, asset))| {
-                key.scope == scope && created.elapsed() < URL_REUSE && asset.image_id == id
-            })
+            cache
+                .values()
+                .any(|(created, asset)| created.elapsed() < URL_REUSE && asset.image_id == id)
         });
         uploaded
-            || self.authorized.lock().is_ok_and(|cache| {
+            || self.verified.lock().is_ok_and(|cache| {
                 cache
-                    .get(&(scope, id.to_owned()))
+                    .get(id)
                     .is_some_and(|created| created.elapsed() < URL_REUSE)
             })
     }
 
-    pub(super) fn remember_authorized(&self, scope: AccountScope, ids: &[String]) {
-        let Ok(mut cache) = self.authorized.lock() else {
+    pub(super) fn remember_verified(&self, ids: &[String]) {
+        let Ok(mut cache) = self.verified.lock() else {
             return;
         };
         cache.retain(|_, created| created.elapsed() < URL_REUSE);
@@ -121,7 +117,7 @@ impl AssetCache {
                     cache.remove(&oldest);
                 }
             }
-            cache.insert((scope, id.clone()), Instant::now());
+            cache.insert(id.clone(), Instant::now());
         }
     }
 }

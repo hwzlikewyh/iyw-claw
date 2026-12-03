@@ -1971,20 +1971,9 @@ export function MessageInput({
     [insertFileReferences]
   )
 
-  const onFileUploadFailure = useCallback(
-    (name: string, error: unknown) => {
-      toast.error(tAttach("attachUploadFailed", { names: name }), {
-        description: extractAppCommandError(error)?.message,
-      })
-    },
-    [tAttach]
-  )
   const { pending: pendingFileUploads, upload: uploadFileLinks } =
     useConversationFileUpload({
-      contextKey: attachmentTabId,
-      resourceContext: chatImageStorage.resourceContext,
       onReady: appendResourceLinks,
-      onFailure: onFileUploadFailure,
     })
 
   const appendResourceAttachments = useCallback(
