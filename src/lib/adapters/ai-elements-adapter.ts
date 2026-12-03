@@ -15,6 +15,7 @@ import {
 import { normalizeToolName } from "@/lib/tool-call-normalization"
 import { isBackgroundTaskToolCall } from "@/lib/background-task"
 import { isContextCompactionMeta } from "@/lib/context-compaction"
+import { fusionFileId } from "@/lib/fusion-file-reference"
 import { feedbackCheckHasContent } from "@/lib/feedback-check"
 import {
   isPlanLikeToolName,
@@ -845,6 +846,7 @@ function handleMarkdownLink(
     rawUri.startsWith("<") && rawUri.endsWith(">")
       ? rawUri.slice(1, -1).trim()
       : rawUri
+  if (fusionFileId(normalizedUri)) return match
   if (knowledgeSourceKind(normalizedUri)) {
     addResource(resources, {
       name: unescapeReferenceLabel(normalizedLabel),
