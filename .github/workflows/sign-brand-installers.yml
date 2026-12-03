@@ -12,7 +12,7 @@ jobs:
   brands:
     runs-on: ubuntu-22.04
     outputs:
-      ids: ${{ steps.list.outputs.ids }}
+      packages: ${{ steps.list.outputs.packages }}
     steps:
       - uses: actions/github-script@v7
         id: list
@@ -27,9 +27,17 @@ jobs:
             const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id});
             if (run.path !== '.github/workflows/build.yml' || run.head_sha !== process.env.SOURCE || run.conclusion !== 'success') throw new Error('Expected a successful installer build for this source');
             const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {...repo, run_id});
-            const ids = artifacts.filter(a => !a.expired).map(a => /^windows-signing-input-([a-z][a-z0-9]{1,31})$/.exec(a.name)?.[1]).filter(Boolean);
-            if (!ids.length || new Set(ids).size !== ids.length) throw new Error('Invalid installer brand matrix');
-            core.setOutput('ids', JSON.stringify(ids));
+            const packages = new Map();
+            for (const artifact of artifacts.filter(a => !a.expired)) {
+              const match = /^windows-(signing-input|universal)-([a-z][a-z0-9]{1,31})$/.exec(artifact.name);
+              if (!match) continue;
+              const [, kind, brand] = match;
+              if (!packages.has(brand) || kind === 'universal') {
+                packages.set(brand, {brand, artifact: artifact.name, already_signed: kind === 'universal'});
+              }
+            }
+            if (!packages.size) throw new Error('No Windows installer packages found');
+            core.setOutput('packages', JSON.stringify([...packages.values()]));
   sign:
     needs: brands
     runs-on: [self-hosted, Windows, X64, iyw-signing]
@@ -37,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        brand: ${{ fromJSON(needs.brands.outputs.ids) }}
+        include: ${{ fromJSON(needs.brands.outputs.packages) }}
     concurrency:
       group: windows-signing-${{ github.repository }}
       queue: max
@@ -90,7 +98,7 @@ jobs:
           repository: hwzlikewyh/iyw-claw-installer
           github-token: ${{ secrets.INSTALLER_REPO_TOKEN }}
           run-id: ${{ inputs.installer_run_id }}
-          name: windows-signing-input-${{ matrix.brand }}
+          name: ${{ matrix.artifact }}
           path: ${{ env.PACKAGE_DIRECTORY }}
       - uses: actions/download-artifact@v4
         if: steps.download.outcome == 'failure'
@@ -98,9 +106,10 @@ jobs:
           repository: hwzlikewyh/iyw-claw-installer
           github-token: ${{ secrets.INSTALLER_REPO_TOKEN }}
           run-id: ${{ inputs.installer_run_id }}
-          name: windows-signing-input-${{ matrix.brand }}
+          name: ${{ matrix.artifact }}
           path: ${{ env.PACKAGE_DIRECTORY }}
-      - name: Sign, rebuild ZIP and verify publisher
+      - name: Sign and rebuild unsigned input
+        if: ${{ !matrix.already_signed }}
         shell: pwsh
         run: |
           $file = "$env:PACKAGE_DIRECTORY/$env:ARTIFACT_PREFIX-windows.exe"
@@ -108,9 +117,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Authenticode signing failed' }
           uv run --python 3.12 --no-project python installer/scripts/package.py finalize-windows
           if ($LASTEXITCODE -ne 0) { throw 'Signed packaging failed' }
-          ./installer/scripts/verify-windows-package.ps1 -PackageRoot $env:PACKAGE_DIRECTORY -ArtifactPrefix $env:ARTIFACT_PREFIX -ExpectedThumbprint $env:IYW_CLAW_SIGN_THUMBPRINT
-      - name: Sign common installer for automatic updates
-        if: matrix.brand == 'iyw'
+      - name: Verify final installer and publisher
+        shell: pwsh
+        run: ./installer/scripts/verify-windows-package.ps1 -PackageRoot $env:PACKAGE_DIRECTORY -ArtifactPrefix $env:ARTIFACT_PREFIX -ExpectedThumbprint $env:IYW_CLAW_SIGN_THUMBPRINT
+      - name: Sign brand installer for automatic updates
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
