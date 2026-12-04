@@ -74,7 +74,7 @@ async fn run_once(task: &Task) -> Result<Option<&'static str>, String> {
         if let Some(_guards) = claim(task, &identity).await? {
             if state::try_claim_restart(&task.handle, &task.emitter()) {
                 tracing::info!(version = %identity.version, "[app-update] silent restart started");
-                task.app.restart();
+                crate::desktop_shutdown::restart(&task.app).await;
             }
         }
         return Ok(Some("restart_deferred"));

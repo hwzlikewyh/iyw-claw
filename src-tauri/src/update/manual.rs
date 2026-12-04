@@ -120,7 +120,7 @@ async fn install_package(
     desktop::install_verified(&update, bytes)?;
     desktop::finish_install(task, update.version)?;
     if mode != InstallMode::Now && state::try_claim_restart(&task.handle, &task.emitter()) {
-        task.app.restart();
+        crate::desktop_shutdown::restart(&task.app).await;
     }
     Ok(())
 }

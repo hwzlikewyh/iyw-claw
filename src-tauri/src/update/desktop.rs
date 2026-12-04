@@ -102,7 +102,7 @@ async fn restart_after_silent_install(task: &Task) -> Result<(), String> {
             && state::try_claim_restart(&task.handle, &task.emitter())
         {
             tracing::info!("[app-update] restarting after silent installation");
-            task.app.restart();
+            crate::desktop_shutdown::restart(&task.app).await;
         }
     }
     #[cfg(target_os = "windows")]
