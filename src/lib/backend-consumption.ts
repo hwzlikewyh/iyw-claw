@@ -60,7 +60,10 @@ function clearUnverifiedTurnPoints(
 ): DbConversationDetail {
   const clear = (usage: TurnUsage): TurnUsage => ({
     ...usage,
-    confirmed_points: { amount: null, state: "unavailable" },
+    // 同一原生回合的账单只挂在末条消息，中间消息没有独立账单。
+    confirmed_points: detail.backend_consumption
+      ? null
+      : { amount: null, state: "unavailable" },
   })
   return {
     ...detail,
