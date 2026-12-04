@@ -14,9 +14,6 @@ pub(super) struct PointError(pub &'static str);
 #[derive(Clone)]
 pub(super) struct FileInputError(pub &'static str);
 
-#[derive(Clone)]
-pub(super) struct UpstreamTimeout;
-
 // 仅探测有界的 JSON 错误；已读取的正文和读取错误均交还原响应流。
 pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Response {
     if !matches!(
@@ -26,7 +23,6 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
             | StatusCode::SERVICE_UNAVAILABLE
             | StatusCode::UNPROCESSABLE_ENTITY
             | StatusCode::BAD_GATEWAY
-            | StatusCode::GATEWAY_TIMEOUT
     ) || !super::forward::rewritable(response.headers())
     {
         return response;
@@ -42,11 +38,7 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
     }
     let mut response = replay(response, prefix);
     let Some(error) = error else { return response };
-    if response.status() == StatusCode::GATEWAY_TIMEOUT {
-        if error.pointer("/error/code").and_then(|code| code.as_str()) == Some("upstream_timeout") {
-            response.extensions_mut().insert(UpstreamTimeout);
-        }
-    } else if response.status() == StatusCode::BAD_REQUEST {
+    if response.status() == StatusCode::BAD_REQUEST {
         if let Some(location) = super::image_fallback::RejectedImage::parse(&error) {
             response.extensions_mut().insert(location);
         }

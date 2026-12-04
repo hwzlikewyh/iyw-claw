@@ -130,7 +130,7 @@ pub(crate) fn project(
         .map_err(|_| AcpError::protocol("Invalid managed Xinghe configuration"))?;
     super::codex_multi_agent::patch_toml(&mut config).map_err(AcpError::protocol)?;
     apply_skill_catalog_budget(&mut config)?;
-    apply_managed_auth(&mut config)?;
+    apply_managed_provider(&mut config)?;
     let mut values: serde_json::Map<String, serde_json::Value> = serde_json::to_value(config)
         .map_err(|_| AcpError::protocol("Invalid Xinghe configuration values"))?
         .as_object()
@@ -163,12 +163,15 @@ fn apply_skill_catalog_budget(config: &mut toml::Table) -> Result<(), AcpError> 
     Ok(())
 }
 
-fn apply_managed_auth(config: &mut toml::Table) -> Result<(), AcpError> {
+fn apply_managed_provider(config: &mut toml::Table) -> Result<(), AcpError> {
     let provider = config
         .get_mut("model_providers")
         .and_then(|providers| providers.get_mut(super::provider_overlay::MANAGED_PROVIDER_ID))
         .and_then(toml::Value::as_table_mut)
         .ok_or_else(|| AcpError::protocol("Managed Xinghe provider is missing"))?;
+    // 内嵌星河对 HTTP 504 先静默重试 5 次，随后最多展示 10 次。
+    const PC_STREAM_MAX_RETRIES: i64 = 15;
+    provider.insert("stream_max_retries".into(), PC_STREAM_MAX_RETRIES.into());
     provider.insert("env_key".into(), AUTH_ENV.into());
     provider.remove("auth");
     provider.remove("experimental_bearer_token");
