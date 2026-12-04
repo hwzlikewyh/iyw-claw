@@ -284,7 +284,7 @@ pub async fn restart_app(
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let _operation_guard = operation_guard;
-        app.restart();
+        crate::desktop_shutdown::restart(&app).await;
     });
     Ok(())
 }
@@ -303,7 +303,7 @@ pub async fn relaunch_app(
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let _operation_guard = operation_guard;
-        app.restart();
+        crate::desktop_shutdown::restart(&app).await;
     });
     Ok(())
 }
