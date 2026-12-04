@@ -3,6 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+const ORIGINAL_COMPANY: &str = "爱原物";
 const MAX_LOGO_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_LOGO_SIDE: u32 = 2048;
 
@@ -12,6 +13,7 @@ struct Configuration {
     #[serde(default = "default_id")]
     brand_id: String,
     display_name: String,
+    company_name: Option<String>,
     #[serde(default)]
     release_id: String,
     #[serde(default = "default_channel")]
@@ -22,6 +24,7 @@ struct Configuration {
 pub struct Brand {
     pub id: String,
     pub name: String,
+    pub company_name: String,
     pub identifier: String,
     pub scheme: String,
     pub credential_service: String,
@@ -35,7 +38,7 @@ fn default_channel() -> String { "stable".to_string() }
 
 impl Default for Brand {
     fn default() -> Self {
-        Self { id: default_id(), name: "原助理".into(), identifier: "app.iywclaw".into(),
+        Self { id: default_id(), name: "原助理".into(), company_name: ORIGINAL_COMPANY.into(), identifier: "app.iywclaw".into(),
             scheme: "iyw-assistant".into(), credential_service: "iyw-claw".into(),
             release_id: String::new(), promotion_channel: default_channel(), logo: None }
     }
@@ -69,7 +72,8 @@ pub fn load() -> Result<Brand, String> {
     let suffix = if custom { format!("-{}", input.brand_id) } else { String::new() };
     let identifier = if custom { format!("app.iywclaw.{}", input.brand_id) } else { "app.iywclaw".into() };
     let logo = input.logo_file.as_deref().map(|file| load_logo(&path, file)).transpose()?;
-    Ok(Brand { id: input.brand_id, name: input.display_name, identifier,
+    let company_name = input.company_name.unwrap_or_else(|| if custom { String::new() } else { ORIGINAL_COMPANY.into() });
+    Ok(Brand { id: input.brand_id, name: input.display_name, company_name, identifier,
         scheme: format!("iyw-assistant{suffix}"), credential_service: format!("iyw-claw{suffix}"),
         release_id: input.release_id, promotion_channel: input.promotion_channel, logo })
 }
@@ -89,6 +93,9 @@ fn validate(input: &Configuration) -> Result<(), String> {
     }
     if input.release_id.len() > 19 || !input.release_id.bytes().all(|value| value.is_ascii_digit()) {
         return Err("品牌候选发布编号无效".into());
+    }
+    if input.company_name.as_deref().is_some_and(|name| name != name.trim() || name.chars().count() > 128 || name.chars().any(char::is_control)) {
+        return Err("品牌公司名称无效".into());
     }
     Ok(())
 }

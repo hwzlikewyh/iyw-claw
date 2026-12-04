@@ -36,6 +36,25 @@ export function isEmbeddedReferenceUri(uri: string): boolean {
   return uri.toLowerCase().startsWith(EMBEDDED_URI_PREFIX)
 }
 
+export function parseFusionFileReference(
+  uri: string,
+  label?: string
+): ReferenceAttrs | null {
+  const fileId = fusionFileId(uri)
+  if (!fileId) return null
+  const name = label?.trim()
+  return {
+    refType: "file",
+    id: fileId,
+    label:
+      name && name !== uri && name !== fileId
+        ? name
+        : `attachment.${fileId.split(".").pop()}`,
+    uri,
+    meta: { fileKind: "file" },
+  }
+}
+
 /**
  * Parse a composer reference uri (`file://` / `iyw-claw://…`) back into
  * {@link ReferenceAttrs}, or null when it isn't a recognized reference scheme
@@ -48,17 +67,8 @@ export function parseIywClawReferenceUri(
   uri: string,
   label: string
 ): ReferenceAttrs | null {
-  const fileId = fusionFileId(uri)
-  if (fileId) {
-    const filename = label || `attachment.${fileId.split(".").pop()}`
-    return {
-      refType: "file",
-      id: fileId,
-      label: filename,
-      uri,
-      meta: { fileKind: "file" },
-    }
-  }
+  const file = parseFusionFileReference(uri, label)
+  if (file) return file
   const lower = uri.toLowerCase()
   if (lower.startsWith("iyw-claw://element/")) {
     return parseElementReferenceUri(uri, label)

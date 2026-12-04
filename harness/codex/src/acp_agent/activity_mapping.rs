@@ -24,7 +24,14 @@ pub(super) fn observation(method: &str, params: &Value) -> Option<Update> {
                         .or_else(|| error.get("message").and_then(Value::as_str))
                 })
                 .map(crate::diagnostics::safe_detail);
-            json!({ "kind": "retry", "detail": detail })
+            let mut retry = json!({ "kind": "retry", "detail": detail });
+            if detail
+                .as_deref()
+                .is_some_and(|value| value.starts_with("[windows_loopback_connect_timeout] "))
+            {
+                retry["reason"] = json!("windowsLoopbackConnectTimeout");
+            }
+            retry
         }
         _ => return None,
     };

@@ -51,7 +51,8 @@ pub fn render(
             "{office_typography}",
             include_str!("../../resources/office-typography.md").trim(),
         )
-        .replace("{skill_runtime}", &crate::shared_runtime::prompt_context())];
+        .replace("{skill_runtime}", &crate::shared_runtime::prompt_context())
+        .replace("{assistant_identity}", &crate::brand::prompt_identity())];
     if let Some(gateway) = crate::commands::experts::direct_gateway_skill_prompt(agent_type)
         .map_err(|error| AcpError::BuiltinPromptRender(error.to_string()))?
     {

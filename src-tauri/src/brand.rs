@@ -24,6 +24,16 @@ fn current() -> &'static runtime::Brand {
 
 pub fn id() -> &'static str { &current().id }
 pub fn name() -> &'static str { &current().name }
+pub fn company_name() -> &'static str { &current().company_name }
+pub fn prompt_identity() -> String {
+    let assistant = serde_json::Value::from(name());
+    let company = company_name();
+    if company.is_empty() {
+        assistant.to_string()
+    } else {
+        format!("{assistant}, developed by {}", serde_json::Value::from(company))
+    }
+}
 pub fn identifier() -> &'static str { &current().identifier }
 pub fn scheme() -> &'static str { &current().scheme }
 pub fn credential_service() -> &'static str { &current().credential_service }
@@ -33,7 +43,7 @@ pub fn describe() -> serde_json::Value {
     serde_json::json!({
         "capability": "IYW_INSTALLED_BRAND_V1", "productKey": PRODUCT,
         "updateTargeting": "IYW_BRAND_TARGETING_V1",
-        "brandId": id(), "displayName": name(), "identifier": identifier(),
+        "brandId": id(), "displayName": name(), "companyName": company_name(), "identifier": identifier(),
         "urlScheme": scheme(), "userDirectory": user_directory_name(), "hasLogo": current().logo.is_some(),
     })
 }

@@ -1,5 +1,9 @@
-import { parseIywClawReferenceUri } from "@/components/chat/composer/reference-uri"
+import {
+  parseFusionFileReference,
+  parseIywClawReferenceUri,
+} from "@/components/chat/composer/reference-uri"
 import type { ReferenceAttrs } from "@/components/chat/composer/types"
+import { findBareFusionFiles } from "@/lib/fusion-file-reference"
 import { INVOCATION_TOKEN_RE } from "@/lib/invocation-token"
 import { findPluginPromptInstructions } from "@/lib/plugin-prompt"
 import {
@@ -26,6 +30,21 @@ function unwrapDestination(destination: string): string {
 }
 
 function pushProseSegments(value: string, output: UserMessageSegment[]): void {
+  let cursor = 0
+  for (const match of findBareFusionFiles(value)) {
+    const attrs = parseFusionFileReference(match[0])
+    if (!attrs) continue
+    pushInvocationSegments(value.slice(cursor, match.index), output)
+    output.push({ kind: "reference", attrs })
+    cursor = match.index + match[0].length
+  }
+  pushInvocationSegments(value.slice(cursor), output)
+}
+
+function pushInvocationSegments(
+  value: string,
+  output: UserMessageSegment[]
+): void {
   INVOCATION_TOKEN_RE.lastIndex = 0
   let lastIndex = 0
   let match: RegExpExecArray | null

@@ -1,4 +1,4 @@
-//! 云端登记先核对归属，本地副本完整校验后原子落盘到当前会话目录。
+//! 云端登记先核对元数据，本地副本按内容复用并原子落盘到当前会话目录。
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -49,7 +49,6 @@ pub(super) async fn materialize(
 
 fn local_target(directory: &Path, file: &RegisteredFile) -> Result<(PathBuf, bool), GatewayError> {
     let root = std::fs::canonicalize(directory)?;
-    let account = file.file_id.split('.').next().unwrap_or_default();
     let base = root.join(".iyw-attachments");
     std::fs::create_dir_all(&base)?;
     let base = std::fs::canonicalize(base)?;
@@ -58,16 +57,8 @@ fn local_target(directory: &Path, file: &RegisteredFile) -> Result<(PathBuf, boo
             "Attachment directory is outside the session workspace",
         ));
     }
-    let folder = base.join(account);
-    std::fs::create_dir_all(&folder)?;
-    let folder = std::fs::canonicalize(folder)?;
-    if !folder.starts_with(&base) {
-        return Err(GatewayError::input(
-            "Attachment directory is outside the session workspace",
-        ));
-    }
     let extension = file.file_id.rsplit('.').next().unwrap_or("bin");
-    let path = folder.join(format!("{}.{}", file.sha256, extension));
+    let path = base.join(format!("{}.{}", file.sha256, extension));
     let cached = verify_local(&path, file)?;
     Ok((path, cached))
 }

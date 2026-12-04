@@ -1,5 +1,6 @@
 import { APP_NAME } from "@/lib/brand"
-import { fusionFileId } from "./fusion-file-reference"
+import { referenceToMarkdown } from "@/components/chat/composer/reference-text"
+import { parseFusionFileReference } from "@/components/chat/composer/reference-uri"
 import {
   getActiveRemoteConnectionId,
   getShellTransport,
@@ -292,8 +293,9 @@ function normalizeAgentInputBlocks(
       ]
     }
     if (block.type === "resource_link") {
-      if (fusionFileId(block.uri)) {
-        return [{ type: "text", text: block.uri }]
+      const file = parseFusionFileReference(block.uri, block.name)
+      if (file) {
+        return [{ type: "text", text: referenceToMarkdown(file) }]
       }
       const text = localFileReferenceForPrompt(block.uri)
       if (text) return [{ type: "text", text }]

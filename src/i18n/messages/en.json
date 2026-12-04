@@ -4158,6 +4158,7 @@
           "retryIn": "in {seconds, plural, one {# second} other {# seconds}}",
           "reconnectNow": "Reconnecting (attempt {attempt}/{max})…",
           "retrying": "Your message was received. Retrying the model request automatically.",
+          "windowsLoopbackConnectTimeout": "The connection to the local model service timed out. Retrying. Windows Firewall may be blocking the connection. In your firewall settings, allow the app to connect to this computer (127.0.0.1), then try again.",
           "attempts": "Retry {count}",
           "disconnected": "The model didn’t finish this reply. You can try again in this conversation.",
           "checking": "Checking this computer and service connections…",

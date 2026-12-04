@@ -1,4 +1,4 @@
-//! 历史受管引用先校验归属，不能把旧空间的资源自动转移给当前空间。
+//! 历史受管引用先校验可用性，文件引用在已登录用户之间共享。
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 
@@ -12,7 +12,7 @@ pub(super) async fn validate(
     (token, scope): (&str, AccountScope),
 ) -> Result<(), GatewayError> {
     scope.check(token)?;
-    let ids = pending_references(runtime, scan, scope);
+    let ids = pending_references(runtime, scan);
     if ids.is_empty() {
         return Ok(());
     }
@@ -40,20 +40,20 @@ pub(super) async fn validate(
             "historical image references rejected before model execution");
         return Err(error);
     }
-    runtime.cache.remember_authorized(scope, &ids);
+    runtime.cache.remember_verified(&ids);
     tracing::debug!(target: "model_gateway", image_count = ids.len(),
-        "historical image references authorized for current account");
+        "historical shared image references verified");
     Ok(())
 }
 
-fn pending_references(runtime: &Runtime, scan: &Scan, scope: AccountScope) -> Vec<String> {
+fn pending_references(runtime: &Runtime, scan: &Scan) -> Vec<String> {
     let mut ids = Vec::new();
     for id in scan
         .images
         .iter()
         .filter_map(|image| image.managed_id.as_ref())
     {
-        if !runtime.cache.owns(scope, id) && !ids.contains(id) {
+        if !runtime.cache.contains(id) && !ids.contains(id) {
             ids.push(id.clone());
         }
     }
