@@ -35,6 +35,8 @@ mod connection_diagnostics;
 pub(crate) mod managed_images;
 #[path = "client_remote_image.rs"]
 mod remote_image;
+#[path = "client_rejected_image.rs"]
+mod rejected_image;
 #[path = "managed_image_references.rs"]
 pub(crate) mod image_references;
 use std::sync::Arc;
@@ -214,6 +216,7 @@ fn session_telemetry_for_request(
 /// configuration is per turn and is passed explicitly to streaming/unary methods.
 struct ModelClientState {
     billing_receipts: crate::billing_receipts::BillingReceipts,
+    rejected_images: rejected_image::RejectedImages,
     thread_id: ThreadId,
     context_ids: ThreadContextIds,
     provider: SharedModelProvider,
@@ -693,6 +696,7 @@ impl ModelClient {
         Self {
             state: Arc::new(ModelClientState {
                 billing_receipts: crate::billing_receipts::BillingReceipts::default(),
+                rejected_images: Default::default(),
                 thread_id,
                 context_ids,
                 provider: model_provider,
@@ -2115,6 +2119,7 @@ impl ResponsesHttpExecutor<'_> {
         inference_trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
         let auth_manager = self.client.state.provider.auth_manager();
+        let mut retried_historical_image = false;
         let mut auth_recovery = auth_manager
             .as_ref()
             .map(AuthManager::unauthorized_recovery);
@@ -2262,6 +2267,14 @@ impl ResponsesHttpExecutor<'_> {
                 }
                 request.input = input;
             }
+            let submitted_images = (self.client.uses_managed_image_provider()
+                && matches!(responses_metadata.request_kind, Some(CodexResponsesRequestKind::Turn)))
+            .then(|| {
+                self.client
+                    .state
+                    .rejected_images
+                    .prepare(&mut request.input, &request.model)
+            });
             let mut api_provider = client_setup.api_provider;
             if api_provider.name == "iyw-claw" {
                 // Fusion already retries upstream candidates for streaming requests.
@@ -2352,12 +2365,19 @@ impl ResponsesHttpExecutor<'_> {
                 Err(err) => {
                     let response_debug_context =
                         extract_response_debug_context_from_api_error(&err);
+                    let rejected_image = submitted_images.as_ref().is_some_and(|submitted| {
+                        self.client.state.rejected_images.remember(&err, submitted)
+                    });
                     let err = self.client.state.provider.map_api_error(err);
                     inference_trace_attempt.record_failed(
                         &err,
                         response_debug_context.request_id.as_deref(),
                         /*output_items*/ &[],
                     );
+                    if rejected_image && !retried_historical_image {
+                        retried_historical_image = true;
+                        continue;
+                    }
                     return Err(err);
                 }
             }

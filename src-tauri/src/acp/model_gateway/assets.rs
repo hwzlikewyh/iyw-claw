@@ -56,6 +56,14 @@ pub(super) struct AssetKey {
 }
 
 impl AssetCache {
+    pub(super) fn image_id_for_url(&self, url: &str) -> Option<String> {
+        self.encoded
+            .lock()
+            .ok()?
+            .values()
+            .find_map(|(_, asset)| (asset.image_url == url).then(|| asset.image_id.clone()))
+    }
+
     pub fn key(scope: AccountScope, encoded: &[u8; 32]) -> AssetKey {
         AssetKey {
             scope,

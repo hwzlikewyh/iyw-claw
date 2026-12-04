@@ -95,6 +95,14 @@ async fn download(
     request: &CloudRequest<'_>,
     (file, path): (&RegisteredFile, &Path),
 ) -> Result<(), GatewayError> {
+    let response = open_download(runtime, file).await?;
+    save_response(request, (file, path), response).await
+}
+
+pub(super) async fn open_download(
+    runtime: &Runtime,
+    file: &RegisteredFile,
+) -> Result<reqwest::Response, GatewayError> {
     let url = reqwest::Url::parse(&file.file_url)
         .ok()
         .filter(|url| {
@@ -118,7 +126,7 @@ async fn download(
             "Original attachment could not be downloaded",
         ));
     }
-    save_response(request, (file, path), response).await
+    Ok(response)
 }
 
 async fn save_response(

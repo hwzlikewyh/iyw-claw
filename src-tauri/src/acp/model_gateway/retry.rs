@@ -108,6 +108,11 @@ impl CloudRequest<'_> {
         Ok(super::error_response::inspect(response, deadline).await)
     }
 
+    pub(super) async fn send_recovered(&self, body: UploadBody) -> Result<Response, GatewayError> {
+        self.send_once(body.open(), Instant::now() + HEADER_TIMEOUT)
+            .await
+    }
+
     async fn send_once(
         &self,
         upload: impl Future<Output = Result<reqwest::Body, GatewayError>>,
