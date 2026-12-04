@@ -4,6 +4,7 @@ use super::model_budget;
 
 const KIMI_MIN_RESERVED_CONTEXT: u64 = 1_000;
 const CODEX_REQUEST_MAX_RETRIES: i64 = 3;
+const CODEX_STREAM_MAX_RETRIES: i64 = 5;
 
 pub const MANAGED_PROVIDER_ID: &str = "iyw-claw";
 /// Seed catalog: the compiled-in fallback used until the first successful
@@ -134,7 +135,10 @@ pub(crate) fn patch_codex_toml(raw: &str, base_url: &str) -> Result<String, Stri
         "request_max_retries".into(),
         toml::Value::Integer(CODEX_REQUEST_MAX_RETRIES),
     );
-    provider.insert("stream_max_retries".into(), toml::Value::Integer(3));
+    provider.insert(
+        "stream_max_retries".into(),
+        toml::Value::Integer(CODEX_STREAM_MAX_RETRIES),
+    );
     toml::to_string_pretty(&value).map_err(|error| error.to_string())
 }
 

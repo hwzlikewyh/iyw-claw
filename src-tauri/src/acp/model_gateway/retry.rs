@@ -46,6 +46,18 @@ impl CloudRequest<'_> {
             let response = self.send_once(body.open(), deadline).await?;
             let elapsed = started.elapsed();
             let response = super::error_response::inspect(response, deadline).await;
+            // Fusion 已完成本轮上游选择；把最终超时交给星河的有界重试。
+            if path == "/v1/responses"
+                && self.headers.contains_key("x-codex-turn-metadata")
+                && response
+                    .extensions()
+                    .get::<super::error_response::UpstreamTimeout>()
+                    .is_some()
+            {
+                tracing::warn!(target: "model_gateway", attempt, elapsed_ms = elapsed.as_millis() as u64,
+                    "forwarding final Fusion upstream timeout without another gateway retry");
+                return Ok(response);
+            }
             if response
                 .extensions()
                 .get::<super::error_response::FileInputError>()

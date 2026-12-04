@@ -24,6 +24,7 @@ const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(10);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(120);
 const MANAGED_GATEWAY_PROVIDER: &str = "iyw-claw";
 pub(crate) const MANAGED_GATEWAY_MAX_RETRIES: u64 = 3;
+const MAX_SAMPLING_TIMEOUT_RETRIES: u64 = 5;
 
 pub(crate) fn is_request_too_large(err: &CodexErr) -> bool {
     matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response)
@@ -139,10 +140,14 @@ pub(crate) async fn handle_response_stream_error(
     let provider_name = turn_context.provider.info().name.as_str();
     let managed_gateway = provider_name == MANAGED_GATEWAY_PROVIDER;
     let managed_gateway_timeout = is_managed_gateway_timeout(provider_name, &err);
-    let max_retries = if managed_gateway {
-        max_retries.min(MANAGED_GATEWAY_MAX_RETRIES)
-    } else {
-        max_retries
+    let max_retries = match request {
+        ResponsesStreamRequest::Sampling
+            if managed_gateway_timeout && is_fusion_upstream_timeout(&err) =>
+        {
+            max_retries.min(MAX_SAMPLING_TIMEOUT_RETRIES)
+        }
+        ResponsesStreamRequest::Sampling => max_retries.min(MANAGED_GATEWAY_MAX_RETRIES),
+        ResponsesStreamRequest::RemoteCompactionV2 => max_retries,
     };
     let retries_for_limit = retry_state.retries;
     if managed_gateway_timeout {
@@ -337,6 +342,17 @@ pub(crate) fn is_managed_gateway_timeout(provider_name: &str, err: &CodexErr) ->
     provider_name == MANAGED_GATEWAY_PROVIDER
         && matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response)
             if response.status == http::StatusCode::GATEWAY_TIMEOUT)
+}
+
+// HTTP 传输错误带请求 URL。流内失败事件不应触发额外的生成请求。
+fn is_fusion_upstream_timeout(err: &CodexErr) -> bool {
+    let CodexErrorDetails::UnexpectedStatus(response) = err.details() else {
+        return false;
+    };
+    response.url.is_some()
+        && serde_json::from_str::<serde_json::Value>(&response.body).is_ok_and(|body| {
+            body.pointer("/error/code").and_then(|value| value.as_str()) == Some("upstream_timeout")
+        })
 }
 
 fn log_retry(

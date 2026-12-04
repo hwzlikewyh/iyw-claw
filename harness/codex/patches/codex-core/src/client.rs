@@ -31,6 +31,8 @@ use std::collections::HashMap;
 pub(crate) mod timing;
 #[path = "client_connection_diagnostics.rs"]
 mod connection_diagnostics;
+#[path = "client_sse_keepalive.rs"]
+mod sse_keepalive;
 #[path = "managed_image_store.rs"]
 pub(crate) mod managed_images;
 #[path = "client_remote_image.rs"]
@@ -2119,7 +2121,9 @@ impl ResponsesHttpExecutor<'_> {
         inference_trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
         let auth_manager = self.client.state.provider.auth_manager();
-        let mut retried_historical_image = false;
+        let mut image_retries = rejected_image::ImageRetries::default();
+        let image_recovery = &self.client.state.rejected_images;
+        let turn_id = responses_metadata.turn_id.as_deref();
         let mut auth_recovery = auth_manager
             .as_ref()
             .map(AuthManager::unauthorized_recovery);
@@ -2270,10 +2274,9 @@ impl ResponsesHttpExecutor<'_> {
             let submitted_images = (self.client.uses_managed_image_provider()
                 && matches!(responses_metadata.request_kind, Some(CodexResponsesRequestKind::Turn)))
             .then(|| {
-                self.client
-                    .state
-                    .rejected_images
-                    .prepare(&mut request.input, &request.model)
+                let omit_old_images = image_retries.without_old_images
+                    || image_recovery.omitted_in_turn(turn_id, &model_info.slug);
+                image_recovery.prepare(&mut request.input, &request.model, omit_old_images)
             });
             let mut api_provider = client_setup.api_provider;
             if api_provider.name == "iyw-claw" {
@@ -2282,6 +2285,7 @@ impl ResponsesHttpExecutor<'_> {
                 api_provider.retry.retry_5xx = false;
                 api_provider.retry.max_attempts = 0;
             }
+            let transport = sse_keepalive::ResponsesTransport::new(transport, &mut api_provider);
             let client = ApiResponsesClient::new(
                 transport,
                 api_provider,
@@ -2324,6 +2328,9 @@ impl ResponsesHttpExecutor<'_> {
 
             match stream_result {
                 Ok(stream) => {
+                    if image_retries.without_old_images {
+                        image_recovery.record_budget_recovery(turn_id, &model_info.slug);
+                    }
                     timing.opened(stream.upstream_request_id.as_deref());
                     return Ok(OpenedModelResponse {
                         stream,
@@ -2366,7 +2373,7 @@ impl ResponsesHttpExecutor<'_> {
                     let response_debug_context =
                         extract_response_debug_context_from_api_error(&err);
                     let rejected_image = submitted_images.as_ref().is_some_and(|submitted| {
-                        self.client.state.rejected_images.remember(&err, submitted)
+                        image_recovery.remember(&err, submitted, &mut image_retries)
                     });
                     let err = self.client.state.provider.map_api_error(err);
                     inference_trace_attempt.record_failed(
@@ -2374,8 +2381,7 @@ impl ResponsesHttpExecutor<'_> {
                         response_debug_context.request_id.as_deref(),
                         /*output_items*/ &[],
                     );
-                    if rejected_image && !retried_historical_image {
-                        retried_historical_image = true;
+                    if rejected_image {
                         continue;
                     }
                     return Err(err);
