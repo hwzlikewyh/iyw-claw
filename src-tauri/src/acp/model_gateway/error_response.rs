@@ -18,7 +18,8 @@ pub(super) struct FileInputError(pub &'static str);
 pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Response {
     if !matches!(
         response.status(),
-        StatusCode::PAYMENT_REQUIRED
+        StatusCode::BAD_REQUEST
+            | StatusCode::PAYMENT_REQUIRED
             | StatusCode::SERVICE_UNAVAILABLE
             | StatusCode::UNPROCESSABLE_ENTITY
             | StatusCode::BAD_GATEWAY
@@ -28,7 +29,7 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
     }
     let mut prefix = Vec::new();
     let limit = deadline.min(Instant::now() + ERROR_READ_TIMEOUT);
-    let code = timeout_at(limit, read_code(&mut response, &mut prefix))
+    let error = timeout_at(limit, read_error(&mut response, &mut prefix))
         .await
         .ok()
         .flatten();
@@ -36,7 +37,12 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
         return response;
     }
     let mut response = replay(response, prefix);
-    if let Some(code) = code {
+    let Some(error) = error else { return response };
+    if response.status() == StatusCode::BAD_REQUEST {
+        if let Some(location) = super::image_fallback::RejectedImage::parse(&error) {
+            response.extensions_mut().insert(location);
+        }
+    } else if let Some(code) = known_code(&error) {
         if code.starts_with("points_") || code == "insufficient_points" {
             response.extensions_mut().insert(PointError(code));
         } else {
@@ -46,10 +52,10 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
     response
 }
 
-async fn read_code(
+async fn read_error(
     response: &mut Response,
     prefix: &mut Vec<Result<Bytes, reqwest::Error>>,
-) -> Option<&'static str> {
+) -> Option<serde_json::Value> {
     let mut body = Vec::new();
     loop {
         match response.chunk().await {
@@ -70,7 +76,10 @@ async fn read_code(
             }
         }
     }
-    let value: serde_json::Value = serde_json::from_slice(&body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
+fn known_code(value: &serde_json::Value) -> Option<&'static str> {
     match value.pointer("/error/code")?.as_str()? {
         "points_balance_unavailable" => Some("points_balance_unavailable"),
         "points_quota_exceeded" => Some("points_quota_exceeded"),

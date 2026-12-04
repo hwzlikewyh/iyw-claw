@@ -27,6 +27,7 @@ mod file_input;
 pub(crate) mod file_upload;
 mod forward;
 mod headers;
+mod image_fallback;
 mod json_image;
 mod json_scan;
 mod json_string;
