@@ -1799,7 +1799,7 @@ function reducer(
         const turn = patchedTurns[patch.index]
         if (!turn) continue
         const newUsage =
-          patch.usage?.confirmed_points != null ||
+          patch.usage?.confirmed_points !== undefined ||
           patch.usage?.estimated_points != null
             ? patch.usage
             : (turn.usage ?? patch.usage)

@@ -103,7 +103,9 @@ function UsageDetails({
   live,
 }: Pick<UsagePopoverProps, "usage" | "points" | "live">) {
   const t = useTranslations("Folder.chat.messageList")
+  const pointsText = useTranslations("UsagePoints")
   const locale = useLocale()
+  const bill = usage?.confirmed_points
   const rows = usage
     ? ([
         { key: "tokenInput", value: usage.input_tokens },
@@ -127,6 +129,14 @@ function UsageDetails({
             fixedDecimals
           />
         </div>
+        {!live &&
+          bill?.state === "confirmed" &&
+          bill.amount != null &&
+          Number(bill.amount) === 0 && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {pointsText("confirmedHint")}
+            </p>
+          )}
       </div>
       <div className="mb-4 empty:hidden">
         <ConsumptionBreakdown consumption={usage?.confirmed_points} />

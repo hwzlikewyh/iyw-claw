@@ -10,7 +10,11 @@ function units(value: string): bigint | null {
   return BigInt(whole) * FACTOR + BigInt(fraction.padEnd(SCALE, "0"))
 }
 
-export function formatPointDecimal(value: string, locale?: string): string {
+export function formatPointDecimal(
+  value: string,
+  locale?: string,
+  fixedDecimals = false
+): string {
   const amount = units(value)
   if (amount === null) return "—"
   const hundredth = FACTOR / BigInt(100)
@@ -21,10 +25,8 @@ export function formatPointDecimal(value: string, locale?: string): string {
   if (amount > ZERO && amount < hundredth) return `<0${separator}01`
   const rounded = (amount + hundredth / BigInt(2)) / hundredth
   const whole = rounded / BigInt(100)
-  const fraction = (rounded % BigInt(100))
-    .toString()
-    .padStart(2, "0")
-    .replace(/0+$/, "")
+  const cents = (rounded % BigInt(100)).toString().padStart(2, "0")
+  const fraction = fixedDecimals ? cents : cents.replace(/0+$/, "")
   return whole.toLocaleString(locale) + (fraction ? separator + fraction : "")
 }
 
