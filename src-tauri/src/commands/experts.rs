@@ -1286,25 +1286,24 @@ pub async fn cleanup_retired_skill_activation_policies(
 
 fn retired_experts_need_reconcile() -> bool {
     let manifest = load_manifest();
+    let central_dir = central_experts_dir();
+    let repository_dir = crate::system_skills::repository_dir();
+    // 多个智能体可以共用技能目录。本次校验只解析一次目录，仍逐项确认链接归属。
+    let directories: BTreeSet<_> = supported_agents()
+        .into_iter()
+        .filter_map(|agent| scoped_skill_dirs(agent, AgentSkillScope::Global, None).ok())
+        .flatten()
+        .collect();
     RETIRED_BUNDLED_EXPERT_IDS.iter().any(|id| {
-        let central = expert_central_path(id);
+        let central = central_dir.join(id);
         let central_needs_cleanup = !retired_expert_is_preserved(id, &central, &manifest)
             && (manifest.experts.contains_key(*id)
                 || retired_skill_has_non_runtime_content(&central).unwrap_or(true)
-                || supported_agents().into_iter().any(|agent| {
-                    managed_expert_link_paths(id, agent)
-                        .map(|(_, paths)| {
-                            paths
-                                .iter()
-                                .any(|path| managed_link_is_owned(&central, path))
-                        })
-                        .unwrap_or(false)
-                }));
+                || directories
+                    .iter()
+                    .any(|directory| managed_link_is_owned(&central, &directory.join(id))));
         central_needs_cleanup
-            || retired_skill_has_non_runtime_content(
-                &crate::system_skills::repository_dir().join(id),
-            )
-            .unwrap_or(true)
+            || retired_skill_has_non_runtime_content(&repository_dir.join(id)).unwrap_or(true)
     })
 }
 

@@ -89,7 +89,12 @@ function useOutputUsage(props: MessageOutputStatsProps) {
   const liveUsage = useLiveTurnUsage({
     conversationId: props.conversationId,
     messageId: props.messageId,
-    enabled: props.isStreaming && Boolean(props.liveMessage),
+    // 等首个模型事件到达再订阅账单，空白占位消息还没有本轮用量。
+    enabled:
+      props.isStreaming &&
+      !!props.liveMessage &&
+      (props.liveMessage.firstActivityAt != null ||
+        props.liveMessage.content.length > 0),
     startedAt: props.liveMessage?.startedAt ?? null,
   })
   const usage = props.isStreaming
