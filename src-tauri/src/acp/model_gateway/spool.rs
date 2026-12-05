@@ -98,7 +98,7 @@ impl Spool {
             if image_marker(&carry) {
                 return Ok(true);
             }
-            let tail = carry.len().saturating_sub(8);
+            let tail = carry.len().saturating_sub(b"conversation-images".len() - 1);
             carry.drain(..tail);
         }
     }
@@ -174,6 +174,7 @@ fn image_marker(bytes: &[u8]) -> bool {
     bytes.iter().enumerate().any(|(index, byte)| {
         let suffix = &bytes[index..];
         match byte {
+            b'c' => suffix.starts_with(b"conversation-images"),
             b'd' => suffix.starts_with(b"data:"),
             b'b' => suffix.starts_with(b"base64"),
             b'f' => suffix.starts_with(b"file_data"),

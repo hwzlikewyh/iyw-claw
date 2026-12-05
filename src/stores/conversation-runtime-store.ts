@@ -1177,7 +1177,11 @@ function userTurnContentKey(turn: MessageTurn): string {
         case "text":
           return { t: b.text }
         case "image":
-          return { i: b.mime_type, d: b.data }
+          return {
+            i: !b.data && b.uri ? "" : b.mime_type,
+            d: b.data,
+            u: b.data ? null : (b.uri ?? null),
+          }
         default:
           return b
       }

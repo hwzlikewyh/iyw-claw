@@ -1186,6 +1186,8 @@ impl ConnectionManager {
         // Logged on every wait so production can audit real-world handshake
         // latencies and tune `IYW_CLAW_ACP_SPAWN_HANDSHAKE_TIMEOUT_SECS`.
         if dedup_lock.is_some() {
+            // 保留状态引用；等待失败时连接表条目可能已经被清理。
+            let startup_state = self.get_state(&connection_id).await;
             let timeout = self.spawn_handshake_timeout;
             let (outcome, elapsed) = wait_for_session_started(session_started_rx, timeout).await;
             tracing::info!(
@@ -1196,6 +1198,14 @@ impl ConnectionManager {
                 timeout_ms = timeout.as_millis(),
                 "[ACP] deduplication wait completed"
             );
+            if matches!(outcome, HandshakeWaitOutcome::Aborted) {
+                let error = match startup_state {
+                    Some(state) => state.read().await.last_error.clone(),
+                    None => None,
+                };
+                return Err(error.map(|error| AcpError::protocol(error.message))
+                    .unwrap_or(AcpError::ProcessExited));
+            }
         }
         // session_started_rx (in the no-dedup branch) is dropped here. tx
         // staying inside SessionState gets dropped naturally when the
@@ -2195,7 +2205,7 @@ impl ConnectionManager {
                 .any(|block| matches!(block, PromptInputBlock::Image { uri: Some(_), .. }))
         {
             Some(
-                crate::acp::image_analysis::normalize_prompt_images_for_agent(blocks.clone())
+                crate::acp::image_analysis::normalize_prompt_images_for_agent(agent_type, blocks.clone())
                     .await?,
             )
         } else {
@@ -2376,20 +2386,6 @@ impl ConnectionManager {
         // the same status value, so re-writing `InProgress` is a benign no-op
         // on the row (touches `updated_at` only).
         let conversation_id_for_status = state_arc.read().await.conversation_id;
-        if let Some(cid) = conversation_id_for_status {
-            conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
-                .await
-                .map_err(|e| AcpError::protocol(e.to_string()))?;
-            emit_with_state(
-                &state_arc,
-                &emitter,
-                AcpEvent::ConversationStatusChanged {
-                    conversation_id: cid,
-                    status: ConversationStatus::InProgress,
-                },
-            )
-            .await;
-        }
 
         // Capture a bounded preview of the user's message BEFORE `blocks` is
         // moved into `send_prompt_inner`. Only on the genuine UI path
@@ -2437,6 +2433,46 @@ impl ConnectionManager {
             Vec::new()
         };
 
+        let receipt_generation = state_arc.read().await.turn_generation.saturating_add(1);
+        if agent_type == AgentType::ClaudeCode && user_messages.len() == 1 {
+            if let Some(cid) = conversation_id_for_status {
+                crate::db::service::agent_prompt_receipt_service::record(&db.conn,
+                    crate::db::service::agent_prompt_receipt_service::PromptReceipt {
+                        id: user_messages[0].0.clone(),
+                        conversation_id: cid,
+                        connection_id: conn_id.to_owned(),
+                        generation: receipt_generation,
+                        session_id: state_arc.read().await.external_id.clone().ok_or_else(|| AcpError::protocol("Agent session is not ready"))?,
+                        agent_type,
+                        payload: crate::acp::AgentInputPayload {
+                            blocks: blocks.clone(),
+                            display_text: blocks.iter().filter_map(|block| match block {
+                                PromptInputBlock::Text { text } => Some(text.as_str()),
+                                _ => None,
+                            }).collect::<Vec<_>>().join("\n"),
+                            mode_id: state_arc.read().await.current_mode.clone(),
+                            delivery: crate::acp::InputDelivery::Smart,
+                        },
+                    }).await.map_err(|error| AcpError::protocol(error.to_string()))?;
+            }
+        }
+
+        // 消息落盘后再更新时间戳和状态，使历史缓存修订包含本次输入。
+        if let Some(cid) = conversation_id_for_status {
+            conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
+                .await
+                .map_err(|e| AcpError::protocol(e.to_string()))?;
+            emit_with_state(
+                &state_arc,
+                &emitter,
+                AcpEvent::ConversationStatusChanged {
+                    conversation_id: cid,
+                    status: ConversationStatus::InProgress,
+                },
+            )
+            .await;
+        }
+
         // We hold `_prompt_guard` here, so call the lock-free inner helper —
         // re-entering `send_prompt` would try to acquire the same mutex and
         // deadlock. The helper reserves channel capacity FIRST and only then
@@ -2483,6 +2519,11 @@ impl ConnectionManager {
                 Ok(conversation_id_for_status)
             }
             Err(send_err) => {
+                if let Err(error) = crate::db::service::agent_prompt_receipt_service::fail_dispatch(
+                    &db.conn, (conn_id, receipt_generation), &send_err.to_string(),
+                ).await {
+                    tracing::error!(connection_id = conn_id, %error, "[agent-input] failed to retain rejected prompt");
+                }
                 if let Some(cid) = conversation_id_for_status {
                     match conversation_service::update_status(
                         &db.conn,

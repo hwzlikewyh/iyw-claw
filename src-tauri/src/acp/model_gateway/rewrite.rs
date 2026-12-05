@@ -54,9 +54,6 @@ pub(super) async fn prepare(
         return Ok(Output::Request(body));
     }
     let inline = scan.images.iter().any(|image| image.managed_id.is_none());
-    if !inline && scan.edit_fields.is_empty() {
-        return Ok(Output::Request(body));
-    }
     let _permit = if inline {
         Some(
             runtime
@@ -84,7 +81,14 @@ async fn prepare_images(
     let (original_bytes, image_count) = (body.len(), scan.images.len());
     let mut prepared_images = 0;
     for slot in scan.images {
-        if slot.managed_id.is_some() {
+        if let Some(id) = &slot.managed_id {
+            // 旧签名 URL 转回受管引用，继续由 Fusion 校验并签发可用地址。
+            replacements.push((slot.replace.clone(),
+                reference_replacement(&slot, &format!("iyw-image:{id}"))?));
+            if let Some(range) = &slot.rename {
+                replacements.push((range.clone(),
+                    Replacement::literal(br#""image_url""#.as_slice())));
+            }
             continue;
         }
         let (returned, slot, asset) = prepare_inline(runtime, body, (slot, token, scope)).await?;
@@ -189,7 +193,10 @@ fn replacement(slot: &ImageSlot, asset: &Asset) -> Result<Replacement, GatewayEr
             .map(Replacement::literal)
             .map_err(|_| GatewayError::unavailable("File reference encoding failed"));
     }
-    let reference = &asset.image_url;
+    reference_replacement(slot, &asset.image_url)
+}
+
+fn reference_replacement(slot: &ImageSlot, reference: &str) -> Result<Replacement, GatewayError> {
     let value = match slot.format {
         ImageFormat::Messages => {
             serde_json::json!({"type":"url", "url":reference})

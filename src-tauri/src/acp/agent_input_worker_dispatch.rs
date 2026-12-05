@@ -263,10 +263,12 @@ impl WorkerContext<'_> {
             item.strategy,
             Some(AgentInputStrategy::NativeSteer | AgentInputStrategy::SafeForceNext)
         );
-        let (status, reason) = if prompt_was_accepted {
+        let (status, reason) = if prompt_was_accepted && item.agent_type != crate::models::AgentType::ClaudeCode {
+            (AgentInputStatus::Consumed, "dispatch_consumption_recovered_after_turn_settlement")
+        } else if prompt_was_accepted {
             (
-                AgentInputStatus::Consumed,
-                "dispatch_consumption_recovered_after_turn_settlement",
+                AgentInputStatus::Failed,
+                "dispatch_result_unknown_after_turn_settlement",
             )
         } else if uncertain_delivery {
             (

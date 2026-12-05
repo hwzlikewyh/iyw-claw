@@ -610,7 +610,7 @@ pub(crate) async fn handle_event(
                 &state_arc,
                 &emitter,
                 &envelope.connection_id,
-                turn_generation,
+                (turn_generation, stop_reason),
             )
             .await
             {

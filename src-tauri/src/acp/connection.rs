@@ -10,6 +10,8 @@ use std::sync::{
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures::FutureExt;
+#[path = "prompt_wire_limit.rs"]
+mod prompt_wire_limit;
 use sacp::schema::{
     BlobResourceContents, CancelNotification, ContentBlock, ContentChunk, EmbeddedResource,
     EmbeddedResourceResource, ImageContent, LoadSessionRequest, LoadSessionResponse,
@@ -6731,6 +6733,23 @@ async fn run_conversation_loop<'a>(
                 .await;
                 // Use Box::pin (heap) instead of tokio::pin! (stack) so the
                 // future can be moved into a background task on cancel.
+                if let Err(message) = prompt_wire_limit::validate(agent_type, &prompt_request) {
+                    emit_with_state(state, emitter, AcpEvent::Error {
+                        details: Some(message.clone()),
+                        message,
+                        agent_type: agent_type.to_string(),
+                        code: Some("prompt_payload_too_large".into()),
+                        terminal: false,
+                    }).await;
+                    PermissionRuntime::new(state, emitter, perms)
+                        .drain_then_emit("prompt_payload_rejected", AcpEvent::TurnComplete {
+                            session_id: sid.0.to_string(),
+                            stop_reason: "error".into(),
+                            agent_type: agent_type.to_string(),
+                        }).await;
+                    prompt_log.interrupted("prompt_payload_rejected", false, 0);
+                    continue;
+                }
                 let prompt_generation = state.read().await.turn_generation;
                 let mut prompt_response = Box::pin(
                     cx.clone()
