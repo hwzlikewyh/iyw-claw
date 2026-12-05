@@ -38,29 +38,48 @@ pub(crate) async fn discard_user_cancelled(
 }
 
 pub(super) async fn pause(task: &Task) -> Result<RelaunchClaim, String> {
-    let _lock = RECOVERY_LOCK.lock().await;
-    if !recovery_store::load()?.tasks.is_empty() {
-        return Err("update_blocked:recovery_pending".into());
-    }
     let manager = task.app.state::<ConnectionManager>();
     let claim = manager
         .claim_update_pause()
         .map_err(|error| error.to_string())?;
-    let mut recovery = recovery_store::Recovery {
-        tasks: update_tasks::capture(&manager, &task.conn).await?,
-    };
-    recovery_store::save(&recovery)?;
     state::mutate(&task.handle, &task.emitter(), |state| {
         state.status = state::AppUpdateLifecycle::PreparingRestart;
     });
-    tokio::time::timeout(PAUSE_BATCH_TIMEOUT, pause_all(&manager, &mut recovery))
-        .await
-        .map_err(|_| "update_blocked:pause_timeout".to_string())??;
+    match tokio::time::timeout(PAUSE_BATCH_TIMEOUT, save_and_pause(task, &manager)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "[app-update] proceeding after task recovery preparation failed")
+        }
+        Err(_) => {
+            tracing::warn!("[app-update] proceeding after task recovery preparation timed out")
+        }
+    }
+    Ok(claim)
+}
+
+async fn save_and_pause(task: &Task, manager: &ConnectionManager) -> Result<(), String> {
+    let _lock = RECOVERY_LOCK.lock().await;
+    let mut recovery = recovery_store::load()?;
+    let first_new = recovery.tasks.len();
+    for entry in update_tasks::capture(manager, &task.conn).await? {
+        if recovery
+            .tasks
+            .iter()
+            .all(|old| old.conversation_id != entry.conversation_id)
+        {
+            recovery.tasks.push(entry);
+        }
+    }
+    if first_new == recovery.tasks.len() {
+        return Ok(());
+    }
+    recovery_store::save(&recovery)?;
+    pause_all(manager, &mut recovery, first_new).await?;
     tracing::info!(
         count = recovery.tasks.iter().filter(|entry| entry.armed).count(),
         "[app-update] interrupted tasks saved for restart"
     );
-    Ok(claim)
+    Ok(())
 }
 
 async fn resume(task: &Task) -> Result<(), String> {
@@ -120,13 +139,21 @@ pub(super) fn spawn(task: Task) {
 async fn pause_all(
     manager: &ConnectionManager,
     recovery: &mut recovery_store::Recovery,
+    first_new: usize,
 ) -> Result<(), String> {
-    for index in 0..recovery.tasks.len() {
+    for index in first_new..recovery.tasks.len() {
         recovery.tasks[index].armed = true;
         recovery_store::save(recovery)?;
-        let keep = update_tasks::pause(manager, &recovery.tasks[index]).await?;
-        recovery.tasks[index].armed = keep;
-        recovery_store::save(recovery)?;
+        match update_tasks::pause(manager, &recovery.tasks[index]).await {
+            Ok(keep) => {
+                recovery.tasks[index].armed = keep;
+                recovery_store::save(recovery)?;
+            }
+            Err(error) => {
+                tracing::warn!(%error, conversation_id = recovery.tasks[index].conversation_id,
+                "[app-update] task will be stopped during shutdown")
+            }
+        }
     }
     Ok(())
 }

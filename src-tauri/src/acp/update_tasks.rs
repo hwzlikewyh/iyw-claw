@@ -45,14 +45,22 @@ pub(crate) async fn capture(
     for state in states {
         let snapshot = state.read().await;
         if active_operation_reason(&snapshot, chrono::Utc::now()).is_some() {
-            let task = capture_one(&snapshot)?;
+            let task = match capture_one(&snapshot) {
+                Ok(task) => task,
+                Err(reason) => {
+                    tracing::info!(reason, "[app-update] active connection will be interrupted without automatic continuation");
+                    continue;
+                }
+            };
             drop(snapshot);
             use crate::db::entities::conversation::{self, ConversationStatus};
-            let row = conversation::Entity::find_by_id(task.conversation_id)
+            let Some(row) = conversation::Entity::find_by_id(task.conversation_id)
                 .one(db)
                 .await
                 .map_err(|error| error.to_string())?
-                .ok_or("update_blocked:unrecoverable_task")?;
+            else {
+                continue;
+            };
             if row.deleted_at.is_none()
                 && !matches!(
                     row.status,
@@ -113,6 +121,7 @@ fn validate_recoverable(state: &SessionState) -> Result<(), String> {
         || !state.launch_finalized
         || state.is_delegation_child
         || !state.active_delegations.is_empty()
+        || state.owner_window_label == "automation"
         || state.owner_window_label.starts_with("chat_channel:")
         || state.native_background_turn.is_some()
         || state.has_active_background_work(chrono::Utc::now())

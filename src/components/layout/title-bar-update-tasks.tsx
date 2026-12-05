@@ -18,6 +18,10 @@ const BLOCKER_KEYS = {
   recovery_pending: "updateTasks.recoveryPending",
 } as const
 
+function getBlockerReason(error: string | undefined) {
+  return error?.split("update_blocked:")[1]?.trim()
+}
+
 export function UpdateTaskStatus({ update }: { update: UpdateContextValue }) {
   const t = useTranslations("SystemSettings")
   const { state } = update
@@ -33,9 +37,7 @@ export function UpdateTaskStatus({ update }: { update: UpdateContextValue }) {
     )
   }
   const waiting = state.status === "waiting_for_tasks"
-  const reason = waiting
-    ? state.blockedReason
-    : state.error?.split("update_blocked:")[1]?.trim()
+  const reason = waiting ? state.blockedReason : getBlockerReason(state.error)
   const key =
     reason && reason in BLOCKER_KEYS
       ? BLOCKER_KEYS[reason as keyof typeof BLOCKER_KEYS]
@@ -65,29 +67,25 @@ export function hasUpdateTaskStatus(update: UpdateContextValue) {
 export function UpdateTaskActions({ update }: { update: UpdateContextValue }) {
   const t = useTranslations("SystemSettings")
   if (!usesTauriUpdater()) return null
-  if (update.state.status === "waiting_for_tasks") {
-    return (
-      <Button
-        variant="outline"
-        onClick={() => void update.startUpdate("cancel_waiting")}
-      >
-        {t("updateTasks.cancel")}
-      </Button>
-    )
-  }
+  const { state } = update
+  const waiting = state.status === "waiting_for_tasks"
   const available = ["ready_to_install", "available", "error"].includes(
-    update.state.status
+    state.status
   )
-  if (!update.state.version || !available || update.isBusy) return null
+  if (!state.version || (!waiting && !available)) return null
+  if (update.isBusy && !state.recoveringTasks) return null
   return (
     <div className="w-full space-y-2">
       <div className="flex flex-wrap justify-end gap-2">
         <Button
           variant="outline"
-          onClick={() => void update.startUpdate("after_tasks")}
+          disabled={!waiting && Boolean(state.recoveringTasks)}
+          onClick={() =>
+            void update.startUpdate(waiting ? "cancel_waiting" : "after_tasks")
+          }
         >
-          <Clock3 />
-          {t("updateTasks.afterTasks")}
+          {!waiting && <Clock3 />}
+          {t(waiting ? "updateTasks.cancel" : "updateTasks.afterTasks")}
         </Button>
         <Button
           variant="outline"

@@ -40,12 +40,16 @@ pub fn install(mut task: Task, mode: InstallMode) -> Result<AppUpdateState, AppC
         });
         return Ok(snapshot);
     }
-    if state::snapshot(&task.handle).recovering_tasks {
+    if mode != InstallMode::ForceResume && state::snapshot(&task.handle).recovering_tasks {
         return Err(AppCommandError::already_exists(
             "update_blocked:recovery_pending",
         ));
     }
-    let (started, snapshot, identity) = offer::try_begin(&task.handle, &task.emitter());
+    let (started, snapshot, identity) = offer::try_begin(
+        &task.handle,
+        &task.emitter(),
+        mode == InstallMode::ForceResume,
+    );
     if !started {
         return Ok(snapshot);
     }
@@ -67,7 +71,11 @@ async fn run(task: &mut Task, identity: &offer::Identity, mode: InstallMode) -> 
     let settings = preferences::load(&task.conn)
         .await
         .map_err(|error| error.to_string())?;
-    if !super::promotion::accepts_channel(&settings, &identity.channel, identity.release_id.as_deref()) {
+    if !super::promotion::accepts_channel(
+        &settings,
+        &identity.channel,
+        identity.release_id.as_deref(),
+    ) {
         return Err("Update channel changed".into());
     }
     let mut update = desktop::checked_update(task, identity, &settings).await?;
@@ -103,7 +111,6 @@ async fn install_package(
     let bytes = desktop::load_or_download(task, &mut update).await?;
     let manager = task.app.state::<ConnectionManager>();
     let _claim = if task.force_resume {
-        check_non_agent(task).await?;
         Some(task_recovery::pause(task).await?)
     } else if !task.relaunch_claimed {
         check_tasks(task).await?;
@@ -129,13 +136,6 @@ pub(super) async fn check_tasks(task: &Task) -> Result<(), String> {
     if let Some(reason) =
         silent_safety::task_blocker_with_idle_delay(&task.app, Duration::ZERO).await?
     {
-        return Err(format!("update_blocked:{reason}"));
-    }
-    Ok(())
-}
-
-pub(super) async fn check_non_agent(task: &Task) -> Result<(), String> {
-    if let Some(reason) = silent_safety::non_agent_blocker(&task.app).await? {
         return Err(format!("update_blocked:{reason}"));
     }
     Ok(())
