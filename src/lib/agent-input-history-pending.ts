@@ -49,6 +49,7 @@ function contentFingerprint(blocks: ContentBlock[]): string | null {
     .join("\n")
   const images = blocks.flatMap((block) => {
     if (block.type !== "image") return []
+    if (!block.data && block.uri) return [`url:${block.uri}`]
     const tail = block.data.slice(-64)
     return [
       `${block.mime_type}:${block.data.length}:${block.data.slice(0, 64)}:${tail}`,

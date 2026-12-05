@@ -912,6 +912,9 @@ impl SessionState {
                     self.agent_input_notify.notify_one();
                 }
                 self.status = status.clone();
+                if matches!(status, ConnectionStatus::Disconnected) {
+                    self.session_started_tx.take();
+                }
             }
             AcpEvent::SessionModes { modes } => {
                 self.current_mode = Some(modes.current_mode_id.clone());
@@ -1433,6 +1436,9 @@ impl SessionState {
                     code: code.clone(),
                     details: details.clone(),
                 });
+                if *terminal {
+                    self.session_started_tx.take();
+                }
             }
             AcpEvent::DelegationStarted {
                 parent_tool_use_id,
@@ -1509,8 +1515,16 @@ impl SessionState {
             AcpEvent::SessionFailure { record } => {
                 self.session_failures.upsert(record.clone());
             }
+            AcpEvent::SessionLoadFailed { message, code, .. } => {
+                self.last_error = Some(SessionLastError {
+                    message: message.clone(),
+                    code: Some(code.clone()),
+                    details: None,
+                });
+                // 等待方保留状态以读取根因；必须显式释放失败的握手信号。
+                self.session_started_tx.take();
+            }
             AcpEvent::ClaudeSdkMessage { .. }
-            | AcpEvent::SessionLoadFailed { .. }
             | AcpEvent::AutoContinuation { .. }
             | AcpEvent::UserPromptSent { .. } => {
                 // 这些事件不直接修改 SessionState 的可见字段。

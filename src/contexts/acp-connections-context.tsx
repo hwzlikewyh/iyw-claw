@@ -4395,6 +4395,11 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
                 return t("backendErrors.promptStallDisconnect", {
                   agent: agentLabel,
                 })
+              case "prompt_payload_too_large":
+                return (
+                  runtimeErrorMessages.requestTooLarge ??
+                  t("backendErrors.requestFailed")
+                )
               case "model_stream_interrupted":
                 return t("backendErrors.modelStreamInterrupted")
               case "session_rebind_required":

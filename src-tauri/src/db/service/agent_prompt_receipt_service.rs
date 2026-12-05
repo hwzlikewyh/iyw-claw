@@ -1,0 +1,187 @@
+use chrono::Utc;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, Set,
+};
+
+use crate::acp::{AgentInputItem, AgentInputPayload, AgentInputStatus, AgentInputStrategy};
+use crate::db::{entities::agent_input_outbox, error::DbError};
+use crate::models::AgentType;
+
+use super::{agent_input_ordering_service, agent_input_outbox_service};
+
+pub struct PromptReceipt {
+    pub id: String,
+    pub conversation_id: i32,
+    pub connection_id: String,
+    pub generation: i64,
+    pub session_id: String,
+    pub agent_type: AgentType,
+    pub payload: AgentInputPayload,
+}
+
+pub async fn record(conn: &DatabaseConnection, receipt: PromptReceipt) -> Result<(), DbError> {
+    let _guard = agent_input_ordering_service::lock().await;
+    if let Some(existing) = agent_input_outbox_service::get(conn, &receipt.id).await? {
+        validate_existing(&existing, &receipt)?;
+        agent_input_outbox::ActiveModel {
+            id: Set(receipt.id.clone()),
+            payload_json: Set(receipt_payload(&existing.payload, &receipt.session_id)?),
+            ..Default::default()
+        }
+        .update(conn)
+        .await?;
+        return Ok(());
+    }
+    let txn = crate::db::begin_sqlite_write(conn).await?;
+    let sort_index =
+        agent_input_ordering_service::next_sort_index(&txn, receipt.conversation_id).await?;
+    receipt_model(&receipt, sort_index)?.insert(&txn).await?;
+    txn.commit().await?;
+    tracing::info!(
+        conversation_id = receipt.conversation_id,
+        generation = receipt.generation,
+        "[agent-input] prompt receipt persisted before dispatch"
+    );
+    Ok(())
+}
+
+fn receipt_model(
+    receipt: &PromptReceipt,
+    sort_index: i64,
+) -> Result<agent_input_outbox::ActiveModel, DbError> {
+    let payload = receipt_payload(&receipt.payload, &receipt.session_id)?;
+    let agent = serde_json::to_value(receipt.agent_type)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| DbError::Validation("invalid agent type".into()))?;
+    let now = Utc::now();
+    Ok(agent_input_outbox::ActiveModel {
+        id: Set(receipt.id.clone()),
+        conversation_id: Set(receipt.conversation_id),
+        connection_id: Set(Some(receipt.connection_id.clone())),
+        target_turn_generation: Set(Some(receipt.generation)),
+        agent_type: Set(agent),
+        payload_json: Set(payload),
+        // 普通发送只写回执，不经过 Waiting，避免队列再次派发。
+        strategy: Set(None),
+        status: Set(AgentInputStatus::Dispatching.as_str().into()),
+        dispatch_attempt: Set(1),
+        sort_index: Set(sort_index),
+        created_at: Set(now),
+        dispatched_at: Set(Some(now)),
+        ..Default::default()
+    })
+}
+
+fn validate_existing(item: &AgentInputItem, receipt: &PromptReceipt) -> Result<(), DbError> {
+    if item.conversation_id != receipt.conversation_id
+        || item.agent_type != receipt.agent_type
+        || item.connection_id.as_deref() != Some(receipt.connection_id.as_str())
+        || item.target_turn_generation != Some(receipt.generation)
+    {
+        return Err(DbError::Validation(
+            "prompt message id belongs to another conversation".into(),
+        ));
+    }
+    let same_blocks = serde_json::to_value(&item.payload.blocks).ok()
+        == serde_json::to_value(&receipt.payload.blocks).ok();
+    if !same_blocks || item.status != AgentInputStatus::Dispatching || item.strategy.is_none() {
+        return Err(DbError::Validation(
+            "prompt message id was already submitted".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn receipt_payload(input: &AgentInputPayload, session_id: &str) -> Result<String, DbError> {
+    let mut payload =
+        serde_json::to_value(input).map_err(|error| DbError::Validation(error.to_string()))?;
+    // 私有回执信息留在已有 JSON 内，不改变客户端载荷或数据库结构。
+    payload["_iyw_session_id"] = session_id.into();
+    serde_json::to_string(&payload).map_err(|error| DbError::Validation(error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+struct ReceiptScope {
+    #[serde(default, rename = "_iyw_session_id")]
+    session_id: Option<String>,
+}
+
+pub(super) fn belongs_to_sessions(payload: &str, sessions: &[String]) -> bool {
+    serde_json::from_str::<ReceiptScope>(payload)
+        .is_ok_and(|scope| scope.session_id.is_none_or(|id| sessions.contains(&id)))
+}
+
+pub(super) async fn visible_sessions(
+    conn: &DatabaseConnection,
+    conversation_id: i32,
+) -> Result<Vec<String>, DbError> {
+    let summary = super::conversation_service::get_by_id(conn, conversation_id).await?;
+    let segments =
+        super::conversation_session_segment_service::list_for_conversation(conn, conversation_id)
+            .await?;
+    let start = segments
+        .iter()
+        .rposition(|segment| segment.history_mode == "full_fork" && segment.external_id.is_some())
+        .unwrap_or(0);
+    let mut sessions = segments
+        .into_iter()
+        .skip(start)
+        .filter_map(|segment| segment.external_id)
+        .collect::<Vec<_>>();
+    sessions.extend(summary.external_id);
+    Ok(sessions)
+}
+
+pub async fn fail_dispatch(
+    conn: &DatabaseConnection,
+    target: (&str, i64),
+    error: &str,
+) -> Result<(), DbError> {
+    let rows =
+        agent_input_outbox_service::list_dispatching_for_turn(conn, target.0, target.1).await?;
+    for row in rows.into_iter().filter(|row| row.strategy.is_none()) {
+        agent_input_outbox_service::transition_status(
+            conn,
+            &row.id,
+            AgentInputStatus::Dispatching,
+            AgentInputStatus::Failed,
+            Some(error.to_owned()),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn list_history(
+    conn: &DatabaseConnection,
+    conversation_id: i32,
+) -> Result<Vec<AgentInputItem>, DbError> {
+    let sessions = visible_sessions(conn, conversation_id).await?;
+    let rows = agent_input_outbox::Entity::find()
+        .filter(agent_input_outbox::Column::ConversationId.eq(conversation_id))
+        .filter(agent_input_outbox::Column::DeletedAt.is_null())
+        .filter(agent_input_outbox::Column::DispatchedAt.is_not_null())
+        .filter(agent_input_outbox::Column::Status.is_in([
+            AgentInputStatus::Dispatching.as_str(),
+            AgentInputStatus::Consumed.as_str(),
+            AgentInputStatus::Failed.as_str(),
+        ]))
+        .filter(
+            Condition::any()
+                .add(agent_input_outbox::Column::Strategy.is_null())
+                .add(
+                    agent_input_outbox::Column::Strategy
+                        .eq(AgentInputStrategy::DeferredNext.as_str()),
+                ),
+        )
+        .order_by_asc(agent_input_outbox::Column::DispatchedAt)
+        .order_by_asc(agent_input_outbox::Column::CreatedAt)
+        .all(conn)
+        .await?;
+    rows.into_iter()
+        .filter(|row| belongs_to_sessions(&row.payload_json, &sessions))
+        .map(agent_input_outbox_service::parse_model)
+        .collect()
+}

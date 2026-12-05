@@ -58,7 +58,8 @@ pub(crate) async fn recover_connection(
             }
         }
         if item.status == AgentInputStatus::Dispatching && !same_turn {
-            let uncertain_delivery = item.strategy == Some(AgentInputStrategy::NativeSteer)
+            let uncertain_delivery = item.strategy.is_none()
+                || item.strategy == Some(AgentInputStrategy::NativeSteer)
                 || (item.strategy == Some(AgentInputStrategy::DeferredNext)
                     && item.connection_id.as_deref() != Some(connection_id));
             let changed = agent_input_outbox_service::transition_status(
@@ -103,10 +104,14 @@ pub(crate) async fn consume_user_message(
     if item.status != AgentInputStatus::Dispatching {
         return Ok(());
     }
-    if item.force_batch_id.is_some() {
+    if item.force_batch_id.is_some()
+        || item.strategy.is_none()
+        || (item.agent_type == crate::models::AgentType::ClaudeCode
+            && item.strategy == Some(AgentInputStrategy::DeferredNext))
+    {
         // Force batches use the connection loop's explicit prompt-acceptance
-        // acknowledgement. UserMessage is a presentation event and can be
-        // emitted before the ACP request is accepted.
+        // acknowledgement. 普通请求也必须等待回合结算；UserMessage 仅是展示事件，
+        // 会在 ACP 请求被接收前发出，不能证明代理已保存消息。
         return Ok(());
     }
     let changed = agent_input_outbox_service::transition_status(
@@ -129,8 +134,9 @@ pub(crate) async fn fallback_unconsumed_turn(
     state: &Arc<tokio::sync::RwLock<SessionState>>,
     emitter: &EventEmitter,
     connection_id: &str,
-    generation: i64,
+    completion: (i64, &str),
 ) -> Result<(), crate::db::error::DbError> {
+    let (generation, stop_reason) = completion;
     let dispatch_lock = manager
         .agent_input_runtime
         .dispatch_lock(connection_id)
@@ -153,7 +159,13 @@ pub(crate) async fn fallback_unconsumed_turn(
             continue;
         }
         let (status, reason) = match item.strategy {
-            Some(AgentInputStrategy::DeferredNext) => (AgentInputStatus::Consumed, None),
+            None | Some(AgentInputStrategy::DeferredNext) => {
+                if item.agent_type != crate::models::AgentType::ClaudeCode || stop_reason == "end_turn" {
+                    (AgentInputStatus::Consumed, None)
+                } else {
+                    (AgentInputStatus::Failed, Some(format!("prompt interrupted: {stop_reason}")))
+                }
+            }
             Some(AgentInputStrategy::CooperativeFeedback) => (
                 AgentInputStatus::FallbackQueued,
                 Some("turn_completed_before_input_consumption".into()),
@@ -187,7 +199,6 @@ pub(crate) async fn fallback_unconsumed_turn(
                 }
                 continue;
             }
-            None => continue,
         };
         let changed = agent_input_outbox_service::transition_status(
             db,

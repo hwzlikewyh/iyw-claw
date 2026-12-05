@@ -57,8 +57,7 @@ pub(super) fn slot(object: &Value, editing: bool, prepare: bool) -> Option<Image
     let managed_id = value
         .text
         .as_deref()
-        .filter(|value| managed(value))
-        .map(|value| value.trim_start_matches("iyw-image:").to_owned());
+        .and_then(managed_reference);
     if !value.inline && !raw && managed_id.is_none() {
         return None;
     }
@@ -129,6 +128,29 @@ fn image_value(object: &Value, format: ImageFormat, prepare: bool) -> Option<&Va
 
 pub(super) fn managed(value: &str) -> bool {
     value.starts_with("iyw-image:iyw-image-v1-") || value.starts_with("iyw-image-v1-")
+}
+
+fn managed_reference(value: &str) -> Option<String> {
+    if managed(value) {
+        return Some(value.trim_start_matches("iyw-image:").to_owned());
+    }
+    // 已上传的 TOS 原图携带临时签名；还原不可变 ID 后复用网关鉴权和解析。
+    let url = reqwest::Url::parse(value).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some()
+        || !url.host_str()?.ends_with(".volces.com") || url.fragment().is_some() {
+        return None;
+    }
+    let path = url.path().strip_prefix("/conversation-images/v1/")?;
+    let (scope, file) = path.split_once('/')?;
+    let (digest, extension) = file.rsplit_once('.')?;
+    const SHA256_HEX_LENGTH: usize = 64;
+    let valid_digest = |value: &str| value.len() == SHA256_HEX_LENGTH
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !valid_digest(scope) || !valid_digest(digest)
+        || !matches!(extension, "png" | "jpg" | "webp" | "gif") {
+        return None;
+    }
+    Some(format!("iyw-image-v1-{scope}.{digest}.{extension}"))
 }
 
 impl Scan {
