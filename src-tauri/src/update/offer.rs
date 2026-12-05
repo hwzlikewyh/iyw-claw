@@ -15,15 +15,19 @@ pub struct Identity {
 pub fn try_begin(
     handle: &AppUpdateStateHandle,
     emitter: &EventEmitter,
+    force: bool,
 ) -> (bool, AppUpdateState, Option<Identity>) {
     let (snapshot, offer) = {
         let mut state = handle.write().unwrap_or_else(|error| error.into_inner());
-        if !matches!(
-            state.status,
-            AppUpdateLifecycle::Available
-                | AppUpdateLifecycle::ReadyToInstall
-                | AppUpdateLifecycle::Error
-        ) {
+        let force_waiting = force && state.status == AppUpdateLifecycle::WaitingForTasks;
+        if !force_waiting
+            && !matches!(
+                state.status,
+                AppUpdateLifecycle::Available
+                    | AppUpdateLifecycle::ReadyToInstall
+                    | AppUpdateLifecycle::Error
+            )
+        {
             return (false, state.clone(), None);
         }
         let (Some(version), Some(channel)) = (state.version.clone(), state.channel.clone()) else {
@@ -35,7 +39,7 @@ pub fn try_begin(
             channel,
         };
         state.seq += 1;
-        state.status = if state.status == AppUpdateLifecycle::ReadyToInstall {
+        state.status = if force_waiting || state.status == AppUpdateLifecycle::ReadyToInstall {
             AppUpdateLifecycle::Installing
         } else {
             AppUpdateLifecycle::Downloading
@@ -43,6 +47,8 @@ pub fn try_begin(
         state.downloaded = Some(0);
         state.total = None;
         state.error = None;
+        state.waiting_id = None;
+        state.blocked_reason = None;
         (state.clone(), offer)
     };
     emit_event(emitter, APP_UPDATE_STATE_CHANNEL, &snapshot);

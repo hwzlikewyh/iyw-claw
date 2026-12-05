@@ -481,7 +481,7 @@ impl ConnectionManager {
 
     #[cfg(feature = "tauri-runtime")]
     pub(crate) fn claim_update_pause(&self) -> Result<RelaunchClaim, AcpError> {
-        self.operation_gate.try_claim_relaunch()
+        self.operation_gate.claim_forced_relaunch()
     }
 
     pub(crate) fn is_relaunching(&self) -> bool {

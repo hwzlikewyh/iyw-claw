@@ -4,9 +4,12 @@ use tauri::Manager;
 use tauri_plugin_updater::Update;
 use tokio::process::{Child, Command};
 
+use crate::acp::{manager::ConnectionManager, types::ConnectionStatus};
+
 const CAPABILITY_TIMEOUT: Duration = Duration::from_secs(15);
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const HANDOFF_POLL: Duration = Duration::from_millis(250);
+const DRAFT_STARTUP_GRACE: Duration = Duration::from_secs(5);
 
 async fn verify_capability(path: &Path, update: &Update) -> Result<(), String> {
     let output = tokio::time::timeout(
@@ -52,13 +55,10 @@ async fn recheck(task: &Task, update: &Update, silent: bool) -> Result<(), Strin
     } else {
         Duration::ZERO
     };
-    let blocker = if task.force_resume {
-        silent_safety::non_agent_blocker(&task.app).await?
-    } else {
-        silent_safety::task_blocker_with_idle_delay(&task.app, idle).await?
-    };
-    if let Some(reason) = blocker {
-        return Err(format!("update_blocked:{reason}"));
+    if !task.force_resume {
+        if let Some(reason) = silent_safety::task_blocker_with_idle_delay(&task.app, idle).await? {
+            return Err(format!("update_blocked:{reason}"));
+        }
     }
     let settings = preferences::load(&task.conn)
         .await
@@ -147,9 +147,39 @@ async fn wait_ready(child: &mut Child, ready: &Path) -> Result<(), String> {
     Err("Installer preparation timed out; current application remains running".into())
 }
 
+async fn wait_for_draft_startup(task: &Task, silent: bool) {
+    if silent || task.force_resume || task.relaunch_claimed {
+        return;
+    }
+    let manager = task.app.state::<ConnectionManager>();
+    let deadline = tokio::time::Instant::now() + DRAFT_STARTUP_GRACE;
+    let mut waited = false;
+    while tokio::time::Instant::now() < deadline {
+        let starting = manager.connections.lock().await.values().any(|connection| {
+            connection.state.try_read().is_ok_and(|state| {
+                state.status == ConnectionStatus::Connecting
+                    && state.conversation_id.is_none()
+                    && state.requested_external_id.is_none()
+                    && !state.is_delegation_child
+            })
+        });
+        if !starting {
+            return;
+        }
+        if !waited {
+            tracing::info!(
+                "[app-update] waiting briefly for an unlinked Agent connection to initialize"
+            );
+            waited = true;
+        }
+        tokio::time::sleep(HANDOFF_POLL).await;
+    }
+}
+
 pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result<(), String> {
     let installer = direct_installer::prepare(task, update).await?;
     verify_capability(&installer.path, update).await?;
+    wait_for_draft_startup(task, silent).await;
     recheck(task, update, silent).await?;
     let directory = tempfile::Builder::new()
         .prefix("iyw-update-handoff-")
@@ -165,6 +195,10 @@ pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result
     arguments(&mut command, task, update)?;
     let mut child = spawn_installer(&mut command, &ready)?;
     wait_ready(&mut child, &ready).await?;
+    wait_for_draft_startup(task, silent).await;
+    if task.force_resume {
+        recheck(task, update, silent).await?;
+    }
     let _manual_relaunch = if silent || task.relaunch_claimed {
         None
     } else if task.force_resume {
@@ -172,14 +206,16 @@ pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result
     } else {
         Some(
             task.app
-                .state::<crate::acp::manager::ConnectionManager>()
+                .state::<ConnectionManager>()
                 .claim_relaunch()
                 .await
                 .map_err(|e| e.to_string())?,
         )
     };
     // 下载、校验及准备期间用户可能恢复操作；退出前再次检查。
-    recheck(task, update, silent).await?;
+    if !task.force_resume {
+        recheck(task, update, silent).await?;
+    }
     super::state::set_installing(&task.handle, &task.emitter());
     directory.close().map_err(|e| e.to_string())?;
     tracing::info!(version=%update.version, "[app-update] verified installer ready; shutting down normally");
