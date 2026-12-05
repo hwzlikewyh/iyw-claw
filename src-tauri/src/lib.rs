@@ -69,6 +69,8 @@ pub mod web;
 mod webview_memory;
 #[cfg(feature = "tauri-runtime")]
 mod webview_permissions;
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+mod webview_recovery;
 pub mod wecom_ai;
 #[cfg(target_os = "windows")]
 mod windows_file_clipboard;
@@ -335,6 +337,8 @@ mod tauri_app {
         }));
 
         let builder = builder.plugin(crate::brand::plugin());
+        #[cfg(target_os = "windows")]
+        let builder = builder.plugin(crate::webview_recovery::plugin());
         let builder = builder.plugin(tauri_plugin_deep_link::init());
         let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
         let autostart = tauri_plugin_autostart::Builder::new().arg("--from-autostart");

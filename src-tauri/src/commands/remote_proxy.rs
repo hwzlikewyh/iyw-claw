@@ -41,9 +41,11 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, EventTarget, State, WebviewWindow};
 use tokio::sync::{mpsc, watch, Mutex, RwLock};
 use tokio_tungstenite::tungstenite::{
-    client::IntoClientRequest, handshake::client::Request, http::HeaderValue, Message,
+    client::IntoClientRequest, handshake::client::Request, http::HeaderValue, Error as WsError, Message,
 };
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
+
+mod connect;
 
 /// Outbound mpsc capacity per remote WS. Bounded so a runaway frontend
 /// cannot exhaust memory by piling client-→-server messages, but generous
@@ -83,10 +85,6 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// remote. 10 minutes is comfortably above every existing override (the
 /// longest today is 70s for `describeAgentOptions`).
 const HTTP_TIMEOUT_MAX: Duration = Duration::from_secs(600);
-
-/// Number of consecutive WS connect failures before we give up and emit
-/// `__unauthorized__`. Matches the JS-side `wsFailCount >= 3` threshold.
-const WS_RECONNECT_FAIL_THRESHOLD: u32 = 3;
 
 /// Exponential backoff bounds for WS reconnect. 1s/2s/4s/8s/16s/32s.
 const WS_BACKOFF_INITIAL_SECS: u64 = 1;
@@ -1852,8 +1850,7 @@ pub async fn remote_ws_unsubscribe(
 ///      envelopes.
 ///   4. On disconnect, emit `__disconnected__`, increment fail count, back
 ///      off, retry.
-///   5. After `WS_RECONNECT_FAIL_THRESHOLD` consecutive failures, emit
-///      `__unauthorized__` and exit.
+///   5. A rejected credential emits `__unauthorized__` and ends the task.
 ///   6. At any point, a `shutdown_tx.send(true)` causes graceful exit.
 ///
 /// On exit (any path), the task removes its entry from `proxy.tasks` —
@@ -1896,15 +1893,16 @@ async fn run_ws_task(
 
         let mut socket = match connect_result {
             Ok(s) => s,
+            Err(WsError::Http(response)) if response.status().as_u16() == 401 => {
+                tracing::warn!(connection_id, "Remote workspace rejected WebSocket credentials");
+                emit_internal(&app, &entry, &event_name, WS_UNAUTHORIZED_CHANNEL).await;
+                break;
+            }
             Err(err) => {
                 tracing::error!(
                     "[RemoteProxy] WS connect failed for connection {connection_id}: {err}"
                 );
-                fail_count += 1;
-                if fail_count >= WS_RECONNECT_FAIL_THRESHOLD {
-                    emit_internal(&app, &entry, &event_name, WS_UNAUTHORIZED_CHANNEL).await;
-                    break;
-                }
+                fail_count = fail_count.saturating_add(1);
                 if backoff_sleep(&mut shutdown_rx, fail_count).await {
                     break;
                 }
@@ -1976,10 +1974,6 @@ async fn run_ws_task(
         *entry.ready.write().await = false;
         emit_internal(&app, &entry, &event_name, WS_DISCONNECTED_CHANNEL).await;
         fail_count += 1;
-        if fail_count >= WS_RECONNECT_FAIL_THRESHOLD {
-            emit_internal(&app, &entry, &event_name, WS_UNAUTHORIZED_CHANNEL).await;
-            break;
-        }
         if backoff_sleep(&mut shutdown_rx, fail_count).await {
             break;
         }
@@ -2095,23 +2089,18 @@ async fn connect_with_subprotocol_auth(
     token: &str,
 ) -> Result<
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
-    String,
+    WsError,
 > {
-    let mut request: Request = ws_url
-        .into_client_request()
-        .map_err(|e| format!("invalid WS URL: {e}"))?;
+    let mut request: Request = ws_url.into_client_request()?;
 
     let encoded_token = URL_SAFE_NO_PAD.encode(token.trim().as_bytes());
     let protocols_value = format!("{WS_EVENT_PROTOCOL}, {WS_TOKEN_PROTOCOL_PREFIX}{encoded_token}");
     request.headers_mut().insert(
         "sec-websocket-protocol",
-        HeaderValue::from_str(&protocols_value)
-            .map_err(|e| format!("invalid subprotocol value: {e}"))?,
+        HeaderValue::from_str(&protocols_value)?,
     );
 
-    let (stream, _resp) = tokio_tungstenite::connect_async(request)
-        .await
-        .map_err(|e| format!("connect_async: {e}"))?;
+    let (stream, _resp) = connect::remote_socket(request).await?;
     Ok(stream)
 }
 

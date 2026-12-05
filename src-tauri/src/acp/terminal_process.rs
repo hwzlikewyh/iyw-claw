@@ -28,16 +28,23 @@ impl TerminalProcess {
 
     pub(super) async fn terminate(&mut self) -> io::Result<()> {
         #[cfg(windows)]
-        if let Some(job) = &self.job {
-            return job.terminate();
-        }
-        if let Some(pid) = self.child.id() {
-            if let Err(error) = kill_tree::tokio::kill_tree(pid).await {
-                tracing::warn!(pid, %error, "[ACP] terminal tree stop failed; stopping owned child");
-                self.child.start_kill()?;
+        {
+            // Windows 上 Job 精确限定子树。无 Job 时使用直接子进程的句柄。
+            match &self.job {
+                Some(job) => job.terminate(),
+                None => self.child.start_kill(),
             }
         }
-        Ok(())
+        #[cfg(not(windows))]
+        {
+            if let Some(pid) = self.child.id() {
+                if let Err(error) = kill_tree::tokio::kill_tree(pid).await {
+                    tracing::warn!(pid, %error, "[ACP] terminal tree stop failed; stopping owned child");
+                    self.child.start_kill()?;
+                }
+            }
+            Ok(())
+        }
     }
 
     pub(super) fn has_descendants(&self) -> io::Result<bool> {

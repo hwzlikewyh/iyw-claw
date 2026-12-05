@@ -55,6 +55,8 @@ impl Drop for ConnectionChild {
                 return;
             }
         }
+        // Windows PID 可能复用。Job 不可用时只回收仍持有句柄的直接子进程。
+        #[cfg(not(windows))]
         if let Some(pid) = child.id() {
             let _ = kill_tree::blocking::kill_tree(pid);
         }
