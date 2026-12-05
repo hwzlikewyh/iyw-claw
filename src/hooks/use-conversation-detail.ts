@@ -18,11 +18,13 @@ interface DetailSnapshot {
   detailError: string | null
   acpLoadError: string | null
   dbConversationId: number | null
+  sendingOnBoundSession: boolean
 }
 
 interface UseConversationDetailOptions {
   /** Disable when the caller owns fetching or the panel is not visible. */
   enabled?: boolean
+  newlyCreatedId?: number | null
 }
 
 interface ConversationDetailResult {
@@ -42,6 +44,9 @@ function useDetailSnapshot(conversationId: number): DetailSnapshot {
         detailError: session?.detailError ?? null,
         acpLoadError: session?.acpLoadError ?? null,
         dbConversationId: session?.dbConversationId ?? null,
+        sendingOnBoundSession:
+          session?.syncState === "awaiting_persist" &&
+          Boolean(session.externalId),
       }
     })
   )
@@ -61,9 +66,14 @@ export function useConversationDetail(
   // and consumers re-render only on a detail transition or database id binding.
   const snapshot = useDetailSnapshot(conversationId)
   const { detail, detailLoading, detailError, acpLoadError } = snapshot
-  const canLoadDetail = !isVirtualConversationId(
-    snapshot.dbConversationId ?? conversationId
-  )
+  // 本标签刚创建的会话由实时连接接收首轮消息，落盘后再读历史。
+  const awaitingFirstTurn =
+    options?.newlyCreatedId != null &&
+    options.newlyCreatedId === snapshot.dbConversationId &&
+    snapshot.sendingOnBoundSession
+  const canLoadDetail =
+    !awaitingFirstTurn &&
+    !isVirtualConversationId(snapshot.dbConversationId ?? conversationId)
   const { fetchDetail } = useConversationRuntimeActions()
   useEffect(() => {
     if (enabled && canLoadDetail && !detail && !detailLoading && !detailError) {

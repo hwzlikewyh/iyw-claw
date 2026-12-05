@@ -586,6 +586,7 @@ impl TurnRequestProcessor {
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<TurnStartResponse, JSONRPCErrorError> {
+        let received_at = std::time::Instant::now();
         let (thread_id, thread) =
             self.load_thread(&params.thread_id)
                 .await
@@ -594,10 +595,12 @@ impl TurnRequestProcessor {
                 })?;
         self.ensure_direct_input_allowed(&request_id, thread.as_ref())
             .await?;
+        let thread_ready = std::time::Instant::now();
         self.config_manager
             .check_thread_model_provider(thread.config().await.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
+        let policy_ready = std::time::Instant::now();
         if let Some(tool_output) = &params.tool_output {
             if !params.input.is_empty() {
                 return Err(invalid_request(
@@ -724,6 +727,7 @@ impl TurnRequestProcessor {
             )
             .await?;
 
+        let settings_ready = std::time::Instant::now();
         let submission = thread
             .start_or_steer_turn(
                 TurnInputRequest::new(input)
@@ -752,6 +756,20 @@ impl TurnRequestProcessor {
                 self.track_error_response(&request_id, &error, /*error_type*/ None);
                 error
             })?;
+        let submitted_at = std::time::Instant::now();
+        let elapsed = submitted_at.duration_since(received_at);
+        const SLOW_TURN_SUBMISSION: std::time::Duration = std::time::Duration::from_millis(100);
+        if elapsed >= SLOW_TURN_SUBMISSION {
+            tracing::info!(
+                %thread_id,
+                elapsed_ms = elapsed.as_millis() as u64,
+                thread_access_ms = thread_ready.duration_since(received_at).as_millis() as u64,
+                provider_check_ms = policy_ready.duration_since(thread_ready).as_millis() as u64,
+                settings_ms = settings_ready.duration_since(policy_ready).as_millis() as u64,
+                submit_ms = submitted_at.duration_since(settings_ready).as_millis() as u64,
+                "slow turn/start submission"
+            );
+        }
         let (turn_id, root_turn_id, started) = match submission {
             TurnInputSubmission::Accepted => {
                 return Err(internal_error(

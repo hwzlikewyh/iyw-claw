@@ -5,7 +5,7 @@ import { buildVirtualConversationId } from "@/lib/conversation-window-state"
 import type { RuntimeTask } from "@/lib/runtime-tasks"
 import { RuntimeTaskPanel } from "@/components/chat/runtime-task-panel"
 
-import { prepareAcpSession } from "@/lib/acp-session-preparation"
+import { scheduleAcpPreparation } from "@/lib/acp-session-preparation"
 import { ensureDraftPluginWorkspace } from "@/lib/plugin-draft-context"
 
 import {
@@ -784,6 +784,7 @@ const ConversationTabView = memo(function ConversationTabView({
     acpLoadError,
   } = useConversationDetail(effectiveConversationId, {
     enabled: isVisible && isDocumentVisible,
+    newlyCreatedId: createdConversationId,
   })
   const pluginPreparedDraft =
     preparedPluginConversationId != null &&
@@ -938,6 +939,8 @@ const ConversationTabView = memo(function ConversationTabView({
       !isActive ||
       !isDocumentVisible ||
       !conn.selectorsReady ||
+      conn.status !== "connected" ||
+      runtimeSyncState !== "idle" ||
       conn.isViewer
     )
       return
@@ -950,11 +953,13 @@ const ConversationTabView = memo(function ConversationTabView({
           preferredConfigValues: draftConfigValues,
         }
     if (!target.workingDir && !isChat) return
-    void prepareAcpSession(target)
+    return scheduleAcpPreparation(target)
   }, [
     isActive,
     isDocumentVisible,
     conn.selectorsReady,
+    conn.status,
+    runtimeSyncState,
     conn.isViewer,
     selectedAgent,
     draftConfigValues,
