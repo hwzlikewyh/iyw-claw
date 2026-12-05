@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Root,
+﻿param([Parameter(Mandatory=$true)][string]$Root,
       [Parameter(Mandatory=$true)][string]$Output)
 $ErrorActionPreference = 'Stop'
 $brandPath = Join-Path $Root 'config/branding.json'
