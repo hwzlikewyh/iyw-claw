@@ -14,11 +14,14 @@ use gpui_kit::{
 };
 
 pub(crate) struct ModelPicker {
+    main_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    detail_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    hover_top: Option<Pixels>,
     owner: WeakEntity<Workspace>,
     scope: Scope,
     popup: WeakEntity<PopoverState>,
     query: Entity<InputState>,
-    active: usize,
+    active: Option<String>,
     scroll: UniformListScrollHandle,
     revision: String,
     preview: Option<String>,
@@ -35,7 +38,7 @@ pub(crate) fn view(
         let query = cx.new(|cx| InputState::new(w, cx).placeholder("搜索模型…"));
         cx.subscribe(&query, |s: &mut ModelPicker, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                s.active = 0;
+                s.active = None;
                 s.preview = None;
                 s.behavior = None;
                 s.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -44,12 +47,13 @@ pub(crate) fn view(
         })
         .detach();
         query.update(cx, |q, cx| q.focus(w, cx));
-        let active=target.0.upgrade().and_then(|o|{
-            let work=o.read(cx);let selection=work.selector_selection();
-            let catalog=work.controls.catalogs.get(&target.1.0)?;
-            groups::rows(&catalog.models,"").iter().position(|r| matches!(r,groups::Row::Model(m) if Some(&m.id)==selection.values.get("model")))
-        }).unwrap_or(0);
+        let active = target.0.upgrade().and_then(|owner| {
+            owner.read(cx).selector_selection().values.get("model").cloned()
+        });
         ModelPicker {
+            main_bounds:Default::default(),
+            detail_bounds:Default::default(),
+            hover_top:None,
             owner: target.0,
             scope: target.1,
             popup: popup.clone(),
@@ -111,11 +115,15 @@ impl ModelPicker {
                 })
         })
     }
-    fn show_model(&mut self, index: usize, model: &Model, cx: &mut Context<Self>) {
-        if self.active == index && self.preview.as_ref() == Some(&model.id) {
+    fn active_row(&self, rows: &[groups::Row]) -> Option<usize> {
+        rows.iter().position(|r| matches!(r, groups::Row::Model(m) if self.active.as_ref() == Some(&m.id)))
+            .or_else(|| rows.iter().position(|r| matches!(r, groups::Row::Model(_))))
+    }
+    fn show_model(&mut self, model: &Model, cx: &mut Context<Self>) {
+        if self.active.as_ref() == Some(&model.id) && self.preview.as_ref() == Some(&model.id) {
             return;
         }
-        self.active = index;
+        self.active = Some(model.id.clone());
         if self.preview.as_deref() != Some(&model.id) {
             self.preview = Some(model.id.clone());
             self.behavior = None;
@@ -149,7 +157,7 @@ impl ModelPicker {
         if indices.is_empty() {
             return;
         }
-        let position = indices.iter().position(|i| *i == self.active).unwrap_or(0);
+        let position = self.active_row(&rows).and_then(|row| indices.binary_search(&row).ok()).unwrap_or(0);
         let next = match event.keystroke.key.as_str() {
             "down" => indices[(position + 1).min(indices.len() - 1)],
             "up" => indices[position.saturating_sub(1)],
@@ -165,7 +173,7 @@ impl ModelPicker {
             _ => return,
         };
         if let groups::Row::Model(model) = &rows[next] {
-            self.show_model(next, model, cx);
+            self.show_model(model, cx);
         }
         self.scroll.scroll_to_item(next, ScrollStrategy::Center);
         cx.stop_propagation();
@@ -181,7 +189,10 @@ impl ModelPicker {
             self.choose(model.id.clone(), w, cx);
         }
     }
-    fn row(&self, model: &Model, index: usize, cx: &Context<Self>) -> impl IntoElement {
+    fn row(&self, model: &Model, (index, active): (usize, bool), cx: &Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::ElementExt;
+        let bounds=std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+        let measure=bounds.clone();
         let c = Colors::get(cx);
         let selected = self.owner.upgrade().is_some_and(|o| {
             o.read(cx).selector_selection().values.get("model") == Some(&model.id)
@@ -189,6 +200,7 @@ impl ModelPicker {
         let picked = model.clone();
         let hovered = model.clone();
         Button::new(("model-row", index))
+            .on_prepaint(move|b,_,_|measure.set(b))
             .accessibility_label(model.name.clone())
             .flex()
             .w_full()
@@ -199,11 +211,8 @@ impl ModelPicker {
             .rounded(px(10.))
             .items_center()
             .text_sm()
-            .when(self.active == index, |b| b.bg(c.muted))
-            .when(selected, |b| {
-                b.bg(c.primary.opacity(0.1))
-                    .font_weight(FontWeight::SEMIBOLD)
-            })
+            .when(active, |b| b.bg(c.muted))
+            .when(selected, |b| b.bg(c.primary.opacity(0.1)))
             .child(
                 model
                     .icon
@@ -226,6 +235,7 @@ impl ModelPicker {
                     .min_w_0()
                     .flex_1()
                     .truncate()
+                    .when(selected, |s| s.font_weight(FontWeight::SEMIBOLD))
                     .child(model.name.clone()),
             )
             .when(!model.efforts.is_empty(), |b| {
@@ -234,7 +244,8 @@ impl ModelPicker {
                         .rounded_full()
                         .px(px(6.))
                         .text_size(px(10.))
-                        .text_color(c.primary)
+                        .line_height(rems(0.9375))
+                        .text_color(c.primary_text())
                         .bg(c.primary.opacity(0.1))
                         .flex_shrink_0()
                         .whitespace_nowrap()
@@ -249,9 +260,9 @@ impl ModelPicker {
                         .role(Role::Label)
                         .aria_label(label.clone())
                         .flex_shrink_0()
-                        .min_w(rems(3.))
+                        .w(rems(3.))
                         .whitespace_nowrap()
-                        .text_right()
+                        .flex().justify_end()
                         .text_size(rems(0.6875))
                         .text_color(c.muted_fg)
                         .child(label),
@@ -266,7 +277,8 @@ impl ModelPicker {
             }))
             .on_hover(cx.listener(move |s, over, _, cx| {
                 if *over {
-                    s.show_model(index, &hovered, cx);
+                    s.hover_top=Some(bounds.get().top());
+                    s.show_model(&hovered, cx);
                 }
             }))
             .on_click(cx.listener(move |s, _, w, cx| s.select(&picked, w, cx)))

@@ -21,7 +21,8 @@ impl Workspace {
             .child(main).children(panel.map(|panel|div().w(rems(20.)).max_w(relative(0.85))
                 .flex_shrink_0().h_full().when(narrow,|p|p.absolute().right_0().top_0())
                 .child(panel)));
-        v_flex().flex_1().min_w_0().min_h_0().child(self.tab_strip(cx)).child(columns)
+        let columns = columns.children(self.collapsed_plugin_rail(window, cx));
+        self.arrange_conversations(columns, cx)
     }
 
     fn chat_column(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -51,18 +52,19 @@ impl Workspace {
                         .child(self.chat_status_view(cx)),
                 ),
             )
+            .child(h_flex().w_full().justify_center().child(self.composer_activity.clone()))
             .child(self.composer(window, cx))
     }
 
     pub(super) fn followup_send(&self,cx:&Context<Self>)->Button {
         Button::new("send-followup").primary().size(rems(2.)).rounded_full().accessibility_label("回复时发送")
-            .tooltip(self.delivery.behavior.label()).disabled(self.delivery.submitting||self.pending||self.uploading)
+            .tooltip(self.delivery.behavior.label()).disabled(self.delivery.submitting(self.tab_id())||self.pending||self.uploading)
             .icon(crate::sidebar_controls::icon(include_bytes!("../assets/chat/Send.svg"),16.))
             .on_click(cx.listener(|s,_,w,cx|s.send(w,cx)))
     }
     pub(super) fn send_control(&self, cx: &mut Context<Self>) -> Button {
         let active = (self.busy || self.streaming) && !self.side.command;
-        let disabled = !active && (self.pending || self.uploading
+        let disabled = !active && (self.pending || self.uploading || self.delivery.submitting(self.tab_id())
             || self.controls.saving.is_some() || !self.can_send_draft);
         let action = if active {
             Button::new("stop")
@@ -83,12 +85,7 @@ impl Workspace {
                     include_bytes!("../assets/chat/Send.svg"),
                     16.,
                 ))
-                .disabled(
-                    self.pending
-                        || self.uploading
-                        || self.controls.saving.is_some()
-                        || !self.can_send_draft,
-                )
+                .disabled(disabled)
                 .on_click(cx.listener(|s, _, w, cx| s.send(w, cx)))
         };
         let primary = crate::appearance::Colors::get(cx).primary;
@@ -120,7 +117,7 @@ impl Render for Workspace {
             .items_stretch()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.sidebar(window, cx));
+            .when(!self.panes.secondary, |m| m.child(self.sidebar(window, cx)));
         main = if let Some((title, panel)) = &self.page_view {
             main.child(self.web_panel(title, panel, cx))
         } else {
@@ -227,11 +224,12 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|s, _: &crate::search::ToggleSearch, w, cx| s.search_dialog(w, cx)),
             )
-            .child(self.chrome(cx))
+            .when(!self.panes.secondary || self.panes.detached, |root| root.child(self.chrome(cx)))
             .child(main)
             .when(self.paint_account_menu(), |root| {
                 root.child(self.account_menu(window, cx))
             })
             .children(self.native_dialogs.iter().cloned())
+            .children(self.title_popover_layer(window,cx))
     }
 }

@@ -875,6 +875,8 @@ async fn handle_event(event: UpstreamEvent, context: BridgeEventContext<'_>) -> 
             if let Some(waiting) = automatic.awaiting_prompt.as_deref() {
                 if method == "turn/completed" && params.pointer("/turn/id").and_then(Value::as_str) == Some(waiting) {
                     upstream.complete_turn_for_thread(session_id.as_deref().unwrap_or_default(), waiting).await.map_err(to_sacp_error)?;
+                    messages.finish_turn(waiting);
+                    thinking.finish_turn(waiting);
                     automatic.awaiting_prompt = None;
                 }
                 // 等待已接受的用户 Prompt 接管输出，不将自动回合记成该用户输入的完成。
@@ -935,6 +937,9 @@ async fn handle_event(event: UpstreamEvent, context: BridgeEventContext<'_>) -> 
                     .complete_turn_for_thread(thread_id, turn_id)
                     .await
                     .map_err(to_sacp_error)?;
+                // 回合已进入退役集合，迟到事件由入口过滤，此时才释放补发缓冲。
+                messages.finish_turn(turn_id);
+                thinking.finish_turn(turn_id);
                 if pending_matches {
                     if let Some(pending) = pending_prompt.take() {
                         let response = match acp_mapping::prompt_failure(&params) {

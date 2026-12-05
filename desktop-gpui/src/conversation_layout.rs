@@ -92,12 +92,8 @@ impl Workspace {
             return;
         }
         // 沿已有草稿标签切换，正在运行的会话保留自己的目录和草稿。
-        self.restore_draft(w, cx);
-        self.home.independent = project.is_none();
-        if let Some(project) = project {
-            self.project = Some(project);
-        }
-        self.load_models(false, cx);
+        let agent = self.selector_scope().0;
+        self.restore_draft_in(Some((project, agent)), w, cx);
         self.rebuild_tree();
         self.draft.update(cx, |input, cx| input.focus(w, cx));
         cx.notify();

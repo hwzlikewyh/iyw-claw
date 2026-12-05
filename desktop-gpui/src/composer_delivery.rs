@@ -1,11 +1,11 @@
 use crate::{composer_content::PromptDraft, workspace::Workspace};
-use gpui_kit::{
-    component::input::InputContent,
-    *,
-};
+use gpui_kit::{component::input::InputContent, *};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::path::PathBuf;
+use serde_json::Value;
+#[path = "composer_followup_request.rs"]
+mod request;
+use request::{Followup, Receipt};
+use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -38,8 +38,11 @@ impl Behavior {
             .unwrap_or_default()
     }
     pub fn save(self) -> Result<(), String> {
-        std::fs::write(Self::path()?, serde_json::to_vec(&self).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("无法保存回复时发送设置：{e}"))
+        std::fs::write(
+            Self::path()?,
+            serde_json::to_vec(&self).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("无法保存回复时发送设置：{e}"))
     }
 }
 #[derive(Default)]
@@ -47,17 +50,45 @@ pub(crate) struct Delivery {
     pub behavior: Behavior,
     pub commands: Vec<String>,
     pub share_available: bool,
-    pub submitting: bool,
-    retry: Option<(i32, InputContent, String)>,
+    attempts: HashMap<i32, Attempt>,
 }
+
+struct Attempt {
+    id: String,
+    content: InputContent,
+    mode: Option<String>,
+    behavior: Behavior,
+    pending: bool,
+    error: Option<String>,
+}
+
 impl Delivery {
     pub fn load() -> Self {
-        Self { behavior: Behavior::load(), ..Default::default() }
+        Self {
+            behavior: Behavior::load(),
+            ..Default::default()
+        }
     }
     pub fn reset(&mut self) {
         self.commands.clear();
-        self.retry = None;
-        self.submitting = false;
+    }
+    pub fn forget(&mut self, chat: i32) {
+        self.attempts.remove(&chat);
+    }
+    pub fn submitting(&self, chat: Option<i32>) -> bool {
+        chat.and_then(|id| self.attempts.get(&id))
+            .is_some_and(|a| a.pending)
+    }
+    pub fn retrying(&self, chat: Option<i32>, content: &InputContent) -> bool {
+        chat.and_then(|id| self.attempts.get(&id))
+            .is_some_and(|a| a.content == *content)
+    }
+    pub fn drafts(&self) -> impl Iterator<Item = &InputContent> {
+        self.attempts.values().map(|a| &a.content)
+    }
+    pub fn failure(&self, chat: Option<i32>) -> Option<(&str, &str)> {
+        let attempt = self.attempts.get(&chat?)?;
+        Some((&attempt.id, attempt.error.as_deref()?))
     }
     pub fn sync(&mut self, data: &Value) {
         self.commands = data["available_commands"]
@@ -69,51 +100,133 @@ impl Delivery {
     }
 }
 impl Workspace {
-    pub(crate) fn submit_followup(&mut self, draft: PromptDraft, w: &mut Window, cx: &mut Context<Self>) {
-        if self.pending || self.uploading || self.delivery.submitting || draft.blocks.is_empty() {
-            return;
-        }
-        let (Some(conn), Some(chat), Some(api)) =
-            (self.connection.clone(), self.selected.clone(), self.api.clone())
-        else {
+    pub(crate) fn retry_followup(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.selected.as_ref() else {
             return;
         };
-        let mode = self.selector_selection().mode;
-        let folder = self.project.as_ref().map(|p| p.path.clone());
+        let Some(attempt) = self.delivery.attempts.get(&chat.id) else {
+            return;
+        };
+        if attempt.id != id || attempt.pending || attempt.error.is_none() {
+            return;
+        }
+        match PromptDraft::read(
+            attempt.content.clone(),
+            (&chat.agent_type, &self.attachments),
+        ) {
+            Ok(draft) => self.submit_followup(draft, w, cx),
+            Err(error) => {
+                self.status = error;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn submit_followup(
+        &mut self,
+        draft: PromptDraft,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.selected.clone() else {
+            return;
+        };
+        if self.pending
+            || self.uploading
+            || self.delivery.submitting(Some(chat.id))
+            || draft.blocks.is_empty()
+        {
+            return;
+        }
+        let Some(api) = self.api.clone() else { return };
+        let selection = self.connect_selection(cx);
+        let mode = selection.mode.clone();
         let behavior = self.delivery.behavior;
-        let id = self
+        let retry = self.delivery.retrying(Some(chat.id), &draft.content);
+        if !retry {
+            self.delivery.forget(chat.id);
+        }
+        let attempt = self
             .delivery
-            .retry
-            .as_ref()
-            .filter(|(cid, content, _)| *cid == chat.id && *content == draft.content)
-            .map(|(_, _, id)| id.clone())
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        self.delivery.retry = Some((chat.id, draft.content.clone(), id.clone()));
-        self.delivery.submitting = true;
-        let epoch = self.epoch;
-        cx.spawn_in(w,async move |view,cx|{
-            let original=draft.content;
-            let result=cx.background_executor().spawn(async move{
-                api.require_account()?;
-                if let Some(plugin)=draft.plugin {plugin.prepare(&api,(chat.id,&chat.agent_type,folder.as_deref().ok_or("工作目录不可用")?))?;}
-                if let Some(skill)=draft.skill {api.prepare_scenario(&skill,&chat.agent_type,folder.as_deref())?;}
-                let blocks=crate::attachment::wire_blocks(&api,draft.blocks)?;
-                api.call::<Value>("submit_agent_input",json!({"connectionId":conn,"conversationId":chat.id,"messageId":id,"payload":{"blocks":blocks,"display_text":draft.display,"mode_id":mode,"delivery":behavior}}))
-            }).await;
-            let _=view.update_in(cx,|s,w,cx|{
-                if s.epoch!=epoch{return;}
-                s.delivery.submitting=false;
-                match result{
-                    Ok(item) if item["status"]!="failed"=>{
-                        s.delivery.retry=None;
-                        if s.draft.read(cx).content()==original{s.draft.update(cx,|q,cx|q.set_value("",w,cx));}
-                        s.status=if item["status"]=="consumed"{"消息已送达"}else{"消息已提交"}.into();
-                    }
-                    Ok(item)=>s.status=item["last_error"].as_str().unwrap_or("发送失败，草稿已保留").into(),
-                    Err(err)=>s.status=err,
-                };cx.notify();
+            .attempts
+            .entry(chat.id)
+            .or_insert_with(|| Attempt {
+                id: uuid::Uuid::new_v4().to_string(),
+                content: draft.content.clone(),
+                mode,
+                behavior,
+                pending: false,
+                error: None,
             });
-        }).detach();
+        attempt.pending = true;
+        attempt.error = None;
+        let request = Followup {
+            chat,
+            binding: self.connection.clone(),
+            folder: self.project.clone(),
+            selection,
+            id: attempt.id.clone(),
+            mode: attempt.mode.clone(),
+            behavior: attempt.behavior,
+            retry,
+        };
+        let chat_id = request.chat.id;
+        let message_id = request.id.clone();
+        let epoch = self.epoch;
+        cx.spawn_in(w, async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { request.submit(&api, draft) })
+                .await;
+            let _ = view.update_in(cx, |s, w, cx| {
+                s.finish_followup((chat_id, &message_id, epoch), result, (w, cx))
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn finish_followup(
+        &mut self,
+        (chat, id, epoch): (i32, &str, u64),
+        result: Result<(Receipt, Option<String>), String>,
+        (w, cx): (&mut Window, &mut Context<Self>),
+    ) {
+        let Some(attempt) = self.delivery.attempts.get_mut(&chat).filter(|a| a.id == id) else {
+            return;
+        };
+        attempt.pending = false;
+        let (receipt, binding) = match result {
+            Err(error) => {
+                attempt.error = Some(crate::request_error::sanitize(&error));
+                cx.notify();
+                return;
+            }
+            Ok(receipt) => receipt,
+        };
+        let original = attempt.content.clone();
+        self.delivery.forget(chat);
+        if self.active(chat) {
+            if receipt.accepted() && self.draft.read(cx).content() == original {
+                self.draft
+                    .update(cx, |input, cx| input.set_value(crate::composer_plugin::retained(&original), w, cx));
+            }
+            self.status = receipt.label().into();
+            if receipt.accepted() && !self.streaming && !self.busy && !self.pending {
+                let binding = if self.epoch == epoch {
+                    binding
+                } else {
+                    self.connection.clone()
+                };
+                if let Some(binding) = binding {
+                    self.observe(chat, binding, cx);
+                }
+                self.load_history(false, cx);
+            }
+        } else if receipt.accepted() && self.drafts.get(&chat) == Some(&original) {
+            self.drafts.insert(chat, crate::composer_plugin::retained(&original));
+        }
+        self.retain_attachment_payloads(cx);
         cx.notify();
     }
 }

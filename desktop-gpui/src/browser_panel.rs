@@ -137,7 +137,6 @@ impl Browser {
         cx: &App,
     ) -> async_channel::Sender<Value> {
         let (tx, rx) = async_channel::unbounded();
-        let _ = tx.try_send(json!({"action":"create"}));
         cx.background_executor()
             .spawn(async move {
                 let result = Self::serve(api, rx, &events).await;
@@ -156,26 +155,37 @@ impl Browser {
         let Some(mut socket) = api.browser_socket()? else {
             return Self::local_tabs(rx, events).await;
         };
-        while let Ok(command) = rx.recv().await {
-            socket
-                .send(tungstenite::Message::Text(command.to_string().into()))
-                .map_err(|e| e.to_string())?;
-            loop {
-                let message = socket.read().map_err(|e| e.to_string())?;
-                if message.is_close() {
-                    return Err("浏览器服务连接已关闭".into());
-                }
-                if let tungstenite::Message::Text(text) = message {
-                    let snapshot = serde_json::from_str(&text).map_err(|_| "浏览器状态无效")?;
-                    if events.send(Notice::Snapshot(snapshot)).await.is_err() {
-                        return Ok(());
-                    }
-                    break;
-                }
+        let initial = Self::exchange(&mut socket, json!({"action":"create"}))?;
+        if initial.legacy_create_conflict() {
+            // 旧宿主已经创建了标签，但后续激活、切换都会使用过期代次。
+            eprintln!("浏览器宿主使用旧标签协议，当前窗口使用本地标签");
+            let _ = socket.close(None);
+            drop(socket);
+            return Self::local_tabs(rx, events).await;
+        }
+        if events.send(Notice::Snapshot(initial)).await.is_ok() {
+            while let Ok(command) = rx.recv().await {
+                let snapshot = Self::exchange(&mut socket, command)?;
+                if events.send(Notice::Snapshot(snapshot)).await.is_err() { break; }
             }
         }
         let _ = socket.close(None);
         Ok(())
+    }
+    fn exchange(
+        socket: &mut tungstenite::WebSocket<std::net::TcpStream>,
+        command: Value,
+    ) -> Result<Snapshot, String> {
+        socket.send(tungstenite::Message::Text(command.to_string().into()))
+            .map_err(|e| e.to_string())?;
+        loop {
+            match socket.read().map_err(|e| e.to_string())? {
+                tungstenite::Message::Text(text) => return serde_json::from_str(&text)
+                    .map_err(|_| "浏览器状态无效".into()),
+                tungstenite::Message::Close(_) => return Err("浏览器服务连接已关闭".into()),
+                _ => continue,
+            }
+        }
     }
     fn send(&self, command: Value) {
         let _ = self.commands.try_send(command);
@@ -206,6 +216,10 @@ impl Browser {
                     .retain(|id, _| next.tabs.iter().any(|t| &t.id == id));
                 if self.state.active != next.active {
                     self.find = None;
+                    if self.visible {
+                        self.set_tab_memory(self.state.active.as_ref(), false, cx);
+                        self.set_tab_memory(next.active.as_ref(), true, cx);
+                    }
                 }
                 self.state = next;
                 if current != self.current().map(|t| (t.id.clone(), t.url.clone())) {
@@ -251,7 +265,15 @@ impl Browser {
             web.update(cx, |page, _| if show { page.show() } else { page.hide() });
         }
     }
+    fn set_tab_memory(&self, tab: Option<&String>, active: bool, cx: &App) {
+        if let Some(web) = tab.and_then(|id| self.pages.get(id)) {
+            crate::web_mount::memory_target(web.read(cx), active);
+        }
+    }
     pub(crate) fn set_open(&mut self, open: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if open != self.visible {
+            self.set_tab_memory(self.state.active.as_ref(), open, cx);
+        }
         self.visible = open;
         if !open {
             self.find = None;

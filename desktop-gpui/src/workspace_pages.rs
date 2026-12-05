@@ -4,11 +4,31 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use gpui_webview::WebView;
 
+pub(crate) enum Page {
+    Native(AnyView),
+    Opening(String),
+    Failed { path: String, error: String },
+    Web(String, Entity<WebView>),
+}
+impl Page {
+    pub(crate) fn web(&self) -> Option<&Entity<WebView>> {
+        match self { Self::Web(_, web) => Some(web), _ => None }
+    }
+    fn is_current(&self, path: &str, title: &str) -> bool {
+        match self {
+            Self::Opening(route) | Self::Web(route, _) => route == path,
+            Self::Native(_) => TOOLS.contains(&(title, path)),
+            Self::Failed { .. } => false,
+        }
+    }
+}
+
+
 const TOOLS: &[(&str, &str)] = &[
     ("定时任务", "/workspace/panel?section=automations"),
     ("能力市场", "/native-market"),
     ("资源区", "/workspace/panel?section=resources"),
-    ("知识库", "/workspace/panel?section=library"),
+    ("知识库", "library"),
 ];
 
 impl Workspace {
@@ -98,14 +118,26 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.page_view.as_ref().is_some_and(|(name, page)| name == title && page.is_current(path, title)) {
+            return;
+        }
+        if path == "library" {
+            self.open_library(window, cx);
+            return;
+        }
+        if path == "/workspace/panel?section=automations" {
+            self.open_automations(window, cx);
+            return;
+        }
         let Some(api) = self.api.as_ref() else { return };
         self.file_task.take();
         self.preview.take();
         let url = format!("{}{path}", api.origin);
+        self.page_request.take();
         let builder = match api.panel_builder(&url, cx) {
             Ok(builder) => builder,
             Err(error) => {
-                self.status = error;
+                self.page_view = Some((title.into(), Page::Failed { path: path.into(), error }));
                 cx.notify();
                 return;
             }
@@ -114,6 +146,8 @@ impl Workspace {
         let pending = marker.downgrade();
         self.page_request = Some(marker);
         let owner = cx.weak_entity();
+        self.page_view = Some((title.into(), Page::Opening(path.into())));
+        let path = path.to_owned();
         let title = title.to_owned();
         crate::web_mount::mount(builder, window, cx, move |result, _, cx| {
             if pending.upgrade().is_none() {
@@ -126,10 +160,10 @@ impl Workspace {
                         if this.dialog_count > 0 {
                             view.hide();
                         }
-                        this.page_view = Some((title, cx.new(|_| view)));
+                        this.page_view = Some((title, Page::Web(path, cx.new(|_| view))));
                         this.status.clear();
                     }
-                    Err(error) => this.status = format!("打开{title}失败：{error}"),
+                    Err(error) => this.page_view = Some((title, Page::Failed { path, error })),
                 }
                 cx.notify();
             });
@@ -140,16 +174,28 @@ impl Workspace {
     pub fn web_panel(
         &self,
         title: &str,
-        panel: &Entity<WebView>,
+        panel: &Page,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let _ = (title, cx);
         div()
             .flex_1()
             .h_full()
             .min_w_0()
             .min_h_0()
-            .child(panel.clone())
+            .child(match panel {
+                Page::Native(view) => view.clone().into_any_element(),
+                Page::Web(_, view) => view.clone().into_any_element(),
+                Page::Opening(_) => v_flex().size_full().items_center().justify_center()
+                    .child(format!("正在打开{title}…")).into_any_element(),
+                Page::Failed { path, error } => {
+                    let (title, path) = (title.to_owned(), path.clone());
+                    v_flex().size_full().items_center().justify_center().gap_2()
+                        .child(format!("打开{title}失败：{error}"))
+                        .child(gpui_kit::component::button::Button::new("retry-workbench-page")
+                            .label("重试").on_click(cx.listener(move |s, _, w, cx| s.open_page(&title, &path, w, cx))))
+                        .into_any_element()
+                }
+            })
     }
 }
 

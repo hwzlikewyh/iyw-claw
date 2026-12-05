@@ -28,8 +28,19 @@ impl ToolSurface {
     }
 
     pub(super) fn handle(&mut self, event: PanelEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if let PanelEvent::PluginRail { tabs } = event {
+            if self.tool == Tool::Auxiliary && self.rail_tabs != tabs {
+                self.rail_tabs = tabs;
+                if let Some(owner) = self.owner.upgrade() {
+                    owner.update(cx, |_, cx| cx.notify());
+                }
+            }
+            return;
+        }
         if matches!(event, PanelEvent::PluginOpenReady) {
             self.plugin_listener_ready = true;
+            self.flush_promotion(cx);
+            self.flush_terminal(cx);
             if let Err(error) = self.flush_plugin_open(cx) {
                 eprintln!("插件打开监听器就绪后分发失败：{error}");
             }
@@ -37,6 +48,10 @@ impl ToolSurface {
         }
         if let PanelEvent::CancelPluginWindow { request } = event {
             plugin_window::cancel(&self.owner, &request, cx);
+            return;
+        }
+        if let PanelEvent::DraftDirectory { request } = event {
+            self.reply_draft_directory(&request, cx);
             return;
         }
         if !self.visible
@@ -109,7 +124,7 @@ impl ToolSurface {
             return;
         }
         if matches!(event, PanelEvent::OpenBrowser) && self.tool == Tool::Auxiliary {
-            self.set_visible(false, cx);
+            self.set_open(false, cx);
             owner.update(cx, |s, cx| {
                 s.auxiliary_open = false;
                 if !s.browser.as_ref().is_some_and(|b| b.read(cx).opened()) {
@@ -141,7 +156,7 @@ impl ToolSurface {
         if let Some(dialog) = &self.modal {
             NativeDialog::dismiss(dialog, w, cx);
         } else {
-            self.set_visible(false, cx);
+            self.set_open(false, cx);
             owner.update(cx, |s, cx| {
                 s.auxiliary_open = false;
                 cx.notify();
@@ -158,7 +173,7 @@ impl ToolSurface {
             || !self
                 .scope
                 .1
-                .map_or(conversation < 0, |id| i64::from(id) == conversation)
+                .map_or(conversation < 0, |id| i64::from(id) == conversation || (conversation < 0 && self.promotion.is_some()))
         {
             return;
         }

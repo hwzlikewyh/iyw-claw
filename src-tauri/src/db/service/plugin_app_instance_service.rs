@@ -75,6 +75,21 @@ pub async fn find(
         .map_err(Into::into)
 }
 
+pub(crate) async fn is_active(
+    conn: &DatabaseConnection,
+    instance_id: &str,
+    conversation_id: i64,
+) -> Result<bool, DbError> {
+    use sea_orm::PaginatorTrait;
+    plugin_app_instance::Entity::find_by_id(instance_id.to_owned())
+        .filter(plugin_app_instance::Column::ConversationId.eq(conversation_id))
+        .filter(plugin_app_instance::Column::State.eq("active"))
+        .count(conn)
+        .await
+        .map(|count| count > 0)
+        .map_err(Into::into)
+}
+
 pub async fn list_for_conversation(
     conn: &DatabaseConnection,
     conversation_id: i64,

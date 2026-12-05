@@ -3,6 +3,47 @@ use std::collections::BTreeMap;
 
 type SkillStates = BTreeMap<(String, String), bool>;
 
+pub(super) fn instruction(plugin: &Plugin, api: &Service, target: (&str, &str)) -> Result<String, String> {
+    let current = states(plugin, api, target)?;
+    if current.values().any(|enabled| !enabled) {
+        return Err("插件技能尚未在当前智能体生效，请重新选择后重试".into());
+    }
+    verify_agent_skills(api, target, &current)?;
+    let prefix = if target.0 == "codex" { "$" } else { "/" };
+    let ids: std::collections::BTreeSet<_> = current.keys().map(|(id, _)| id)
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
+        .collect();
+    let mut instruction = plugin.instruction();
+    if !ids.is_empty() {
+        let references = ids.iter().map(|id| format!("{prefix}{id}")).collect::<Vec<_>>().join(" ");
+        instruction.push_str(&format!("本次可用技能 {references}。"));
+    }
+    Ok(instruction)
+}
+
+fn verify_agent_skills(
+    api: &Service,
+    (agent, workspace): (&str, &str),
+    skills: &SkillStates,
+) -> Result<(), String> {
+    if skills.is_empty() {
+        return Ok(());
+    }
+    let visible: Value = api.call(
+        "acp_list_agent_skills",
+        json!({"agentType":agent,"workspacePath":workspace}),
+    )?;
+    let entries = visible["skills"].as_array().ok_or("无法读取当前智能体的插件技能")?;
+    for (id, scope) in skills.keys() {
+        if !entries.iter().any(|entry| {
+            entry["id"] == *id && entry["scope"] == *scope && entry["enabled"] == true
+        }) {
+            return Err(format!("插件技能 {id} 尚未出现在当前智能体中，请重新选择后重试"));
+        }
+    }
+    Ok(())
+}
+
 fn states(plugin: &Plugin, api: &Service, (agent, workspace): (&str, &str)) -> Result<SkillStates, String> {
     let inventory: Value = api.call("skill_inventory_list", json!({"workspacePath":workspace}))?;
     let mut states = SkillStates::new();

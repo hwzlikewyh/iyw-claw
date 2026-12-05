@@ -8,9 +8,11 @@ const WIDTH_TIME: Duration = Duration::from_millis(180);
 const LAYER_TIME: Duration = Duration::from_millis(150);
 pub const EXPANDED_OFFSET: f32 = 4.0;
 const DIALOG_TIME: Duration = Duration::from_millis(100);
+pub(crate) const CONVERSATION_TOOLS_RADIUS: f32 = 10.;
 #[derive(Clone, Copy)]
 pub enum DialogLayout {
     Standard,
+    MemoryCorrection,
     Update,
     Knowledge,
     Project,
@@ -19,23 +21,32 @@ pub enum DialogLayout {
     Account,
     LoginGate,
     Logout,
+    SpaceSwitch,
     Directory,
     Search,
     Artifact,
+    FileFullscreen,
+    LibraryForm,
+    LibraryUpload,
+    LibraryPoints,
     Image,
     Manager,
 }
 impl DialogLayout {
     pub fn width(self, viewport: f32) -> f32 {
         match self {
+            Self::FileFullscreen => viewport,
+            Self::LibraryForm => 448.,
+            Self::LibraryUpload => 672.,
+            Self::LibraryPoints => 768.,
             Self::Image => (viewport * 0.92).min(1200.),
             Self::ProjectReference => 576.,
             Self::Knowledge => 864.,
             Self::ConversationTools => 1152.,
             Self::Artifact | Self::Manager => 1024.,
-            Self::Logout => 384.,
+            Self::Logout | Self::SpaceSwitch => 384.,
             Self::Standard | Self::Project => 448.,
-            Self::Account | Self::LoginGate | Self::Update => 512.,
+            Self::Account | Self::LoginGate | Self::Update | Self::MemoryCorrection => 512.,
             Self::Directory => {
                 if viewport >= 640. {
                     512.
@@ -64,7 +75,7 @@ impl Workspace {
         if let Some(panel) = &self.auxiliary {
             panel.update(cx, |p, cx| p.set_visible(visible && self.auxiliary_open, cx));
         }
-        if let Some((_, page)) = &self.page_view {
+        if let Some(page) = self.page_view.as_ref().and_then(|(_, page)| page.web()) {
             page.update(
                 cx,
                 |view, _| if visible { view.show() } else { view.hide() },

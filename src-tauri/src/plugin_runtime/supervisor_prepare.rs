@@ -37,7 +37,7 @@ impl PluginRuntimeSupervisor {
                 .collect::<Vec<_>>()
         };
         for slot in slots {
-            let instance = slot.lock().await.instance.take();
+            let instance = slot.lock().await.instance.take().and_then(|cached| cached.get());
             if let Some(instance) = instance {
                 instance.client.shutdown().await;
             }

@@ -24,13 +24,22 @@ impl Workspace {
             .accessibility_label(label)
             .flex()
             .items_center()
-            .justify_center()
+            .justify_start()
             .h(px(32.))
             .px(px(12.))
             .rounded(px(10.))
             .font_weight(FontWeight::MEDIUM)
             .text_size(px(12.))
             .hover(move |s| s.bg(colors.muted))
+            .gap(px(4.))
+            .when(matches!(key, "manager" | "system" | "logout"), |button| {
+                let icon = match key {
+                    "manager" => IconName::ListTodo,
+                    "system" => IconName::RefreshCw,
+                    _ => IconName::LogOut,
+                };
+                button.child(Icon::from(icon).size(px(12.)).flex_shrink_0())
+            })
             .child(text(label))
             .on_click(cx.listener(move |s, _, w, cx| s.account_menu_action(key, w, cx)))
     }
@@ -110,6 +119,7 @@ impl Workspace {
             .child(
                 h_flex()
                     .mt(px(8.))
+                    .items_baseline()
                     .gap(px(6.))
                     .child(
                         div()
@@ -117,7 +127,7 @@ impl Workspace {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(profile.points()),
                     )
-                    .child(div().text_size(px(10.)).child(text("点"))),
+                    .child(div().text_size(px(10.)).text_color(colors.muted_fg).child(text("点"))),
             )
             .child(
                 h_flex()
@@ -173,6 +183,8 @@ impl Workspace {
                 Icon::from(IconName::X).size(px(14.)),
             )
             .size(px(24.))
+            .flex_shrink_0()
+            .self_start()
             .on_click(cx.listener(|s, _, w, cx| s.dismiss_account_menu(w, cx)));
         let header = h_flex()
             .gap(px(12.))
@@ -199,12 +211,18 @@ impl Workspace {
                     .accessibility_label(label)
                     .flex()
                     .items_center()
-                    .p(px(10.))
+                    .justify_start()
+                    .h(px(54.))
+                    .w_full()
+                    .px(px(10.))
                     .gap(px(8.))
                     .rounded(px(14.))
                     .bg(colors.muted.opacity(0.35))
                     .text_xs()
-                    .child(Icon::from(icon).size(px(14.)).text_color(colors.primary))
+                    .hover(move |s| s.bg(colors.primary.opacity(0.05)))
+                    .child(h_flex().size(px(28.)).flex_shrink_0().justify_center()
+                        .rounded(px(6.)).bg(colors.primary.opacity(0.05))
+                        .child(Icon::from(icon).size(px(14.)).text_color(colors.primary)))
                     .child(text(label))
                     .on_click(cx.listener(move |s, _, w, cx| s.account_menu_action(key, w, cx))),
             );
@@ -234,6 +252,8 @@ impl Workspace {
                     .mx(px(12.))
                     .mb(px(12.))
                     .h(px(36.))
+                    .justify_start()
+                    .disabled(self.home.account.refreshing)
                     .text_color(rgb(0xc1272d))
                     .border_1()
                     .rounded(px(14.)),
@@ -246,6 +266,7 @@ impl Workspace {
             .w(px(width))
             .rounded(px(18.))
             .bg(colors.panel)
+            .text_color(colors.foreground)
             .border_1()
             .border_color(colors.border.opacity(0.8))
             .shadow_xl()

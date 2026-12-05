@@ -2,6 +2,11 @@ import { useTabStore } from "@/stores/tab-store"
 import { getTransport } from "./transport"
 import { prepareDraftPluginContext } from "./plugin-draft-context"
 import {
+  inspectPluginRecovery,
+  applyPluginRecovery,
+  type PluginRecoveryReview,
+} from "./plugin-recovery"
+import {
   changePluginPreparation,
   readPluginPreparation,
 } from "./plugin-preparation"
@@ -24,7 +29,8 @@ export interface PluginUseContext {
 
 export async function preparePluginUse(
   plugin: { id: string; version: string; label: string },
-  context: PluginUseContext
+  context: PluginUseContext,
+  intent?: "open"
 ) {
   const tab = useTabStore
     .getState()
@@ -40,6 +46,36 @@ export async function preparePluginUse(
   if (!context.current()) return null
   if (view.installedVersion !== plugin.version)
     throw Error("插件版本已变化，请刷新后重试")
+  let recovery: PluginRecoveryReview | undefined
+  if (view.state === "blocked") {
+    const review = await inspectPluginRecovery(plugin.id, context.transport)
+    if (!context.current()) return null
+    if (
+      review.state === "ready" &&
+      review.reviewToken &&
+      review.version === plugin.version &&
+      (intent === "open" ||
+        (!review.scopeChanged &&
+          !review.resetPermissions &&
+          review.credentialsRetained))
+    ) {
+      await applyPluginRecovery(
+        plugin.id,
+        review.reviewToken,
+        context.transport
+      )
+      if (!context.current()) return null
+      view = await readPluginPreparation(
+        { marketSkillId: plugin.id, conversationId },
+        context.transport
+      )
+      if (!context.current()) return null
+      if (view.installedVersion !== plugin.version)
+        throw Error("插件版本已变化，请重新选择")
+    } else {
+      recovery = review
+    }
+  }
   if (
     ["permission_required", "disabled"].includes(view.state) &&
     view.contextToken
@@ -54,7 +90,7 @@ export async function preparePluginUse(
       context.transport
     )
   }
-  return context.current() ? { conversationId, view } : null
+  return context.current() ? { conversationId, view, recovery } : null
 }
 
 // 只启用用户本次选择的插件技能，使用既有库存校验与投影流程。

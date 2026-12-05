@@ -36,7 +36,7 @@ async function connectorEntries(
     mcpListMarketplaces(),
     mcpScanLocal(),
   ])
-  if (!providers.length) throw Error("Connector catalog is unavailable")
+  if (!providers.length) return
   const installed = new Set(local.map((item) => item.id))
   for (const provider of providers) {
     let offset = 0

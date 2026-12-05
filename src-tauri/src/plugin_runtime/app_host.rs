@@ -26,9 +26,9 @@ pub struct PluginAppLaunch {
     pub nonce: String,
 }
 
-#[derive(Debug, Clone)]
 struct Lease {
     launch: PluginAppLaunch,
+    _runtime: Option<Arc<super::supervisor::RuntimeInstance>>,
     nonce: String,
     expires_at: Instant,
 }
@@ -40,6 +40,14 @@ pub struct PluginAppRegistry {
 
 impl PluginAppRegistry {
     pub fn renew(&self, input: PluginAppLeaseInput) -> Result<PluginAppLaunch, PluginInvokeError> {
+        self.renew_with_runtime(input, None)
+    }
+
+    pub(crate) fn renew_with_runtime(
+        &self,
+        input: PluginAppLeaseInput,
+        runtime: Option<Arc<super::supervisor::RuntimeInstance>>,
+    ) -> Result<PluginAppLaunch, PluginInvokeError> {
         validate_resource_uri(&input.resource_uri)?;
         if !matches!(input.display_mode.as_str(), "inline" | "fullscreen") {
             return Err(PluginInvokeError::before_effect(
@@ -68,6 +76,7 @@ impl PluginAppRegistry {
                 input.instance_id,
                 Lease {
                     launch: launch.clone(),
+                    _runtime: runtime,
                     nonce,
                     expires_at: Instant::now() + LEASE_TTL,
                 },
@@ -173,6 +182,15 @@ impl PluginAppRegistry {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(instance_id)
             .is_some()
+    }
+
+    pub(crate) fn discard_open(&self, launch: &PluginAppLaunch) {
+        let mut leases = self.leases.write().unwrap_or_else(|p| p.into_inner());
+        if leases.get(&launch.instance_id)
+            .is_some_and(|lease| lease.launch.lease_token == launch.lease_token)
+        {
+            leases.remove(&launch.instance_id);
+        }
     }
 
     pub fn teardown_plugin(&self, plugin_slug: &str) -> usize {

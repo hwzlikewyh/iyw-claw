@@ -22,6 +22,7 @@ mod router_prepare;
 mod router_accounts;
 mod runtime_spec;
 pub mod supervisor;
+mod supervisor_instances;
 mod supervisor_prepare;
 mod supervisor_auth;
 pub(crate) mod setup_store;

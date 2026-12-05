@@ -59,6 +59,9 @@ impl Workspace {
         self.uploading = true;
         self.status = "正在准备附件…".into();
         let epoch = self.epoch;
+        let account=(self.home.account.profile.user_id.clone(),self.home.account.profile.org_code.clone());
+        let source_scope=self.selector_scope();
+        let model=choice.values.get("model").cloned();
         cx.spawn_in(w, async move |view, cx| {
             let results = cx
                 .background_executor()
@@ -74,6 +77,11 @@ impl Workspace {
                     return;
                 }
                 s.uploading = false;
+                let current=&s.home.account.profile;
+                if (current.user_id.clone(),current.org_code.clone())!=account
+                    || s.selector_scope()!=source_scope || s.selector_selection().values.get("model")!=model.as_ref() {
+                    s.status="附件准备期间账号、会话或模型已变化，请重新添加".into();cx.notify();return;
+                }
                 let mut failures = Vec::new();
                 for result in results {
                     match result {

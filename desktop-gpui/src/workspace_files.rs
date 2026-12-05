@@ -10,6 +10,7 @@ impl Workspace {
             return;
         }
         let Some(api) = self.api.clone() else { return };
+        let epoch = self.epoch;
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -22,6 +23,11 @@ impl Workspace {
                 Ok(Ok(None)) => return,
                 _ => None,
             };
+            if !view.update(cx, |s, _| {
+                s.epoch == epoch && !s.busy && !s.pending
+            }).unwrap_or(false) {
+                return;
+            }
             let result = cx
                 .background_executor()
                 .spawn(async move {
@@ -30,6 +36,7 @@ impl Workspace {
                 })
                 .await;
             let _ = view.update_in(cx, |this, window, cx| {
+                if this.epoch != epoch { return; }
                 match result {
                     Ok(project) => {
                         if !this.projects.iter().any(|p| p.id == project.id) {
@@ -107,7 +114,10 @@ impl Workspace {
             .and_then(|v| v.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if matches!(extension.as_str(), "md" | "txt" | "html" | "htm") {
+        if matches!(extension.as_str(), "md" | "txt" | "html" | "htm")
+            || cfg!(windows) && extension == "pdf" {
+            self.page_request.take();
+            self.page_view.take();
             self.file_task = Some(cx.spawn_in(w, async move |view, cx| {
                 let result = cx
                     .background_executor()
@@ -116,7 +126,6 @@ impl Workspace {
                 let _ = view.update_in(cx, |this, w, cx| {
                     match result.and_then(|doc| doc.mount(w, cx)) {
                         Ok(p) => {
-                            this.page_view.take();
                             this.mount_preview(p, cx);
                         }
                         Err(e) => this.status = e,

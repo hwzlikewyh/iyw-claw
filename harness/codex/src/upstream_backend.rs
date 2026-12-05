@@ -365,7 +365,7 @@ impl UpstreamClient {
                 return Ok(Some(UpstreamEvent::Lagged { skipped }));
             }
             codex_app_server_client::InProcessServerEvent::ServerRequest(request) => {
-                let value = serde_json::to_value(request)
+                let mut value = serde_json::to_value(request)
                     .map_err(|error| UpstreamError::InvalidResponse(error.to_string()))?;
                 let id = value.get("id").cloned().ok_or_else(|| {
                     UpstreamError::InvalidResponse("server request has no id".into())
@@ -377,7 +377,10 @@ impl UpstreamClient {
                         UpstreamError::InvalidResponse("server request has no method".into())
                     })?
                     .to_string();
-                let params = value.get("params").cloned().unwrap_or_else(|| json!({}));
+                let params = value
+                    .get_mut("params")
+                    .map(Value::take)
+                    .unwrap_or_else(|| json!({}));
                 let descriptor =
                     server_request_descriptor(&id, &method, &params).ok_or_else(|| {
                         UpstreamError::InvalidResponse("server request id is invalid".into())
@@ -955,12 +958,17 @@ fn server_request_descriptor(
     })
 }
 
-fn event_from_json(value: Value) -> Option<UpstreamEvent> {
+fn event_from_json(mut value: Value) -> Option<UpstreamEvent> {
     if value.get("id").is_some() {
         return None;
     }
-    let method = value.get("method")?.as_str()?.to_string();
-    let params = value.get("params").cloned().unwrap_or_else(|| json!({}));
+    let Value::String(method) = value.get_mut("method")?.take() else {
+        return None;
+    };
+    let params = value
+        .get_mut("params")
+        .map(Value::take)
+        .unwrap_or_else(|| json!({}));
     Some(UpstreamEvent::ServerNotification { method, params })
 }
 

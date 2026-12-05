@@ -15,9 +15,21 @@ pub struct Profile {
     pub user_id: Option<String>,
     pub org_name: Option<String>,
     pub org_code: Option<String>,
+    pub org_list: Vec<AccountSpace>,
+    pub business_credentials_pending: bool,
     pub balance_points: Option<f64>,
     pub balance_expiry_time: Option<String>,
     pub points_stale: bool,
+    pub workspace_pending: bool,
+}
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AccountSpace {
+    pub org_code: String,
+    pub name: String,
+    pub org_flag: i32,
+    pub enabled: bool,
+    pub is_own_create: bool,
 }
 impl Profile {
     pub fn display(&self) -> &str {

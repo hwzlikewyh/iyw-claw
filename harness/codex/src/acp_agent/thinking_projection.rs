@@ -13,6 +13,12 @@ pub(super) struct ThinkingProjection {
 }
 
 impl ThinkingProjection {
+    pub(super) fn finish_turn(&mut self, turn: &str) {
+        if self.turn.as_deref() == Some(turn) {
+            *self = Self::default();
+        }
+    }
+
     pub(super) fn map(
         &mut self,
         method: &str,
@@ -68,8 +74,9 @@ impl ThinkingProjection {
                     *previous = full.to_string();
                     continue;
                 }
-                missing.push_str(&full[previous.len()..]);
-                *previous = full.to_string();
+                let suffix = &full[previous.len()..];
+                missing.push_str(suffix);
+                previous.push_str(suffix);
             }
         }
         Ok((!missing.is_empty()).then(|| chunk(missing)))

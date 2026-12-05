@@ -1,5 +1,6 @@
 import { useTabStore } from "@/stores/tab-store"
 import { registerBackendScopedStoreReset } from "@/stores/backend-scoped-store-reset"
+import { nativeDraftDirectory } from "./native-plugin-draft"
 import { createChatDir } from "./api"
 import { reservePreparedChatDir } from "./acp-session-preparation"
 import { getTransport } from "./transport"
@@ -86,6 +87,7 @@ export async function ensureDraftPluginWorkspace(
   const transport = getTransport()
   const request = (async () => {
     const path =
+      (await nativeDraftDirectory()) ??
       (await reservePreparedChatDir(tab.agentType)) ??
       (await createChatDir()).path
     const current = useTabStore
@@ -96,7 +98,7 @@ export async function ensureDraftPluginWorkspace(
       !current ||
       current.agentType !== tab.agentType ||
       current.isChat !== tab.isChat ||
-      current.folderId !== tab.folderId
+      (current.folderId !== tab.folderId && !(current.conversationId != null && current.workingDir === path))
     )
       throw Error("当前草稿已变化，请重新打开插件")
     const directory = current.workingDir || path

@@ -128,12 +128,18 @@ impl Render for ComposerField {
             .any(|span| crate::scenario_content::Variable::from_token(span.token()).is_some());
         let owner = self.owner.clone();
         let drop_owner = owner.clone();
+        let preview_owner = owner.clone();
+        let focus = self.input.clone();
         let mut input = div()
             .relative()
             .flex_1()
             .w_full()
             .min_h(rems(minimum))
             .max_h(rems(12.375))
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                focus.update(cx, |input, cx| input.focus(w, cx));
+            })
             .on_drop::<ExternalPaths>(move |files, w, cx| {
                 let _ =
                     drop_owner.update(cx, |s, cx| s.attach_paths(files.paths().to_vec(), w, cx));
@@ -162,6 +168,9 @@ impl Render for ComposerField {
                         true
                     })
                     .token(move |token, w, cx| {
+                        if let Some(file) = crate::attachment::Attachment::read(token.token()) {
+                            return crate::attachment_badge::render(&file, token, &preview_owner, w, cx);
+                        }
                         crate::scenario_variable::render(token, &draft, w, cx)
                     })
                     .when(variables, |field| field.line_height(rems(3.5)))

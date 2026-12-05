@@ -3,7 +3,7 @@ use crate::{
     workspace::Workspace,
 };
 use gpui_kit::{component::input::InputContent, *};
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 const DEFAULT_TAB_LIMIT: usize = 8;
 pub(super) type TabId = Option<i32>;
@@ -12,15 +12,17 @@ pub(crate) struct Tabs {
     pub order: Vec<TabId>,
     pub contexts: HashMap<i32, (Project, Conversation)>,
     pub failures: HashMap<TabId, crate::chat_failure::ChatFailure>,
+    pub completions: HashMap<i32, Vec<crate::turn_completion::Completion>>,
+    event_cursors: HashMap<i32, (String, Rc<Cell<Option<u64>>>)>,
     pub draft: Option<DraftTab>,
     pub scroll: ScrollHandle,
 }
 #[derive(Clone)]
 pub(crate) struct DraftTab {
     pub input: InputContent,
-    project: Option<Project>,
-    independent: bool,
-    agent: String,
+    pub(crate) project: Option<Project>,
+    pub(crate) independent: bool,
+    pub(crate) agent: String,
 }
 impl Default for Tabs {
     fn default() -> Self {
@@ -28,12 +30,24 @@ impl Default for Tabs {
             order: vec![None],
             contexts: HashMap::new(),
             failures: HashMap::new(),
+            completions: HashMap::new(),
+            event_cursors: HashMap::new(),
             draft: None,
             scroll: ScrollHandle::new(),
         }
     }
 }
 gpui_kit::actions!(conversation_tabs, [NextTab, PreviousTab, CloseTab]);
+
+impl Tabs {
+    pub(crate) fn event_cursor(&mut self, chat: i32, connection: &str) -> Rc<Cell<Option<u64>>> {
+        let entry = self.event_cursors.entry(chat).or_default();
+        if entry.0 != connection {
+            *entry = (connection.to_owned(), Rc::default());
+        }
+        entry.1.clone()
+    }
+}
 
 impl Workspace {
     pub(super) fn tab_id(&self) -> TabId {
@@ -97,6 +111,15 @@ impl Workspace {
         }
     }
     pub(crate) fn restore_draft(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.restore_draft_in(None, w, cx);
+    }
+
+    pub(crate) fn restore_draft_in(
+        &mut self,
+        target: Option<(Option<Project>, String)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.clear_selection(w, cx);
         if let Some(tab) = self.tabs.draft.take() {
             self.project = tab.project;
@@ -105,6 +128,21 @@ impl Workspace {
             self.draft.update(cx, |s, cx| s.set_value(tab.input, w, cx));
         }
         self.failure = self.tabs.failures.remove(&None).unwrap_or_default();
+        if let Some((project, agent)) = target {
+            let current = self.project.as_ref().filter(|_| !self.home.independent);
+            let same_directory = match (current, project.as_ref()) {
+                (Some(old), Some(new)) => old.id == new.id && old.path == new.path,
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_directory || self.agent != agent {
+                self.failure = Default::default();
+                self.retain_attachment_payloads(cx);
+            }
+            self.home.independent = project.is_none();
+            self.project = project;
+            self.agent = agent;
+        }
         self.load_models(false, cx);
         cx.notify();
     }
@@ -127,6 +165,12 @@ impl Workspace {
         self.switch_tab(self.tabs.order[next], w, cx);
     }
     pub(crate) fn close_tab(&mut self, id: TabId, w: &mut Window, cx: &mut Context<Self>) {
+        self.remove_tab((id,false),w,cx);
+    }
+    pub(crate) fn close_moved_tab(&mut self, id: TabId, w: &mut Window, cx: &mut Context<Self>) {
+        self.remove_tab((id,true),w,cx);
+    }
+    fn remove_tab(&mut self, (id,moving): (TabId,bool), w: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.pending {
             return;
         }
@@ -137,8 +181,11 @@ impl Workspace {
         self.tabs.failures.remove(&id);
         if let Some(chat) = id {
             self.tasks.forget(chat);
-            if let Some(api) = &self.api { api.forget_connection(chat); }
+            if !moving {if let Some(api) = &self.api { api.forget_connection(chat); }}
             self.tabs.contexts.remove(&chat);
+            self.tabs.completions.remove(&chat);
+            self.tabs.event_cursors.remove(&chat);
+            self.delivery.forget(chat);
             self.drafts.remove(&chat);
         } else {
             self.tabs.draft = None;

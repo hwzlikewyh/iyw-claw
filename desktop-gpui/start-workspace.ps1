@@ -68,14 +68,33 @@ function Test-Service($record) {
     } catch { return $false }
 }
 
-function New-Service {
-    $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
-    $probe.Start()
-    try { $port = $probe.LocalEndpoint.Port } finally { $probe.Stop() }
+function New-WorkspaceToken {
     $secret = New-Object byte[] 32
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($secret) } finally { $rng.Dispose() }
-    $env:IYW_CLAW_TOKEN = [Convert]::ToBase64String($secret)
+    return (ConvertTo-SecureString ([Convert]::ToBase64String($secret)) -AsPlainText -Force)
+}
+
+function Get-WorkspaceConnection($previous) {
+    if ($previous) {
+        if ($previous.Port -lt 1 -or $previous.Port -gt 65535 -or $previous.Token -isnot [Security.SecureString]) {
+            throw 'The saved workspace connection record is invalid'
+        }
+        return $previous
+    }
+    $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $probe.Start()
+    try { $port = $probe.LocalEndpoint.Port } finally { $probe.Stop() }
+    return [pscustomobject]@{Port=$port; Token=(New-WorkspaceToken)}
+}
+
+function New-Service($previous) {
+    $connection = Get-WorkspaceConnection $previous
+    $port = $connection.Port
+    $token = $connection.Token
+    if ($previous -and (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) {
+        throw 'The saved workspace port is already in use'
+    }
     $env:IYW_CLAW_HOST = '127.0.0.1'
     $env:IYW_GPUI_BROWSER_HOST = '1'
     $env:IYW_CLAW_PORT = [string]$port
@@ -89,7 +108,7 @@ function New-Service {
     if ([string]::IsNullOrWhiteSpace($env:IYW_CLAW_MODEL_GATEWAY_BASE_URL)) {
         $env:IYW_CLAW_MODEL_GATEWAY_BASE_URL = 'https://gateway.iyw.cn/iyw-fusion-api'
     }
-    $token = ConvertTo-SecureString $env:IYW_CLAW_TOKEN -AsPlainText -Force
+    $env:IYW_CLAW_TOKEN = [Net.NetworkCredential]::new('', $token).Password
     try {
         $process = Start-Process -FilePath $serverExe -WorkingDirectory (Split-Path -Parent $serverExe) -WindowStyle Hidden -PassThru
     } finally { Remove-Item Env:IYW_CLAW_TOKEN -ErrorAction SilentlyContinue }
@@ -108,7 +127,7 @@ try {
         if ($record -and (Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue | Where-Object {$_.StartTime.ToUniversalTime().Ticks -eq $record.StartTicks})) {
             throw 'The workspace backend is already running from a different build'
         }
-        $record = New-Service
+        $record = New-Service $record
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
     while (!(Test-Service $record)) {

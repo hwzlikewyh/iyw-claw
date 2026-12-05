@@ -1,3 +1,4 @@
+use crate::native_text_preview::csv::{Sheet, Table};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::*;
 use gpui_webview::WebView;
@@ -7,10 +8,15 @@ use std::path::PathBuf;
 
 pub const MAX_BYTES: u64 = 512 * 1024;
 
-pub struct Document {
-    name: String,
-    format: String,
-    source: String,
+pub enum Document {
+    #[cfg(windows)]
+    Pdf(PathBuf),
+    Text {
+        name: String,
+        format: String,
+        source: String,
+        sheet: Option<(Sheet, bool)>,
+    },
 }
 
 impl Document {
@@ -20,8 +26,22 @@ impl Document {
             .and_then(|value| value.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if !matches!(format.as_str(), "md" | "txt" | "html" | "htm") {
-            return Err("此入口支持 Markdown、TXT 和静态 HTML 文件".into());
+        #[cfg(windows)]
+        if format == "pdf" {
+            return std::path::absolute(path)
+                .map(Self::Pdf)
+                .map_err(|error| format!("无法解析 PDF 路径：{error}"));
+        }
+        if !matches!(
+            format.as_str(),
+            "md" | "markdown" | "txt" | "html" | "htm" | "csv" | "tsv"
+        ) {
+            let formats = if cfg!(windows) {
+                "PDF、Markdown、TXT、CSV、TSV 和静态 HTML"
+            } else {
+                "Markdown、TXT、CSV、TSV 和静态 HTML"
+            };
+            return Err(format!("此入口支持{formats}文件"));
         }
         let file = File::open(&path).map_err(|error| format!("无法打开文件：{error}"))?;
         if !file
@@ -44,27 +64,48 @@ impl Document {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        Ok(Self {
+        let sheet = match format.as_str() {
+            "csv" => Some(Sheet::read(&source, ',')),
+            "tsv" => Some(Sheet::read(&source, '\t')),
+            _ => None,
+        };
+        Ok(Self::Text {
             name,
             format,
             source,
+            sheet,
         })
     }
 
     pub fn mount(self, window: &mut Window, cx: &mut App) -> Result<Preview, String> {
-        let body = match self.format.as_str() {
-            "html" | "htm" => Body::Web(html_view(&self.source, window, cx)),
-            "md" => Body::Markdown(cx.new(|cx| TextViewState::markdown(&self.source, cx))),
-            _ => Body::Text(self.source.into()),
+        let (name, format, source, sheet) = match self {
+            #[cfg(windows)]
+            Self::Pdf(path) => {
+                let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let view = crate::native_pdf::Pdf::open(path, window, cx);
+                return Ok(Preview { title, body: Body::Pdf(view) });
+            }
+            Self::Text { name, format, source, sheet } => (name, format, source, sheet),
+        };
+        let body = match (sheet, format.as_str()) {
+            (Some((sheet, clipped)), _) => Body::Sheet(cx.new(|cx| Table::new(sheet, cx)), clipped),
+            (_, "html" | "htm") => Body::Web(html_view(&source, window, cx)),
+            (_, "md" | "markdown") => {
+                Body::Markdown(cx.new(|cx| TextViewState::markdown(&source, cx)))
+            }
+            _ => Body::Text(source.into()),
         };
         Ok(Preview {
-            title: self.name,
+            title: name,
             body,
         })
     }
 }
 
 enum Body {
+    #[cfg(windows)]
+    Pdf(Entity<crate::native_pdf::Pdf>),
+    Sheet(Entity<Table>, bool),
     Markdown(Entity<TextViewState>),
     Text(SharedString),
     Web(Entity<HtmlDocument>),
@@ -78,6 +119,17 @@ pub struct Preview {
 impl Preview {
     pub fn element(&self) -> AnyElement {
         match &self.body {
+            #[cfg(windows)]
+            Body::Pdf(view) => view.clone().into_any_element(),
+            Body::Sheet(table, clipped) => {
+                let mut view = gpui_kit::component::v_flex()
+                    .size_full()
+                    .child(div().flex_1().min_h_0().child(table.clone()));
+                if *clipped {
+                    view = view.child(div().p_2().text_xs().child("仅显示前 5000 行、100 列"));
+                }
+                view.into_any_element()
+            }
             Body::Web(view) => view.clone().into_any_element(),
             Body::Markdown(state) => scroll_content(TextView::new(state).selectable(true)),
             Body::Text(text) => scroll_content(text.clone()),

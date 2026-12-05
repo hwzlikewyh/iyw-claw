@@ -17,7 +17,7 @@ impl Menu {
         let Some(api) = self.api.clone() else { return };
         self.icons.loading = true;
         cx.spawn(async move |owner, cx| {
-            let result = cx.background_executor().spawn(async move { catalog(&api) }).await;
+            let result = cx.background_executor().spawn(async move { crate::plugin_presentation::catalog(&api) }).await;
             let _ = owner.update(cx, |s, cx| {
                 s.icons.loading = false;
                 if let Ok((by_key, labels)) = result {
@@ -91,38 +91,4 @@ impl Menu {
                 .into_any_element(),
         })
     }
-}
-
-type CatalogLabels = HashMap<(String, String), String>;
-
-fn catalog(api: &Service) -> Result<(HashMap<String, String>, CatalogLabels), String> {
-    let mut urls = HashMap::new();
-    let mut labels = HashMap::new();
-    let mut page = 1;
-    loop {
-        let data: Value = api.call(
-            "skill_market_list",
-            json!({"params":{"view":"market","publisherType":"all","pageSize":100,"page":page}}),
-        )?;
-        let rows = data["items"].as_array().ok_or("无法读取市场图标目录")?;
-        for row in rows.iter().filter(|row| row["installedVersion"].is_string()) {
-            if row["packageType"] == "plugin" && row["slug"] != "iyw-openfilm" {
-                if let (Some(id), Some(slug), Some(label)) = (row["id"].as_str(), row["slug"].as_str(), row["displayName"].as_str().filter(|s| !s.trim().is_empty())) {
-                    labels.insert((id.to_owned(), slug.to_owned()), label.to_owned());
-                }
-            }
-            if let (Some(key), Some(url)) =
-                (row["slug"].as_str(), row["iconUrl"].as_str().filter(|s| s.starts_with("https://")))
-            {
-                urls.insert(key.to_owned(), url.to_owned());
-            }
-        }
-        if rows.is_empty()
-            || page * data["pageSize"].as_u64().unwrap_or(100).max(1) >= data["total"].as_u64().unwrap_or(0)
-        {
-            break;
-        }
-        page += 1;
-    }
-    Ok((urls, labels))
 }

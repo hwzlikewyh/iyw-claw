@@ -106,6 +106,23 @@ impl PluginRouter {
         request: PluginAppReadRequest,
         requested_uri: Option<String>,
     ) -> Result<ReadResourceResult, PluginInvokeError> {
+        self.read_resource_for_use(request, requested_uri, false)
+            .await.map(|(resource, _)| resource)
+    }
+
+    pub(crate) async fn open_page_resource(
+        &self,
+        request: PluginAppReadRequest,
+    ) -> Result<(ReadResourceResult, Arc<super::supervisor::RuntimeInstance>), PluginInvokeError> {
+        self.read_resource_for_use(request, None, true).await
+    }
+
+    async fn read_resource_for_use(
+        &self,
+        request: PluginAppReadRequest,
+        requested_uri: Option<String>,
+        page_owned: bool,
+    ) -> Result<(ReadResourceResult, Arc<super::supervisor::RuntimeInstance>), PluginInvokeError> {
         let snapshot = self.registry.snapshot();
         let plugin = snapshot
             .plugins
@@ -164,11 +181,11 @@ impl PluginRouter {
         validate_permission(plugin, &call)?;
         let spec = launch_spec(plugin, connector, &call)?;
         self.supervisor
-            .read_resource(
+            .read_resource_for_use(
                 spec,
                 uri.to_string(),
-                request.cancellation,
-                request.authority_cancellation,
+                (request.cancellation, request.authority_cancellation),
+                page_owned,
             )
             .await
     }

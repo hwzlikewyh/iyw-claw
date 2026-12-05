@@ -1,5 +1,6 @@
 import { requestPluginAppTeardown } from "./plugin-app-teardown"
 import type { PluginPanelChoice } from "./plugin-panel"
+import type { SelectedPlugin } from "./plugin-composer-context"
 
 export interface ConversationWindowPanels {
   isOpen: boolean
@@ -7,6 +8,7 @@ export interface ConversationWindowPanels {
   activeTab: string
   apps: Array<{ id: string; pluginSlug: string; appKey: string }>
   selected?: PluginPanelChoice
+  plugins?: SelectedPlugin[]
   preparedConversationId?: number
 }
 

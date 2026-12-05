@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { usePluginComposerContext } from "@/lib/plugin-composer-context"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import type { PluginPanelChoice } from "@/lib/plugin-panel"
+import { requestPluginApplicationOpen } from "@/lib/plugin-preparation-events"
 import {
   nativePluginWindowView,
   postNativePluginWindow,
@@ -10,7 +11,12 @@ import {
 
 type OpenRequest = {
   view: string
-  plugin: { pluginId: string; pluginSlug: string; version: string }
+  plugin: {
+    pluginId: string
+    pluginSlug: string
+    version: string
+    appKey?: string
+  }
 }
 type NativeWindow = Window & { __IYW_PLUGIN_OPEN__?: OpenRequest }
 type Context = {
@@ -40,7 +46,7 @@ export function useNativePluginOpen(context: Context) {
       return
     }
     const app = referencedApp(request.plugin, context)
-    if (app) void context.open(app)
+    if (app && !requestPluginApplicationOpen(app)) void context.open(app)
   })
   useEffect(() => {
     const open = () => receive()
@@ -71,8 +77,14 @@ function referencedApp(plugin: OpenRequest["plugin"], context: Context) {
     toast.error("插件安装版本已变化，请重新选择插件")
     return null
   }
-  const previous =
-    usePluginComposerContext.getState().entries[context.tabId!]?.selected
+  const exact =
+    plugin.appKey && installed.find((app) => app.appKey === plugin.appKey)
+  if (exact) return exact
+  const previous = usePluginComposerContext
+    .getState()
+    .entries[
+      context.tabId!
+    ]?.plugins?.find((app) => app.pluginSlug === plugin.pluginSlug)
   const remembered =
     previous?.pluginSlug === plugin.pluginSlug
       ? installed.find((app) => app.appKey === previous.appKey)

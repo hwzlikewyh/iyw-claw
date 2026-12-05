@@ -11,11 +11,25 @@ import { NativeConversationTools } from "@/components/layout/native-conversation
 
 import { NativeArtifactPreview } from "@/components/files/native-artifact-preview"
 import { NativeSessionManager } from "@/components/conversations/native-session-manager"
+import { NativeSessionAction } from "@/components/conversations/native-session-action"
+
+import { PluginAppContent } from "@/components/message/plugin-app-content"
 
 function WorkbenchPanel() {
   const params = useSearchParams()
   const section = params.get("section")
   switch (section) {
+    case "inline-plugin": {
+      const conversation = Number(params.get("conversation"))
+      const instance = params.get("instance")
+      const tool = params.get("tool")
+      const view = params.get("view")
+      if (!Number.isSafeInteger(conversation) || conversation <= 0 || !instance || !tool || !view) return null
+      return <PluginAppContent instanceId={instance} toolCallId={tool} conversationId={conversation} nativeView={view} />
+    }
+    case "session-action":
+      return <NativeSessionAction id={Number(params.get("conversation"))}
+        action={params.get("action") ?? ""} view={params.get("view") ?? ""} />
     case "artifacts":
     case "auxiliary":
       return <NativeConversationTools key={params.toString()} section={section}

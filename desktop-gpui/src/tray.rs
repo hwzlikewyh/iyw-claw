@@ -12,12 +12,13 @@ impl Global for NativeTray {}
 
 pub fn install(handle: AnyWindowHandle, cx: &mut App) -> Result<(), Box<dyn Error>> {
     let pixels =
-        image::load_from_memory(include_bytes!("../../src-tauri/icons/32x32.png"))?.into_rgba8();
+        image::load_from_memory(crate::desktop_brand::png())?
+            .resize_exact(32,32,image::imageops::FilterType::Lanczos3).into_rgba8();
     let (width, height) = pixels.dimensions();
     let icon = Icon::from_rgba(pixels.into_raw(), width, height)?;
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
-        .with_tooltip("原助理 GPUI · 单击恢复窗口")
+        .with_tooltip(format!("{} · 单击恢复窗口",crate::desktop_brand::name()))
         .build()?;
     let (sender, receiver) = async_channel::bounded(1);
     TrayIconEvent::set_event_handler(Some(move |event| {

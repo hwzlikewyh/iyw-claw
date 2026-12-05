@@ -46,8 +46,14 @@ fn prepare_roots(sources: &[PathBuf]) -> io::Result<()> {
             );
         }
     }
-    for path in crate::shared_runtime::environment().values() {
-        fs::create_dir_all(path)?;
+    for (variable, path) in crate::shared_runtime::environment() {
+        if variable == "IYW_CLAW_PYTHON" {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+        } else {
+            fs::create_dir_all(path)?;
+        }
     }
     Ok(())
 }

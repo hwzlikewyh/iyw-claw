@@ -19,6 +19,7 @@ import {
 import {
   usePluginComposerContext,
   selectComposerPlugin,
+  deferComposerPlugin,
   preparePluginDraft,
 } from "./plugin-composer-context"
 import {
@@ -286,7 +287,13 @@ export async function restoreConversationWindow(
   if (append) appendRestoredTab(restored, true)
   else restoreTab(restored)
   seedConversationPanels(restored.sidebar ?? null)
-  if (restored.sidebar?.selected)
+  for (const plugin of restored.sidebar?.plugins ?? []) {
+    ;(plugin.deferred ? deferComposerPlugin : selectComposerPlugin)(
+      restored.tab.id,
+      plugin
+    )
+  }
+  if (!restored.sidebar?.plugins && restored.sidebar?.selected)
     selectComposerPlugin(restored.tab.id, restored.sidebar.selected)
   if (restored.sidebar?.preparedConversationId)
     preparePluginDraft(restored.tab.id, restored.sidebar.preparedConversationId)

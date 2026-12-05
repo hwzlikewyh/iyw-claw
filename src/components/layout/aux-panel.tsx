@@ -18,6 +18,7 @@ import { usePluginCloseConfirmation } from "./plugin-close-confirmation"
 import { useNativePluginDetach } from "./use-native-plugin-detach"
 import { AuxPanelNavigation } from "./plugin-panel-navigation"
 import { CollapsedPluginRail } from "./collapsed-plugin-rail"
+import { PluginLaunchSetupDialog } from "./plugin-launch-setup-dialog"
 
 export function AuxPanel({
   railSlot = null,
@@ -121,7 +122,10 @@ function AuxWorkspace({
               role="status"
               aria-live="polite"
             >
-              <Loader2 className="size-5 animate-spin" aria-hidden="true" />
+              <Loader2
+                className="size-5 motion-safe:animate-spin"
+                aria-hidden="true"
+              />
               <span>
                 {pluginText("pluginOpening", {
                   name: opening.app.label,
@@ -131,6 +135,21 @@ function AuxWorkspace({
           )}
         </div>
       </aside>
+      {panels.setup && (
+        <PluginLaunchSetupDialog
+          key={JSON.stringify([
+            panels.setup.app.pluginId,
+            panels.setup.conversationId,
+          ])}
+          setup={panels.setup}
+          onClose={panels.closeSetup}
+          onReady={() => {
+            const setup = panels.setup
+            panels.closeSetup()
+            if (setup?.current()) void panels.open(setup.app)
+          }}
+        />
+      )}
       {confirmation.dialog}
       {detach.dialog}
     </>

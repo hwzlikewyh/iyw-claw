@@ -9,12 +9,31 @@ use gpui_kit::{
 pub(crate) fn render(
     file: &Attachment,
     token: &InlineTokenContext,
+    owner: &WeakEntity<crate::workspace::Workspace>,
     w: &Window,
     cx: &App,
 ) -> AnyElement {
     let c = Colors::get(cx);
     let label = file.name.clone();
     let width = token.available_width().min(w.rem_size() * 18.);
+    if file.image || (!file.directory && matches!(file_icon(&label), IconName::FileImage)) {
+        let path = owner.upgrade().and_then(|ws| ws.read(cx).attachments.get(&file.id)
+            .and_then(|p| p["local_path"].as_str()).map(std::path::PathBuf::from))
+            .unwrap_or_else(|| std::path::PathBuf::from(&file.source));
+        let file = file.clone();
+        let owner = owner.clone();
+        return gpui_kit::base::Button::new(SharedString::from(format!("attachment-preview-{}", file.id)))
+            .accessibility_label(format!("预览图片 {label}")).cursor_pointer()
+            .child(h_flex().max_w(width.min(w.rem_size() * 11.)).gap_1()
+                .child(image_cache(retain_all(SharedString::from(format!("draft-image-{}",file.id))))
+                    .size(rems(3.2)).overflow_hidden().rounded(rems(0.5)).border_1().border_color(c.border)
+                    .child(img(path.clone()).size_full().object_fit(ObjectFit::Cover)))
+                .child(div().min_w_0().truncate().text_xs().child(label)))
+            .on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                crate::message_image::preview_attachment(&owner, &file, &path, w, cx);
+            }).into_any_element();
+    }
     h_flex()
         .id("attachment-reference")
         .role(Role::Image)
@@ -48,7 +67,7 @@ pub(crate) fn render(
         .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
         .into_any_element()
 }
-fn file_icon(name: &str) -> IconName {
+pub(crate) fn file_icon(name: &str) -> IconName {
     match name
         .rsplit('.')
         .next()

@@ -4,6 +4,7 @@ use gpui_kit::{prelude::FluentBuilder,component::h_flex, *};
 impl Workspace {
     pub(super) fn composer_toolbar(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let owner = cx.weak_entity();
+        let draft = self.draft.clone();
         let compact = self.controls.compact;
         let bar = h_flex()
             .w_full()
@@ -16,7 +17,10 @@ impl Workspace {
             } else {
                 self.session_selectors(w, cx).into_any_element()
             })
-            .child(div().flex_1().min_w_0())
+            .child(div().flex_1().min_w_0().self_stretch().cursor_text()
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    draft.update(cx, |input, cx| input.focus(w, cx));
+                }))
             .child(self.composer_ui_toggle(w, cx))
             .child(self.session_usage_ring(cx))
             .when((self.streaming || self.busy) && self.can_send_draft && !self.side.command, |b| b.child(self.followup_send(cx)))

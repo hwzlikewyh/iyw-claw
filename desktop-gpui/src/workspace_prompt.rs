@@ -9,11 +9,12 @@ impl Workspace {
     ) {
         let (item, folder, conn, draft, message_id) = request;
         self.busy = true;
+        self.composer_activity.update(cx,|s,cx|s.submitting(cx));
         self.status.clear();
         self.connection = Some(conn.clone());
         let api = self.api.clone().expect("connected workspace");
         cx.spawn_in(window, async move |view, cx| {
-            let blocks = draft.blocks.clone();
+            let outgoing = draft.clone();
             let binding = conn.clone();
             let result = cx
                 .background_executor()
@@ -26,7 +27,7 @@ impl Workspace {
                         .ok()
                         .flatten();
                     let response =
-                        crate::attachment::wire_blocks(&api, blocks).and_then(|blocks| {
+                        outgoing.prepared_blocks(&api, (item.id, &item.agent_type, &folder.path)).and_then(|blocks| {
                             api.call::<Value>(
                                 "acp_prompt",
                                 json!({"connectionId":conn,"folderId":folder.id,
@@ -50,7 +51,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if self.draft.read(cx).value().is_empty() {
+        if self.draft.read(cx).content() == crate::composer_plugin::retained(&draft.content) {
             self.draft.update(cx, |input, cx| {
                 input.set_value(draft.content.clone(), window, cx)
             });
@@ -74,12 +75,12 @@ impl Workspace {
             return;
         }
         if let Some(baseline) = &result.0 {
-            self.failure.snapshot(baseline);
-            self.failure.begin(&draft);
+            self.failure.baseline(baseline);
             self.snapshot_after = baseline["event_seq"].as_u64();
         }
         match result.1 {
             Ok(_) => {
+                self.failure.accepted(&binding, result.0.as_ref());
                 let queued = result.0.as_ref().and_then(|s|s["agent_inputs"].as_array())
                     .is_some_and(|items|items.iter().any(|item| matches!(item["status"].as_str(),
                         Some("waiting" | "dispatching" | "fallback_queued"))));
@@ -92,7 +93,7 @@ impl Workspace {
             }
             Err(message) => {
                 self.restore_failed_draft(&draft, window, cx);
-                self.show_send_error(message);
+                self.show_send_error(message, cx);
             }
         }
         self.load_history(false, cx);

@@ -35,7 +35,13 @@ impl Choice {
     ) -> Result<(), String> {
         match self {
             Self::Skill(skill) => insert_skill(s, &skill, w, cx),
-            Self::Plugin(plugin) => s.insert_plugin(plugin, w, cx),
+            Self::Plugin(plugin) => {
+                s.insert_plugin(plugin.clone(), w, cx)?;
+                if !plugin.app_key.trim().is_empty() {
+                    s.reopen_plugin_panel(plugin, w, cx);
+                }
+                Ok(())
+            }
         }
     }
 }

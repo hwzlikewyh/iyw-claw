@@ -23,8 +23,10 @@ impl Workspace {
         if !self.register_tab(None, cx) {
             return;
         }
-        self.restore_draft(window, cx);
-        self.home.independent = true;
+        let project = self.project.clone()
+            .filter(|p| p.kind != "chat" && !self.home.independent);
+        let agent = self.selector_scope().0;
+        self.restore_draft_in(Some((project, agent)), window, cx);
         self.preview.take();
         self.picking_agent = false;
         self.status.clear();
@@ -59,11 +61,7 @@ impl Workspace {
             if compact == rail && self.home.transition.is_some() {
                 panel = panel.child(div().absolute().inset_0().occlude());
             }
-            let x = if !compact && rail {
-                -EXPANDED_OFFSET
-            } else {
-                0.0
-            };
+            let x = if compact { 0. } else { -EXPANDED_OFFSET * (1. - frame.expanded) };
             let layer = div()
                 .id(if compact {
                     "rail-layer"
@@ -80,7 +78,7 @@ impl Workspace {
                     self.home.shown_width(window) - 1.0
                 }))
                 .opacity(opacity)
-                .child(self.sidebar_layer(compact, window, cx));
+                .child(self.sidebar_layer(compact, cx));
             panel = panel.child(layer);
         }
         let label = if rail {
@@ -108,7 +106,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn sidebar_layer(&self, rail: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn sidebar_layer(&self, rail: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = crate::appearance::Colors::get(cx);
         use crate::sidebar_controls as controls;
         let title = h_flex()
@@ -148,80 +146,26 @@ impl Workspace {
             .on_click(cx.listener(|s, _, w, cx| s.begin_chat(w, cx)));
         let project = colors
             .project_action(
-                "project-new",
-                "新建项目",
+                "project-add",
+                "添加项目",
                 controls::icon(crate::chrome::FOLDER_PLUS, 14.),
             )
             .tab_stop(rail == self.home.collapsed)
-            .on_click(cx.listener(|s, _, w, cx| s.new_project(w, cx)));
-        let choose = colors
-            .project_action(
-                "folder",
-                "选择文件夹",
-                controls::icon(include_bytes!("../assets/dialog/FolderOpen.svg"), 14.),
-            )
-            .tab_stop(rail == self.home.collapsed)
             .on_click(cx.listener(|s, _, w, cx| s.choose_folder(w, cx)));
-        // 浏览器的分数网格边界向下取整，补偿 GPUI 对列起点的像素舍入。
-        let first_column = (self.home.shown_width(window) - 31.) * 5. / 11.;
-        let column_offset = first_column.floor() - first_column.round();
         let actions = if rail {
             v_flex()
-                .items_center()
-                .gap(px(8.))
-                .py(px(8.))
+                .items_center().gap(px(8.)).py(px(8.))
                 .child(new)
                 .child(
-                    v_flex()
-                        .gap(px(4.))
-                        .child(
-                            colors
-                                .button(
-                                    "project-compact",
-                                    "新建项目",
-                                    controls::icon(crate::chrome::FOLDER_PLUS, 14.),
-                                )
-                                .size(px(36.))
-                                .border_1()
-                                .border_color(colors.border)
-                                .on_click(cx.listener(|s, _, w, cx| s.new_project(w, cx))),
-                        )
-                        .child(
-                            colors
-                                .button(
-                                    "folder-compact",
-                                    "选择文件夹",
-                                    controls::icon(
-                                        include_bytes!("../assets/dialog/FolderOpen.svg"),
-                                        14.,
-                                    ),
-                                )
-                                .size(px(36.))
-                                .border_1()
-                                .border_color(colors.border)
-                                .on_click(cx.listener(|s, _, w, cx| s.choose_folder(w, cx))),
-                        ),
+                    colors.button("project-compact", "添加项目", controls::icon(crate::chrome::FOLDER_PLUS, 14.))
+                        .size(px(36.)).border_1().border_color(colors.border)
+                        .on_click(cx.listener(|s, _, w, cx| s.choose_folder(w, cx))),
                 )
         } else {
             v_flex()
-                .px(px(12.))
-                .pt(px(4.))
-                .pb(px(16.))
-                .gap(px(8.))
+                .px(px(12.)).pt(px(4.)).pb(px(16.)).gap(px(8.))
                 .child(new)
-                .child(
-                    h_flex()
-                        .gap(px(6.))
-                        .child(project.flex_basis(px(0.)).flex_grow(5.))
-                        .child(
-                            choose
-                                .flex_basis(px(0.))
-                                .flex_grow(6.)
-                                .relative()
-                                .left(px(column_offset))
-                                .mr(px(column_offset)),
-                        ),
-                )
+                .child(project.w_full().justify_start().px_3())
         };
         v_flex()
             .size_full()

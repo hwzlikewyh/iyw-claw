@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{Pid, System};
+use sysinfo::{Pid, ProcessRefreshKind, System};
 
 use crate::acp::builtin_agent_prompt::RenderedBuiltinPrompt;
 use crate::acp::builtin_prompt_bridge_file::ensure_plain_path;
@@ -50,7 +50,18 @@ impl LeaseState {
     }
 
     pub fn prune_dead(&mut self) {
-        let system = System::new_all();
+        if self.leases.is_empty() {
+            return;
+        }
+        let mut pids: Vec<_> = self
+            .leases
+            .iter()
+            .map(|lease| Pid::from_u32(lease.pid))
+            .collect();
+        pids.sort_unstable();
+        pids.dedup();
+        let mut system = System::new();
+        system.refresh_pids_specifics(&pids, ProcessRefreshKind::new());
         self.leases.retain(|lease| {
             system
                 .process(Pid::from_u32(lease.pid))
@@ -100,7 +111,8 @@ impl LeaseState {
 }
 
 fn current_process_start_time() -> Option<u64> {
-    System::new_all()
-        .process(Pid::from_u32(std::process::id()))
-        .map(|process| process.start_time())
+    let pid = Pid::from_u32(std::process::id());
+    let mut system = System::new();
+    system.refresh_process_specifics(pid, ProcessRefreshKind::new());
+    system.process(pid).map(|process| process.start_time())
 }

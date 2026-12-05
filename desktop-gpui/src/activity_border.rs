@@ -137,10 +137,16 @@ impl Render for ActivityBorder {
         canvas(
             |_, _, _| (),
             move |bounds, (), window, cx| {
+                if !window.is_visible() || !window.content_mask().bounds.intersects(&bounds) {
+                    let mut state = clock.get();
+                    state.last = None;
+                    clock.set(state);
+                    return;
+                }
                 let Some(track) = Track::from_bounds(bounds) else {
                     return;
                 };
-                let moving = !cx.reduce_motion() && window.is_visible();
+                let moving = !cx.reduce_motion();
                 let opacity = if cx.reduce_motion() { 0.35 } else { 0.12 };
                 window.paint_quad(
                     outline(bounds, color.opacity(opacity), BorderStyle::Solid)

@@ -22,7 +22,7 @@ impl UpstreamClient {
         thread: &str,
         request: &Value,
     ) -> Result<Value, UpstreamError> {
-        let snapshot = self
+        let mut snapshot = self
             .request_json_for_thread(
                 thread,
                 json!({
@@ -31,26 +31,31 @@ impl UpstreamClient {
             )
             .await?;
         let turns = snapshot
-            .pointer("/thread/turns")
-            .and_then(Value::as_array)
+            .pointer_mut("/thread/turns")
+            .and_then(Value::as_array_mut)
             .ok_or_else(|| invalid("legacy history has no turns"))?;
         let mut data = match request["method"].as_str() {
-            Some("thread/turns/list") => turns.clone(),
+            Some("thread/turns/list") => std::mem::take(turns),
             Some("thread/items/list") => {
                 let turn = request
                     .pointer("/params/turnId")
                     .and_then(Value::as_str)
                     .ok_or_else(|| invalid("item history has no turn"))?;
                 let value = turns
-                    .iter()
+                    .iter_mut()
                     .find(|value| value["id"] == turn)
                     .ok_or_else(|| invalid("legacy history is missing the requested turn"))?;
-                let items = value["items"]
-                    .as_array()
+                let items = value
+                    .get_mut("items")
+                    .and_then(Value::as_array_mut)
                     .ok_or_else(|| invalid("legacy turn has no items"))?;
                 items
-                    .iter()
-                    .map(|item| json!({ "turnId": turn, "item": item }))
+                    .drain(..)
+                    .map(|item| {
+                        let mut entry = json!({ "turnId": turn, "item": null });
+                        entry["item"] = item;
+                        entry
+                    })
                     .collect()
             }
             _ => return Err(invalid("unsupported legacy history method")),
@@ -62,7 +67,9 @@ impl UpstreamClient {
         {
             data.reverse();
         }
-        Ok(json!({ "data": data, "nextCursor": null }))
+        let mut page = json!({ "data": null, "nextCursor": null });
+        page["data"] = Value::Array(data);
+        Ok(page)
     }
 }
 

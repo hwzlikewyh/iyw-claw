@@ -29,6 +29,8 @@ impl Render for LiveText {
 pub struct LiveReply {
     parts: Vec<(String, Part)>,
     message: Option<String>,
+    archived: Option<String>,
+    started_at: Option<i64>,
     entrance: crate::message_entrance::Entrance,
 }
 
@@ -36,6 +38,16 @@ impl LiveReply {
     pub fn clear(&mut self) {
         self.parts.clear();
         self.message = None;
+        self.archived = None;
+        self.started_at = None;
+    }
+    pub(crate) fn acknowledge_archive(&mut self) {
+        if let Some(id) = self.message.take() { self.archived = Some(id); }
+        self.parts.clear();
+        self.started_at = None;
+    }
+    pub(crate) fn is_archived(&self, snapshot: &Value) -> bool {
+        self.archived.as_deref().is_some_and(|id| snapshot["live_message"]["id"] == id)
     }
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
@@ -60,9 +72,13 @@ impl LiveReply {
         if self.message.as_deref() != id {
             self.parts.clear();
             self.message = id.map(str::to_owned);
+            self.started_at = None;
             if reveal && id.is_some() {
                 self.entrance.begin();
             }
+        }
+        if let Some(start) = crate::turn_completion::millis(&snapshot["activity"]["started_at"]) {
+            self.started_at = Some(start);
         }
         let mut old: HashMap<_, _> = self.parts.drain(..).collect();
         let calls: HashMap<_, _> = snapshot["active_tool_calls"]
@@ -206,7 +222,6 @@ impl LiveReply {
         };
         let mut content = v_flex()
             .min_w_0()
-            .gap_3()
             .text_size(px(14.))
             .line_height(relative(1.55));
         for (_, part) in &self.parts {
@@ -219,16 +234,19 @@ impl LiveReply {
                             cx.notify();
                         });
                     }
-                    content.child(text.clone())
+                    content.child(div().w_full().pb(px(10.)).child(text.clone()))
                 }
-                Part::Picture(key, image) => content.child(picture_tile(
+                Part::Picture(key, image) => content.child(div().w_full().pb(px(10.)).child(picture_tile(
                     key.clone(),
                     (image, &host, "assistant"),
                     w,
                     cx,
-                )),
+                ))),
             };
         }
         self.entrance.row(content, w, cx)
     }
 }
+
+#[path = "live_reply_handoff.rs"]
+mod handoff;

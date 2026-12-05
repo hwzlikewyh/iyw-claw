@@ -33,6 +33,8 @@ pub struct LiveMarkdown {
 }
 
 impl LiveMarkdown {
+    pub(crate) fn source(&self) -> &str { &self.source }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -163,19 +165,17 @@ impl LiveMarkdown {
     pub fn render(&self, animate: bool, window: &mut Window, cx: &App) -> Div {
         let mut document = v_flex().min_w_0().gap(rems(0.75));
         let enabled = animate && window.is_visible() && !cx.reduce_motion();
+        let now = Instant::now();
+        let mut moving = false;
         for block in &self.blocks {
             let view = TextView::new(&block.text)
                 .style(response_style())
                 .motion(stream_motion(enabled, block.stagger))
                 .selectable(true);
-            if enabled
-                && block
+            moving |= enabled && block
                     .extended
-                    .is_some_and(|time| time.elapsed() < APPEND_FADE + APPEND_SPAN)
-            {
-                window.request_animation_frame();
-            }
-            let elapsed = block.entered.map(|entered| entered.elapsed());
+                    .is_some_and(|time| now.duration_since(time) < APPEND_FADE + APPEND_SPAN);
+            let elapsed = block.entered.map(|entered| now.duration_since(entered));
             if let Some(time) = elapsed.filter(|time| enabled && *time < REVEAL) {
                 let opacity = Easing::CubicBezier {
                     x1: 0.22,
@@ -191,10 +191,13 @@ impl LiveMarkdown {
                         .opacity(opacity)
                         .child(view),
                 );
-                window.request_animation_frame();
+                moving = true;
             } else {
                 document = document.child(div().relative().child(view));
             }
+        }
+        if moving {
+            window.request_animation_frame();
         }
         document
     }

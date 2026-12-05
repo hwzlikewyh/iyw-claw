@@ -2611,7 +2611,10 @@ export async function quickMessagesReorder(ids: number[]): Promise<void> {
 // Automations
 
 export async function automationList(): Promise<Automation[]> {
-  return getTransport().call("automation_list")
+  const list = await getTransport().call<Automation[]>("automation_list")
+  if (!Array.isArray(list) || list.some((item) => !item || typeof item !== "object"))
+    throw new Error("automation_list returned an invalid task list")
+  return list
 }
 
 export async function automationTemplateList(): Promise<
@@ -4891,12 +4894,12 @@ export async function pluginAppMessage(args: {
   method: string
   id?: string | number
   params?: unknown
-}): Promise<{
+}, transport = getTransport()): Promise<{
   accepted: boolean
   result?: unknown
   error?: { code: number; message: string }
 }> {
-  return getTransport().call(
+  return transport.call(
     "plugin_app_message",
     { request: args },
     { timeoutMs: args.method === "tools/call" ? 7_830_000 : 750_000 }

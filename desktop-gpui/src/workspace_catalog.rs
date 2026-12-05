@@ -3,14 +3,18 @@ use serde_json::json;
 
 impl Workspace {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        self.run(
-            cx,
-            |api| api.catalog(),
-            |this, result, cx| match result {
-                Ok(catalog) => this.catalog(catalog, cx),
-                Err(message) => this.status = message,
-            },
-        );
+        let Some(api) = self.api.clone() else { return };
+        self.refresh_sidebar(cx);
+        cx.spawn(async move |owner, cx| {
+            let result = api.catalog(cx.background_executor()).await;
+            let _ = owner.update(cx, |this, cx| {
+                match result {
+                    Ok(catalog) => this.catalog(catalog, cx),
+                    Err(message) => this.status = message,
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     fn catalog(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
@@ -26,13 +30,15 @@ impl Workspace {
                 .unwrap_or_default();
         }
         self.load_models(false, cx);
-        self.status.clear();
+        if self.status == "正在加载工作区…" {
+            self.status.clear();
+        }
         if self.project.is_none() {
             if let Some(folder) = self.projects.first().cloned() {
                 self.project = Some(folder);
             }
         }
-        self.refresh_sidebar(cx);
+        self.rebuild_tree();
     }
 
     pub(crate) fn refresh_sidebar(&mut self, cx: &mut Context<Self>) {

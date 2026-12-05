@@ -170,7 +170,7 @@ impl Turn {
             .clone();
         let settling = timeline.settling((host.reading, &focus), w, cx);
         let visible = has_process && (settling || timeline.sample(w, cx));
-        let label = crate::process_surface::completion_label(self.duration);
+        let label = self.outcome.label(self.duration);
         let status = if settling {
             div()
         } else if has_process {
@@ -180,9 +180,6 @@ impl Turn {
         };
         let mut items = v_flex().w_full().min_w_0().child(status.mb_2());
         items = items.child(self.timeline_body((visible, settling), &host, (w, cx)));
-        if self.content.is_empty() && self.pictures.is_empty() {
-            items = items.child(div().text_color(c.muted_fg).child("本次对话已完成"));
-        }
         v_flex()
             .track_focus(&focus)
             .w_full()

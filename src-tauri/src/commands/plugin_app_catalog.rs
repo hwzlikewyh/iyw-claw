@@ -124,7 +124,7 @@ fn add_openfilm_studio(
     apps: &mut Vec<AppChoice>,
 ) -> Result<(), AppCommandError> {
     let root = std::path::Path::new(&plugin.install_root);
-    if !cfg!(feature = "tauri-runtime")
+    if !super::plugin_app_studio::desktop_host_available()
         || plugin.slug != "iyw-openfilm"
         || apps
             .iter()

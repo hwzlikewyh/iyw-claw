@@ -6,6 +6,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 pub(crate) type Payloads = HashMap<String, Arc<Value>>;
 const PREFIX: &str = "attachment:";
+#[path="attachment_file.rs"] mod file;
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Attachment {
     pub id: String,
@@ -60,13 +61,14 @@ pub(crate) fn prepare(
         extension.as_str(),
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tiff" | "tif" | "avif"
     );
-    let prepared: Value = if image {
-        api.call(
+    let (prepared, file_payload) = if image {
+        (api.call::<Value>(
             "prepare_chat_image",
             json!({"path":original,"chatDir":null,"sessionId":context["sessionId"],"resourceContext":context["resourceContext"]}),
-        )?
+        )?, None)
     } else {
-        api.upload_attachment(&path)?
+        let (local,payload)=file::prepare(api,&path,context)?;
+        (json!({"path":local}),payload)
     };
     let name = path
         .file_name()
@@ -99,7 +101,7 @@ pub(crate) fn prepare(
             json!({"type":"image","uri":uri,"mime_type":prepared["mimeType"],"local_path":local}),
         ))
     } else {
-        None
+        file_payload
     };
     Ok((attachment, payload))
 }

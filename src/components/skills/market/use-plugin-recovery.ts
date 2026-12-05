@@ -9,9 +9,15 @@ import {
   type PluginRecoveryReview,
 } from "@/lib/plugin-recovery"
 
-export function usePluginRecovery(id: string, onRecovered: () => void) {
+export function usePluginRecovery(
+  id: string,
+  onRecovered: () => void,
+  initial?: PluginRecoveryReview
+) {
   const [transport] = useState(getTransport)
-  const [view, setView] = useState<PluginRecoveryReview | null>(null),
+  const [view, setView] = useState<PluginRecoveryReview | null>(
+      initial ?? null
+    ),
     [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const alive = useRef(true),

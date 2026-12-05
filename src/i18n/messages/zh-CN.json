@@ -328,6 +328,7 @@
     "dependencyBlocked": "需先处理此依赖"
   },
   "PluginPreparation": {
+    "editorAfterFirstMessage": "已将 {name} 加入草稿。发送第一条消息后会自动打开编辑器。",
     "configurationTitle": "配置插件参数",
     "configurationHint": "参数仅用于当前账号、企业空间和项目。密钥存入安全存储，不发送到市场。保存后会关闭旧的插件运行时并要求重新检查。",
     "secretKeep": "已安全保存；留空保持原值",

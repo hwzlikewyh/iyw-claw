@@ -42,18 +42,13 @@ impl Workspace {
         if self.busy || self.pending {
             return;
         }
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|session| session.agent_type != id)
-        {
+        if self.selector_scope().0 != id {
             if !self.register_tab(None, cx) {
                 return;
             }
-            self.restore_draft(w, cx);
+            let folder = self.project.clone().filter(|p| !self.home.independent && p.kind != "chat");
+            self.restore_draft_in(Some((folder, id.to_owned())), w, cx);
         }
-        self.agent = id.to_owned();
-        self.load_models(false, cx);
         self.picking_agent = false;
         cx.notify();
     }

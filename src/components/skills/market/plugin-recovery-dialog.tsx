@@ -17,6 +17,7 @@ import type { PluginRecoveryReview } from "@/lib/plugin-recovery"
 
 interface Props {
   id: string
+  initial?: PluginRecoveryReview
   onRecovered: () => void
   onClose: () => void
   onReinstall: () => void
@@ -24,8 +25,8 @@ interface Props {
 
 export function PluginRecoveryDialog(props: Props) {
   const t = useTranslations("PluginRecovery"),
-    state = usePluginRecovery(props.id, props.onRecovered)
-  const [inspected, setInspected] = useState(false)
+    state = usePluginRecovery(props.id, props.onRecovered, props.initial)
+  const [inspected, setInspected] = useState(!!props.initial)
   return (
     <Dialog
       open

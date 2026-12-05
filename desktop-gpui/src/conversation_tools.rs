@@ -12,7 +12,7 @@ mod directory;
 mod surface;
 #[path = "conversation_plugin_editor.rs"]
 mod editor;
-pub(crate) use surface::ToolSurface;
+pub(crate) use surface::{DraftDirectory, ToolSurface};
 
 gpui_kit::actions!(conversation_tools, [ToggleAuxPanel]);
 
@@ -166,7 +166,7 @@ impl Workspace {
         }
         self.auxiliary_open = !self.auxiliary_open;
         if let Some(surface) = &self.auxiliary {
-            surface.update(cx, |s, cx| s.set_visible(self.auxiliary_open, cx));
+            surface.update(cx, |s, cx| s.set_open(self.auxiliary_open, cx));
         }
         self.sync_aux_scope(w, cx);
         cx.notify();

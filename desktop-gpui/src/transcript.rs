@@ -22,6 +22,7 @@ pub struct History {
     in_flight_user: Option<String>,
     showing_live: bool,
     pending: Option<(String, Turn)>,
+    pub(crate) completions: Vec<crate::turn_completion::Completion>,
 }
 
 impl Default for History {
@@ -37,19 +38,50 @@ impl Default for History {
             in_flight_user: None,
             showing_live: false,
             pending: None,
+            completions: Vec::new(),
             layout,
         }
     }
 }
 
 impl History {
-    pub(super) fn last_prompt(&self) -> Option<&str> {
-        self.rows
-            .iter()
-            .rev()
-            .map(|(_, turn)| turn)
-            .find(|turn| turn.role() == "user" && !turn.content.trim().is_empty())
-            .map(|turn| turn.content.as_str())
+    pub(crate) fn unrendered_outcome(&self) -> Option<crate::turn_completion::Outcome> {
+        let completion = self.completions.last()?;
+        let last = self.records.iter().rev().find(|r| r.role != "system")?;
+        if last.role != "user" || !completion.contains(last.timestamp_ms?) {
+            return None;
+        }
+        // 同一轮可追加用户输入。已有助手行承载了终态时，无需再显示尾部提示。
+        (!self.records.iter().rev().any(|r| r.matches_completion(completion)))
+            .then(|| completion.outcome.presentation(false))
+    }
+    pub(crate) fn record_completions(
+        &mut self,
+        incoming: Vec<crate::turn_completion::Completion>,
+        cx: &mut App,
+    ) {
+        const MAX_COMPLETIONS: usize = 100;
+        for record in incoming {
+            self.completions.retain(|old| old.started != record.started);
+            self.completions.push(record);
+        }
+        self.completions.sort_by_key(|record| record.ended);
+        let excess = self.completions.len().saturating_sub(MAX_COMPLETIONS);
+        self.completions.drain(..excess);
+        for index in self.regroup(cx) {
+            self.layout.remeasure_items(index + 1..index + 2);
+        }
+        self.tail_changed();
+    }
+    pub(super) fn last_prompt(&self, message_id: Option<&str>, started: Option<i64>) -> Option<&str> {
+        let record = self.records.iter().rev().find(|record| record.role == "user")?;
+        let in_turn = record.timestamp_ms.zip(started).is_some_and(|(time, start)| time >= start);
+        let matches = message_id.map_or(in_turn, |id| record.key == id);
+        if !record.plain_user_text || !matches {
+            return None;
+        }
+        let turn = self.find_row(&record.key)?;
+        (!turn.content.trim().is_empty()).then_some(turn.content.as_str())
     }
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty() && self.pending.is_none()
@@ -198,8 +230,18 @@ impl History {
                 .iter()
                 .find_map(|r| old.remove(&r.key))
                 .unwrap_or_default();
-            if !turn.same_records(members) {
+            let content_changed = !turn.same_records(members);
+            if content_changed {
                 turn.update(members, cx);
+            }
+            let completion = self.completions.iter().rev().find(|completion| {
+                members.iter().any(|r| r.matches_completion(completion))
+            });
+            let outcome = completion.map_or(Default::default(), |record| record.outcome);
+            let timing=completion.and_then(|record| record.first_response_ms);
+            let timing_changed=timing!=turn.first_response_ms;
+            turn.first_response_ms=timing;
+            if turn.set_outcome(outcome) || content_changed || timing_changed {
                 dirty.push(self.rows.len());
             }
             self.rows.push((members[0].key.clone(), turn));
@@ -237,8 +279,8 @@ fn group_ranges(records: &[Rc<Record>]) -> Vec<Range<usize>> {
     let mut groups: Vec<Range<usize>> = Vec::new();
     for (index, record) in records.iter().enumerate() {
         if let Some(previous) = groups.last_mut() {
-            if records[previous.start].role == "assistant"
-                && (record.role == "assistant" || record.blocks.is_empty())
+            if previous.end == index && records[previous.start].role == "assistant"
+                && (record.role == "assistant" || (record.role == "system" && record.blocks.is_empty()))
             {
                 previous.end = index + 1;
                 continue;

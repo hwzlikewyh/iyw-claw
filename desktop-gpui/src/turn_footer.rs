@@ -98,7 +98,14 @@ impl Turn {
             .text_xs()
             .text_color(theme.muted_fg);
         if self.stats.has_text {
-            row = row.child(self.copy_action(owner, window, cx));
+            row = row.child(self.copy_action(owner.clone(), window, cx));
+        }
+        if let Some(target)=self.records.iter().rev().find_map(|r|r.fork_target.clone())
+            .filter(|_|workspace.selected.as_ref().is_some_and(|c|matches!(c.agent_type.as_str(),"codex"|"claude_code"|"open_code"))) {
+            row=row.child(action("分叉会话",IconName::GitFork,theme)
+                .disabled(!workspace.can_fork()).on_click(move|_,_,cx|{
+                    let _=owner.update(cx,|s,cx|s.fork_at(target.clone(),cx));
+                }));
         }
         for model in &self.stats.models {
             row = row.child(model_label(model, workspace, cx));
@@ -115,7 +122,6 @@ impl Turn {
         self.timeline.animate_footer(footer, window, cx)
     }
     fn jump_action(&self, workspace: &Workspace, index: usize, theme: Colors) -> Option<Button> {
-        self.stats.usage.as_ref()?;
         let previous = workspace.history.preceding_user(index)?;
         let scroll = workspace.history.layout.clone();
         Some(
@@ -145,6 +151,9 @@ impl Turn {
                     .whitespace_nowrap()
                     .child(format!("{rate} tok/s")),
             );
+        }
+        if let Some(ms)=self.first_response_ms {
+            metrics=metrics.child(div().text_size(px(11.)).child(format!("首字响应 {:.2} s",ms as f64/1000.)));
         }
         if let Some((usage, points)) = self
             .stats

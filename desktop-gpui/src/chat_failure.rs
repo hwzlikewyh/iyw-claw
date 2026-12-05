@@ -5,114 +5,65 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use serde_json::Value;
+#[path = "chat_failure_state.rs"]
+mod state;
+#[path="failure_balance.rs"] mod balance;
 
 #[derive(Default)]
 pub(crate) struct ChatFailure {
     title: String,
+    pub(crate) needs_diagnosis: bool,
+    pub(crate) refresh_balance: bool,
+    pub(crate) retry: crate::request_retry::Retry,
+    pub(crate) diagnostics: crate::request_diagnostics::Diagnostics,
     detail: String,
     expanded: bool,
     dismissed: bool,
+    retry_allowed: bool,
     pub last_prompt: Option<crate::composer_content::PromptDraft>,
+    message_id: String,
+    accepted: Option<(String, Option<i64>)>,
+    history_start: Option<i64>,
+    history_id: Option<String>,
     last_snapshot: String,
 }
-impl ChatFailure {
-    pub fn begin(&mut self, value: &crate::composer_content::PromptDraft) {
-        self.last_prompt = Some(value.clone());
-        self.title.clear();
-        self.detail.clear();
-        self.dismissed = false;
-        self.expanded = false;
-    }
-    pub fn show(&mut self, raw: &str) {
-        let lower = raw.to_lowercase();
-        let (title, detail) = if lower.contains("cloud model gateway connection failed")
-            || lower.contains("cloud_gateway_connect")
-        {
-            (
-                "服务暂时不可用，请稍后重试。",
-                "HTTP 502 · 云模型网关连接失败。",
-            )
-        } else if lower.contains("502") || lower.contains("bad gateway") {
-            (
-                "服务暂时不可用，请稍后重试。",
-                "HTTP 502 · 上游服务返回网关错误。",
-            )
-        } else if lower.contains("timeout") || lower.contains("timed out") || lower.contains("504")
-        {
-            ("请求超时，请稍后重试。", "等待服务响应超时。")
-        } else if lower.contains("401") || lower.contains("unauthorized") {
-            ("登录状态已失效，请重新登录。", "服务拒绝了当前身份凭据。")
-        } else if lower.contains("429") || lower.contains("rate limit") {
-            ("请求过于频繁，请稍后重试。", "服务暂时限制了请求频率。")
-        } else if lower.contains("dns") || lower.contains("connection refused") {
-            ("网络连接失败，请检查网络后重试。", "未能连接到服务。")
-        } else if raw.is_ascii() {
-            ("请求失败，请稍后重试。", "服务未能完成本轮请求。")
-        } else {
-            ("请求失败，请稍后重试。", raw)
-        };
-        let detail = detail
-            .split_whitespace()
-            .map(|s| {
-                if s.contains("://") || s.contains("Bearer") {
-                    "[已隐藏]"
-                } else {
-                    s
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        if title != self.title || detail != self.detail {
-            self.expanded = false;
-        }
-        self.title = title.into();
-        self.detail = detail;
-        self.dismissed = false;
-    }
-    pub fn snapshot(&mut self, data: &Value) {
-        let active = data["session_failures"].as_array().and_then(|v| {
-            v.iter()
-                .rev()
-                .find(|r| r["resolved"] != true && r["severity"] != "warning")
-        });
-        let message = active
-            .and_then(|r| {
-                r["details"]
-                    .as_str()
-                    .filter(|d| !d.is_empty())
-                    .or_else(|| r["title"].as_str())
-            })
-            .or_else(|| data["last_error"]["message"].as_str())
-            .unwrap_or("")
-            .trim();
-        let identity = if let Some(record) = active {
-            format!("{}:{}:{message}", record["id"], record["revision"])
-        } else if message.is_empty() {
-            String::new()
-        } else {
-            format!("{}:{message}", data["turn_generation"])
-        };
-        if identity == self.last_snapshot {
-            return;
-        }
-        self.last_snapshot = identity;
-        if message.is_empty() {
-            self.title.clear();
-            self.detail.clear();
-        } else {
-            self.show(message);
-        }
-    }
-}
 impl Workspace {
-    pub(crate) fn show_send_error(&mut self, error: String) {
+    pub(crate) fn show_send_error(&mut self, error: String, cx: &mut Context<Self>) {
+        self.composer_activity.update(cx,|s,cx|s.reset(cx));
         self.status.clear();
         self.history.clear_pending();
         self.snapshot_after = None;
         self.failure.show(&error);
+        self.refresh_failure_balance(cx);
+        if self.failure.needs_diagnosis {
+            self.diagnose_request(false, cx);
+        }
     }
     pub(crate) fn chat_status_view(&self, cx: &Context<Self>) -> Div {
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .children(self.delivery.failure(self.tab_id()).map(|(id, message)| {
+                let id = id.to_owned();
+                h_flex()
+                    .px_4()
+                    .py_1()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(Colors::get(cx).danger())
+                    .child(text(message.to_owned()))
+                    .child(
+                        Button::new("retry-followup")
+                            .accessibility_label("重试追加消息")
+                            .disabled(self.pending || self.uploading)
+                            .child("重试追加消息")
+                            .on_click(cx.listener(move |s, _, w, cx| s.retry_followup(&id, w, cx))),
+                    )
+            }))
+            .child(self.failure_banner(cx))
+            .child(self.retry_status_view(cx))
+    }
+    fn failure_banner(&self, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let f = &self.failure;
         if f.title.is_empty() || f.dismissed {
@@ -129,7 +80,12 @@ impl Workspace {
                     .child(div().truncate().child(text(self.status.clone())))
             };
         }
-        let retryable = f.last_prompt.is_some() || self.history.last_prompt().is_some();
+        let retryable = f.retry_allowed
+            && (f.last_prompt.is_some()
+                || self
+                    .history
+                    .last_prompt(f.history_id.as_deref(), f.history_start)
+                    .is_some());
         let title = div()
             .min_w_0()
             .flex_1()
@@ -147,13 +103,28 @@ impl Workspace {
             ))
             .child(title);
         if retryable {
+            let epoch = self.epoch;
             row = row.child(
                 failure_button("retry-failed-turn", "重试", c)
-                    .disabled(self.busy || self.pending || self.streaming)
-                    .on_click(cx.listener(|s, _, w, cx| {
+                    .disabled(
+                        self.busy
+                            || self.pending
+                            || self.streaming
+                            || self.uploading
+                            || self.cards.waiting()
+                            || self.delivery.submitting(self.tab_id())
+                            || self.controls.saving.is_some(),
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if s.epoch != epoch || !s.failure.retry_allowed {
+                            return;
+                        }
                         let last = s.failure.last_prompt.clone().or_else(|| {
                             s.history
-                                .last_prompt()
+                                .last_prompt(
+                                    s.failure.history_id.as_deref(),
+                                    s.failure.history_start,
+                                )
                                 .map(crate::composer_content::PromptDraft::plain)
                         });
                         if let Some(last) = last {
@@ -202,6 +173,9 @@ impl Workspace {
             .border_color(c.danger().opacity(0.2))
             .bg(c.background.blend(c.danger().opacity(0.05)))
             .child(row)
+            .when(f.expanded && f.needs_diagnosis, |p| {
+                p.child(self.diagnostics_view("failure-diagnosis", cx))
+            })
             .when(f.expanded, |p| {
                 p.child(
                     div()
@@ -235,4 +209,56 @@ fn failure_button(id: &'static str, name: &'static str, c: Colors) -> Button {
                 .bg(c.background)
                 .child(text(name))
         })
+}
+
+impl Workspace {
+    fn retry_status_view(&self, cx: &Context<Self>) -> Div {
+        let retry = &self.failure.retry;
+        if !retry.active {
+            return div();
+        }
+        let c = Colors::get(cx);
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .px_4()
+            .py_2()
+            .gap_1()
+            .text_xs()
+            .text_color(c.muted_fg)
+            .child(
+                div()
+                    .id("retry-countdown")
+                    .role(Role::Status)
+                    .child(retry.label()),
+            )
+            .when(!retry.reason.is_empty(), |v| {
+                v.child(text(retry.reason.clone()))
+            })
+            .when(retry.diagnose, |v| {
+                v.child(self.diagnostics_view("retry-diagnosis", cx))
+            })
+    }
+    fn diagnostics_view(&self, id: &'static str, cx: &Context<Self>) -> Div {
+        let diagnostics = &self.failure.diagnostics;
+        let mut body = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_1()
+            .mt_2()
+            .text_color(Colors::get(cx).muted_fg);
+        if diagnostics.loading {
+            body = body.child("正在检查主机和网络…");
+        }
+        for line in &diagnostics.lines {
+            body = body.child(text(line.clone()));
+        }
+        body.child(
+            Button::new(id)
+                .accessibility_label("重新诊断")
+                .disabled(diagnostics.loading)
+                .child("重新诊断")
+                .on_click(cx.listener(|s, _, _, cx| s.diagnose_request(true, cx))),
+        )
+    }
 }

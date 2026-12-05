@@ -23,7 +23,7 @@ pub struct Home {
     pub folded: bool,
     pub status_filter: Option<String>,
     pub category: String,
-    pub scenarios: Option<Result<Value, String>>,
+    pub scenarios: Option<Result<std::rc::Rc<Value>, String>>,
     pub scenario_images: std::collections::HashMap<String, Option<std::sync::Arc<Image>>>,
     pub account: crate::account_sidebar::AccountState,
 }
@@ -33,7 +33,12 @@ impl Workspace {
         self.run(
             cx,
             |api| api.call::<Value>("scenarios_catalog", json!({})),
-            |this, result, cx| {
+            |this, mut result, cx| {
+                if let Ok(catalog) = &mut result {
+                    if let Some(entries) = catalog.get_mut("scenarios").and_then(Value::as_array_mut) {
+                        entries.sort_by_key(|entry| entry["sortOrder"].as_i64().unwrap_or_default());
+                    }
+                }
                 if let Ok(catalog) = &result {
                     let categories = catalog["categories"].as_array().into_iter().flatten();
                     let entries = catalog["scenarios"].as_array();
@@ -58,7 +63,7 @@ impl Workspace {
                             .any(|item| item["icon"] == *url)
                     })
                 });
-                this.home.scenarios = Some(result);
+                this.home.scenarios = Some(result.map(std::rc::Rc::new));
                 this.load_scenario_images(cx);
             },
         );
@@ -71,6 +76,7 @@ impl Workspace {
             height: viewport.height.into(),
         };
         let editor = v_flex().w_full()
+            .child(h_flex().w_full().justify_center().child(self.composer_activity.clone()))
             .child(self.composer_panel(true, window, cx))
             .child(self.conversation_context(window, cx));
         let content = v_flex()
@@ -195,17 +201,19 @@ impl Workspace {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|item| item["categoryKey"] == self.home.category)
-            .collect::<Vec<_>>();
-        entries.sort_by_key(|entry| entry["sortOrder"].as_i64().unwrap_or_default());
-        if entries.is_empty() {
+            .enumerate()
+            .filter(|(_, item)| item["categoryKey"] == self.home.category)
+            .peekable();
+        if entries.peek().is_none() {
             cards = cards.child(self.scenario_notice("当前分类暂无可用场景，请切换分类。", cx));
         }
-        for item in entries {
-            let item = item.clone();
+        for (index, item) in entries {
+            let catalog = catalog.clone();
             cards = cards.child(
-                scenario_card::card((&item, self.scenario_image(&item)), size, window, cx)
-                    .on_click(cx.listener(move |this, _, w, cx| this.apply_scenario(&item, w, cx))),
+                scenario_card::card((item, self.scenario_image(item)), size, window, cx)
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.apply_scenario(&catalog["scenarios"][index], w, cx)
+                    })),
             );
         }
         v_flex()

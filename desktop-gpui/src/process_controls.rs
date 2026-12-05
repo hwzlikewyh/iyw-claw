@@ -61,16 +61,11 @@ pub(super) fn row_button(row: &Row, index: usize, live: bool, window: &Window, c
         .when(details, |button| button.child(row.fold.arrow(13.)));
     // 用户要求过程列表不显示失败标记；保留内部状态供诊断与收纳规则使用。
     if let Some((label, name, color)) = state.filter(|(label, _, _)| *label != "失败") {
-        let icon = Icon::from(name).size(px(13.)).text_color(color);
-        let glyph = if label == "进行中" && window.is_visible() && !cx.reduce_motion() {
-            icon.with_animation(
-                ("tool-working", index),
-                Animation::new(Duration::from_millis(1800)).repeat(),
-                |icon, phase| icon.transform(Transformation::rotate(percentage(phase))),
-            )
-            .into_any_element()
+        let glyph = if label == "进行中" {
+            crate::running_badge::spinner(px(13.), color, crate::running_badge::ACTIVITY_PERIOD)
+                .into_any_element()
         } else {
-            icon.into_any_element()
+            Icon::from(name).size(px(13.)).text_color(color).into_any_element()
         };
         button = button.child(
             h_flex()

@@ -18,7 +18,7 @@ pub(super) async fn list(
     let mut seen = HashSet::new();
     let mut tasks = Vec::new();
     loop {
-        let response = upstream
+        let mut response = upstream
             .request_json_for_thread(
                 root,
                 json!({
@@ -27,10 +27,13 @@ pub(super) async fn list(
                 }),
             )
             .await?;
-        let data = response["data"].as_array().ok_or_else(|| {
-            UpstreamError::InvalidResponse("Background terminal snapshot has no data".into())
-        })?;
-        tasks.extend(data.iter().cloned());
+        let data = response
+            .get_mut("data")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| {
+                UpstreamError::InvalidResponse("Background terminal snapshot has no data".into())
+            })?;
+        tasks.append(data);
         cursor = response["nextCursor"].clone();
         let Some(next) = cursor.as_str() else {
             break;

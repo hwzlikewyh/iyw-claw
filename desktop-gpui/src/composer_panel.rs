@@ -54,7 +54,22 @@ impl Workspace {
             .child(self.composer_sources(cx))
             .children(self.task_rail(w,cx))
             .child(self.composer_field(welcome, w, cx))
+            .child(self.account_points_notice(cx))
             .child(self.composer_toolbar(w, cx).px_2().pb_2())
+    }
+    fn account_points_notice(&self, cx: &App) -> Div {
+        let profile = &self.home.account.profile;
+        let label = if profile.workspace_pending {
+            "请先完成账户工作空间选择"
+        } else if profile.balance_points == Some(0.) && !profile.points_stale {
+            "可用点数不足，请补充点数或联系空间管理员"
+        } else {
+            return div();
+        };
+        div().child(
+            div().id("account-points-notice").role(Role::Status)
+                .px_3().pb_2().text_xs().text_color(Colors::get(cx).danger()).child(label),
+        )
     }
     fn composer_min_height(&self, welcome: bool, w: &Window) -> f32 {
         if welcome {

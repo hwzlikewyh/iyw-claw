@@ -6,10 +6,14 @@ import {
 } from "./plugin-prompt"
 import type { PromptDraft } from "./types"
 
+export type SelectedPlugin = PluginPanelChoice & {
+  skillIds?: readonly string[]
+  deferred?: boolean
+}
 interface PluginComposerContext {
   preparedConversationId?: number
-  selected?: PluginPanelChoice & { skillIds?: readonly string[] }
-  deferred?: boolean
+  plugins?: SelectedPlugin[]
+  selected?: SelectedPlugin
 }
 
 export const usePluginComposerContext = create<{
@@ -26,22 +30,42 @@ export function preparePluginDraft(tabId: string, conversationId: number) {
   update(tabId, { preparedConversationId: conversationId })
 }
 
-export function selectComposerPlugin(
-  tabId: string,
-  selected: NonNullable<PluginComposerContext["selected"]>
-) {
-  update(tabId, { selected, deferred: false })
+export function selectComposerPlugin(tabId: string, selected: SelectedPlugin) {
+  setPlugin(tabId, selected, false)
 }
 
-export function deferComposerPlugin(
-  tabId: string,
-  selected: NonNullable<PluginComposerContext["selected"]>
-) {
-  update(tabId, { selected, deferred: true })
+export function deferComposerPlugin(tabId: string, selected: SelectedPlugin) {
+  setPlugin(tabId, selected, true)
 }
 
-export function clearComposerPlugin(tabId: string) {
-  update(tabId, { selected: undefined, deferred: false })
+function setPlugin(tabId: string, selected: SelectedPlugin, deferred: boolean) {
+  const entry = usePluginComposerContext.getState().entries[tabId]
+  const plugins = entry?.plugins ?? (entry?.selected ? [entry.selected] : [])
+  const previous = plugins.find((p) => p.pluginId === selected.pluginId)
+  const next = {
+    ...selected,
+    deferred,
+    skillIds:
+      selected.skillIds ??
+      (previous?.version === selected.version ? previous.skillIds : undefined),
+  }
+  update(tabId, {
+    selected: next,
+    plugins: previous
+      ? plugins.map((p) => (p === previous ? next : p))
+      : [...plugins, next],
+  })
+}
+
+export function clearComposerPlugin(tabId: string, pluginId?: string) {
+  const plugins = usePluginComposerContext.getState().entries[tabId]?.plugins
+  const remaining = pluginId
+    ? plugins?.filter((p) => p.pluginId !== pluginId)
+    : []
+  update(tabId, {
+    plugins: remaining,
+    selected: remaining?.[remaining.length - 1],
+  })
 }
 
 export function clearPluginComposerContext(tabId?: string) {
@@ -70,23 +94,26 @@ export function pluginPrompt(
   draft: PromptDraft,
   prefix?: "$" | "/"
 ): PromptDraft {
-  const selected =
-    tabId && usePluginComposerContext.getState().entries[tabId]?.selected
-  if (!selected) return draft
-  const instruction = pluginPromptInstruction(selected, prefix)
-  const [first, ...remaining] = draft.blocks
-  const previous =
-    first?.type === "text" ? parsePluginPromptInstruction(first.text) : null
-  const blocks = previous
-    ? [
-        ...(previous.remainder
-          ? [{ type: "text" as const, text: previous.remainder }]
-          : []),
-        ...remaining,
-      ]
-    : draft.blocks
+  const plugins = tabId
+    ? usePluginComposerContext.getState().entries[tabId]?.plugins
+    : undefined
+  if (!plugins?.length) return draft
+  const blocks = [...draft.blocks]
+  while (blocks[0]?.type === "text") {
+    const previous = parsePluginPromptInstruction(blocks[0].text)
+    if (!previous) break
+    if (previous.remainder)
+      blocks[0] = { type: "text", text: previous.remainder }
+    else blocks.shift()
+  }
   return {
     ...draft,
-    blocks: [{ type: "text", text: instruction }, ...blocks],
+    blocks: [
+      ...plugins.map((p) => ({
+        type: "text" as const,
+        text: pluginPromptInstruction(p, prefix),
+      })),
+      ...blocks,
+    ],
   }
 }

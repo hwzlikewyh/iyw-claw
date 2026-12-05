@@ -7,6 +7,7 @@ use std::{collections::HashMap, rc::Rc};
 pub(super) enum Block {
     Text(String),
     Image(Arc<Picture>),
+    Resource(crate::history_references::resources::Resource),
     Step(Step),
     Result {
         id: Option<String>,
@@ -18,11 +19,15 @@ pub(super) enum Block {
 #[derive(PartialEq)]
 pub(super) struct Record {
     pub key: String,
+    pub artifact_ids: Vec<i64>,
+    pub fork_target: Option<(String,String)>,
     pub role: &'static str,
     pub blocks: Vec<Block>,
+    pub plain_user_text: bool,
     duration: Option<u64>,
     end: Option<i64>,
     pub timestamp: String,
+    pub timestamp_ms: Option<i64>,
     pub completed_at: String,
     pub model: Option<String>,
     pub usage: Option<crate::turn_usage::Usage>,
@@ -49,8 +54,13 @@ impl Record {
             .collect();
         Self {
             key,
+            artifact_ids:crate::reply_artifacts::registered_ids(&raw["blocks"]),
+            fork_target: page["summary"]["external_id"].as_str().zip(raw["fork_message_id"].as_str())
+                .filter(|(s,m)|!s.is_empty()&&!m.is_empty()).map(|(s,m)|(s.to_owned(),m.to_owned())),
             role,
             blocks,
+            plain_user_text: role == "user" && raw["blocks"].as_array().is_some_and(|items|
+                items.iter().all(|block| block["type"] == "text" && block["text"].is_string())),
             duration: raw["duration_ms"].as_u64(),
             end: raw["completed_at"]
                 .as_str()
@@ -63,7 +73,13 @@ impl Record {
                 .map(str::to_owned),
             usage: crate::turn_usage::Usage::read(raw, page),
             timestamp: raw["timestamp"].as_str().unwrap_or_default().to_owned(),
+            timestamp_ms: crate::turn_completion::millis(&raw["timestamp"]),
         }
+    }
+
+    pub(super) fn matches_completion(&self, completion: &crate::turn_completion::Completion) -> bool {
+        self.role == "assistant" && (self.key == completion.id
+            || self.end.or(self.timestamp_ms).is_some_and(|t| completion.contains(t)))
     }
 }
 
@@ -75,6 +91,10 @@ impl Block {
         match value("type") {
             "text" if !value("text").trim().is_empty() => Some(Self::Text(value("text").into())),
             "image" | "image_generation" => Some(Self::Image(Picture::read(block))),
+            "resource_link" if !value("uri").is_empty() => Some(Self::Resource(
+                crate::history_references::resources::Resource {
+                    name: value("name").to_owned(), uri: value("uri").to_owned(),
+                })),
             "thinking" if !value("text").trim().is_empty() => Some(Self::Step(Step::new(
                 index_key("thinking"),
                 "思考",
@@ -122,6 +142,7 @@ pub(super) struct Projection {
     pub order: Vec<Item>,
     pub content: String,
     pub pictures: Vec<(usize, Arc<Picture>)>,
+    pub resources: Vec<crate::history_references::resources::Resource>,
     pub steps: Vec<Step>,
     pub duration: Option<u64>,
 }
@@ -154,6 +175,7 @@ impl Projection {
             order: Vec::new(),
             content: String::new(),
             pictures: Vec::new(),
+            resources: Vec::new(),
             steps: Vec::new(),
             duration: duration(records),
         };
@@ -198,7 +220,13 @@ impl Projection {
 
     fn prompt_block(&mut self, block: &Block) {
         match block {
-            Block::Text(text) => append_text(&mut self.content, text),
+            Block::Text(text) => {
+                let text = crate::history_references::resources::collect(text, &mut self.resources);
+                if !text.trim().is_empty() { append_text(&mut self.content, &text); }
+            }
+            Block::Resource(resource) => {
+                if !self.resources.contains(resource) { self.resources.push(resource.clone()); }
+            }
             Block::Image(image) => self.pictures.push((self.content.len(), image.clone())),
             Block::Step(step) if step.key.starts_with("thinking:") => {
                 append_text(&mut self.content, &step.detail)
@@ -215,6 +243,7 @@ impl Projection {
     ) {
         match block {
             Block::Text(text) if final_text => append_text(&mut self.content, text),
+            Block::Resource(_) => {},
             Block::Text(text) => {
                 for (chunk, part) in crate::summary_text::segments(text).into_iter().enumerate() {
                     self.steps.push(Step::new(

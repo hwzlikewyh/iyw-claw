@@ -8,6 +8,9 @@ pub(super) enum Row {
 }
 
 pub(super) fn rows(models: &[Model], query: &str) -> Vec<Row> {
+    if models.iter().any(|model| model.display_group.is_some()) {
+        return catalog_rows(models, query);
+    }
     let mut buckets: Vec<(Option<String>, Vec<Model>)> = vec![(None, Vec::new())];
     let mut indices = HashMap::new();
     for model in models {
@@ -69,4 +72,32 @@ pub(super) fn rows(models: &[Model], query: &str) -> Vec<Row> {
         result.extend(models.into_iter().map(Row::Model));
     }
     result
+}
+
+fn catalog_rows(models: &[Model], query: &str) -> Vec<Row> {
+    let mut groups: Vec<(String, Vec<Model>)> = Vec::new();
+    let mut indices = HashMap::new();
+    let mut ungrouped = Vec::new();
+    for model in models {
+        match model.display_group.as_deref().filter(|s| !s.is_empty()) {
+            Some(name) => {
+                let index = *indices.entry(name).or_insert_with(|| {
+                    groups.push((name.to_owned(), Vec::new()));
+                    groups.len() - 1
+                });
+                groups[index].1.push(model.clone());
+            }
+            None => ungrouped.push(model.clone()),
+        }
+    }
+    groups.push((String::new(), ungrouped));
+    let query = query.trim().to_lowercase();
+    let mut rows = Vec::new();
+    for (name, mut models) in groups {
+        models.retain(|m| m.name.to_lowercase().contains(&query) || m.id.to_lowercase().contains(&query));
+        if models.is_empty() { continue; }
+        if !name.is_empty() { rows.push(Row::Header(name)); }
+        rows.extend(models.into_iter().map(Row::Model));
+    }
+    rows
 }

@@ -1,21 +1,20 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, Semaphore};
 use tokio_util::sync::CancellationToken;
 
-use super::mcp_client::PluginMcpClient;
+use super::supervisor_instances::{collect_instances, SlotState};
+pub(super) use super::supervisor_instances::CachedRuntime;
+pub(crate) use super::supervisor_instances::RuntimeInstance;
 use super::types::{PluginInvokeError, PluginInvokeResult, RuntimeKey, RuntimeLaunchSpec};
 use rmcp::model::ReadResourceResult;
 
 const MAX_GLOBAL_CALLS: usize = 32;
-const MAX_INSTANCE_CALLS: usize = 4;
-const MAX_RUNTIME_INSTANCES: usize = 16;
 const RESOURCE_TIMEOUT: Duration = Duration::from_secs(120);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-const QUARANTINE_THRESHOLD: u32 = 3;
 
 #[derive(Clone)]
 pub struct PluginRuntimeSupervisor {
@@ -28,19 +27,6 @@ pub(super) struct SupervisorInner {
     pub(super) shutdown: CancellationToken,
     pub(super) quiescing: AtomicBool,
     pub(super) shutdown_lock: Mutex<()>,
-}
-
-pub(super) struct SlotState {
-    pub(super) instance: Option<Arc<RuntimeInstance>>,
-    consecutive_failures: u32,
-    quarantined: bool,
-}
-
-pub(super) struct RuntimeInstance {
-    pub(super) client: Arc<PluginMcpClient>,
-    pub(super) calls: Arc<Semaphore>,
-    pub(super) active_leases: AtomicUsize,
-    pub(super) last_used: StdMutex<Instant>,
 }
 
 impl PluginRuntimeSupervisor {
@@ -88,7 +74,7 @@ impl PluginRuntimeSupervisor {
             }
         };
         drop(permits);
-        self.record_outcome(&spec.key, &result).await;
+        self.record_outcome(&spec.key, &instance, &result).await;
         if !super::policy::authority_current(&spec).await {
             return Err(PluginInvokeError::after_dispatch("plugin_authority_revoked", "Plugin authorization changed after dispatch; do not retry automatically"));
         }
@@ -113,8 +99,20 @@ impl PluginRuntimeSupervisor {
         cancellation: CancellationToken,
         authority_cancellation: CancellationToken,
     ) -> Result<ReadResourceResult, PluginInvokeError> {
+        self.read_resource_for_use(spec, uri, (cancellation, authority_cancellation), false)
+            .await.map(|(resource, _)| resource)
+    }
+
+    pub(super) async fn read_resource_for_use(
+        &self,
+        spec: RuntimeLaunchSpec,
+        uri: String,
+        tokens: (CancellationToken, CancellationToken),
+        page_owned: bool,
+    ) -> Result<(ReadResourceResult, Arc<RuntimeInstance>), PluginInvokeError> {
+        let (cancellation, authority_cancellation) = tokens;
         self.ensure_accepting(&cancellation, &authority_cancellation)?;
-        let instance = self.ensure_instance(&spec).await?;
+        let instance = self.instance_for_use(&spec, page_owned).await?;
         let permits = super::lease::acquire(&self.inner.global_calls, &instance).await?;
         self.ensure_accepting(&cancellation, &authority_cancellation)?;
         if !super::policy::authority_current(&spec).await {
@@ -136,7 +134,7 @@ impl PluginRuntimeSupervisor {
         if !super::policy::authority_current(&spec).await {
             return Err(PluginInvokeError::after_dispatch("plugin_authority_revoked", "Plugin authorization changed while reading the resource"));
         }
-        result
+        result.map(|resource| (resource, instance))
     }
 
     pub async fn shutdown(&self) {
@@ -217,61 +215,13 @@ impl PluginRuntimeSupervisor {
             if state
                 .instance
                 .as_ref()
+                .and_then(CachedRuntime::get)
                 .is_some_and(|instance| instance.active_leases.load(Ordering::Acquire) > 0)
             {
                 return true;
             }
         }
         false
-    }
-
-    pub(super) async fn ensure_instance(
-        &self,
-        spec: &RuntimeLaunchSpec,
-    ) -> Result<Arc<RuntimeInstance>, PluginInvokeError> {
-        let slot = {
-            let mut slots = self.inner.slots.lock().await;
-            if !slots.contains_key(&spec.key) && slots.len() >= MAX_RUNTIME_INSTANCES {
-                return Err(PluginInvokeError::before_effect(
-                    "plugin_runtime_capacity",
-                    "Plugin runtime instance limit reached",
-                ));
-            }
-            slots
-                .entry(spec.key.clone())
-                .or_insert_with(|| Arc::new(Mutex::new(SlotState::new())))
-                .clone()
-        };
-        let mut state = slot.lock().await;
-        if state.quarantined {
-            return Err(PluginInvokeError::before_effect(
-                "plugin_runtime_quarantined",
-                "Plugin runtime requires explicit retry",
-            ));
-        }
-        if let Some(instance) = &state.instance {
-            if !instance.client.is_closed().await {
-                return Ok(instance.clone());
-            }
-            state.instance = None;
-        }
-        let started = tokio::select! {
-            _ = self.inner.shutdown.cancelled() => Err(PluginInvokeError::before_effect("plugin_runtime_unavailable", "Plugin runtime is shutting down")),
-            _ = super::policy::wait_revoked(spec) => Err(PluginInvokeError::before_effect("plugin_authority_revoked", "Plugin authorization changed during startup")),
-            result = PluginMcpClient::start(spec) => result,
-        };
-        match started {
-            Ok(client) => {
-                let instance = Arc::new(RuntimeInstance::new(client));
-                state.instance = Some(instance.clone());
-                Ok(instance)
-            }
-            Err(error) => {
-                state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-                state.quarantined = state.consecutive_failures >= QUARANTINE_THRESHOLD;
-                Err(error)
-            }
-        }
     }
 
     fn ensure_accepting(
@@ -290,71 +240,10 @@ impl PluginRuntimeSupervisor {
         }
         Ok(())
     }
-
-    async fn record_outcome(&self, key: &RuntimeKey, result: &PluginInvokeResult) {
-        let slot = self.inner.slots.lock().await.get(key).cloned();
-        let Some(slot) = slot else {
-            return;
-        };
-        let failed_transport = result
-            .as_ref()
-            .err()
-            .is_some_and(|error| error.code == "plugin_call_failed");
-        let client = {
-            let mut state = slot.lock().await;
-            if result.is_ok() {
-                state.consecutive_failures = 0;
-                return;
-            }
-            if !failed_transport {
-                return;
-            }
-            state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-            state.quarantined = state.consecutive_failures >= QUARANTINE_THRESHOLD;
-            state
-                .instance
-                .take()
-                .map(|instance| instance.client.clone())
-        };
-        if let Some(client) = client {
-            client.shutdown().await;
-        }
-    }
-}
-
-async fn collect_instances(slots: &[Arc<Mutex<SlotState>>]) -> Vec<Arc<RuntimeInstance>> {
-    let mut result = Vec::new();
-    for slot in slots {
-        if let Some(instance) = slot.lock().await.instance.take() {
-            result.push(instance);
-        }
-    }
-    result
 }
 
 impl Default for PluginRuntimeSupervisor {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl SlotState {
-    fn new() -> Self {
-        Self {
-            instance: None,
-            consecutive_failures: 0,
-            quarantined: false,
-        }
-    }
-}
-
-impl RuntimeInstance {
-    fn new(client: Arc<PluginMcpClient>) -> Self {
-        Self {
-            client,
-            calls: Arc::new(Semaphore::new(MAX_INSTANCE_CALLS)),
-            active_leases: AtomicUsize::new(0),
-            last_used: StdMutex::new(Instant::now()),
-        }
     }
 }

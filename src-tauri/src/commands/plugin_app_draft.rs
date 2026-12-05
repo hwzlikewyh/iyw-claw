@@ -171,9 +171,6 @@ async fn release(db: &crate::db::AppDatabase, id: i32) -> Result<(), AppCommandE
     .await
     .map_err(AppCommandError::db)?;
     for instance in instances {
-        if let Some(apps) = crate::plugin_runtime::global::apps() {
-            apps.teardown(&instance.instance_id);
-        }
         crate::db::service::plugin_app_instance_service::mark_inactive(
             &db.conn,
             &instance.instance_id,
@@ -181,6 +178,9 @@ async fn release(db: &crate::db::AppDatabase, id: i32) -> Result<(), AppCommandE
         )
         .await
         .map_err(AppCommandError::db)?;
+        if let Some(apps) = crate::plugin_runtime::global::apps() {
+            apps.teardown(&instance.instance_id);
+        }
     }
     workspaces()
         .lock()

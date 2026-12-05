@@ -61,6 +61,7 @@ impl Workspace {
         .detach();
     }
     pub fn set_account(&mut self, profile: Profile, cx: &mut Context<Self>) {
+        crate::plugin_presentation::refresh(&profile, self.api.clone(), cx);
         let prior = &self.home.account.profile;
         if prior.user_id != profile.user_id
             || prior.org_code != profile.org_code

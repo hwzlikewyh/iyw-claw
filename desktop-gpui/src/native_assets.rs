@@ -7,6 +7,12 @@ gpui_kit::assets::icon_assets!(
     [
         BookOpenText, Cog, Workflow, MessageSquareText, Link2, Focus, Check,
         MessageCircleQuestionMark, MessageSquare, GitBranch,
+        GitFork, Star, ListChecks, ListTodo, LogOut, Building2, UserRound,
+        Columns2, Rows2, CircleArrowUp, Globe, PanelLeft, PanelRightClose,
+        CalendarClock, Clock, Play, MessageCircle, ArrowRight, ArrowLeft, Plus, Pause,
+        CircleDot, CornerUpLeft,
+        FileArchive,
+        Maximize2, Minimize2,
         AppWindow,
         ArrowUpToLine,
         Gem,

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useState } from "react"
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react"
 import { useTranslations } from "next-intl"
 import { ArrowLeft, PackageOpen, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -20,6 +20,7 @@ import {
 import { useTabStore } from "@/contexts/tab-context"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { usePluginComposerContext } from "@/lib/plugin-composer-context"
+import { observeNativeDraft } from "@/lib/native-plugin-draft"
 import { registerNativePluginModel } from "@/lib/native-plugin-model"
 import { toast } from "sonner"
 import { getFolder } from "@/lib/api"
@@ -49,7 +50,10 @@ function notifyHost(
   host.ipc?.postMessage(JSON.stringify({ view, action, path }))
 }
 
-function useToolScope({ folder, conversation, agent }: Props, attempt: number) {
+function useToolScope(
+  { folder, conversation, agent, view: propsView }: Props,
+  attempt: number
+) {
   const hydrated = useTabStore((s) => s.tabsHydrated)
   const [scope, setScope] = useState<{ root: string; tab: string } | null>(null)
   const [error, setError] = useState("")
@@ -71,7 +75,11 @@ function useToolScope({ folder, conversation, agent }: Props, attempt: number) {
           folderDefaultAgent: isAgentType(agent) ? agent : null,
         })
       } else {
-        tabs.openChatModeTab()
+        tabs.openChatModeTab(
+          isAgentType(agent) && propsView
+            ? { independentDraft: { id: propsView, agentType: agent } }
+            : undefined
+        )
       }
       const tab = useTabStore.getState().activeTabId
       if (live && tab) setScope({ root: detail?.path ?? "", tab })
@@ -83,7 +91,7 @@ function useToolScope({ folder, conversation, agent }: Props, attempt: number) {
     return () => {
       live = false
     }
-  }, [folder, conversation, agent, attempt, hydrated])
+  }, [folder, conversation, agent, propsView, attempt, hydrated])
   return { scope, error }
 }
 
@@ -92,26 +100,41 @@ export function NativeConversationTools(props: Props) {
   const artifacts = useTranslations("Folder.taskArtifacts")
   const [attempt, setAttempt] = useState(0)
   const { scope, error } = useToolScope(props, attempt)
+  const conversation = useTabStore(
+    (s) =>
+      s.tabs.find((tab) => tab.id === scope?.tab)?.conversationId ??
+      props.conversation
+  )
+  useLayoutEffect(() => {
+    if (scope && props.section === "auxiliary" && !props.conversation)
+      return observeNativeDraft(scope.tab, props.view, (error) =>
+        toast.error(String(error))
+      )
+  }, [scope, props.section, props.conversation, props.view])
   useLayoutEffect(() => {
     if (scope && props.section === "auxiliary" && props.view)
       return registerNativePluginModel({
         view: props.view,
         tab: scope.tab,
-        conversation: props.conversation,
+        conversation,
       })
-  }, [scope, props.section, props.view, props.conversation])
+  }, [scope, props.section, props.view, conversation])
   const close = () => notifyHost(props.view, "close")
   useEffect(() => {
     if (!scope) return
     const stop = usePluginComposerContext.subscribe((state, previous) => {
-      const plugin = state.entries[scope.tab]?.selected
-      if (!plugin || plugin === previous.entries[scope.tab]?.selected) return
+      const plugins = state.entries[scope.tab]?.plugins
+      const prior = previous.entries[scope.tab]?.plugins
+      if (plugins === prior) return
       const host = window as Window & {
         ipc?: { postMessage: (message: string) => void }
       }
-      host.ipc?.postMessage(
-        JSON.stringify({ view: props.view, action: "addPlugin", plugin })
-      )
+      for (const plugin of plugins ?? []) {
+        if (!prior?.includes(plugin))
+          host.ipc?.postMessage(
+            JSON.stringify({ view: props.view, action: "addPlugin", plugin })
+          )
+      }
     })
     const failed = (event: Event) => {
       const error = (event as CustomEvent<{ message: string }>).detail
@@ -229,15 +252,43 @@ function AuxiliaryBody({
   close: () => void
   openBrowser: () => void
 }) {
-  const { restored, setOpen, openTab } = useAuxPanelContext()
+  const { restored, isOpen, setOpen, openTab } = useAuxPanelContext()
   const terminal = useTerminalContext()
   const route = useWorkbenchRoute()
   const { activeFileTab } = useWorkspaceFileTabs()
   const { activePane } = useWorkspaceView()
   const { activateConversationPane } = useWorkspaceActions()
+  const receiveTerminal = useEffectEvent(() => {
+    const host = window as Window & {
+      __IYW_PROJECT_TERMINAL__?: {
+        view: string
+        terminal: { path: string; title: string }
+      }
+    }
+    const request = host.__IYW_PROJECT_TERMINAL__
+    if (
+      !request ||
+      request.view !== new URLSearchParams(location.search).get("view")
+    )
+      return
+    delete host.__IYW_PROJECT_TERMINAL__
+    route.openConversations()
+    activateConversationPane()
+    void terminal.createTerminalInDirectory(
+      request.terminal.path,
+      request.terminal.title
+    )
+  })
   useEffect(() => {
-    if (restored) setOpen(true)
-  }, [restored, setOpen])
+    const receive = () => receiveTerminal()
+    window.addEventListener("gpui-project-terminal", receive)
+    receive()
+    return () => window.removeEventListener("gpui-project-terminal", receive)
+  }, [])
+  useEffect(() => {
+    // 原生宿主控制面板开关，草稿插件流程不能仅隐藏网页而留下空白容器。
+    if (restored && !isOpen) setOpen(true)
+  }, [restored, isOpen, setOpen])
   const editor = Boolean(activeFileTab && activePane === "files")
   const detail = editor || !route.isConversations || terminal.isOpen
   const back = () => {

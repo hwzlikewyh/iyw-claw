@@ -2,7 +2,7 @@ use super::{release, UpdateCheck};
 use crate::{appearance::Colors, dialog_controls::Metrics};
 use gpui_kit::{
     assets::IconName,
-    component::{h_flex, text::TextView, v_flex, Icon},
+    component::{h_flex, text::TextView, v_flex, ActiveTheme, Icon},
     prelude::FluentBuilder,
     *,
 };
@@ -21,7 +21,7 @@ impl UpdateCheck {
                     .text_size(m.dp(18.))
                     .line_height(m.dp(28.))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(img(crate::chrome::logo()).size(m.dp(20.)))
+                    .child(Icon::from(IconName::CircleArrowUp).size(m.dp(20.)).text_color(c.primary_text()))
                     .child("软件更新"),
             )
             .child(div().text_color(c.muted_fg).child(DESCRIPTION))
@@ -65,7 +65,7 @@ impl UpdateCheck {
         h_flex()
             .items_start()
             .gap(m.dp(8.))
-            .text_color(if error { c.danger() } else { c.muted_fg })
+            .text_color(if error { c.danger() } else if !self.checking() { c.primary_text() } else { c.muted_fg })
             .child(
                 Icon::from(icon)
                     .size(m.dp(16.))
@@ -160,6 +160,7 @@ impl UpdateCheck {
     }
 
     fn action(&self, m: &Metrics, cx: &Context<Self>) -> AnyElement {
+        let hover=cx.theme().primary.opacity(0.90);
         if self.checking() {
             return m
                 .button(
@@ -172,12 +173,17 @@ impl UpdateCheck {
                     true,
                 )
                 .disabled(true)
+                .bg(cx.theme().primary)
+                .text_color(cx.theme().primary_foreground)
                 .opacity(0.5)
                 .into_any_element();
         }
         if self.installer.is_some() {
             return m
                 .button("install-update", "打开安装向导", true)
+                .hover(move|s|s.bg(hover))
+                .bg(cx.theme().primary)
+                .text_color(cx.theme().primary_foreground)
                 .flex_row_reverse()
                 .child(Icon::from(IconName::ArrowUp).size(m.dp(16.)))
                 .on_click(cx.listener(|s, _, _, cx| {
@@ -191,6 +197,7 @@ impl UpdateCheck {
     }
 
     fn available_action(&self, m: &Metrics, cx: &Context<Self>) -> AnyElement {
+        let hover=cx.theme().primary.opacity(0.90);
         if let Some(Ok(Some(release))) = &self.result {
             let label = if self.error.is_some() {
                 "重试更新".into()
@@ -199,6 +206,9 @@ impl UpdateCheck {
             };
             return m
                 .button("download-update", label, true)
+                .hover(move|s|s.bg(hover))
+                .bg(cx.theme().primary)
+                .text_color(cx.theme().primary_foreground)
                 .flex_row_reverse()
                 .disabled(release.installer().is_err())
                 .child(Icon::from(IconName::Download).size(m.dp(16.)))
@@ -216,6 +226,9 @@ impl UpdateCheck {
                 .into_any_element();
         }
         m.button("check-update", "检查更新", true)
+            .hover(move|s|s.bg(hover))
+            .bg(cx.theme().primary)
+            .text_color(cx.theme().primary_foreground)
             .flex_row_reverse()
             .child(Icon::from(IconName::RefreshCw).size(m.dp(16.)))
             .on_click(cx.listener(|s, _, _, cx| s.query(cx)))

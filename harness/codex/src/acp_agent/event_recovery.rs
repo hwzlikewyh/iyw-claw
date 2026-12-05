@@ -58,15 +58,17 @@ async fn load_turns(
     let mut visited = BTreeSet::new();
     let mut recovered = Vec::new();
     loop {
-        let page = upstream.history_page(thread, json!({ "method": "thread/turns/list", "params": {
+        let mut page = upstream.history_page(thread, json!({ "method": "thread/turns/list", "params": {
             "threadId": thread, "limit": PAGE_SIZE, "cursor": cursor, "sortDirection": "desc", "itemsView": "notLoaded",
         } })).await?;
-        let turns = page["data"]
-            .as_array()
+        let turns = page
+            .get_mut("data")
+            .and_then(Value::as_array_mut)
             .ok_or_else(|| invalid("turn recovery has no data"))?;
-        for turn in turns {
-            recovered.push(turn.clone());
-            if expected.is_none_or(|id| turn["id"] == id) {
+        for turn in turns.drain(..) {
+            let reached_anchor = expected.is_none_or(|id| turn["id"] == id);
+            recovered.push(turn);
+            if reached_anchor {
                 recovered.reverse();
                 return Ok(recovered);
             }
@@ -94,18 +96,20 @@ pub(super) async fn load_items(
     let mut visited = BTreeSet::new();
     let mut items = Vec::new();
     loop {
-        let page = upstream.history_page(thread, json!({ "method": "thread/items/list", "params": {
+        let mut page = upstream.history_page(thread, json!({ "method": "thread/items/list", "params": {
             "threadId": thread, "turnId": turn, "cursor": cursor, "limit": PAGE_SIZE, "sortDirection": "asc",
         } })).await?;
-        let entries = page["data"]
-            .as_array()
+        let entries = page
+            .get_mut("data")
+            .and_then(Value::as_array_mut)
             .ok_or_else(|| invalid("item recovery has no data"))?;
         for entry in entries {
+            let same_turn = entry["turnId"] == turn;
             let item = entry
-                .get("item")
-                .filter(|_| entry["turnId"] == turn)
+                .get_mut("item")
+                .filter(|_| same_turn)
                 .ok_or_else(|| invalid("recovery item belongs to another turn"))?;
-            items.push(item.clone());
+            items.push(item.take());
         }
         let Some(next) = page["nextCursor"].as_str() else {
             return Ok(items);

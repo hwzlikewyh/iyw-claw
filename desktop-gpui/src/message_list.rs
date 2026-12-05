@@ -62,6 +62,8 @@ impl Workspace {
                             .w_full()
                             .min_w_0()
                             .child(row)
+                            .child(turn.completion_notice(workspace, cx.weak_entity(), cx))
+                            .child(workspace.reply_artifact_cards(turn.artifact_references(),cx))
                             .child(turn.footer(workspace, target, w, cx))
                             .into_any_element()
                     } else {
@@ -153,10 +155,22 @@ impl Workspace {
         }
         if self.draw_activity_border {
             live = live.child(crate::working_mark::header(
-                (agent, &self.activity_label),
+                (agent, &self.composer_activity),
                 w,
                 cx,
             ));
+        } else if !self.tail.is_empty() && !self.streaming {
+            live = live.child(crate::working_mark::identity(agent, cx));
+        }
+        if !self.streaming && !self.pending && !self.busy && self.tail.is_empty() {
+            if let Some(outcome) = self.history.unrendered_outcome() {
+                live = live.child(crate::working_mark::identity(agent, cx))
+                    .child(crate::turn_completion::notice(
+                        outcome,
+                        Some((host.workspace.clone(), self.epoch, self.cards.waiting())),
+                        cx,
+                    ));
+            }
         }
         live.child(self.tail.render((self.streaming, host), w, cx))
     }

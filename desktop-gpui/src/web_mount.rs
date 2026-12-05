@@ -4,6 +4,18 @@ use gpui_webview::WebView;
 type Builder = wry::WebViewBuilder<'static>;
 type ResultView = Result<WebView, String>;
 
+pub(crate) fn memory_target(view: &WebView, active: bool) {
+    #[cfg(windows)]
+    {
+        use wry::{MemoryUsageLevel, WebViewExtWindows};
+        let level = if active { MemoryUsageLevel::Normal } else { MemoryUsageLevel::Low };
+        // 旧版 WebView2 可能没有该接口；可见性和标签生命周期独立处理。
+        let _ = view.raw().set_memory_usage_level(level);
+    }
+    #[cfg(not(windows))]
+    let _ = (view, active);
+}
+
 pub fn browser(
     profile: std::path::PathBuf,
     configure: impl for<'a> FnOnce(wry::WebViewBuilder<'a>) -> wry::WebViewBuilder<'a> + 'static,

@@ -89,11 +89,6 @@ fn plugins(api: &Service, workspace: Option<String>) -> Result<Vec<Plugin>, Stri
             groups.entry(plugin.plugin_id.clone()).or_insert(plugin);
         }
     }
-    for plugin in groups.values_mut() {
-        if plugin.plugin_slug == "iyw-openfilm" {
-            plugin.label = "OpenFilm Studio".into();
-        }
-    }
     Ok(groups.into_values().collect())
 }
 
@@ -102,6 +97,7 @@ fn from_observation(value: &Value) -> Option<Plugin> {
     let slug = value["pluginSlug"].as_str()?.to_owned();
     let version = value["installedVersion"].as_str()?.to_owned();
     Some(Plugin {
+        app_key: String::new(),
         plugin_id: id,
         plugin_slug: slug.clone(),
         label: slug,

@@ -272,7 +272,7 @@ impl ReviewerRequest for PreparedReview {
                 .thread_extension_data
                 .insert(CheckpointRecovery {
                     requested: Arc::clone(&self.recovery_requested),
-                    history_version: session.session.clone_history().await.history_version(),
+                    history_version: session.session.history_version().await,
                     fresh_parent_checkpoint,
                 });
         } else {
@@ -298,7 +298,7 @@ impl ReviewerRequest for PreparedReview {
             && !matches!(kind, GuardianReviewSessionKind::EphemeralForked)
         {
             let items = session.session.guardian_fork_history().await;
-            let history_version = session.session.clone_history().await.history_version();
+            let history_version = session.session.history_version().await;
             Some((items, history_version, session.state.lock().await))
         } else {
             None

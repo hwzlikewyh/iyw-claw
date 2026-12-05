@@ -23,7 +23,7 @@ pub(super) fn spawn(spec: &RuntimeLaunchSpec) -> Result<SpawnedPluginProcess, Pl
     apply_minimal_environment(&mut command, &root, &spec.plugin_data_dir, &workspace);
     apply_native_environment(&mut command, spec, &program)?;
     apply_plugin_parameters(&mut command, spec)?;
-    apply_account_environment(&mut command, &spec.plugin_data_dir)?;
+    apply_account_environment(&mut command, spec)?;
     command.current_dir(&workspace);
     if spec.runtime_kind != "binary" {
         command.arg(script_entrypoint(&spec.runtime_kind, &entrypoint)?);
@@ -85,9 +85,16 @@ fn apply_native_environment(
 
 fn apply_account_environment(
     command: &mut tokio::process::Command,
-    data: &Path,
+    spec: &RuntimeLaunchSpec,
 ) -> Result<(), PluginInvokeError> {
-    let home = data.join("home");
+    let home = spec.plugin_data_dir.join("home");
+    // Windows 的 Node 插件可能在 home 下继续拼接工作区哈希，SQLite 需要长路径形式。
+    #[cfg(windows)]
+    let home = if spec.runtime_kind == "node" {
+        canonical_directory(&spec.plugin_data_dir, "plugin data")?.join("home")
+    } else {
+        home
+    };
     for (key, path) in [
         ("HOME", home.clone()),
         ("USERPROFILE", home.clone()),

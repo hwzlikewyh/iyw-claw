@@ -67,7 +67,6 @@ enum Request {
 
 struct Host {
     id: String,
-    generation: u64,
     manager: BrowserSessionManager,
 }
 impl Host {
@@ -81,13 +80,12 @@ impl Host {
                 .map_err(|e| e.message)?;
         }
         let label = format!("gpui-{}", uuid::Uuid::new_v4());
-        let (id, generation, _) = state
+        let (id, _, _) = state
             .register_host(label, BrowserHostKind::Docked)
             .map_err(|e| e.message)?;
         drop(state);
         Ok(Self {
             id,
-            generation,
             manager,
         })
     }
@@ -119,14 +117,7 @@ impl Host {
                 }
                 self.activate(&ticket.tab_id).await
             }
-            Request::Visible { visible } => self
-                .manager
-                .state
-                .write()
-                .await
-                .heartbeat_host(&self.id, self.generation, visible)
-                .map(|_| ())
-                .map_err(|e| e.message),
+            Request::Visible { visible } => self.set_visible(visible).await,
             Request::Activate { tab } => self.activate(&tab).await,
             Request::Close { tab } if self.owns(&tab).await => self.close_tab(&tab).await,
             Request::Page { tab, url, title } if self.owns(&tab).await => {
@@ -146,11 +137,19 @@ impl Host {
         }
     }
     async fn activate(&self, id: &str) -> Result<(), String> {
-        self.manager
-            .state
-            .write()
-            .await
-            .activate_host_tab(&self.id, self.generation, id)
+        let mut state = self.manager.state.write().await;
+        // 新建／关闭标签会增加宿主代次，不能继续使用连接注册时的快照。
+        let generation = state.hosts.get(&self.id)
+            .ok_or("浏览器宿主已关闭，请重新打开浏览器")?.generation;
+        state.activate_host_tab(&self.id, generation, id)
+            .map(|_| ())
+            .map_err(|e| e.message)
+    }
+    async fn set_visible(&self, visible: bool) -> Result<(), String> {
+        let mut state = self.manager.state.write().await;
+        let generation = state.hosts.get(&self.id)
+            .ok_or("浏览器宿主已关闭，请重新打开浏览器")?.generation;
+        state.heartbeat_host(&self.id, generation, visible)
             .map(|_| ())
             .map_err(|e| e.message)
     }

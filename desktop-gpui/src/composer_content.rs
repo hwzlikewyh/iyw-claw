@@ -6,16 +6,38 @@ pub(crate) struct PromptDraft {
     pub content: InputContent,
     pub display: String,
     pub skill: Option<Skill>,
-    pub plugin: Option<crate::composer_plugin::Plugin>,
+    pub plugins: Vec<crate::composer_plugin::Plugin>,
     pub blocks: Vec<serde_json::Value>,
 }
 impl PromptDraft {
+    pub(crate) fn pending_display_blocks(&self) -> Vec<serde_json::Value> {
+        if self.content.tokens().is_empty() {
+            return vec![serde_json::json!({"type":"text","text":self.display})];
+        }
+        let text = crate::history_references::draft_text(&self.content);
+        vec![serde_json::json!({"type":"text","text":text})]
+    }
+    pub(crate) fn prepared_blocks(
+        &self,
+        api: &crate::service::Service,
+        target: (i32, &str, &str),
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let mut blocks = self.blocks.clone();
+        for (index, plugin) in self.plugins.iter().enumerate() {
+            let instruction = plugin.prepared_instruction(api, target)?;
+            let first = blocks.get_mut(index).filter(|block| block["type"] == "text"
+                && block["text"].as_str() == Some(plugin.instruction().as_str()))
+                .ok_or("插件提示已变化，请重新选择插件后发送")?;
+            first["text"] = instruction.into();
+        }
+        crate::attachment::wire_blocks(api, blocks)
+    }
     pub fn plain(text: &str) -> Self {
         Self {
             content: text.into(),
             display: text.into(),
             skill: None,
-            plugin: None,
+            plugins: Vec::new(),
             blocks: vec![serde_json::json!({"type":"text","text":text})],
         }
     }
@@ -27,7 +49,7 @@ impl PromptDraft {
             content: content.clone(),
             display: String::new(),
             skill: None,
-            plugin: None,
+            plugins: Vec::new(),
             blocks: vec![],
         };
         let mut cursor = 0;
@@ -40,11 +62,10 @@ impl PromptDraft {
                 knowledge.extend(selection.blocks()?);
             } else if let Some(file) = crate::attachment::Attachment::read(span.token()) {
                 output.display.push_str(span.token().text());
-                if file.image {
-                    let block = attachments
-                        .get(&file.id)
-                        .ok_or("图片附件已失效，请重新添加")?;
+                if let Some(block)=attachments.get(&file.id) {
                     output.blocks.push((**block).clone());
+                } else if file.image {
+                    return Err("图片附件已失效，请重新添加".into());
                 } else {
                     output.text_block(&file.prompt());
                 }
@@ -57,7 +78,9 @@ impl PromptDraft {
                 output.display.push_str(span.token().label());
             } else if let Some(plugin) = crate::composer_plugin::Plugin::read(span.token()) {
                 output.display.push_str(span.token().label());
-                output.plugin = Some(plugin);
+                if !output.plugins.iter().any(|p| p.plugin_id == plugin.plugin_id) {
+                    output.plugins.push(plugin);
+                }
             } else if let Some(skill) = Skill::from_token(span.token()) {
                 output.text_block(&format!(
                     "{}{}",
@@ -95,7 +118,7 @@ impl PromptDraft {
         output
             .blocks
             .retain(|b| b["type"] != "text" || b["text"] != "");
-        if let Some(plugin) = &output.plugin {
+        for plugin in output.plugins.iter().rev() {
             output.blocks.insert(
                 0,
                 serde_json::json!({"type":"text","text":plugin.instruction()}),

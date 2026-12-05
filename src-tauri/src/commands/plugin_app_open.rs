@@ -18,11 +18,37 @@ pub(crate) async fn open_core(
     )
     .await
     .map_err(|_| {
-        AppCommandError::configuration_invalid("Plugin app startup timed out")
-            .with_detail(format!("timeout_seconds={}", prepared.config.startup_timeout.as_secs()))
+        AppCommandError::configuration_invalid("Plugin app startup timed out").with_detail(format!(
+            "timeout_seconds={}",
+            prepared.config.startup_timeout.as_secs()
+        ))
     })??;
-    let html = resource_html(resource.0)?;
-    renew_lease(apps, prepared, html, resource.1)
+    let (resource, runtime) = resource;
+    let resource_meta = plugin_app_resource_meta::from_resource(
+        &resource,
+        &prepared.plugin,
+        &prepared.workspace.workspace_key,
+    );
+    let html = resource_html(resource)?;
+    let launch = renew_lease(apps, prepared, runtime)?;
+    // 读取资源期间可能已关页。关闭先写入数据库，再移除租约。
+    let active = crate::db::service::plugin_app_instance_service::is_active(
+        &db.conn,
+        &launch.instance_id,
+        launch.conversation_id,
+    )
+    .await;
+    if !matches!(active, Ok(true)) {
+        apps.discard_open(&launch);
+        active.map_err(AppCommandError::db)?;
+        return Err(AppCommandError::permission_denied("插件页面已关闭"));
+    }
+    Ok(PluginAppOpenResponse {
+        launch,
+        html,
+        host_version: env!("CARGO_PKG_VERSION").into(),
+        resource_meta,
+    })
 }
 
 struct PreparedOpen {
@@ -113,20 +139,14 @@ async fn read_app_resource(
 ) -> Result<
     (
         rmcp::model::ReadResourceResult,
-        Option<super::plugin_app_resource_meta::PluginAppResourceMeta>,
+        std::sync::Arc<crate::plugin_runtime::supervisor::RuntimeInstance>,
     ),
     AppCommandError,
 > {
-    let resource = router
-        .read_app_resource(app_read_request(prepared))
+    router
+        .open_page_resource(app_read_request(prepared))
         .await
-        .map_err(|error| AppCommandError::configuration_missing(error.message))?;
-    let metadata = plugin_app_resource_meta::from_resource(
-        &resource,
-        &prepared.plugin,
-        &prepared.workspace.workspace_key,
-    );
-    Ok((resource, metadata))
+        .map_err(|error| AppCommandError::configuration_missing(error.message))
 }
 
 fn app_read_request(prepared: &PreparedOpen) -> crate::plugin_runtime::types::PluginAppReadRequest {
@@ -146,11 +166,10 @@ fn app_read_request(prepared: &PreparedOpen) -> crate::plugin_runtime::types::Pl
 fn renew_lease(
     apps: &crate::plugin_runtime::app_host::PluginAppRegistry,
     prepared: PreparedOpen,
-    html: String,
-    resource_meta: Option<super::plugin_app_resource_meta::PluginAppResourceMeta>,
-) -> Result<PluginAppOpenResponse, AppCommandError> {
-    let launch = apps
-        .renew(crate::plugin_runtime::app_host::PluginAppLeaseInput {
+    runtime: std::sync::Arc<crate::plugin_runtime::supervisor::RuntimeInstance>,
+) -> Result<crate::plugin_runtime::app_host::PluginAppLaunch, AppCommandError> {
+    apps.renew_with_runtime(
+        crate::plugin_runtime::app_host::PluginAppLeaseInput {
             instance_id: prepared.instance.instance_id,
             conversation_id: prepared.instance.conversation_id,
             tool_call_id: prepared.instance.tool_call_id,
@@ -160,12 +179,8 @@ fn renew_lease(
             resource_uri: prepared.config.resource_uri,
             display_mode: prepared.mode,
             launch_payload: prepared.payload,
-        })
-        .map_err(|error| AppCommandError::configuration_missing(error.message))?;
-    Ok(PluginAppOpenResponse {
-        launch,
-        html,
-        host_version: env!("CARGO_PKG_VERSION").into(),
-        resource_meta,
-    })
+        },
+        Some(runtime),
+    )
+    .map_err(|error| AppCommandError::configuration_missing(error.message))
 }

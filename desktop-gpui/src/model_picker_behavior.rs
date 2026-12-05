@@ -19,7 +19,7 @@ impl ModelPicker {
         let colors = Colors::get(cx);
         let settings = self.model_settings(model, cx);
         let mut card = surface(colors)
-            .w(px(240.))
+            .w(rems(15.))
             .p_2()
             .child(
                 v_flex()
@@ -129,7 +129,7 @@ impl ModelPicker {
             .into_iter()
             .find(|s| Some(&s.id) == self.behavior.as_ref())?;
         let colors = Colors::get(cx);
-        let mut card = surface(colors).w(px(176.)).p_1().child(
+        let mut card = surface(colors).w(rems(11.)).p_1().child(
             div()
                 .px_2()
                 .py(px(6.))

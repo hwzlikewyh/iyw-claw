@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use sysinfo::{Pid, Process, System};
+use sysinfo::{MemoryRefreshKind, Pid, Process, ProcessRefreshKind, System, UpdateKind};
 
 use crate::acp::manager::ConnectionManager;
 use crate::acp::resource_governor::RuntimeSessionSnapshot;
@@ -161,7 +161,7 @@ fn system_memory_info(sys: &System) -> AppSystemMemoryInfo {
 }
 
 fn collect_processes(
-    sys: &System,
+    sys: &mut System,
     sessions: &[RuntimeSessionSnapshot],
     managed_browser_root: Option<Pid>,
 ) -> Vec<AppProcessInfo> {
@@ -170,6 +170,11 @@ fn collect_processes(
     if let Some(browser_root) = managed_browser_root {
         scoped_pids.extend(collect_descendant_pids(sys, browser_root));
     }
+    let pids: Vec<_> = scoped_pids.iter().copied().collect();
+    sys.refresh_pids_specifics(
+        &pids,
+        ProcessRefreshKind::new().with_cmd(UpdateKind::OnlyIfNotSet).with_memory(),
+    );
     let records = collect_records(sys, &scoped_pids);
     let mut classifications = classify_processes(&records, root_pid.as_u32());
     apply_runtime_classifications(&records, sessions, &mut classifications);
@@ -202,21 +207,34 @@ pub(super) fn collect_stats(
         crate::browser::ManagedBrowserProcessSnapshot,
     >,
 ) -> AppPerformanceStats {
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    let mut sys = System::new();
+    // Windows 的进程 CPU 刷新会初始化逻辑核数；此页无需为全机每个核心创建 PDH 计数器。
+    #[cfg(not(target_os = "windows"))]
+    sys.refresh_cpu_usage();
+    let cpu_sample = ProcessRefreshKind::new().with_cpu();
+    sys.refresh_processes_specifics(cpu_sample);
     std::thread::sleep(std::time::Duration::from_millis(
         PERFORMANCE_SAMPLE_INTERVAL_MS,
     ));
-    sys.refresh_all();
+    #[cfg(not(target_os = "windows"))]
+    sys.refresh_cpu_usage();
+    sys.refresh_processes_specifics(cpu_sample);
+    sys.refresh_memory_specifics(MemoryRefreshKind::new().with_ram());
 
     let system_memory = Some(system_memory_info(&sys));
     #[cfg(feature = "tauri-runtime")]
     let managed_browser_root = managed_browser
         .as_ref()
-        .and_then(|snapshot| performance_browser::validated_root_pid(&sys, snapshot));
+        .and_then(|snapshot| {
+            sys.refresh_process_specifics(
+                Pid::from_u32(snapshot.pid),
+                ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
+            );
+            performance_browser::validated_root_pid(&sys, snapshot)
+        });
     #[cfg(not(feature = "tauri-runtime"))]
     let managed_browser_root = None;
-    let processes = collect_processes(&sys, &sessions, managed_browser_root);
+    let processes = collect_processes(&mut sys, &sessions, managed_browser_root);
     #[cfg(feature = "tauri-runtime")]
     if let Some(root) = managed_browser_root {
         performance_browser::log_included_sample(root, &processes);

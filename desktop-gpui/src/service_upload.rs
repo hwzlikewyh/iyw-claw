@@ -37,7 +37,8 @@ impl Service {
             .read_json()
             .map_err(|_| "附件接口返回了无法读取的数据")?;
         if !(200..300).contains(&status) {
-            return Err(value["message"].as_str().unwrap_or("附件上传失败").into());
+            let message=value["message"].as_str().unwrap_or("附件上传失败");
+            return Err(crate::fusion_error::code(&value).map_or_else(||message.to_owned(),|code|format!("{code}\n{message}")));
         }
         Ok(value)
     }

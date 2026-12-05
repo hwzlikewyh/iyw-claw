@@ -2,7 +2,7 @@ use crate::{appearance::Colors, service::Service, workspace::Workspace};
 use gpui_kit::{
     assets::IconName,
     base::Button,
-    component::{h_flex, tooltip::Tooltip, Icon},
+    component::{h_flex, Icon, ElementExt},
     prelude::FluentBuilder,
     *,
 };
@@ -14,6 +14,8 @@ pub(crate) struct UiToggle {
     enabled: Option<bool>,
     busy: bool,
     error: Option<String>,
+    hover_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    hover: bool,
 }
 
 impl Workspace {
@@ -30,6 +32,8 @@ impl Workspace {
                 enabled: None,
                 busy: false,
                 error: None,
+                hover: false,
+                hover_bounds: Default::default(),
             };
             state.refresh(None, cx);
             cx.observe_window_activation(w, |s, w, cx| {
@@ -89,12 +93,12 @@ impl UiToggle {
 }
 
 impl Render for UiToggle {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let enabled = self.enabled.unwrap_or(false);
         let label = self.label();
-        let tooltip = label.clone();
-        Button::new("composer-intelligent-ui-toggle")
+        let bounds = self.hover_bounds.clone();
+        let button = Button::new("composer-intelligent-ui-toggle")
             .role(Role::Switch)
             .aria_toggled(if enabled {
                 gpui_kit::accesskit::Toggled::True
@@ -123,25 +127,51 @@ impl Render for UiToggle {
                 })
             })
             .child(self.content(cx))
-            .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx))
             .on_click(cx.listener(|s, _, _, cx| {
                 let change = if s.error.is_some() {
                     None
                 } else {
                     Some(!s.enabled.unwrap_or(false))
                 };
+                s.hover = false;
                 s.refresh(change, cx);
-            }))
+            }));
+        div().id("intelligent-ui-help-anchor").child(button)
+            .on_prepaint(move |rect, _, _| bounds.set(rect))
+            .on_hover(cx.listener(|s, over, _, cx| { s.hover = *over; cx.notify(); }))
+            .when(self.hover, |v| v.child(self.help(window)))
     }
 }
 
 impl UiToggle {
+    fn help(&self, window: &Window) -> impl IntoElement {
+        let bounds = self.hover_bounds.get();
+        let width = px(320.).min(window.viewport_size().width - px(12.));
+        let left = (bounds.center().x - width / 2.).max(px(6.)).min(window.viewport_size().width - width - px(6.));
+        let pointer = bounds.center().x - left;
+        let ink = rgb(0x0a0a0a);
+        let arrow = canvas(|_, _, _| (), move |b, _, w, _| {
+            let x = b.left() + pointer;
+            let mut path = PathBuilder::fill();
+            path.move_to(point(x - px(5.), b.top()));
+            path.line_to(point(x + px(5.), b.top()));
+            path.line_to(point(x, b.bottom()));
+            path.close();
+            if let Ok(path) = path.build() { w.paint_path(path, ink); }
+        }).w_full().h(px(4.));
+        let content = gpui_kit::component::v_flex().w(width).child(
+            gpui_kit::component::v_flex().w_full().rounded(px(16.)).px_3().py_1p5()
+                .text_xs().line_height(px(16.)).bg(ink).text_color(rgb(0xffffff))
+                .child(self.label()).child("对本机或服务器的所有会话生效，立即应用；关闭后保留已保存的选择。")
+        ).child(arrow);
+        deferred(anchored().anchor(Anchor::BottomLeft).position(point(left, bounds.top() - px(3.))).child(content)).with_priority(101)
+    }
     fn label(&self) -> String {
         self.error.clone().unwrap_or_else(|| {
             if self.enabled.unwrap_or(false) {
-                "关闭智能 UI"
+                "关闭 Intelligent UI"
             } else {
-                "开启智能 UI"
+                "开启 Intelligent UI"
             }
             .into()
         })

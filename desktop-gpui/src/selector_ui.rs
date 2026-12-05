@@ -97,6 +97,7 @@ impl Workspace {
                     .text_color(c.muted_fg),
             );
         Popover::new("model-picker")
+            .overlay_closable(false)
             .anchor(Anchor::BottomLeft)
             .trigger(trigger)
             .appearance(false)

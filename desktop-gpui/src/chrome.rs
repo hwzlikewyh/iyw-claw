@@ -23,6 +23,9 @@ pub(crate) fn logo() -> Arc<Image> {
     static IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
     IMAGE
         .get_or_init(|| {
+            #[cfg(target_os="windows")]
+            return Arc::new(Image::from_bytes(ImageFormat::Png,crate::desktop_brand::png().to_vec()));
+            #[cfg(not(target_os="windows"))]
             Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
                 include_bytes!("../../public/icon.svg").to_vec(),
@@ -37,7 +40,13 @@ pub(crate) fn brand() -> &'static str {
         let package: serde_json::Value = serde_json::from_str(include_str!("../../package.json"))
             .expect("valid package metadata");
         format!(
-            "原助理 v{}",
+            "{} v{}",
+            {
+                #[cfg(target_os="windows")]
+                {crate::desktop_brand::name()}
+                #[cfg(not(target_os="windows"))]
+                {"原助理"}
+            },
             package["version"].as_str().expect("package version")
         )
     })
@@ -61,6 +70,7 @@ impl Workspace {
                         .child(brand()),
                 )
                 .child(div().flex_1())
+                .when(!self.panes.secondary, |bar|bar.child(self.chrome_status(cx)))
                 .child(
                     Button::new("aux-panel")
                         .occlude()

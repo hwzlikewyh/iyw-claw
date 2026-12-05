@@ -1,4 +1,4 @@
-import type { pluginAppMessage, PluginAppResourceMeta } from "@/lib/api"
+import { pluginAppMessage, type PluginAppResourceMeta } from "@/lib/api"
 import type { getTransport } from "@/lib/transport"
 import type { PluginDownloadHandler } from "@/lib/plugin-app-download"
 import {
@@ -151,8 +151,8 @@ function authorizeMessage(
   context: MessageContext,
   params: unknown = context.message.params
 ): ReturnType<typeof pluginAppMessage> {
-  return context.transport.call("plugin_app_message", {
-    request: {
+  return pluginAppMessage(
+    {
       instanceId: context.launch.instanceId,
       leaseToken: context.launch.leaseToken,
       nonce: context.launch.nonce,
@@ -160,7 +160,8 @@ function authorizeMessage(
       id: context.message.id,
       params,
     },
-  })
+    context.transport
+  )
 }
 
 export function attachBridge(

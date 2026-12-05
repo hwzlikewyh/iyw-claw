@@ -46,6 +46,7 @@ pub(crate) struct Model {
     pub id: String,
     pub name: String,
     pub description: String,
+    pub display_group: Option<String>,
     pub icon: Option<String>,
     pub multiplier: Option<f64>,
     pub efforts: Vec<String>,
@@ -76,6 +77,7 @@ impl Model {
                         .trim()
                         .into(),
                     description: raw["description"].as_str().unwrap_or("").trim().into(),
+                    display_group: raw["display_group"].as_str().map(|s| s.trim().to_owned()),
                     icon: raw["icon_url"]
                         .as_str()
                         .map(str::trim)

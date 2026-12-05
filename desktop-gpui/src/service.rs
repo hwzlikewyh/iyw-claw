@@ -22,6 +22,10 @@ pub struct Project {
     pub parent_id: Option<i32>,
     pub git_branch: Option<String>,
     #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub default_agent_type: Option<String>,
+    #[serde(default)]
     pub kind: String,
 }
 
@@ -143,6 +147,9 @@ impl Service {
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or("服务请求失败");
+            if let Some(code)=crate::fusion_error::code(&error){
+                return Err(format!("{code}\n{}",message.chars().take(250).collect::<String>()));
+            }
             if command.starts_with("iyw_account_") {
                 return Err(message.chars().take(250).collect());
             }
@@ -164,6 +171,8 @@ impl Service {
             .post(format!("{}/api/{}", self.origin, command))
             .header("Authorization", format!("Bearer {}", self.token));
         let request = match command {
+            "inspect_request_host" => request.config()
+                .timeout_global(Some(Duration::from_secs(10))).build(),
             "acp_side_question" => request.config().timeout_global(Some(Duration::from_secs(
                 if data["request"]["action"] == "ask" { 210 } else { 20 }
             ))).build(),
@@ -207,9 +216,21 @@ impl Service {
         Ok((status, bytes))
     }
 
-    pub fn catalog(&self) -> Result<Catalog, String> {
-        let projects = self.call("list_open_folder_details", json!({}))?;
-        let mut agents: Vec<Agent> = self.call("acp_list_agents", json!({}))?;
+    pub(crate) fn read_async<T: DeserializeOwned + Send + 'static>(
+        &self,
+        executor: &gpui_kit::BackgroundExecutor,
+        command: &'static str,
+        input: Value,
+    ) -> gpui_kit::Task<Result<T, String>> {
+        let api = self.clone();
+        executor.spawn(async move { api.call(command, input) })
+    }
+
+    pub async fn catalog(&self, executor: &gpui_kit::BackgroundExecutor) -> Result<Catalog, String> {
+        let projects = self.read_async(executor, "list_open_folder_details", json!({}));
+        let agents = self.read_async(executor, "acp_list_agents", json!({}));
+        let projects = projects.await?;
+        let mut agents: Vec<Agent> = agents.await?;
         agents.retain(|agent| agent.enabled);
         Ok(Catalog { projects, agents })
     }

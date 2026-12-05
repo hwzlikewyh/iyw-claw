@@ -12,6 +12,13 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(
     crate::commands::plugin_apps::PLUGIN_APP_DEFAULT_STARTUP_TIMEOUT_SEC,
 );
 
+// GPUI 复用仅监听回环地址的本机服务，插件能力仍由后端安装配置决定。
+pub(super) fn desktop_host_available() -> bool {
+    cfg!(feature = "tauri-runtime")
+        || (std::env::var("IYW_GPUI_BROWSER_HOST").as_deref() == Ok("1")
+            && std::env::var("IYW_CLAW_HOST").as_deref() == Ok("127.0.0.1"))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenStudioRequest {
@@ -30,7 +37,7 @@ pub async fn open_studio_core(
     db: &crate::db::AppDatabase,
     request: OpenStudioRequest,
 ) -> Result<OpenStudioResponse, AppCommandError> {
-    if !cfg!(feature = "tauri-runtime") {
+    if !desktop_host_available() {
         return Err(AppCommandError::permission_denied(
             "OpenFilm Studio can only be opened from the desktop app",
         ));

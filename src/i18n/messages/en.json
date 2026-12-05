@@ -328,6 +328,7 @@
     "dependencyBlocked": "Resolve this dependency first"
   },
   "PluginPreparation": {
+    "editorAfterFirstMessage": "{name} was added to your draft. The editor will open when you send the first message.",
     "configurationTitle": "Configure plugin parameters",
     "configurationHint": "Parameters apply to this account, organization and project. Secrets use secure storage and are never sent to the market. Saving closes the previous runtime and requires another check.",
     "secretKeep": "Saved securely; leave blank to keep",

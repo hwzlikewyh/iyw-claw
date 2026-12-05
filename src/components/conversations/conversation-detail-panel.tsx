@@ -80,6 +80,7 @@ import { WelcomeHero } from "@/components/chat/welcome-hero"
 import {
   pluginDraftVisible,
   usePluginComposerContext,
+  pluginPrompt,
 } from "@/lib/plugin-composer-context"
 import { prepareDeferredPluginForSend } from "@/lib/plugin-send-preparation"
 import { WelcomeLayout } from "@/components/chat/welcome-layout"
@@ -2650,9 +2651,7 @@ const ConversationTabView = memo(function ConversationTabView({
       }
 
       const pluginContext = usePluginComposerContext.getState().entries[tabId]
-      const deferredPlugin = pluginContext?.deferred
-        ? pluginContext.selected
-        : undefined
+      const deferredPlugin = pluginContext?.plugins?.filter((p) => p.deferred)
       const persistedId = dbConvIdRef.current
       if (persistedId) {
         // Existing-tab path: row already exists, send immediately with the
@@ -2661,17 +2660,25 @@ const ConversationTabView = memo(function ConversationTabView({
         rememberSubmittedDraft(draft, selectedModeIdArg)
         const sending = prepareDeferredPluginForSend(tabId, deferredPlugin)
           .then(() =>
-            lifecycleSend(draft, selectedModeIdArg, {
-              folderId,
-              conversationId: persistedId,
-              // The backend echoes this as the broadcast UserMessage's message_id,
-              // so viewers' synthesized user turn dedups against our own optimistic
-              // turn by exact id (and never suppresses a different sender's prompt).
-              clientMessageId: optimisticTurn.id,
-              onTurnInProgress,
-              onModeError: onModeRejected,
-              onError: onSendError,
-            })
+            lifecycleSend(
+              pluginPrompt(
+                tabId,
+                draft,
+                sendOwnTab?.agentType === "codex" ? "$" : "/"
+              ),
+              selectedModeIdArg,
+              {
+                folderId,
+                conversationId: persistedId,
+                // The backend echoes this as the broadcast UserMessage's message_id,
+                // so viewers' synthesized user turn dedups against our own optimistic
+                // turn by exact id (and never suppresses a different sender's prompt).
+                clientMessageId: optimisticTurn.id,
+                onTurnInProgress,
+                onModeError: onModeRejected,
+                onError: onSendError,
+              }
+            )
           )
           .catch((error) => {
             onSendError(error)
@@ -2796,14 +2803,22 @@ const ConversationTabView = memo(function ConversationTabView({
             return false
           }
           rememberSubmittedDraft(draft, selectedModeIdArg)
-          const accepted = await lifecycleSend(draft, selectedModeIdArg, {
-            folderId: sendFolderId,
-            conversationId: newConversationId,
-            clientMessageId: optimisticTurn.id,
-            onTurnInProgress,
-            onModeError: onModeRejected,
-            onError: onSendError,
-          })
+          const accepted = await lifecycleSend(
+            pluginPrompt(
+              tabId,
+              draft,
+              sendOwnTab?.agentType === "codex" ? "$" : "/"
+            ),
+            selectedModeIdArg,
+            {
+              folderId: sendFolderId,
+              conversationId: newConversationId,
+              clientMessageId: optimisticTurn.id,
+              onTurnInProgress,
+              onModeError: onModeRejected,
+              onError: onSendError,
+            }
+          )
           return needsImageFallback
             ? onImageAnalysisRejected(accepted)
             : accepted || turnBounced || transientConnectionBounced

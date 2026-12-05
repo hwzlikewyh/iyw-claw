@@ -5,6 +5,12 @@ use gpui_kit::*;
 use std::collections::HashMap;
 
 pub struct Workspace {
+    pub(crate) panes: crate::conversation_panes::Panes,
+    pub(crate) fork_available: bool,
+    pub(crate) fork_pending: bool,
+    pub(crate) network:crate::network_panel::Network,
+    pub(crate) title_popover:crate::title_popover::TitlePopover,
+    pub(crate) space_picker:crate::chrome_workspace_switch::SpacePicker,
     pub(crate) runtime_settings: Option<Entity<crate::workspace_settings::RuntimeEnvironment>>,
     pub(crate) settings_window: Option<crate::workspace_settings::SettingsWindow>,
     pub(crate) plugin_windows: Vec<(String, AnyWindowHandle)>,
@@ -46,9 +52,10 @@ pub struct Workspace {
     pub draw_activity_border: bool,
     pub can_send_draft: bool,
     pub activity_label: String,
+    pub(crate) composer_activity: Entity<crate::composer_activity::Activity>,
+    pub(crate) reply_artifacts: crate::reply_artifacts::Artifacts,
     pub visible: bool,
     pub watch: Option<Task<()>>,
-    pub badge_clock: std::rc::Rc<crate::running_badge::BadgeClock>,
     pub preview: Option<Preview>,
     pub(crate) browser: Option<Entity<crate::browser_panel::Browser>>,
     pub(crate) hovered_tool: Option<crate::conversation_tools::Tool>,
@@ -56,7 +63,7 @@ pub struct Workspace {
     pub(crate) auxiliary_open: bool,
     pub picking_agent: bool,
     pub page_request: Option<Entity<()>>,
-    pub page_view: Option<(String, Entity<gpui_webview::WebView>)>,
+    pub(crate) page_view: Option<(String, crate::workspace_pages::Page)>,
     pub dialog_count: usize,
     pub native_dialogs: Vec<Entity<crate::native_dialog::NativeDialog>>,
     pub file_task: Option<Task<()>>,
@@ -66,6 +73,12 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_view(false, window, cx)
+    }
+    pub(crate) fn new_view(pane: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(target_os="windows")]
+        if let Err(error)=crate::desktop_brand::apply(window,cx){eprintln!("设置品牌窗口图标失败：{error}");}
+        crate::sidebar_session_menu::load_favorites(cx);
         crate::display_preferences::Display::load(cx);
         crate::appearance::Preferences::load().apply(window, cx);
         cx.observe_window_appearance(window, |_, w, cx| {
@@ -83,7 +96,17 @@ impl Workspace {
             .err()
             .cloned()
             .unwrap_or_else(|| "正在加载工作区…".into());
+        let activity_owner=cx.weak_entity();
+        let composer_activity=cx.new(|_|crate::composer_activity::Activity::new(activity_owner));
         let mut this = Self {
+            composer_activity,
+            reply_artifacts:Default::default(),
+            panes: crate::conversation_panes::Panes::new(pane),
+            fork_available: false,
+            fork_pending: false,
+            network:Default::default(),
+            title_popover:Default::default(),
+            space_picker:Default::default(),
             runtime_settings: None,
             settings_window: None,
             plugin_windows: Vec::new(),
@@ -136,7 +159,6 @@ impl Workspace {
             preparation: None,
             cards: Default::default(),
             watch: None,
-            badge_clock: Default::default(),
             preview: None,
             browser: None,
             hovered_tool: None,
@@ -159,7 +181,7 @@ impl Workspace {
                     let content = draft.read(cx).content();
                     let side = crate::side_question::parse(crate::side_question::command_text(&content)).is_some();
                     if !side { s.prepare_session(cx); }
-                    let enabled = !content.text().trim().is_empty();
+                    let enabled = crate::composer_plugin::has_input(&content);
                     let next_sources: Vec<_> = content
                         .tokens()
                         .iter()
@@ -193,9 +215,10 @@ impl Workspace {
             }
         })
         .detach();
-        cx.observe_window_visibility(window, |this, visibility, _, cx| {
+        cx.observe_window_visibility(window, |this, visibility, window, cx| {
             this.visible = visibility.is_visible();
             if !this.visible {
+                this.close_title_popover(window,cx);
                 this.watch.take();
                 this.preparation = None;
             } else if let (Some(id), Some(binding)) = (
@@ -207,10 +230,13 @@ impl Workspace {
             cx.notify();
         })
         .detach();
-        this.bind_settings_lifetime(window, cx);
         this.load_home(cx);
-        this.init_update_check(cx);
-        this.setup_account(window, cx);
+        if !pane {
+            this.bind_settings_lifetime(window, cx);
+            this.init_update_check(cx);
+            this.watch_latency(cx);
+            this.setup_account(window, cx);
+        }
         this
     }
 
@@ -261,6 +287,9 @@ impl Workspace {
             .drafts
             .values()
             .chain(self.tabs.draft.iter().map(|tab| &tab.input))
+            .chain(self.delivery.drafts())
+            .chain(self.tabs.failures.values().chain(std::iter::once(&self.failure))
+                .filter_map(|failure| failure.last_prompt.as_ref().map(|draft| &draft.content)))
             .chain(std::iter::once(&current))
             .flat_map(|content| content.tokens())
             .filter_map(|span| crate::attachment::Attachment::read(span.token()))
@@ -270,10 +299,19 @@ impl Workspace {
     }
 
     pub fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_task.take();
+        self.preview.take();
+        self.reply_artifacts=Default::default();
+        self.composer_activity.update(cx,|s,cx|s.reset(cx));
         self.preparation = None;
         self.page_request.take();
         self.page_view.take();
         let id = self.tab_id();
+        self.failure.retry.timer.take();
+        self.failure.diagnostics.cancel();
+        if let Some(id) = id.filter(|id| self.tabs.order.contains(&Some(*id))) {
+            self.tabs.completions.insert(id, std::mem::take(&mut self.history.completions));
+        }
         if self.tabs.order.contains(&id) && self.failure.last_prompt.is_some() {
             self.tabs
                 .failures
@@ -289,6 +327,8 @@ impl Workspace {
         self.uploading = false;
         self.watch.take();
         self.connection = None;
+        self.fork_available = false;
+        self.fork_pending = false;
         self.snapshot_after = None;
         self.session_usage = Default::default();
         self.delivery.reset();
@@ -320,9 +360,10 @@ impl Workspace {
         if !self.register_tab(None, cx) {
             return;
         }
-        self.restore_draft(window, cx);
-        self.home.independent = false;
-        self.project = Some(project);
+        let agent = project.default_agent_type.as_ref()
+            .filter(|key| self.agents.iter().any(|a| a.enabled && &a.agent_type == *key))
+            .cloned().unwrap_or_else(|| self.selector_scope().0);
+        self.restore_draft_in(Some((Some(project), agent)), window, cx);
         self.rebuild_tree();
         cx.notify();
     }
@@ -348,15 +389,18 @@ impl Workspace {
             .remove(&Some(item.id))
             .unwrap_or_default();
         self.selected = Some(item.clone());
+        self.history.completions = self.tabs.completions.remove(&item.id).unwrap_or_default();
         self.load_models(false, cx);
         self.status = "正在打开会话…".into();
         self.load_history(false, cx);
+        let epoch = self.epoch;
         self.run(
             cx,
             move |api| api.find(&item).map(|v| (item.id, v)),
-            |this, result, cx| {
+            move |this, result, cx| {
                 if let Ok((id, Some(binding))) = result {
-                    if this.active(id) {
+                    if this.epoch == epoch && this.active(id) && this.connection.is_none()
+                        && !this.busy && !this.pending {
                         this.observe(id, binding, cx);
                     }
                 }

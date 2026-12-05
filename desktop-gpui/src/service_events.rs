@@ -10,13 +10,10 @@ const BATCH_LIMIT: usize = 64;
 pub(crate) struct Events {
     socket: WebSocket<TcpStream>,
     subscription: String,
+    pending_error: Option<String>,
 }
 impl Service {
-    pub(crate) fn event_stream(
-        &self,
-        connection: &str,
-        since: Option<u64>,
-    ) -> Result<Events, String> {
+    pub(crate) fn notification_socket(&self) -> Result<WebSocket<TcpStream>, String> {
         let url = url::Url::parse(&self.origin).map_err(|_| "本机服务地址无效")?;
         let port = url.port().ok_or("本机服务端口缺失")?;
         let endpoint = SocketAddr::from(([127, 0, 0, 1], port));
@@ -54,6 +51,14 @@ impl Service {
             .get_mut()
             .set_read_timeout(Some(READ_TIMEOUT))
             .map_err(|e| e.to_string())?;
+        Ok(socket)
+    }
+    pub(crate) fn event_stream(
+        &self,
+        connection: &str,
+        since: Option<u64>,
+    ) -> Result<Events, String> {
+        let mut socket = self.notification_socket()?;
         let subscription = uuid::Uuid::new_v4().to_string();
         socket
             .send(Message::Text(
@@ -66,52 +71,72 @@ impl Service {
         Ok(Events {
             socket,
             subscription,
+            pending_error: None,
         })
     }
 }
 impl Events {
     /// 一次读取最多一帧预算的数据；仅在有输出时唤醒 UI，不积累无界队列。
     pub(crate) fn read_batch(&mut self) -> Result<Vec<Value>, String> {
+        if let Some(error) = self.pending_error.take() {
+            return Err(error);
+        }
         let mut frames = Vec::new();
         let mut bytes = 0;
         let started = std::time::Instant::now();
         for _ in 0..BATCH_LIMIT {
-            match self.socket.read() {
-                Ok(Message::Text(text)) => {
-                    bytes += text.len();
-                    let value: Value =
-                        serde_json::from_str(&text).map_err(|_| "实时事件格式无效")?;
-                    if value["subscription_id"] == self.subscription {
-                        frames.push(value);
-                    }
+            match self.read_frame(&mut frames, &mut bytes) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => {
+                    self.pending_error = Some(error);
+                    break;
                 }
-                Ok(Message::Close(_)) => return Err("实时通道已关闭".into()),
-                Ok(Message::Ping(_)) => {
-                    self.socket.flush().map_err(|_| "实时心跳失败")?;
-                }
-                Ok(_) => {}
-                Err(tungstenite::Error::Io(error))
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    break
-                }
-                Err(_) => return Err("实时通道读取失败".into()),
             }
             if bytes >= FRAME_LIMIT || started.elapsed() >= Duration::from_millis(16) {
                 break;
             }
-            self.socket
-                .get_mut()
-                .set_nonblocking(true)
-                .map_err(|e| e.to_string())?;
+            if let Err(error) = self.socket.get_mut().set_nonblocking(true) {
+                self.pending_error = Some(error.to_string());
+                break;
+            }
         }
-        self.socket
-            .get_mut()
-            .set_nonblocking(false)
-            .map_err(|e| e.to_string())?;
+        if let Err(error) = self.socket.get_mut().set_nonblocking(false) {
+            self.pending_error.get_or_insert_with(|| error.to_string());
+        }
+        // 先交付本批已收到的完成事件，下一批再通知断线或解析失败。
+        if frames.is_empty() {
+            if let Some(error) = self.pending_error.take() {
+                return Err(error);
+            }
+        }
         Ok(frames)
+    }
+
+    fn read_frame(&mut self, frames: &mut Vec<Value>, bytes: &mut usize) -> Result<bool, String> {
+        match self.socket.read() {
+            Ok(Message::Text(text)) => {
+                *bytes += text.len();
+                let value: Value = serde_json::from_str(&text).map_err(|_| "实时事件格式无效")?;
+                if value["subscription_id"] == self.subscription {
+                    frames.push(value);
+                }
+            }
+            Ok(Message::Close(_)) => return Err("实时通道已关闭".into()),
+            Ok(Message::Ping(_)) => {
+                self.socket.flush().map_err(|_| "实时心跳失败")?;
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(false)
+            }
+            Err(_) => return Err("实时通道读取失败".into()),
+        }
+        Ok(true)
     }
 }

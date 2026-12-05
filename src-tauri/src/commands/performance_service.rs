@@ -1,4 +1,7 @@
 use crate::acp::manager::ConnectionManager;
+use crate::db::entities::conversation;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use std::collections::{BTreeSet, HashMap};
 
 use super::{collect_stats, AppPerformanceStats};
 
@@ -37,14 +40,24 @@ async fn hydrate_conversation_titles(
     db: &sea_orm::DatabaseConnection,
     stats: &mut AppPerformanceStats,
 ) {
-    for session in &mut stats.agent_sessions {
-        let Some(conversation_id) = session.conversation_id else {
-            continue;
-        };
-        if let Ok(conversation) =
-            crate::db::service::conversation_service::get_by_id(db, conversation_id).await
-        {
-            session.conversation_title = conversation.title;
+    const IDS_PER_QUERY: usize = 500;
+    let ids: BTreeSet<_> = stats.agent_sessions.iter().filter_map(|s| s.conversation_id).collect();
+    let ids: Vec<_> = ids.into_iter().collect();
+    let mut titles = HashMap::new();
+    for batch in ids.chunks(IDS_PER_QUERY) {
+        let result = conversation::Entity::find()
+            .select_only()
+            .columns([conversation::Column::Id, conversation::Column::Title])
+            .filter(conversation::Column::Id.is_in(batch.iter().copied()))
+            .filter(conversation::Column::DeletedAt.is_null())
+            .into_tuple::<(i32, Option<String>)>()
+            .all(db)
+            .await;
+        if let Ok(rows) = result {
+            titles.extend(rows);
         }
+    }
+    for session in &mut stats.agent_sessions {
+        session.conversation_title = session.conversation_id.and_then(|id| titles.get(&id)?.clone());
     }
 }

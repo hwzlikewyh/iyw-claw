@@ -19,9 +19,6 @@ pub(crate) fn render(
     w: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    if let Some(file) = crate::attachment::Attachment::read(token.token()) {
-        return crate::attachment_badge::render(&file, token, w, cx);
-    }
     if crate::composer_sources::source(token.token()).is_some() {
         return div().w(px(0.)).h(px(0.)).overflow_hidden().into_any_element();
     }

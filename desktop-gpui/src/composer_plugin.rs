@@ -1,14 +1,40 @@
 use crate::{service::Service, workspace::Workspace};
-use gpui_kit::{component::input::InlineToken, *};
+use gpui_kit::{component::input::{InlineToken, InputContent}, *};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub(crate) const PREFIX: &str = "plugin:";
+
+pub(crate) fn retained(content: &InputContent) -> InputContent {
+    let mut text = String::new();
+    let mut tokens = Vec::new();
+    for span in content.tokens().iter().filter(|s| s.token().id().starts_with(PREFIX)) {
+        let start = text.len();
+        text.push_str(span.token().text());
+        tokens.push((start..text.len(), span.token().clone()));
+        text.push(' ');
+    }
+    tokens.into_iter().fold(InputContent::new(text), |draft, (range, token)| {
+        draft.with_token(range, token).expect("range is exactly the plugin token")
+    })
+}
+
+pub(crate) fn has_input(content: &InputContent) -> bool {
+    let text = content.text();
+    let mut end = 0;
+    for span in content.tokens().iter().filter(|s| s.token().id().starts_with(PREFIX)) {
+        if !text[end..span.range().start].trim().is_empty() { return true; }
+        end = span.range().end;
+    }
+    !text[end..].trim().is_empty()
+}
 #[path = "composer_plugin_skills.rs"]
 mod skills;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Plugin {
+    #[serde(default)]
+    pub app_key: String,
     pub plugin_id: String,
     pub plugin_slug: String,
     pub version: String,
@@ -23,6 +49,20 @@ impl Plugin {
             "本次使用插件 {}（{}），请通过当前会话已授权的该插件能力处理以下任务。",
             self.label, self.plugin_slug
         )
+    }
+    pub(crate) fn prepared_instruction(
+        &self,
+        api: &Service,
+        target: (i32, &str, &str),
+    ) -> Result<String, String> {
+        let (conversation, agent, workspace) = target;
+        let instruction = skills::instruction(self, api, (agent, workspace))?;
+        let view = api.call(
+            "plugin_preparation_get",
+            json!({"input":{"marketSkillId":self.plugin_id,"conversationId":conversation}}),
+        )?;
+        self.require_ready(&view)?;
+        Ok(instruction)
     }
     fn valid(&self) -> bool {
         !self.plugin_id.is_empty()
@@ -61,13 +101,18 @@ impl Plugin {
             view=api.call("plugin_preparation_approve",json!({"input":{"marketSkillId":self.plugin_id,"conversationId":conversation,"contextToken":token}}))?;
             self.check_installation(&view)?;
         }
+        self.require_ready(&view)?;
+        skills::prepare(self, api, (agent, workspace))
+    }
+    fn require_ready(&self, view: &Value) -> Result<(), String> {
+        self.check_installation(view)?;
         if !matches!(view["state"].as_str(), Some("unchecked" | "legacy")) {
             return Err(format!(
                 "插件尚未准备就绪，请在插件设置中检查配置（{}）",
                 view["state"].as_str().unwrap_or("unknown")
             ));
         }
-        skills::prepare(self, api, (agent, workspace))
+        Ok(())
     }
     fn check_installation(&self, view: &Value) -> Result<(), String> {
         if view["slug"] != self.plugin_slug || view["installedVersion"] != self.version {
@@ -112,7 +157,7 @@ impl Workspace {
             .read(cx)
             .tokens()
             .iter()
-            .find(|span| Plugin::read(span.token()).is_some())
+            .find(|span| Plugin::read(span.token()).is_some_and(|p| p.plugin_id == plugin.plugin_id))
             .map(|span| span.range());
         let id = format!(
             "{PREFIX}{}",
@@ -128,7 +173,7 @@ impl Workspace {
                     .map_err(|e| e.to_string())?;
             } else {
                 input
-                    .replace_with_token(token, w, cx)
+                    .replace_range_with_token(0..0, token, w, cx)
                     .map_err(|e| e.to_string())?;
                 input.replace(" ", w, cx);
             }

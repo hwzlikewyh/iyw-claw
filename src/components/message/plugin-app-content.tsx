@@ -21,12 +21,14 @@ type PluginAppContentProps = {
   instanceId: string
   toolCallId: string
   conversationId: number
+  nativeView?: string
 }
 
 export function PluginAppContent({
   instanceId,
   toolCallId,
   conversationId,
+  nativeView,
 }: PluginAppContentProps) {
   const t = useTranslations("Folder.chat.contentParts.pluginApp")
   const [inlineReady, setInlineReady] = useState(false)
@@ -55,6 +57,15 @@ export function PluginAppContent({
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [fullscreen, setFullscreen])
+
+  useEffect(() => {
+    const ipc = (window as Window & { ipc?: { postMessage: (message: string) => void } }).ipc
+    if (!nativeView || !ipc) return
+    ipc.postMessage(JSON.stringify({ view: nativeView, instanceId, conversationId, fullscreen }))
+    const leave = () => setFullscreen(false)
+    window.addEventListener("gpui-inline-exit", leave)
+    return () => window.removeEventListener("gpui-inline-exit", leave)
+  }, [nativeView, instanceId, conversationId, fullscreen, setFullscreen])
 
   if (state.status === "loading") {
     return (

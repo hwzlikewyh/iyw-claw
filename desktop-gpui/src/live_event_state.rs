@@ -1,13 +1,30 @@
 use serde_json::{json, Value};
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Default)]
 pub(crate) struct LiveEvents {
     pub data: Value,
-    pub cursor: Option<u64>,
+    cursor: Option<u64>,
+    received: Rc<Cell<Option<u64>>>,
+    completed_seq: Option<u64>,
+    first_response: Option<(i64,i64)>,
+    timing_gap: bool,
     appended_text: String,
     text_only: bool,
+    pub completed: Vec<crate::turn_completion::Completion>,
 }
 impl LiveEvents {
+    pub fn new(received: Rc<Cell<Option<u64>>>) -> Self {
+        Self { received, ..Default::default() }
+    }
+
+    pub fn replay_from(&self) -> Option<u64> {
+        self.received.get()
+    }
+
+    pub fn caught_up(&self) -> bool {
+        self.cursor.is_none_or(|cursor| self.replay_from().is_some_and(|seq| seq >= cursor))
+    }
     pub fn begin_batch(&mut self) {
         self.appended_text.clear();
         self.text_only = self.data["status"] == "prompting"
@@ -26,8 +43,16 @@ impl LiveEvents {
         ))
     }
     pub fn snapshot(&mut self, data: Value) {
+        if self.cursor!=data["event_seq"].as_u64() && data["live_message"]["content"].as_array().is_some_and(|v|!v.is_empty())
+            && self.first_response.is_none_or(|(start,_)|Some(start)!=crate::turn_completion::millis(&data["activity"]["started_at"])){
+            self.timing_gap=true;
+        }
         self.text_only = false;
         self.cursor = data["event_seq"].as_u64();
+        // 首次仅能取得 HTTP 快照时，从该基点开始保留后续重放机会。
+        if self.replay_from().is_none() {
+            self.received.set(self.cursor);
+        }
         self.data = data;
     }
     pub fn apply(&mut self, frame: Value, connection: &str) -> (bool, bool) {
@@ -35,6 +60,7 @@ impl LiveEvents {
             Some("snapshot") if frame["connection_id"] == connection => {
                 let mut data = frame["snapshot"].clone();
                 data["event_seq"] = frame["event_seq"].clone();
+                self.received.set(frame["event_seq"].as_u64());
                 self.snapshot(data);
                 (true, false)
             }
@@ -58,6 +84,17 @@ impl LiveEvents {
         let Some(seq) = event["seq"].as_u64() else {
             return (false, true);
         };
+        self.received.set(Some(self.replay_from().map_or(seq, |old| old.max(seq))));
+        self.observe_timing(event);
+        // HTTP 快照可以先于 WebSocket 到达，终态有独立的去重游标。
+        if self.completed_seq.is_none_or(|old| seq > old) {
+            if let Some(mut completion) = crate::turn_completion::Completion::from_event(event, &self.data) {
+                completion.first_response_ms=self.first_response.filter(|(start,_)|*start==completion.started).map(|(_,ms)|ms);
+                self.text_only = false;
+                self.completed_seq = Some(seq);
+                self.completed.push(completion);
+            }
+        }
         if self.cursor.is_some_and(|cursor| seq <= cursor) {
             return (false, false);
         }
@@ -87,6 +124,21 @@ impl LiveEvents {
         }
         self.cursor = Some(seq);
         (true, false)
+    }
+    fn observe_timing(&mut self,event:&Value) {
+        use crate::turn_completion::millis;
+        if event["type"]=="user_message"{self.timing_gap=false;return;}
+        let activity=&event["activity"];
+        let Some(start)=millis(&activity["started_at"]) else{return};
+        let field=match event["type"].as_str(){
+            Some("content_delta") if event["text"].as_str().is_some_and(|s|!s.trim().is_empty())=>"text_at",
+            Some("thinking") if event["text"].as_str().is_some_and(|s|!s.trim().is_empty())=>"thinking_at",
+            Some("tool_call") if event["meta"]["contextCompaction"].is_null()=>"tool_started_at",
+            Some("plan_update") if event["entries"].as_array().is_some_and(|v|!v.is_empty())=>"sampled_at",
+            _=>return,
+        };
+        if self.timing_gap || self.first_response.is_some_and(|(key,_)|key==start){return;}
+        if let Some(at)=millis(&activity[field]).filter(|at|*at>=start){self.first_response=Some((start,at-start));}
     }
     fn append(&mut self, kind: &str, text: &str, connection: &str, seq: u64) -> bool {
         if self.data["live_message"].is_null() {

@@ -67,6 +67,8 @@ impl Settings {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(target_os="windows")]
+        if let Err(error)=crate::desktop_brand::apply(w,cx){eprintln!("设置品牌设置窗口图标失败：{error}");}
         let search = cx.new(|cx| InputState::new(w, cx).placeholder("搜索设置..."));
         cx.subscribe(&search, |_, _, e, cx| {
             if matches!(e, InputEvent::Change) {

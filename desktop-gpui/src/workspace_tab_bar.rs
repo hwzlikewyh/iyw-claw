@@ -69,22 +69,7 @@ impl Workspace {
             .border_b_1()
             .border_color(c.border)
             .child(strip)
-            .child(
-                Button::new("tab-file-preview")
-                    .accessibility_label("文件预览")
-                    .size(px(28.))
-                    .mr_2()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .hover(move |s| s.bg(c.muted))
-                    .child(crate::sidebar_controls::icon(
-                        include_bytes!("../assets/dialog/FolderOpen.svg"),
-                        14.,
-                    ))
-                    .on_click(cx.listener(|s, _, w, cx| s.pick_file(w, cx))),
-            )
+            .child(self.split_controls(cx))
     }
     fn tab_item(&self, id: TabId, cx: &Context<Self>) -> AnyElement {
         let c = Colors::get(cx);
@@ -177,16 +162,26 @@ impl Workspace {
             .on_drop::<DragTab>(
                 cx.listener(move |s, d: &DragTab, _, cx| s.reorder_tab(d.id, id, cx)),
             )
-            .context_menu(move |menu, _, _| {
-                let mut menu = menu;
-                for (op, label) in [(0, "关闭"), (1, "关闭其他标签"), (2, "关闭全部标签")]
+            .context_menu(move |menu, _, _cx| {
+                let move_owner=owner.clone();
+                let mut menu = menu.item(PopupMenuItem::new("移动到新窗口").on_click(move |_,w,cx|{
+                    let _=move_owner.update(cx,|s,cx|s.detach_chat(id,w,cx));
+                }));
+                for (op, label) in [(0, "关闭"), (1, "关闭其它")]
                 {
                     let owner = owner.clone();
                     menu = menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
                         let _ = owner.update(cx, |s, cx| s.close_tab_group(id, op, w, cx));
                     }));
                 }
-                menu
+                let tile=owner.clone();
+                let close=owner.clone();
+                let tiled=owner.upgrade().is_some_and(|o|o.read(_cx).panes.tiled);
+                menu.separator().item(PopupMenuItem::new(if tiled {"取消平铺"}else{"平铺显示"}).on_click(move |_,w,cx|{
+                    let _=tile.update(cx,|s,cx|s.toggle_tiles(w,cx));
+                })).separator().item(PopupMenuItem::new("关闭所有").on_click(move |_,w,cx|{
+                    let _=close.update(cx,|s,cx|s.close_tab_group(id,2,w,cx));
+                }))
             })
             .into_any_element()
     }

@@ -8,6 +8,13 @@ use std::path::Path;
 mod plugin_window;
 #[path = "conversation_tool_events.rs"]
 mod events;
+#[path = "conversation_plugin_draft.rs"]
+mod draft;
+pub(crate) use draft::DraftDirectory;
+#[path = "collapsed_plugin_rail.rs"]
+mod rail;
+#[path = "project_terminal.rs"]
+mod terminal;
 
 pub(crate) struct ToolSurface {
     api: Option<Service>,
@@ -20,17 +27,25 @@ pub(crate) struct ToolSurface {
     key: String,
     pub(super) modal: Option<WeakEntity<NativeDialog>>,
     web: Option<Entity<WebView>>,
+    #[cfg(target_os = "windows")]
+    clip_stamp: crate::webview_corners::ClipStamp,
     visible: bool,
     pub(crate) expanded: bool,
     error: Option<String>,
     pending_plugin: Option<crate::composer_plugin::Plugin>,
+    pending_terminal: Option<serde_json::Value>,
     plugin_listener_ready: bool,
+    rail_tabs: Vec<rail::RailTab>,
+    pub(crate) draft_directory: Option<DraftDirectory>,
+    promotion: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 enum PanelEvent {
     PluginOpenReady,
+    PluginRail { tabs: Vec<rail::RailTab> },
+    DraftDirectory { request: String },
     OpenPluginWindow {
         #[serde(flatten)]
         input: plugin_window::OpenPlugin,
@@ -79,7 +94,7 @@ impl ToolSurface {
             .append_pair("view", &key)
             .append_pair("agent", agent);
         if tool == Tool::Auxiliary && session.is_none() {
-            query.append_pair("draftEditor", "1");
+            query.append_pair("draftEditor", "1").append_pair("nativeDraft", "1");
         }
         if tool == Tool::Auxiliary {
             query.append_pair("pluginWindows", "1");
@@ -100,12 +115,18 @@ impl ToolSurface {
             route: format!("/workspace/panel?{}", query.finish()),
             key,
             web: None,
+            #[cfg(target_os = "windows")]
+            clip_stamp: Default::default(),
             modal: None,
             error: None,
             visible: true,
             expanded: false,
             pending_plugin: None,
+            pending_terminal: None,
             plugin_listener_ready: false,
+            rail_tabs: Vec::new(),
+            draft_directory: (tool == Tool::Auxiliary && session.is_none() && folder.is_none()).then(Default::default),
+            promotion: None,
         }
     }
 
@@ -115,13 +136,11 @@ impl ToolSurface {
             && self.agent == workspace.selector_scope().0
     }
 
-    pub(super) fn resume_editor(&mut self, slug: &str, version: &str) {
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("openEditor", slug)
-            .append_pair("editorVersion", version)
-            .finish();
-        self.route.push('&');
-        self.route.push_str(&query);
+    pub(super) fn set_open(&mut self, open: bool, cx: &mut App) {
+        if let Some(web) = &self.web {
+            crate::web_mount::memory_target(web.read(cx), open);
+        }
+        self.set_visible(open, cx);
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut App) {
@@ -141,10 +160,16 @@ impl ToolSurface {
                 let _ = view.update(cx, |s, cx| {
                     match result {
                         Ok(mut web) => {
+                            if s.tool == Tool::Auxiliary && s.owner.upgrade()
+                                .is_some_and(|owner| !owner.read(cx).auxiliary_open) {
+                                crate::web_mount::memory_target(&web, false);
+                            }
                             if !s.visible {
                                 web.hide();
                             }
                             s.web = Some(cx.new(|_| web));
+                            #[cfg(target_os = "windows")]
+                            s.clip_stamp.set(None);
                             if let Err(error) = s.flush_plugin_open(cx) {
                                 eprintln!("加载辅助面板后打开插件失败：{error}");
                                 s.error = Some(error);
@@ -174,7 +199,7 @@ impl ToolSurface {
         Ok(api
             .panel_builder(&format!("{}{}", api.origin, self.route), cx)?
             .with_ipc_handler(move |req| {
-                if !url::Url::parse(&req.uri().to_string()).is_ok_and(|u| u.origin() == origin) {
+                if !url::Url::parse(&req.uri().to_string()).is_ok_and(|u| u.origin() == origin && u.path().trim_end_matches('/') == "/workspace/panel") {
                     return;
                 }
                 let Ok(message) = serde_json::from_str::<Envelope>(req.body()) else {
@@ -204,6 +229,13 @@ impl Render for ToolSurface {
             panel.h_full()
         };
         if let Some(web) = &self.web {
+            #[cfg(target_os = "windows")]
+            if self.tool == Tool::Artifacts && self.modal.is_some() {
+                use crate::webview_corners::{clip, Corners};
+                let radius = crate::motion::CONVERSATION_TOOLS_RADIUS;
+                return panel.relative().rounded(px(radius)).child(web.clone())
+                    .child(clip(web.clone(), Corners::All(radius), (self.clip_stamp.clone(), None)));
+            }
             return panel.child(web.clone());
         }
         let mut status = panel.items_center().justify_center().gap_2().child(

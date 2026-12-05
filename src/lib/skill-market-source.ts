@@ -177,8 +177,9 @@ function mapVersionV1ToV2(v: SkillMarketVersion): SkillMarketV2Version {
 function mapItemV1ToV2(item: SkillMarketItem): SkillMarketV2Item {
   const raw = item as unknown as Record<string, unknown>
   const installedVersion = item.installedVersion ?? null
+  const version = item.currentVersion?.version
   const installState = installedVersion
-    ? compareSemVer(item.currentVersion.version, installedVersion) > 0
+    ? typeof version === "string" && compareSemVer(version, installedVersion) > 0
       ? "update_available"
       : "installed"
     : "not_installed"
@@ -189,7 +190,7 @@ function mapItemV1ToV2(item: SkillMarketItem): SkillMarketV2Item {
     summary: item.summary,
     category: item.category,
     iconUrl: item.iconUrl,
-    tags: item.tags,
+    tags: Array.isArray(item.tags) ? item.tags : [],
     audience: mapAudience(raw["audience"], item.visibility, item.publisherType),
     distributionPolicy: ((raw["distribution_policy"] as string | undefined) ===
     "mandatory"

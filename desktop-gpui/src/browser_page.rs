@@ -81,6 +81,9 @@ impl Browser {
                     }
                     match result {
                         Ok(mut page) => {
+                            if !b.visible || b.state.active.as_ref() != Some(&id) {
+                                crate::web_mount::memory_target(&page, false);
+                            }
                             if !b.visible
                                 || b.state.active.as_ref() != Some(&id)
                                 || b.owner

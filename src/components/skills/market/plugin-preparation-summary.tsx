@@ -14,19 +14,21 @@ export function PreparationSummary({ state, contextError }: SummaryProps) {
   const t = useTranslations("PluginPreparation")
   return (
     <>
-      <p role="status" className="text-sm">
-        {t(
-          state.error
-            ? "unavailable"
-            : state.busy
-              ? "working"
-              : state.connection
-                ? "connectionVerified"
-                : state.view
-                  ? `state.${state.view.state}`
-                  : "loading"
-        )}
-      </p>
+      {(state.view?.state !== "blocked" || state.busy || state.error) && (
+        <p role="status" className="text-sm">
+          {t(
+            state.error
+              ? "unavailable"
+              : state.busy
+                ? "working"
+                : state.connection
+                  ? "connectionVerified"
+                  : state.view
+                    ? `state.${state.view.state}`
+                    : "loading"
+          )}
+        </p>
+      )}
       {state.view?.workspaceName ? (
         <>
           <p className="text-[13px] text-muted-foreground">

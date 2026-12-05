@@ -439,7 +439,7 @@ pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:0.8125rem}
 .footer{margin-top:24px;padding-top:12px;font-size:0.75rem;color:#9ca3af;text-align:center}
 `
 
-function buildHtmlDocument(data: ExportConversationData): string {
+export function buildHtmlDocument(data: ExportConversationData): string {
   const { summary, turns, sessionStats, labels } = data
   const header = metadataHtml(summary, labels, sessionStats)
   const messages = turns

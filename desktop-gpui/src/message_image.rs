@@ -33,6 +33,7 @@ const ASSET_PREFIX: &str = "iyw-claw://display-assets/";
 
 #[derive(PartialEq)]
 enum Source {
+    Attachment(std::path::PathBuf),
     Asset(String),
     Remote(String),
     Inline(String),
@@ -50,6 +51,10 @@ pub(crate) struct Picture {
 }
 
 impl Picture {
+    pub(crate) fn has_content(&self) -> bool {
+        !self.pending && !matches!(self.source, Source::Missing)
+    }
+
     pub fn read(block: &Value) -> Arc<Self> {
         let generated = block["type"] == "image_generation";
         let image = if generated { &block["image"] } else { block };
@@ -98,6 +103,7 @@ impl Picture {
     fn load(&self, api: Option<&Service>, renderer: SvgRenderer) -> Result<LoadedPicture, String> {
         let service = || api.ok_or("本地服务尚未连接");
         let bytes = match &self.source {
+            Source::Attachment(path) => std::fs::read(path).map_err(|e| format!("读取图片失败：{e}"))?,
             Source::Asset(hash) => {
                 service()?.request_bytes("read_display_asset", json!({"hash":hash}))?
             }
@@ -146,4 +152,37 @@ impl Source {
             Source::Missing
         }
     }
+}
+
+pub(crate) fn preview_attachment(
+    owner: &gpui_kit::WeakEntity<crate::workspace::Workspace>,
+    file: &crate::attachment::Attachment,
+    path: &std::path::Path,
+    w: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    let Some(workspace) = owner.upgrade() else { return };
+    let epoch = workspace.read(cx).epoch;
+    let id = file.id.clone();
+    let mime = workspace.read(cx).attachments.get(&id)
+        .and_then(|p| p["mime_type"].as_str()).unwrap_or_default().to_owned();
+    let source = Arc::new(Picture { source: Source::Attachment(path.into()), name: file.name.clone(),
+        caption: String::new(), generated: false, pending: false, mime });
+    let host = PictureHost { reading: false, api: workspace.read(cx).api.clone(),
+        workspace: owner.clone(), gallery: Default::default() };
+    let renderer = cx.svg_renderer().clone();
+    let load = source.clone();
+    let task = cx.background_executor().spawn(async move { load.load(None, renderer) });
+    w.to_async(cx).spawn(async move |cx| {
+        let result = task.await;
+        let _ = cx.update(|w, cx| {
+            let ws = workspace.read(cx);
+            if ws.epoch != epoch || ws.dialog_count > 0 || !ws.draft.read(cx).tokens().iter().any(|span|
+                crate::attachment::Attachment::read(span.token()).is_some_and(|f| f.id == id)) { return; }
+            match result {
+                Ok(image) => viewer::open(&host, (source,image), w, cx),
+                Err(error) => workspace.update(cx, |s,cx| {s.status=error;cx.notify();}),
+            }
+        });
+    }).detach();
 }

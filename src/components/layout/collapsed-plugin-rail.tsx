@@ -1,6 +1,11 @@
 "use client"
 
 import { createPortal } from "react-dom"
+import { useEffect, useEffectEvent } from "react"
+import {
+  nativePluginWindowView,
+  postNativePluginWindow,
+} from "@/lib/native-plugin-window"
 import { useTranslations } from "next-intl"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
@@ -27,6 +32,46 @@ export function CollapsedPluginRail({
   const tabs = panels.tabs.filter((tab) =>
     isPluginPanelVisibleForConversation(tab, panels.conversationId)
   )
+  const openTab = (tab: PluginPanelTab) => {
+    closePanel()
+    void closeBrowser()
+    route.openConversations()
+    setActiveTab(`app:${tab.id}`)
+    setOpen(true)
+  }
+  const restore = useEffectEvent((id: string) => {
+    const tab = tabs.find((t) => t.id === id && t.id !== panels.detachingId)
+    if (tab) openTab(tab)
+  })
+  const view = nativePluginWindowView()
+  const nativeRail =
+    view && restored
+      ? JSON.stringify(
+          tabs.map((tab) => ({
+            id: tab.id,
+            slug: tab.pluginSlug,
+            label: tab.label,
+            moving: tab.id === panels.detachingId,
+          }))
+        )
+      : "[]"
+  useEffect(() => {
+    if (!view) return
+    const receive = (event: Event) =>
+      restore((event as CustomEvent<string>).detail)
+    window.addEventListener("gpui-restore-plugin", receive)
+    return () => window.removeEventListener("gpui-restore-plugin", receive)
+  }, [view])
+  useEffect(() => {
+    if (view)
+      postNativePluginWindow("pluginRail", { tabs: JSON.parse(nativeRail) })
+  }, [nativeRail, view])
+  useEffect(
+    () => () => {
+      if (view) postNativePluginWindow("pluginRail", { tabs: [] })
+    },
+    [view]
+  )
   if (!slot || isOpen || !restored || !tabs.length) return null
   return createPortal(
     <nav
@@ -38,13 +83,7 @@ export function CollapsedPluginRail({
           key={tab.id}
           tab={tab}
           moving={panels.detachingId === tab.id}
-          open={() => {
-            closePanel()
-            void closeBrowser()
-            route.openConversations()
-            setActiveTab(`app:${tab.id}`)
-            setOpen(true)
-          }}
+          open={() => openTab(tab)}
         />
       ))}
     </nav>,

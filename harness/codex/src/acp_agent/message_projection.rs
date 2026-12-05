@@ -13,6 +13,12 @@ pub(super) struct MessageProjection {
 }
 
 impl MessageProjection {
+    pub(super) fn finish_turn(&mut self, turn: &str) {
+        if self.turn.as_deref() == Some(turn) {
+            *self = Self::default();
+        }
+    }
+
     pub(super) fn map(
         &mut self,
         method: &str,
@@ -43,7 +49,11 @@ impl MessageProjection {
                 return Ok(None);
             }
             let delta = required(params, "delta")?;
-            self.text.entry(id.into()).or_default().push_str(delta);
+            if let Some(previous) = self.text.get_mut(id) {
+                previous.push_str(delta);
+            } else {
+                self.text.insert(id.into(), delta.to_owned());
+            }
             return Ok(Some(chunk(delta)));
         }
         if method != "item/completed"
@@ -62,7 +72,7 @@ impl MessageProjection {
         }
         let suffix = &full[previous.len()..];
         let update = (!suffix.is_empty()).then(|| chunk(suffix));
-        *previous = full.to_string();
+        previous.push_str(suffix);
         Ok(update)
     }
 

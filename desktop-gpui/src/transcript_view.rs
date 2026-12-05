@@ -18,14 +18,28 @@ pub(crate) struct Turn {
     body_id: SharedString,
     enter: crate::message_entrance::Entrance,
     pictures: Vec<(usize, Arc<Picture>)>,
+    resources: Vec<crate::history_references::resources::Resource>,
     duration: Option<u64>,
     timeline: timeline::Timeline,
     system_open: Rc<Cell<bool>>,
     clock: String,
     stats: footer::Stats,
+    outcome: crate::turn_completion::Outcome,
+    has_result: bool,
+    pub(super) first_response_ms:Option<i64>,
 }
 
 impl Turn {
+    pub(crate) fn artifact_references(&self)->(Vec<i64>,Vec<String>){
+        (self.records.iter().flat_map(|r|r.artifact_ids.iter().copied()).collect(),
+         self.records.iter().map(|r|r.key.clone()).collect())
+    }
+    pub(super) fn set_outcome(&mut self, outcome: crate::turn_completion::Outcome) -> bool {
+        let next = outcome.presentation(self.has_result);
+        let changed = self.outcome != next;
+        self.outcome = next;
+        changed
+    }
     pub(super) fn stream_ended(&self) {
         self.timeline.stream_ended();
     }
@@ -46,10 +60,15 @@ impl Turn {
 
     pub(super) fn update(&mut self, records: &[Rc<Record>], cx: &mut App) {
         let group = Projection::group(records);
+        let last = records.iter().flat_map(|r| &r.blocks).last();
+        self.has_result = group.pictures.iter().any(|(_, picture)| picture.has_content())
+            || matches!(last, Some(super::source::Block::Text(_)));
         if self.body_id.is_empty()
             || self.content != group.content
             || self.pictures != group.pictures
+            || self.resources != group.resources
         {
+            self.resources = group.resources;
             self.pictures = group.pictures;
             self.content = group.content;
             // GPUI 的虚拟列表在分配行元素 ID 前测量正文。跨会话的相同消息 ID 也须隔离。
@@ -105,17 +124,22 @@ impl Turn {
         range: std::ops::Range<usize>,
         window: &mut Window,
         cx: &mut App,
-    ) -> TextView {
+    ) -> AnyElement {
         let key = SharedString::from(format!("{}:text:{}", self.body_id, range.start));
         let source = &self.content[range];
+        if self.role() == "user" {
+            if let Some(view) = crate::history_references::view(source, key.clone(), window, cx) {
+                return view;
+            }
+        }
         let body = window.use_keyed_state(key, cx, |_, cx| {
             TextViewState::markdown(source.trim_start_matches('\n'), cx)
         });
         let text = TextView::new(&body).selectable(true);
         if self.role() == "assistant" {
-            text.style(crate::live_markdown::response_style())
+            text.style(crate::live_markdown::response_style()).into_any_element()
         } else {
-            text
+            text.into_any_element()
         }
     }
 
@@ -129,16 +153,7 @@ impl Turn {
         let (agent, host) = thread;
         let body = match self.role() {
             "system" => return self.system(host, window, cx),
-            "user" => v_flex().w_full().items_end().child(
-                v_flex()
-                    .min_w_0()
-                    .max_w(relative(0.88))
-                    .px_4()
-                    .py_3()
-                    .rounded(px(10.))
-                    .bg(cx.theme().secondary)
-                    .child(self.body(host, window, cx)),
-            ),
+            "user" => self.user((agent, host), window, cx),
             _ => self.assistant(agent, host, window, cx),
         };
         let body = if self.clock.is_empty() {
@@ -163,6 +178,25 @@ impl Turn {
             .line_height(relative(1.))
             .text_color(colors.muted_fg.opacity(0.7))
             .child(self.clock.clone())
+    }
+
+    fn user(&self, (agent, host): (&str, &PictureHost), w: &mut Window, cx: &mut App) -> Div {
+        let actions = w.use_keyed_state(
+            SharedString::from(format!("user-actions:{}", self.body_id)), cx,
+            |_, _| crate::user_message_actions::Actions::new(
+                (self.copied_text(), self.pictures.iter().map(|(_, p)| p.name.clone()).collect()),
+                (agent.to_owned(), host.clone()),
+            ),
+        );
+        v_flex().w_full().items_end().gap(px(6.)).child(
+            gpui_kit::component::h_flex().group("user-message")
+                .max_w(relative(0.88)).min_w_0().items_end().gap_1()
+                .child(actions)
+                .when(!self.content.is_empty() || !self.pictures.is_empty(), |row|
+                    row.child(v_flex().min_w_0().px_4().py_3().rounded(px(10.))
+                        .bg(cx.theme().secondary).child(self.body(host, w, cx)))),
+        ).when(!self.resources.is_empty(), |body|
+            body.child(crate::history_references::resources::view(&self.resources, w, cx)))
     }
 
     fn system(&self, host: &PictureHost, window: &mut Window, cx: &mut App) -> Div {
@@ -225,3 +259,5 @@ impl Turn {
 mod footer;
 #[path = "transcript_timeline.rs"]
 mod timeline;
+#[path = "transcript_completion.rs"]
+mod completion;

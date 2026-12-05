@@ -25,7 +25,7 @@ function matches(scope: Scope, id: number) {
   if (scope.detached) return active === scope && scope.conversation === id
   const tabs = useTabStore.getState()
   if (active !== scope || tabs.activeTabId !== scope.tab) return false
-  if (id < 0) return !scope.conversation && draftPluginTab(id) === scope.tab
+  if (id < 0) return draftPluginTab(id) === scope.tab
   return (
     id > 0 &&
     scope.conversation === id &&

@@ -10,14 +10,26 @@ mod appearance;
 mod appearance_palette;
 mod artifact_dialog;
 mod attachment;
+mod fusion_file;
+mod fusion_error;
 mod attachment_badge;
 mod auxiliary_resize;
+mod automation_page;
 mod browser_panel;
 mod builtin_tool;
 mod chat_failure;
+mod request_error;
+mod request_retry;
+mod request_diagnostics;
+mod reply_artifacts;
 mod chrome;
+mod chrome_status;
+mod title_popover;
+mod network_panel;
+mod chrome_workspace_switch;
 mod compact_selectors;
 mod composer_content;
+mod composer_activity;
 mod composer_field;
 mod composer_plugin;
 mod composer_source_menu;
@@ -33,6 +45,8 @@ mod conversation_layout;
 mod composer_agent;
 mod conversation_tools;
 mod dialog_controls;
+#[cfg(target_os="windows")]
+mod desktop_brand;
 mod directory_browser;
 mod display_preferences;
 mod home;
@@ -50,6 +64,9 @@ mod model_picker;
 mod model_picker_format;
 mod motion;
 mod native_assets;
+mod native_text_preview;
+#[cfg(target_os="windows")]
+mod native_pdf;
 mod native_dialog;
 mod preview;
 mod process_data;
@@ -85,14 +102,29 @@ mod sidebar_controls;
 mod sidebar_filter;
 mod sidebar_resize;
 mod sidebar_sessions;
+mod sidebar_session_menu;
+mod session_action_window;
 mod sidebar_tree;
 mod summary_text;
 mod tool_activity;
 mod tool_sources;
 mod transcript;
+mod user_message_actions;
+mod user_message_copy;
+mod history_references;
+mod plugin_presentation;
+mod library_page;
+mod user_memory_dialog;
+#[cfg(target_os = "windows")]
+mod preview_worker;
+#[cfg(target_os = "windows")]
+mod html_document;
+#[cfg(target_os = "windows")]
+mod webview_corners;
 #[cfg(target_os = "windows")]
 mod tray;
 mod turn_usage;
+mod turn_completion;
 mod update_dialog;
 mod web_mount;
 mod window_geometry;
@@ -106,6 +138,8 @@ mod workspace_selectors;
 mod workspace_settings;
 mod workspace_tab_bar;
 mod workspace_tabs;
+mod conversation_panes;
+mod footer_fork;
 mod workspace_turn;
 mod workspace_ui;
 
@@ -114,6 +148,8 @@ use native_assets::WorkspaceAssets;
 use std::path::PathBuf;
 
 fn main() {
+    #[cfg(target_os="windows")]
+    if let Err(error)=desktop_brand::initialize(){desktop_brand::startup_error(&error);return;}
     #[cfg(target_os = "windows")]
     std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true");
     #[cfg(target_os = "linux")]
@@ -183,6 +219,9 @@ fn main() {
                 ),
                 cx,
                 |window, cx| {
+                    #[cfg(target_os="windows")]
+                    window.set_window_title(&format!("{} · 原生工作台",desktop_brand::name()));
+                    #[cfg(not(target_os="windows"))]
                     window.set_window_title("原助理 · 原生工作台");
                     cx.new(|cx| workspace::Workspace::new(window, cx))
                 },

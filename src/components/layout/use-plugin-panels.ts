@@ -103,6 +103,8 @@ export function usePluginPanels() {
     conversationId,
     tabId,
     open: selection.open,
+    setup: selection.setup,
+    closeSetup: selection.closeSetup,
     retry,
     openingApp: tabs.openingApp ?? selection.openingApp,
     busy: tabs.busy || selection.busy,

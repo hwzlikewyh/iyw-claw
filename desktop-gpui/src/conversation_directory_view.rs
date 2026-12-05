@@ -74,18 +74,53 @@ impl Directory {
         let path = item.path.clone();
         Button::new(("workspace-file", index))
             .accessibility_label(item.label.clone())
+            .relative()
             .flex()
             .w_full()
             .h_6()
             .items_center()
+            .justify_start()
             .gap_1()
-            .pl(px(6. + depth as f32 * 16.))
-            .rounded_md()
+            .pl(px(8. + depth as f32 * 25.))
+            .pr_2()
+            .rounded(px(4.))
             .text_xs()
             .when(selected, |s| s.bg(c.muted))
-            .hover(move |s| s.bg(c.muted))
-            .child(Icon::from(glyph).size(px(14.)))
-            .child(div().truncate().child(item.label.clone()))
+            .hover(move |s| s.bg(c.muted.opacity(0.5)))
+            .children((0..depth).map(|level| {
+                div()
+                    .absolute()
+                    .left(px(16. + level as f32 * 25.))
+                    .top_0()
+                    .bottom_0()
+                    .border_l_1()
+                    .border_color(c.border)
+            }))
+            .child(if item.directory {
+                Icon::from(IconName::ChevronRight)
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .text_color(c.muted_fg)
+                    .transform(Transformation::rotate(percentage(if expanded {
+                        0.25
+                    } else {
+                        0.
+                    })))
+                    .into_any_element()
+            } else {
+                div().size(px(16.)).flex_shrink_0().into_any_element()
+            })
+            .child(
+                Icon::from(glyph)
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .text_color(if item.directory {
+                        rgb(0x3b82f6).into()
+                    } else {
+                        c.muted_fg
+                    }),
+            )
+            .child(div().min_w_0().truncate().child(item.label.clone()))
             .on_click(cx.listener(move |d, _, w, cx| d.select(&item, w, cx)))
             .context_menu(move |menu, _, _| {
                 let path = path.clone();
@@ -104,24 +139,12 @@ impl Directory {
                 .text_sm()
                 .text_color(Colors::get(cx).muted_fg)
                 .child(text.clone()),
-            Preview::Text(field, truncated) => v_flex()
-                .size_full()
-                .child(
-                    div().flex_1().min_h_0().p_3().child(
-                        Textarea::new(field)
-                            .readonly(true)
-                            .appearance(false)
-                            .bordered(false)
-                            .aria_label("文本预览")
-                            .h_full()
-                            .text_xs()
-                            .font_family("Consolas"),
-                    ),
-                )
-                .when(*truncated, |d| {
-                    d.child(div().text_xs().p_2().child("文件较大，仅显示前 2 MB"))
-                }),
+            Preview::Text(view) => div().size_full().child(view.clone()),
             Preview::Rich(web) => div().size_full().child(web.clone()),
+            #[cfg(target_os = "windows")]
+            Preview::Pdf(pdf) => div().size_full().child(pdf.clone()),
+            #[cfg(target_os = "windows")]
+            Preview::Html(html) => div().size_full().child(html.clone()),
         }
     }
 }
@@ -129,7 +152,7 @@ impl Directory {
 impl Render for Directory {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
-        let narrow = w.viewport_size().width < px(800.);
+        let narrow = w.viewport_size().width < px(768.);
         let title = self
             .selected
             .as_ref()
@@ -158,8 +181,22 @@ impl Render for Directory {
                     .gap_2()
                     .border_b_1()
                     .border_color(c.border)
-                    .child(Icon::from(IconName::FileCode).size(px(16.)))
-                    .child(div().text_sm().truncate().child(title)),
+                    .bg(c.muted.opacity(0.15))
+                    .child(
+                        Icon::from(IconName::FileCode)
+                            .size(px(16.))
+                            .text_color(c.muted_fg)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(c.foreground.opacity(0.9))
+                            .truncate()
+                            .child(title),
+                    ),
             )
             .child(div().flex_1().min_h_0().child(self.preview_body(cx)));
         let frame = if narrow {

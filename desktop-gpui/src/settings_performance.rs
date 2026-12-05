@@ -28,6 +28,7 @@ pub(super) struct Performance {
     loading: bool,
     error: Option<String>,
     updated: String,
+    auto_enabled: bool,
     auto: Option<Task<()>>,
     limit: Entity<InputState>,
     unlimited: bool,
@@ -48,6 +49,7 @@ impl Performance {
             loading: false,
             error: None,
             updated: String::new(),
+            auto_enabled: false,
             auto: None,
             limit,
             unlimited: false,
@@ -56,6 +58,14 @@ impl Performance {
             limit_error: None,
             feedback: None,
         };
+        cx.observe_window_visibility(w, |s: &mut Self, visibility, w, cx| {
+            if s.auto_enabled {
+                s.sync_auto_timer(visibility.is_visible(), w, cx);
+                if visibility.is_visible() {
+                    s.fetch(cx);
+                }
+            }
+        }).detach();
         s.fetch(cx);
         s.read_limit(w, cx);
         s
@@ -94,8 +104,13 @@ impl Performance {
         cx.notify();
     }
     fn auto_refresh(&mut self, enabled: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.auto_enabled = enabled;
+        self.sync_auto_timer(enabled && w.is_visible(), w, cx);
+        cx.notify();
+    }
+    fn sync_auto_timer(&mut self, visible: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.auto.take();
-        if enabled {
+        if visible {
             self.auto = Some(cx.spawn_in(w, async move |view, cx| loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 if view
@@ -110,7 +125,6 @@ impl Performance {
                 }
             }));
         }
-        cx.notify();
     }
     fn read_limit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let api = self.api.clone();

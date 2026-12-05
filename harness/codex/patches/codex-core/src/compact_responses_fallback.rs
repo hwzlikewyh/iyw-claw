@@ -20,14 +20,14 @@ impl ResponsesCompaction {
         if !self.session.defer_compaction_start(turn, self.metadata.phase()) {
             self.session.emit_turn_item_started(turn, &self.item).await;
         }
-        let history_version = self.session.clone_history().await.history_version();
+        let history_version = self.session.history_version().await;
         let result = self.attempt(Arc::clone(&self.step_context)).await;
         let Err(error) = &result else {
             return result;
         };
         let current = &self.replacement_step_context.turn;
         if !should_retry_responses_with_current_model(error, turn, current)
-            || self.session.clone_history().await.history_version() != history_version
+            || self.session.history_version().await != history_version
         {
             return result;
         }

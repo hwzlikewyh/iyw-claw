@@ -139,9 +139,10 @@ impl Workspace {
                     .into_any_element()
             }
             Row::Project(index, count) => self.project_heading(&self.projects[index], count, cx),
-            Row::Conversation(index) => self
-                .session_button(&self.sessions[index], cx)
-                .into_any_element(),
+            Row::Conversation(index) => {
+                let entry = &self.sessions[index];
+                crate::sidebar_session_menu::row(self.session_button(entry, cx), entry, cx)
+            }
             Row::Empty(label) => div()
                 .h(px(32.))
                 .pl(px(28.))
@@ -159,7 +160,7 @@ impl Workspace {
         count: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let colors = crate::appearance::Colors::get(cx);
+        let colors = crate::project_menu::colors(project, cx);
         let current = project.clone();
         let scope = project.clone();
         let owner = cx.weak_entity();
@@ -221,12 +222,13 @@ impl Workspace {
                     s.rebuild_tree();
                     cx.notify();
                 }));
-        let menu = crate::project_menu::actions(scope, owner);
-        crate::project_menu::row(heading, project.id, menu)
+        let menu = crate::project_menu::actions(scope.clone(), owner.clone());
+        crate::project_menu::row(heading.pr(px(58.)), (scope, owner), menu)
     }
 
     fn session_button(&self, item: &crate::service::Conversation, cx: &Context<Self>) -> Button {
-        let colors = crate::appearance::Colors::get(cx);
+        let colors = self.projects.iter().find(|p| p.id == item.folder_id)
+            .map_or_else(|| crate::appearance::Colors::get(cx), |p| crate::project_menu::colors(p, cx));
         let entry = item.clone();
         let label = item
             .title
@@ -238,8 +240,9 @@ impl Workspace {
         } else {
             item.status == "in_progress"
         };
+        let favorite = crate::sidebar_session_menu::is_favorite(item, cx);
         Button::new(("chat", item.id as usize))
-            .accessibility_label(label.clone())
+            .accessibility_label(if favorite {format!("{label}，已收藏")} else {label.clone()})
             .relative()
             .flex()
             .items_center()
@@ -264,8 +267,16 @@ impl Workspace {
                     .bg(colors.border),
             )
             .child(div().flex_1().min_w_0().truncate().child(text(label)))
+            .when(favorite, |row| {
+                row.child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Star)
+                    .size(px(12.)).flex_shrink_0()
+                    .text_color(if colors.dark { rgb(0xfbbf24) } else { rgb(0xd97706) }))
+            })
             .when(running, |s| {
-                s.child(crate::running_badge::RunningBadge(self.badge_clock.clone()))
+                let color = if colors.dark { rgb(0xfbbf24) } else { rgb(0xd97706) };
+                s.child(crate::running_badge::spinner(
+                    px(14.), color.into(), crate::running_badge::SESSION_PERIOD,
+                ))
             })
             .when(!running && item.status == "cancelled", |row| {
                 row.child(

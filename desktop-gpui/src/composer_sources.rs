@@ -93,7 +93,7 @@ impl Workspace {
             .h(rems(1.75))
             .max_w_full()
             .min_w_0()
-            .rounded(rems(0.375))
+            .rounded(rems(0.5))
             .border_1()
             .border_color(c.border.opacity(0.7))
             .bg(c.muted.opacity(0.45))
@@ -138,8 +138,12 @@ impl Workspace {
         (index, id, label, icon): (usize, &str, &str, IconName),
         cx: &Context<Self>,
     ) -> AnyElement {
-        let content = source_label(index, label, icon);
-        if !id.starts_with(crate::composer_plugin::PREFIX) {
+        let plugin = id.strip_prefix(crate::composer_plugin::PREFIX)
+            .and_then(|value| serde_json::from_str::<Plugin>(value).ok());
+        let glyph = crate::plugin_presentation::icon(plugin.as_ref().map(|p|p.plugin_slug.as_str()),icon,px(16.),cx);
+        let label = crate::plugin_presentation::label(plugin.as_ref().map(|p| p.plugin_slug.as_str()), label, cx);
+        let content = source_label(index, label, glyph);
+        if !plugin.as_ref().is_some_and(|p| !p.app_key.trim().is_empty()) {
             return content.into_any_element();
         }
         let id = id.to_owned();
@@ -155,14 +159,14 @@ impl Workspace {
     }
 }
 
-fn source_label(index: usize, label: &str, icon: IconName) -> impl IntoElement {
+fn source_label(index: usize, label: &str, icon: AnyElement) -> impl IntoElement {
     let name = label.to_owned();
     h_flex()
         .id(("composer-source", index))
         .px_2()
         .gap(rems(0.375))
         .min_w_0()
-        .child(Icon::from(icon).size(rems(1.)).flex_shrink_0())
+        .child(icon)
         .child(div().max_w(rems(6.)).truncate().child(label.to_owned()))
         .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
 }

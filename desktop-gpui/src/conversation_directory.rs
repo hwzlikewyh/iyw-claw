@@ -7,7 +7,6 @@ use gpui_kit::{
     assets::IconName,
     component::{
         h_flex,
-        input::{Textarea, TextareaState},
         menu::{ContextMenuExt, PopupMenuItem},
         Icon,
     },
@@ -20,8 +19,12 @@ use std::{
 
 enum Preview {
     Notice(String),
-    Text(Entity<TextareaState>, bool),
+    Text(Entity<crate::native_text_preview::TextPreview>),
     Rich(Entity<WebView>),
+    #[cfg(target_os="windows")]
+    Pdf(Entity<crate::native_pdf::Pdf>),
+    #[cfg(target_os="windows")]
+    Html(Entity<crate::html_document::HtmlDocument>),
 }
 struct Directory {
     api: Service,
@@ -103,11 +106,21 @@ impl Directory {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_ascii_lowercase();
+                #[cfg(target_os="windows")]
+                if ext=="pdf"{
+                    self.preview=Preview::Pdf(crate::native_pdf::Pdf::open(item.path.clone(),w,cx));
+                    cx.notify();return;
+                }
+                #[cfg(target_os="windows")]
+                if matches!(ext.as_str(), "html" | "htm" | "zip") {
+                    self.preview = Preview::Html(crate::html_document::HtmlDocument::open(
+                        (item.path.clone(), Some(root.to_path_buf())), w, cx));
+                    cx.notify();
+                    return;
+                }
                 if matches!(
                     ext.as_str(),
-                    "csv"
-                        | "tsv"
-                        | "pdf"
+                    "pdf"
                         | "glb"
                         | "gltf"
                         | "mp4"
@@ -137,7 +150,8 @@ impl Directory {
                 ) {
                     self.load_rich(path, w, cx);
                 } else {
-                    self.load_text(path.to_path_buf(), w, cx);
+                    self.preview = Preview::Text(crate::native_text_preview::TextPreview::open(
+                        (self.api.clone(), root.to_owned(), path.to_owned()), w, cx));
                 }
             }
         }
@@ -169,43 +183,7 @@ impl Directory {
             Err(e) => self.preview = Preview::Notice(e),
         }
     }
-    fn load_text(&self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
-        #[derive(serde::Deserialize)]
-        struct TextFile {
-            content: String,
-            truncated: bool,
-        }
-        const MAX_BYTES: usize = 2 * 1024 * 1024;
-        let api = self.api.clone();
-        let root = self.project.path.clone();
-        let generation = self.request;
-        cx.spawn_in(w, async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    api.call::<TextFile>(
-                        "read_file_preview",
-                        serde_json::json!({"rootPath":root,"path":path,"maxBytes":MAX_BYTES}),
-                    )
-                })
-                .await;
-            let _ = view.update_in(cx, |d, w, cx| {
-                if d.request != generation {
-                    return;
-                }
-                d.preview = match result {
-                    Ok(file) => {
-                        let field = cx.new(|cx| TextareaState::new(w, cx).soft_wrap(false));
-                        field.update(cx, |s, cx| s.set_value(file.content, w, cx));
-                        Preview::Text(field, file.truncated)
-                    }
-                    Err(e) => Preview::Notice(e),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
+
 }
 
 #[path = "conversation_directory_view.rs"]

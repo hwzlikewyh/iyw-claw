@@ -5510,6 +5510,10 @@ impl Session {
         state.clone_history()
     }
 
+    pub(crate) async fn history_version(&self) -> u64 {
+        self.state.lock().await.history.history_version()
+    }
+
     /// Captures the history lifetime without exposing mutable session state.
     pub(crate) async fn history_reset(&self) -> (u64, CancellationToken) {
         let state = self.state.lock().await;

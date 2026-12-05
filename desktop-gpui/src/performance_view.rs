@@ -33,7 +33,7 @@ impl Performance {
                     .child(text("自动刷新"))
                     .child(
                         Switch::new("perf-auto")
-                            .checked(self.auto.is_some())
+                            .checked(self.auto_enabled)
                             .accessibility_label("自动刷新")
                             .on_change(cx.listener(|s, v, w, cx| s.auto_refresh(*v, w, cx))),
                     )

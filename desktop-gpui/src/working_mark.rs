@@ -148,17 +148,26 @@ pub fn identity(agent: &str, cx: &App) -> Div {
         .child(crate::dialog_controls::text("原助理"))
 }
 
-pub fn header((agent, label): (&str, &str), window: &mut Window, cx: &mut App) -> Div {
+pub fn header((agent, activity): (&str, &Entity<crate::composer_activity::Activity>), window: &mut Window, cx: &mut App) -> Div {
+    let activity = activity.clone();
+    let detail = window.use_keyed_state(("assistant-activity", activity.entity_id()), cx, move |_, cx| {
+        cx.observe(&activity, |_, _, cx| cx.notify()).detach();
+        ActivityDetail(activity)
+    });
     let mark = window.use_keyed_state("work-wave", cx, WorkingMark::new);
     h_flex()
         .min_w_0()
         .gap_2()
         .child(identity(agent, cx))
         .child(mark)
-        .child(
-            div()
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label.to_owned()),
-        )
+        .items_start()
+        .child(detail)
+}
+
+struct ActivityDetail(Entity<crate::composer_activity::Activity>);
+
+impl Render for ActivityDetail {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.read(cx).assistant_detail(cx)
+    }
 }

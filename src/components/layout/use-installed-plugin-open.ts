@@ -7,18 +7,27 @@ import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import { useInteractivePage } from "@/contexts/interactive-page-context"
 import { preparePluginUse, type PluginUseContext } from "@/lib/plugin-use"
+import type { PluginRecoveryReview } from "@/lib/plugin-recovery"
+import {
+  nativePluginWindowView,
+  postNativePluginWindow,
+} from "@/lib/native-plugin-window"
+import { useWorkspaceActions } from "@/contexts/workspace-context"
+import { useTerminalContext } from "@/contexts/terminal-context"
 import {
   deferComposerPlugin,
   selectComposerPlugin,
 } from "@/lib/plugin-composer-context"
 import {
   OPENFILM_STUDIO_APP_KEY,
+  isPluginPanelVisibleForConversation,
   readPluginPanels,
   type PluginPanelChoice,
 } from "@/lib/plugin-panel"
 import { onPluginApplicationOpen } from "@/lib/plugin-preparation-events"
 import { getTransport } from "@/lib/transport"
 import {
+  bindDraftPluginContext,
   draftPluginContext,
   prepareDraftPluginContext,
 } from "@/lib/plugin-draft-context"
@@ -28,58 +37,82 @@ import type { PluginPreparation } from "@/lib/plugin-preparation"
 import type { usePluginPanelTabs } from "./use-plugin-panel-tabs"
 
 type Tabs = ReturnType<typeof usePluginPanelTabs>
+export interface PluginLaunchSetup {
+  app: PluginPanelChoice
+  conversationId: number
+  current: () => boolean
+  state: "blocked" | "configuration_required"
+  recovery?: PluginRecoveryReview
+}
 interface PluginOpenContext {
   tabId: string | null
   transport: ReturnType<typeof getTransport>
   current: () => boolean
   page: ReturnType<typeof useInteractivePage>
-  tabs: Tabs
+  tabs: Pick<Tabs, "open">
   stateMessage: (state: PluginPreparation["state"]) => string
   unavailable: string
+  openPreparation: (setup: PluginLaunchSetup) => void
 }
 
 export function useInstalledPluginOpen(tabs: Tabs) {
   const t = useTranslations("PluginPreparation")
   const route = useWorkbenchRoute()
-  const { setOpen } = useAuxPanelContext()
+  const [setup, setSetup] = useState<PluginLaunchSetup | null>(null)
+  useEffect(
+    () =>
+      useTabStore.subscribe((next, previous) => {
+        if (next.activeTabId !== previous.activeTabId) setSetup(null)
+      }),
+    []
+  )
+  const { setOpen, setActiveTab } = useAuxPanelContext()
+  const { activateConversationPane } = useWorkspaceActions()
+  const terminal = useTerminalContext()
   const page = useInteractivePage()
   const state = useOpenState(tabs)
+  const showPanel = (id?: string) => {
+    route.openConversations()
+    activateConversationPane()
+    if (terminal.isOpen) terminal.toggle()
+    if (id) setActiveTab(`app:${id}`)
+    setOpen(true)
+  }
   const open = async (app: PluginPanelChoice) => {
     const tabId = useTabStore.getState().activeTabId
-    if (!tabId || state.running.current) return
+    if (!tabId || !app.appKey.trim()) return
     const transport = getTransport()
     const sourceTab = useTabStore
       .getState()
       .tabs.find((tab) => tab.id === tabId)
-    // 这两个编辑器以已保存会话隔离文档，临时草稿编号不能用于其存储接口。
+    const existing = state.latest.current.tabs.find(
+      (tab) =>
+        tab.pluginSlug === app.pluginSlug &&
+        tab.appKey === app.appKey &&
+        isPluginPanelVisibleForConversation(
+          tab,
+          sourceTab?.conversationId ?? null
+        )
+    )
+    if (existing) {
+      page.closePanel()
+      showPanel(existing.id)
+      return
+    }
+    if (state.running.current) return
+    // 编辑器需要正式会话编号；由原生宿主准备空会话并保留输入，无需先发送消息。
     if (
       sourceTab &&
       sourceTab.conversationId == null &&
       app.appKey === "app-editor-open-editor" &&
-      location.pathname.replace(/\/$/, "") === "/workspace/panel"
+      nativePluginWindowView()
     ) {
-      const ipc = (
-        window as Window & { ipc?: { postMessage: (value: string) => void } }
-      ).ipc
-      const query = new URLSearchParams(location.search)
-      const view = query.get("view")
-      if (view && ipc) {
-        if (query.get("draftEditor") !== "1") {
-          toast.error(
-            "请从已有会话打开编辑器，或重新打开新版工作台以从草稿启动"
-          )
-          return
-        }
-        ipc.postMessage(
-          JSON.stringify({
-            view,
-            action: "prepareEditor",
-            slug: app.pluginSlug,
-            version: app.version,
-          })
-        )
-        return
-      }
+      deferComposerPlugin(tabId, app)
+      postNativePluginWindow("prepareEditor", {
+        slug: app.pluginSlug,
+        version: app.version,
+      })
+      return
     }
     const current = () =>
       state.alive.current &&
@@ -90,13 +123,18 @@ export function useInstalledPluginOpen(tabs: Tabs) {
         .tabs.some(
           (tab) =>
             tab.id === tabId &&
+            (sourceTab?.conversationId == null ||
+              tab.conversationId === sourceTab.conversationId) &&
             tab.agentType === sourceTab?.agentType &&
             tab.isChat === sourceTab?.isChat &&
             (tab.folderId === sourceTab?.folderId ||
               (sourceTab?.isChat &&
                 sourceTab.conversationId == null &&
                 tab.conversationId != null &&
-                tab.workingDir === draftPluginContext(tabId)?.directory)) &&
+                (tab.workingDir === draftPluginContext(tabId)?.directory ||
+                  (new URLSearchParams(location.search).get("nativeDraft") ===
+                    "1" &&
+                    !sourceTab.workingDir)))) &&
             (!sourceTab?.workingDir || tab.workingDir === sourceTab.workingDir)
         )
     state.running.current = true
@@ -107,17 +145,21 @@ export function useInstalledPluginOpen(tabs: Tabs) {
       tabId,
       conversationId: sourceTab?.conversationId ?? null,
     })
-    route.openConversations()
-    setOpen(true)
+    showPanel()
     try {
+      if (sourceTab?.conversationId != null) await bindDraftPluginContext(tabId)
       await openPluginChoice(app, {
         tabId,
         transport,
         current,
         page,
-        tabs: state.latest.current,
+        tabs: {
+          open: (choice, conversation) =>
+            state.latest.current.open(choice, conversation),
+        },
         stateMessage: (value) => t(`state.${value}`),
         unavailable: t("unavailable"),
+        openPreparation: setSetup,
       })
     } catch (cause) {
       if (current()) {
@@ -134,6 +176,8 @@ export function useInstalledPluginOpen(tabs: Tabs) {
   usePluginOpenRequests(open)
   return {
     open,
+    setup: setup?.current() ? setup : null,
+    closeSetup: () => setSetup(null),
     busy: state.busy,
     error: state.error,
     openingApp: state.openingApp,
@@ -181,6 +225,7 @@ async function openPluginChoice(
       open: (choice, id) => context.tabs.open(choice, id),
       stateMessage: context.stateMessage,
       unavailable: context.unavailable,
+      openPreparation: context.openPreparation,
     }
   )
 }
@@ -225,13 +270,40 @@ function usePluginOpenRequests(
   useEffect(() => {
     latest.current = open
   })
-  useEffect(
-    () =>
-      onPluginApplicationOpen((app) => {
-        void latest.current(app)
-      }),
-    []
-  )
+  useEffect(() => {
+    let alive = true
+    let queue = Promise.resolve()
+    let last: {
+      key: string
+      transport: ReturnType<typeof getTransport>
+    } | null = null
+    const stop = onPluginApplicationOpen((app) => {
+      const tab = useTabStore.getState().activeTabId
+      const transport = getTransport()
+      const key = JSON.stringify([tab, app.pluginId, app.appKey, app.version])
+      if (last?.key === key && last.transport === transport) return
+      const request = { key, transport }
+      last = request
+      queue = queue
+        .then(async () => {
+          if (
+            alive &&
+            useTabStore.getState().activeTabId === tab &&
+            getTransport() === transport
+          )
+            await latest.current(app)
+        })
+        .catch((cause) => logFailure(app.pluginSlug, cause))
+        .finally(() => {
+          if (last === request) last = null
+        })
+    })
+    return () => {
+      alive = false
+      last = null
+      stop()
+    }
+  }, [])
 }
 
 async function openPreparedApp(
@@ -241,13 +313,28 @@ async function openPreparedApp(
     open: Tabs["open"]
     stateMessage: (state: PluginPreparation["state"]) => string
     unavailable: string
+    openPreparation: (setup: PluginLaunchSetup) => void
   }
 ) {
   const ready = await preparePluginUse(
     { id: app.pluginId, version: app.version, label: app.label },
-    context
+    context,
+    "open"
   )
   if (!ready || !context.current()) return
+  if (
+    ready.view.state === "blocked" ||
+    ready.view.state === "configuration_required"
+  ) {
+    options.openPreparation({
+      app,
+      conversationId: ready.conversationId,
+      current: context.current,
+      state: ready.view.state,
+      recovery: ready.recovery,
+    })
+    return
+  }
   if (ready.view.state !== "unchecked")
     throw Error(options.stateMessage(ready.view.state))
   const choices = await readPluginPanels(

@@ -136,14 +136,16 @@ pub async fn teardown_core(
     apps: &crate::plugin_runtime::app_host::PluginAppRegistry,
     request: PluginAppTeardownRequest,
 ) -> Result<(), AppCommandError> {
-    apps.teardown(&request.instance_id);
-    crate::db::service::plugin_app_instance_service::mark_inactive(
+    let closed = crate::db::service::plugin_app_instance_service::mark_inactive(
         &db.conn,
         &request.instance_id,
         request.conversation_id,
     )
     .await
     .map_err(AppCommandError::db)?;
+    if closed {
+        apps.teardown(&request.instance_id);
+    }
     Ok(())
 }
 

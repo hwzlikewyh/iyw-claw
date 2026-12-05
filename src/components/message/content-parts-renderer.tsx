@@ -63,7 +63,6 @@ import { GeneratedImagesBlock } from "./generated-images-block"
 import { GoalToolCallPart } from "./goal-tool-call"
 import { PlanCard, PlanEntriesList } from "./plan-card"
 import { PlanModeCard } from "./plan-mode-card"
-import { PluginAppContent } from "./plugin-app-content"
 import { PluginContextBadge } from "@/components/chat/plugin-context-badge"
 import { PlainTextWithBadges } from "./plain-text-with-badges"
 import {
@@ -2635,18 +2634,6 @@ export const ContentPartsRenderer = memo(function ContentPartsRenderer({
 
     if (part.type === "tool-call") {
       return <ToolCallPart key={`tc-${part.toolCallId ?? keyId}`} part={part} />
-    }
-
-    if (part.type === "plugin-app") {
-      if (!conversationId) return null
-      return (
-        <PluginAppContent
-          key={`plugin-app-${part.instanceId}`}
-          instanceId={part.instanceId}
-          toolCallId={part.toolCallId}
-          conversationId={conversationId}
-        />
-      )
     }
 
     if (part.type === "tool-group") {

@@ -274,7 +274,7 @@ pub(crate) async fn run_turn(
         prewarmed_client_session.unwrap_or_else(|| sess.services.model_client.new_session());
     // 只预估待发送输入；失败路径仍由现有流程持久化一次。
     let pending_tokens = estimate_pending_input_tokens(&sess, &input);
-    let history_version_before_compact = sess.clone_history().await.history_version();
+    let history_version_before_compact = sess.history_version().await;
     if auto_compaction_enabled
         && let Err(err) = preserve_initial_input_during(
             &sess,
@@ -324,7 +324,7 @@ pub(crate) async fn run_turn(
         return Ok(None);
     }
 
-    let mut pre_turn_compacted = sess.clone_history().await.history_version() != history_version_before_compact;
+    let mut pre_turn_compacted = sess.history_version().await != history_version_before_compact;
     let user_input = input_for_extensions(&input);
     let allow_plugin_mentions =
         !crate::guardian::is_basic_session_source(&turn_context.session_source);

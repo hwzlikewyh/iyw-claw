@@ -191,14 +191,11 @@ function PanelContent({
         }
         moving={moving}
       />
-      <div className="relative min-h-0 min-w-0 flex-1 overflow-auto">
-        <div
-          className={
-            tab.appKey === "app-editor-open-editor"
-              ? "h-full min-w-[48rem]"
-              : "h-full"
-          }
-        >
+      <div
+        className="relative min-h-0 min-w-0 flex-1 overflow-auto motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150 motion-safe:ease-out"
+        aria-busy={visible && !revoked && !ready && !failed}
+      >
+        <div className="h-full min-w-0 w-full">
           {revoked ? null : tab.kind === "studio-url" ? (
             <StudioFileFrame
               key={tab.id}
@@ -241,13 +238,20 @@ function PanelContent({
             />
           )}
         </div>
-        {!revoked && !ready && !failed && (
+        {!revoked && !failed && (
           <div
-            className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground"
+            className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground data-[ready=true]:invisible data-[ready=true]:opacity-0 motion-safe:transition-[opacity,visibility] motion-safe:duration-150 motion-safe:ease-out"
+            data-ready={ready}
+            aria-hidden={ready || !visible}
             role="status"
             aria-live="polite"
           >
-            <Loader2 className="size-5 animate-spin" aria-hidden="true" />
+            <Loader2
+              className={
+                visible && !ready ? "size-5 motion-safe:animate-spin" : "size-5"
+              }
+              aria-hidden="true"
+            />
             <span>{t("openingApp", { name: tab.label })}</span>
           </div>
         )}

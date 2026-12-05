@@ -1,11 +1,13 @@
 use crate::{motion::DialogLayout, workspace::Workspace};
 use gpui_kit::base::{motion::Easing, Dialog, DialogPopup};
 use gpui_kit::*;
+use gpui_kit::prelude::FluentBuilder;
 use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
 
+#[path="dialog_backdrop.rs"] mod backdrop;
 const DURATION: Duration = Duration::from_millis(100);
 type Body = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 type CanClose = Rc<dyn Fn(&App) -> bool>;
@@ -15,11 +17,13 @@ pub struct NativeDialog {
     pub scale: Rc<std::cell::Cell<f32>>,
     pub body: Body,
     pub can_close: CanClose,
+    pub(crate) backdrop_closable: bool,
     layout: DialogLayout,
     title: &'static str,
     focus: FocusHandle,
     restore: Option<FocusHandle>,
     opened: Instant,
+    backdrop: backdrop::Backdrop,
     leaving: Option<(Instant, f32)>,
     id: usize,
 }
@@ -41,14 +45,18 @@ impl Workspace {
             scale: Rc::new(std::cell::Cell::new(0.95)),
             body,
             can_close,
+            backdrop_closable: true,
             layout,
             title,
             focus: focus.clone(),
             restore,
             opened: Instant::now(),
+            backdrop: Default::default(),
             leaving: None,
             id,
         });
+        backdrop::Backdrop::start(&dialog,window,cx);
+        dialog.update(cx,|_,cx|{cx.on_release(|s,cx|s.backdrop.release(cx)).detach();});
         self.native_dialogs.push(dialog.clone());
         self.dialog_count += 1;
         self.show_web_layers(false, cx);
@@ -78,6 +86,11 @@ impl Workspace {
 impl NativeDialog {
     pub(crate) fn return_focus_to(&mut self, focus: FocusHandle) {
         self.restore = Some(focus);
+    }
+
+    pub(crate) fn set_title(&mut self, title: &'static str, cx: &mut Context<Self>) {
+        self.title = title;
+        cx.notify();
     }
 
     pub fn set_layout(&mut self, layout: DialogLayout, cx: &mut Context<Self>) {
@@ -155,12 +168,13 @@ impl NativeDialog {
 impl Render for NativeDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = crate::appearance::Colors::get(cx);
-        let visibility = if cx.reduce_motion() {
+        let visibility = if self.backdrop.pending {0.} else if cx.reduce_motion() {
             1.
         } else {
             self.visibility()
         };
-        if visibility > 0. && visibility < 1. {
+        let animating = if self.is_closing() { visibility > 0. } else { visibility < 1. };
+        if animating && !self.backdrop.pending && !cx.reduce_motion() && window.is_visible() {
             window.request_animation_frame();
         }
         let scale = if matches!(self.layout, DialogLayout::Image) {
@@ -172,18 +186,21 @@ impl Render for NativeDialog {
         let width = self
             .layout
             .width(f32::from(window.viewport_size().width))
-            .min((f32::from(window.viewport_size().width) - 32.).max(0.));
+            .min((f32::from(window.viewport_size().width) - if matches!(self.layout,DialogLayout::FileFullscreen){0.}else{32.}).max(0.));
         let radius = match self.layout {
             DialogLayout::Project
             | DialogLayout::Knowledge
             | DialogLayout::Update
             | DialogLayout::Manager
-            | DialogLayout::ProjectReference
-            | DialogLayout::ConversationTools => 10.,
+            | DialogLayout::ProjectReference => 10.,
+            DialogLayout::ConversationTools => crate::motion::CONVERSATION_TOOLS_RADIUS,
+            DialogLayout::MemoryCorrection | DialogLayout::LibraryForm | DialogLayout::LibraryUpload | DialogLayout::LibraryPoints => 10.,
+            DialogLayout::FileFullscreen => 0.,
             DialogLayout::Image => 8.,
             DialogLayout::Account
             | DialogLayout::LoginGate
             | DialogLayout::Logout
+            | DialogLayout::SpaceSwitch
             | DialogLayout::Search => 18.,
             _ => 26.,
         };
@@ -202,11 +219,11 @@ impl Render for NativeDialog {
                 .blur_radius(px(50. * scale))
                 .spread_radius(px(-12. * scale)),
         ];
-        let body = (self.body)(window, cx);
+        let body = if self.backdrop.pending {div().into_any_element()} else {(self.body)(window, cx)};
         let surface = DialogPopup::new()
             .relative()
             .w(px(width * scale))
-            .max_h(window.viewport_size().height - px(32.))
+            .max_h(window.viewport_size().height - px(if matches!(self.layout,DialogLayout::FileFullscreen){0.}else{32.}))
             .rounded(px(radius * scale))
             .bg(if matches!(self.layout, DialogLayout::Image) {
                 black().opacity(0.)
@@ -216,24 +233,22 @@ impl Render for NativeDialog {
             .text_color(colors.foreground)
             .shadow(shadow)
             .opacity(visibility)
+            .when(matches!(self.layout,DialogLayout::ConversationTools|DialogLayout::Artifact|DialogLayout::FileFullscreen),|s|s.overflow_hidden())
             .child(body);
         let weak = cx.weak_entity();
         let cancel = self.can_close.clone();
         let leaving = self.leaving.is_some();
         let dialog = Dialog::new(cx)
             .layer(self.id, true)
+            .close_on_backdrop_press(self.backdrop_closable)
             .focus_handle(self.focus.clone())
             .accessibility_label(self.title)
             .on_ok(|_, _, _| false)
             .on_cancel(move |_, _, cx| !leaving && cancel(cx))
             .on_close(move |_, w, cx| Self::dismiss(&weak, w, cx))
-            .backdrop(div().absolute().inset_0().bg(black().opacity(
-                if matches!(self.layout, DialogLayout::Image) {
-                    0.55 * visibility
-                } else {
-                    0.8 * visibility
-                },
-            )))
+.backdrop(self.backdrop.render((if matches!(self.layout,DialogLayout::Image){0.55}
+                else if matches!(self.layout,DialogLayout::SpaceSwitch){if colors.dark{0.48}else{0.32}}
+                else{0.8},visibility),window))
             .popup(surface);
         if matches!(self.layout, DialogLayout::LoginGate) {
             dialog.child(crate::account::window_controls())

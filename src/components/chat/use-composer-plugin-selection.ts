@@ -18,6 +18,7 @@ import {
 import { requestPluginApplicationOpen } from "@/lib/plugin-preparation-events"
 import type { PluginPreparation } from "@/lib/plugin-preparation"
 import type { ComposerPluginChoice } from "@/lib/composer-plugins"
+import { usePluginMarketNavigation } from "@/components/layout/use-plugin-market-navigation"
 
 export function useComposerPluginSelection(input: {
   scopeKey: string
@@ -26,6 +27,7 @@ export function useComposerPluginSelection(input: {
 }) {
   const t = useTranslations("ComposerPlugins")
   const preparation = useTranslations("PluginPreparation")
+  const navigation = usePluginMarketNavigation()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const latest = useRef(input),
@@ -52,9 +54,10 @@ export function useComposerPluginSelection(input: {
       useTabStore.getState().activeTabId === input.tabId
     const context = { tabId: input.tabId, transport, current }
     try {
-      const result = await prepareSelection(choice, context, (state) =>
-        preparation(`state.${state}`)
-      )
+      const result = await prepareSelection(choice, context, {
+        stateMessage: (state) => preparation(`state.${state}`),
+        openPreparation: navigation.openPlugin,
+      })
       if (!result || !current()) return false
       const { selected, apps } = result
       const tab = useTabStore
@@ -95,7 +98,10 @@ export function useComposerPluginSelection(input: {
 async function prepareSelection(
   choice: ComposerPluginChoice,
   context: PluginUseContext,
-  stateMessage: (state: PluginPreparation["state"]) => string
+  options: {
+    stateMessage: (state: PluginPreparation["state"]) => string
+    openPreparation: (slug: string) => void
+  }
 ) {
   const tab = useTabStore
     .getState()
@@ -104,8 +110,15 @@ async function prepareSelection(
   if (tab.conversationId == null) return { selected: choice, apps: [] }
   const ready = await preparePluginUse(choice, context)
   if (!ready || !context.current()) return null
+  if (
+    ready.view.state === "blocked" ||
+    ready.view.state === "configuration_required"
+  ) {
+    options.openPreparation(choice.slug)
+    return null
+  }
   if (!["unchecked", "legacy"].includes(ready.view.state))
-    throw Error(stateMessage(ready.view.state))
+    throw Error(options.stateMessage(ready.view.state))
   const selected = await preparePluginSkills(choice, context)
   if (!selected || !context.current()) return null
   const apps = await readPluginPanels(ready.conversationId, context.transport)

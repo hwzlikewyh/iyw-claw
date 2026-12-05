@@ -250,7 +250,7 @@ impl Workspace {
             prefs.web_script(true),
             crate::display_preferences::Display::current(cx).web_script(prefs, true)
         );
-        if let Some((_, panel)) = &self.page_view {
+        if let Some(panel) = self.page_view.as_ref().and_then(|(_, page)| page.web()) {
             let _ = panel.read(cx).raw().evaluate_script(&script);
         }
         if let Some(settings) = &self.settings_window {
@@ -290,6 +290,9 @@ impl Colors {
     }
     pub fn danger(self) -> Hsla {
         gpui_kit::rgb(if self.dark { 0xff6467 } else { 0xe7000b }).into()
+    }
+    pub(crate) fn primary_text(self) -> Hsla {
+        self.foreground.blend(self.primary.opacity(0.6))
     }
     pub fn field(self) -> Hsla {
         if self.dark {

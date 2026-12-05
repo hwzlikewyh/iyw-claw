@@ -25,8 +25,8 @@ export function PluginComposerChip({
 }) {
   const t = useTranslations("PluginPanels")
   const items = usePluginPresentation()
-  const app = usePluginComposerContext((state) =>
-    tabId ? state.entries[tabId]?.selected : undefined
+  const plugins = usePluginComposerContext((state) =>
+    tabId ? state.entries[tabId]?.plugins : undefined
   )
   const references =
     useEditorState({
@@ -34,18 +34,16 @@ export function PluginComposerChip({
       selector: ({ editor }) => composerSources(editor),
     }) ?? []
   const sources = [...references]
-  if (
-    app &&
-    !sources.some((s) => s.kind === "plugin" && s.slug === app.pluginSlug)
-  ) {
-    sources.push({ kind: "plugin", slug: app.pluginSlug, label: app.label })
+  for (const app of plugins ?? []) {
+    if (!sources.some((s) => s.kind === "plugin" && s.slug === app.pluginSlug))
+      sources.push({ kind: "plugin", slug: app.pluginSlug, label: app.label })
   }
   return (
     <>
       {sources.map((source) => {
         const panel =
-          source.kind === "plugin" && app?.pluginSlug === source.slug
-            ? app
+          source.kind === "plugin"
+            ? plugins?.find((p) => p.pluginSlug === source.slug)
             : undefined
         const item =
           items.get(
@@ -59,7 +57,7 @@ export function PluginComposerChip({
             label={label}
             src={item?.iconUrl}
             onOpen={
-              panel?.appKey && panel.state === "available"
+              panel?.appKey.trim()
                 ? () => {
                     if (!requestPluginApplicationOpen(panel))
                       toast.error(t("openUnavailable"))
@@ -69,7 +67,7 @@ export function PluginComposerChip({
             removeLabel={t("removeSelection", { name: label })}
             onRemove={() => {
               removeComposerSource(editor, source)
-              if (panel && tabId) clearComposerPlugin(tabId)
+              if (panel && tabId) clearComposerPlugin(tabId, panel.pluginId)
             }}
           />
         )

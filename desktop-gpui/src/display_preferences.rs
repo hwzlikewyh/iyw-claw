@@ -276,7 +276,7 @@ impl crate::workspace::Workspace {
             .layout
             .remeasure_items(0..self.history.len() + 2);
         let script = display.web_script(Preferences::selected(cx), true);
-        if let Some((_, web)) = &self.page_view {
+        if let Some(web) = self.page_view.as_ref().and_then(|(_, page)| page.web()) {
             let _ = web.read(cx).raw().evaluate_script(&script);
         }
         w.refresh();
