@@ -25,6 +25,23 @@ pub(super) fn observation(method: &str, params: &Value) -> Option<Update> {
                 })
                 .map(crate::diagnostics::safe_detail);
             let mut retry = json!({ "kind": "retry", "detail": detail });
+            if let Some((attempt, max, retry_at)) = error
+                .and_then(|error| error.get("message"))
+                .and_then(Value::as_str)
+                .and_then(timeout_progress)
+            {
+                retry["attempt"] = json!(attempt);
+                retry["max_attempts"] = json!(max);
+                retry["retry_at"] = json!(retry_at);
+                let request_id = detail
+                    .as_deref()
+                    .and_then(|text| text.split_once("request id: ")?.1.split_whitespace().next())
+                    .filter(|id| {
+                        id.len() == 36 && id.bytes().all(|ch| ch.is_ascii_hexdigit() || ch == b'-')
+                    });
+                retry["reason"] = json!(request_id
+                    .map_or_else(|| "HTTP 504".to_owned(), |id| format!("HTTP 504 · ID {id}")));
+            }
             if detail
                 .as_deref()
                 .is_some_and(|value| value.starts_with("[windows_loopback_connect_timeout] "))
@@ -39,4 +56,14 @@ pub(super) fn observation(method: &str, params: &Value) -> Option<Update> {
         method: "session_info_update",
         params: json!({ "_meta": { "iyw": { "activity": activity } } }),
     })
+}
+
+// 只接收内核显式公布的可见重试；首轮静默重试不会产生 willRetry 事件。
+fn timeout_progress(message: &str) -> Option<(u32, u32, &str)> {
+    let (progress, time) = message
+        .strip_prefix("Reconnecting... ")?
+        .split_once(" (HTTP 504, retry at ")?;
+    let (attempt, max) = progress.split_once('/')?;
+    let (attempt, max) = (attempt.parse().ok()?, max.parse().ok()?);
+    (attempt > 0 && attempt <= max).then_some((attempt, max, time.strip_suffix(')')?))
 }

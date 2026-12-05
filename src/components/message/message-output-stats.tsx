@@ -8,7 +8,6 @@ import { TurnUsageStats } from "./turn-usage-stats"
 import { useLiveTurnUsage } from "./use-live-turn-usage"
 import { resolveTurnDuration } from "@/lib/turn-duration"
 import { useRecentOutputRate } from "@/hooks/use-recent-output-rate"
-import { resolveUsagePoints } from "@/lib/usage-points"
 import { useLiveTurnPoints } from "./use-live-turn-points"
 import {
   firstTokenDuration,
@@ -155,16 +154,6 @@ interface OutputStatsViewProps {
   isStreaming: boolean
 }
 
-function hasUsagePoints(usage?: TurnUsage | null): boolean {
-  return (
-    usage != null &&
-    resolveUsagePoints(
-      usage.confirmed_points?.amount,
-      usage.estimated_points
-    ) !== null
-  )
-}
-
 function OutputStatsView({
   rate,
   timings,
@@ -185,9 +174,7 @@ function OutputStatsView({
       </span>
     ),
     ...timingStats,
-    (livePoints != null ||
-      hasUsagePoints(usage) ||
-      Boolean(usage?.confirmed_points?.records?.length)) && (
+    (livePoints != null || usage != null) && (
       <TurnUsageStats
         key="usage"
         usage={usage}

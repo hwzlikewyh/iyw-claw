@@ -11,6 +11,16 @@ pub(super) async fn send(
     (body, path): (UploadBody, &str),
 ) -> Result<reqwest::Response, GatewayError> {
     let response = request.send(body.clone(), path).await?;
+    if path == "/v1/responses" && request.method == axum::http::Method::POST {
+        if let Some(location) = response
+            .extensions()
+            .get::<super::image_fallback::RejectedImage>()
+            .copied()
+        {
+            return super::image_fallback::recover(runtime, request, (response, body, location))
+                .await;
+        }
+    }
     let Some(error) = response.extensions().get::<FileInputError>() else {
         return Ok(response);
     };

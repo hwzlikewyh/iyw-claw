@@ -1,4 +1,4 @@
-import type { TurnUsage } from "@/lib/types"
+import type { ConfirmedConsumption, TurnUsage } from "@/lib/types"
 
 const POINT_DECIMAL_PLACES = 2
 const MINIMUM_VISIBLE_POINTS = 0.01
@@ -12,17 +12,26 @@ function validPoints(value: unknown): value is string | number {
 
 export function resolveUsagePoints(
   confirmed: unknown,
-  estimate: unknown
+  estimate: unknown,
+  state?: ConfirmedConsumption["state"]
 ): string | number | null {
-  if (validPoints(confirmed)) return confirmed
-  return validPoints(estimate) ? estimate : null
+  const value = validPoints(confirmed) ? confirmed : estimate
+  if (!validPoints(value)) return null
+  // 部分账单的零点小计不能代表整轮免费。
+  if (state && state !== "confirmed" && Number(value) === 0) return null
+  return value
 }
 
-export function formatUsagePoints(points: number, locale?: string): string {
+export function formatUsagePoints(
+  points: number,
+  locale?: string,
+  fixedDecimals = false
+): string {
   if (points > 0 && points < MINIMUM_VISIBLE_POINTS) {
     return `<${MINIMUM_VISIBLE_POINTS.toLocaleString(locale)}`
   }
   return points.toLocaleString(locale, {
+    minimumFractionDigits: fixedDecimals ? POINT_DECIMAL_PLACES : 0,
     maximumFractionDigits: POINT_DECIMAL_PLACES,
   })
 }

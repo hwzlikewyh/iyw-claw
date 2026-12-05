@@ -24,6 +24,8 @@ const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(10);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(120);
 const MANAGED_GATEWAY_PROVIDER: &str = "iyw-claw";
 pub(crate) const MANAGED_GATEWAY_MAX_RETRIES: u64 = 3;
+const SILENT_TIMEOUT_RETRIES: u64 = 5;
+const VISIBLE_TIMEOUT_RETRIES: u64 = 10;
 
 pub(crate) fn is_request_too_large(err: &CodexErr) -> bool {
     matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response)
@@ -87,6 +89,7 @@ pub(crate) fn is_terminal_sampling_outcome(error: &CodexErr) -> bool {
 pub(crate) struct ResponsesStreamRetryState {
     retries: u64,
     connection_retries: u64,
+    pc_timeout_retries: u64,
 }
 
 fn connection_backoff(attempt: u64) -> Duration {
@@ -139,12 +142,21 @@ pub(crate) async fn handle_response_stream_error(
     let provider_name = turn_context.provider.info().name.as_str();
     let managed_gateway = provider_name == MANAGED_GATEWAY_PROVIDER;
     let managed_gateway_timeout = is_managed_gateway_timeout(provider_name, &err);
-    let max_retries = if managed_gateway {
-        max_retries.min(MANAGED_GATEWAY_MAX_RETRIES)
-    } else {
-        max_retries
+    let pc_timeout = matches!(request, ResponsesStreamRequest::Sampling)
+        && managed_gateway_timeout
+        && matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response) if response.url.is_some());
+    let max_retries = match request {
+        ResponsesStreamRequest::Sampling if pc_timeout => {
+            max_retries.min(SILENT_TIMEOUT_RETRIES + VISIBLE_TIMEOUT_RETRIES)
+        }
+        ResponsesStreamRequest::Sampling => max_retries.min(MANAGED_GATEWAY_MAX_RETRIES),
+        ResponsesStreamRequest::RemoteCompactionV2 => max_retries,
     };
-    let retries_for_limit = retry_state.retries;
+    let retries_for_limit = if pc_timeout {
+        retry_state.pc_timeout_retries
+    } else {
+        retry_state.retries
+    };
     if managed_gateway_timeout {
         warn!(
             turn_id = %turn_context.sub_id,
@@ -253,7 +265,14 @@ pub(crate) async fn handle_response_stream_error(
     }
 
     if retries_for_limit < max_retries {
-        retry_state.retries = retry_count;
+        let now = Instant::now();
+        let retry_at = retry_after.map(RetryAfter::deadline).unwrap_or(now + delay);
+        let delay = retry_at.saturating_duration_since(now);
+        if pc_timeout {
+            retry_state.pc_timeout_retries = retry_number;
+        } else {
+            retry_state.retries = retry_count;
+        }
         log_retry(
             request,
             turn_context,
@@ -269,7 +288,15 @@ pub(crate) async fn handle_response_stream_error(
             || cfg!(debug_assertions)
             || !sess.services.model_client.responses_websocket_enabled()
             || is_windows_loopback_connect_timeout(turn_context, &err);
-        if report_error {
+        if pc_timeout {
+            if retry_number > SILENT_TIMEOUT_RETRIES {
+                let attempt = retry_number - SILENT_TIMEOUT_RETRIES;
+                let max = max_retries - SILENT_TIMEOUT_RETRIES;
+                let visible_deadline = (chrono::Utc::now() + delay).to_rfc3339();
+                let message = format!("Reconnecting... {attempt}/{max} (HTTP 504, retry at {visible_deadline})");
+                sess.notify_stream_error(turn_context, message, err).await;
+            }
+        } else if report_error {
             // Surface retry information to any UI/front-end so the user understands what is
             // happening instead of staring at a seemingly frozen screen.
             sess.notify_stream_error(
@@ -279,10 +306,6 @@ pub(crate) async fn handle_response_stream_error(
             )
             .await;
         }
-        // Use one clock sample so local backoff telemetry retains the selected delay.
-        let now = Instant::now();
-        let retry_at = retry_after.map(RetryAfter::deadline).unwrap_or(now + delay);
-        let delay = retry_at.saturating_duration_since(now);
         codex_client::record_retry!(retry_number, delay, operation);
         tokio::time::sleep_until(retry_at).await;
         return Ok(());
