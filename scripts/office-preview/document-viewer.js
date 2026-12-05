@@ -1,3 +1,29 @@
+// 每个分片只遍历一次 DOM，限制同时提交给 Web Crypto 的摘要数。
+const HASH_BATCH_SIZE = 16
+async function verifyChunkNodes(fragment, entries, signal) {
+  if (!Array.isArray(entries)) throw new Error("Invalid source-map entries")
+  const nodes = new Map()
+  for (const node of fragment.querySelectorAll("[data-hcd-id]")) {
+    const id = node.getAttribute("data-hcd-id")
+    const match = nodes.get(id)
+    if (match) match.count++
+    else nodes.set(id, { node, count: 1 })
+  }
+  async function verify(entry) {
+    const match = nodes.get(entry.nodeId)
+    if (match?.count !== 1) {
+      throw new Error(`nodeId ${entry.nodeId} 出现 ${match?.count ?? 0} 次`)
+    }
+    const hash = await sha256(match.node.textContent ?? "")
+    if (hash !== entry.nodeHash) throw new Error(`nodeId ${entry.nodeId} hash 不匹配`)
+    if (entry.source.nodeKind === "image") await verifyImageNode(match.node, entry.nodeId)
+  }
+  for (let start = 0; start < entries.length; start += HASH_BATCH_SIZE) {
+    signal.throwIfAborted()
+    await Promise.all(entries.slice(start, start + HASH_BATCH_SIZE).map(verify))
+  }
+}
+
 // 在当前沙箱内隔离文档样式，避免读取另一个不透明来源的 iframe。
 LazyHcdViewer.prototype.createDocument = function (styles) {
   const root = frame.shadowRoot || frame.attachShadow({ mode: "open" })
@@ -25,8 +51,7 @@ LazyHcdViewer.prototype.createDocument = function (styles) {
   this.doc = { body, createElement: (tag) => document.createElement(tag) }
   this.wordHead = head
   if (this.manifest.source.format === "pptx") {
-    this.slideObserver = new ResizeObserver(() => sizeSlides(body, frame.clientWidth))
-    this.slideObserver.observe(frame)
+    this.slideLayout = observeSlides(body)
   }
   this.tail = document.createElement("div")
   this.tail.id = "hcd-lazy-tail"
@@ -50,16 +75,14 @@ LazyHcdViewer.prototype.showChunkError = function (slot, error) {
 }
 
 LazyHcdViewer.prototype.preparePresentation = function (node, descriptor) {
-  const result = this.manifest.source.format === "pptx"
-    ? prepareSlide(node, descriptor.region === "note") : node
-  requestAnimationFrame(() => {
-    if (!this.abort.signal.aborted) sizeSlides(this.doc.body, frame.clientWidth)
-  })
-  return result
+  if (!this.slideLayout) return node
+  const page = prepareSlide(node, descriptor.region === "note")
+  if (page.matches(".office-slide-page")) this.slideLayout.fit(page)
+  return page
 }
 const closeDocument = LazyHcdViewer.prototype.close
 LazyHcdViewer.prototype.close = function () {
-  this.slideObserver?.disconnect()
+  this.slideLayout?.disconnect()
   closeDocument.call(this)
 }
 
