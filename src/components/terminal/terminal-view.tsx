@@ -303,17 +303,43 @@ export function TerminalView({
         }
       )
 
+      // 订阅和启动可能一直未返回，视图资源从创建起就由本次挂载负责释放。
+      const listeners: (() => void)[] = []
+      let fitTimer: ReturnType<typeof setTimeout> | null = null
+      cleanup = () => {
+        cleanup = undefined
+        writeQueue.dispose()
+        if (resizeTimer) clearTimeout(resizeTimer)
+        if (fitTimer) clearTimeout(fitTimer)
+        themeObserver.disconnect()
+        onDataDisposable.dispose()
+        onResizeDisposable.dispose()
+        for (const stop of listeners) stop()
+        term.dispose()
+        if (termRef.current === term) {
+          fitAddonRef.current = null
+          termRef.current = null
+          ligaturesAddonRef.current = null
+          lastResizeRef.current = null
+        }
+      }
       // Subscribe to events BEFORE spawning so no initial output is lost
       const unlisten = await subscribe<TerminalEvent>(
         `terminal://output/${terminalId}`,
         (payload) => {
-          term.write(payload.data)
+          if (!cancelled) term.write(payload.data)
         }
       )
+      if (cancelled) {
+        unlisten()
+        return
+      }
+      listeners.push(unlisten)
 
       const unlistenExit = await subscribe<TerminalEvent>(
         `terminal://exit/${terminalId}`,
         () => {
+          if (cancelled) return
           // PTY is gone — stop the input pump (the reliable terminal-gone
           // signal; the queue's error-string match is only a fast-path).
           writeQueue.dispose()
@@ -323,20 +349,19 @@ export function TerminalView({
       )
 
       if (cancelled) {
-        writeQueue.dispose()
-        themeObserver.disconnect()
-        onDataDisposable.dispose()
-        onResizeDisposable.dispose()
-        unlisten()
         unlistenExit()
-        term.dispose()
         return
       }
+      listeners.push(unlistenExit)
 
       // Spawn the terminal AFTER subscribing to events
       try {
         if (spawnProcess) await spawnProcess(terminalId)
         else await terminalSpawn(workingDir, shell, initialCommand, terminalId)
+        if (cancelled) {
+          terminalKill(terminalId).catch(() => {})
+          return
+        }
       } catch (err) {
         writeQueue.dispose()
         if (!cancelled) {
@@ -349,18 +374,7 @@ export function TerminalView({
         if (!cancelled) setLoading(false)
       }
 
-      // If unmounted while spawn was in flight, clean up the spawned PTY
-      if (cancelled) {
-        writeQueue.dispose()
-        terminalKill(terminalId).catch(() => {})
-        themeObserver.disconnect()
-        onDataDisposable.dispose()
-        onResizeDisposable.dispose()
-        unlisten()
-        unlistenExit()
-        term.dispose()
-        return
-      }
+      if (cancelled) return
 
       const fitIfReady = () => {
         const el = containerRef.current
@@ -376,34 +390,23 @@ export function TerminalView({
       })
 
       // Debounced fit on container resize while active
-      let fitTimer: ReturnType<typeof setTimeout> | null = null
       const resizeObserver = new ResizeObserver(() => {
         if (fitTimer) clearTimeout(fitTimer)
         fitTimer = setTimeout(() => {
           fitIfReady()
         }, 30)
       })
+      listeners.push(() => resizeObserver.disconnect())
       resizeObserver.observe(containerRef.current)
-
-      cleanup = () => {
-        writeQueue.dispose()
-        if (resizeTimer) clearTimeout(resizeTimer)
-        if (fitTimer) clearTimeout(fitTimer)
-        themeObserver.disconnect()
-        onDataDisposable.dispose()
-        onResizeDisposable.dispose()
-        unlisten()
-        unlistenExit()
-        resizeObserver.disconnect()
-        term.dispose()
-        fitAddonRef.current = null
-        termRef.current = null
-        ligaturesAddonRef.current = null
-        lastResizeRef.current = null
-      }
     }
 
-    init()
+    void init().catch((error: unknown) => {
+      cleanup?.()
+      if (cancelled) return
+      console.error("[terminal] initialization failed", { terminalId, error })
+      setLoading(false)
+      onProcessErrorRef.current?.(error)
+    })
 
     return () => {
       cancelled = true

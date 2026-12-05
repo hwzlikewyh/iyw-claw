@@ -81,31 +81,58 @@ async function readDirectory(
   return { entries, children }
 }
 
+type DirectoryContents = Awaited<ReturnType<typeof readDirectory>>
+
 /** 逐层过滤后才进入目录，避免把忽略的依赖/构建树经 IPC 整体复制到前端。 */
-export async function loadReferenceFiles(root: string, signal: AbortSignal) {
-  const pending: Directory[] = [{ path: "", depth: 0, rules: [] }]
-  const files: FlatFileEntry[] = []
-  while (pending.length) {
-    signal.throwIfAborted()
-    const batch = pending.splice(0, DIRECTORY_CONCURRENCY)
-    const results = await Promise.all(
-      batch.map((directory) => readDirectory(root, directory, signal))
-    )
-    signal.throwIfAborted()
-    for (const result of results) {
-      for (const entry of result.entries) files.push(entry)
-      for (const child of result.children) pending.push(child)
+async function loadDescendants(
+  root: string,
+  initial: DirectoryContents,
+  signal: AbortSignal
+) {
+  let level = initial.children
+  const files = [...initial.entries]
+  while (level.length) {
+    const next: Directory[] = []
+    for (let i = 0; i < level.length; i += DIRECTORY_CONCURRENCY) {
+      signal.throwIfAborted()
+      const batch = level.slice(i, i + DIRECTORY_CONCURRENCY)
+      const results = await Promise.all(
+        batch.map((directory) => readDirectory(root, directory, signal))
+      )
+      signal.throwIfAborted()
+      for (const result of results) {
+        for (const entry of result.entries) files.push(entry)
+        for (const child of result.children) next.push(child)
+      }
     }
+    level = next
   }
   return files
 }
 
-/** 空查询只展示当前目录；输入名称后再扫描子目录。 */
-export async function loadReferenceRoot(root: string, signal: AbortSignal) {
-  const result = await readDirectory(
-    root,
-    { path: "", depth: 0, rules: [] },
-    signal
-  )
-  return result.entries
+/** 空查询和递归搜索共用根目录，包括正在读取的 .gitignore。 */
+export function createReferenceFileScan(root: string, signal: AbortSignal) {
+  let initial: Promise<DirectoryContents> | undefined
+  const loadInitial = () =>
+    (initial ??= readDirectory(
+      root,
+      { path: "", depth: 0, rules: [] },
+      signal
+    ).catch((error: unknown) => {
+      initial = undefined
+      throw error
+    }))
+
+  return {
+    loadRoot: async () => (await loadInitial()).entries,
+    loadFiles: async () => loadDescendants(root, await loadInitial(), signal),
+  }
+}
+
+export function loadReferenceFiles(root: string, signal: AbortSignal) {
+  return createReferenceFileScan(root, signal).loadFiles()
+}
+
+export function loadReferenceRoot(root: string, signal: AbortSignal) {
+  return createReferenceFileScan(root, signal).loadRoot()
 }
