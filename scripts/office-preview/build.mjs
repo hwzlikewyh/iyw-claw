@@ -51,7 +51,12 @@ function adaptDocumentViewer(text) {
   const end = text.indexOf("let activeViewer;")
   if (end < 0) throw new Error("Upstream document viewer entry is missing")
   let result = text.slice(0, end)
+  const verify = result.match(/      for \(const entry of sourceMap\.entries\) \{[\s\S]*?\n      \}(?=\n      const roots =)/)?.[0]
+  if (!verify) throw new Error("Upstream source-map verification block changed")
   const replacements = [
+    [verify, "      await verifyChunkNodes(template.content, sourceMap.entries, this.abort.signal);"],
+    ["placeholder.dataset.hcdChunkId = descriptor.chunkId;", "placeholder.dataset.hcdChunkId = descriptor.chunkId; placeholder.dataset.officeRegion = descriptor.region;"],
+    ["placeholder.dataset.hcdChunkId = slot.descriptor.chunkId;", "placeholder.dataset.hcdChunkId = slot.descriptor.chunkId; placeholder.dataset.officeRegion = slot.descriptor.region;"],
     ["return new URL(href, this.base);", "return window.officeUrl(new URL(href, this.base));"],
     ["async function fetchChecked(url, kind)", "async function fetchChecked(url, kind, signal)"],
     ["const response = await fetch(url);", "const response = await fetch(url, { signal });"],
@@ -143,7 +148,7 @@ try {
   await writeFile(join(output, "LICENSE-OfficeCLI.txt"), await source("LICENSE"))
   await writeFile(join(output, "upstream.json"), JSON.stringify({
     repository: "RainLib/Foldly", version: "0.1.32", commit,
-    changes: ["Capability-aware asset URLs", "Sandbox-compatible shadow document viewport", "Word page geometry, measured line spacing, table row continuation and keep-next headings", "Fit slide width and separate speaker notes", "Restore source picture cropping and spreadsheet shrink-to-fit", "Cancelled stale document requests", "Ignore inactive worksheet eviction and disposed grid callbacks", "Host-driven reload and viewport restoration", "Read-only embedded grid entry"],
+    changes: ["Capability-aware asset URLs", "Sandbox-compatible shadow document viewport", "Word page geometry, measured line spacing, table row continuation and keep-next headings", "Fit slide width and reserve matching space for unloaded slides and speaker notes", "Restore source picture cropping and spreadsheet shrink-to-fit", "Index chunk nodes once and verify hashes in bounded batches", "Cancelled stale document requests", "Ignore inactive worksheet eviction and disposed grid callbacks", "Host-driven reload and viewport restoration", "Read-only embedded grid entry"],
     sources: hashes,
   }, null, 2) + "\n")
 } finally {
