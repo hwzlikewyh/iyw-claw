@@ -1,6 +1,9 @@
 use std::ffi::c_void;
 
 use windows::core::{IUnknown_Vtbl, Interface, GUID, HRESULT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::WindowsAndMessaging::WM_NCDESTROY;
 
 const APP_USER_MODEL: GUID = GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3);
 const RELAUNCH_COMMAND: u32 = 2;
@@ -8,6 +11,8 @@ const RELAUNCH_ICON: u32 = 3;
 const RELAUNCH_NAME: u32 = 4;
 const APP_ID: u32 = 5;
 const VT_LPWSTR: u16 = 31;
+const VT_EMPTY: u16 = 0;
+const BRAND_PROPERTIES_HOOK: usize = 0x49595742;
 
 #[repr(C)]
 struct PropertyKey {
@@ -36,7 +41,6 @@ pub struct WindowPropertiesVtable {
     get_value: usize,
     set_value:
         unsafe extern "system" fn(*mut c_void, *const PropertyKey, *const StringVariant) -> HRESULT,
-    commit: unsafe extern "system" fn(*mut c_void) -> HRESULT,
 }
 
 #[link(name = "shell32")]
@@ -65,17 +69,80 @@ impl WindowProperties {
     }
 }
 
-pub(super) fn configure(window: &tauri::Window<tauri::Wry>) -> Result<(), String> {
-    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+struct WindowBrandProperties(WindowProperties);
+
+impl WindowBrandProperties {
+    fn attach(self: Box<Self>, hwnd: HWND) -> Result<(), String> {
+        let data = Box::into_raw(self);
+        if unsafe {
+            SetWindowSubclass(
+                hwnd,
+                Some(window_proc),
+                BRAND_PROPERTIES_HOOK,
+                data as usize,
+            )
+        } == 0
+        {
+            let error = std::io::Error::last_os_error();
+            unsafe { drop(Box::from_raw(data)) };
+            return Err(format!("无法登记品牌窗口清理回调：{error}"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for WindowBrandProperties {
+    fn drop(&mut self) {
+        let value = StringVariant {
+            kind: VT_EMPTY,
+            reserved: [0; 3],
+            data: [0; 2],
+        };
+        for id in [RELAUNCH_COMMAND, RELAUNCH_ICON, RELAUNCH_NAME, APP_ID] {
+            let key = PropertyKey {
+                format: APP_USER_MODEL,
+                id,
+            };
+            // 窗口属性拥有独立的资源，WM_NCDESTROY 返回前或设置失败时清除。
+            let result = unsafe { (self.0.vtable().set_value)(self.0.as_raw(), &key, &value) };
+            if let Err(error) = result.ok() {
+                tracing::warn!(property_id = id, %error, "failed to clear branded window property");
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    if message == WM_NCDESTROY {
+        RemoveWindowSubclass(hwnd, Some(window_proc), id);
+        drop(Box::from_raw(data as *mut WindowBrandProperties));
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
+fn property_store(hwnd: HWND) -> Result<WindowProperties, String> {
     let mut raw = std::ptr::null_mut();
     // 框架在窗口创建后的主线程回调中调用此函数，窗口句柄与 COM 环境已经就绪。
-    unsafe { SHGetPropertyStoreForWindow(hwnd.0, &WindowProperties::IID, &mut raw) }
+    unsafe { SHGetPropertyStoreForWindow(hwnd, &WindowProperties::IID, &mut raw) }
         .ok()
         .map_err(|error| error.to_string())?;
     if raw.is_null() {
         return Err("Windows returned an empty window property store".into());
     }
-    let store = unsafe { WindowProperties::from_raw(raw) };
+    Ok(unsafe { WindowProperties::from_raw(raw) })
+}
+
+pub(super) fn configure(window: &tauri::Window<tauri::Wry>) -> Result<(), String> {
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let properties = Box::new(WindowBrandProperties(property_store(hwnd.0)?));
+    let store = &properties.0;
     if let Some(icon) = super::current()
         .icon_path
         .as_ref()
@@ -99,7 +166,5 @@ pub(super) fn configure(window: &tauri::Window<tauri::Wry>) -> Result<(), String
     store
         .set_text(APP_ID, super::identifier())
         .map_err(|error| error.to_string())?;
-    unsafe { (store.vtable().commit)(store.as_raw()) }
-        .ok()
-        .map_err(|error| error.to_string())
+    properties.attach(hwnd.0)
 }
