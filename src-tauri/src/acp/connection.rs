@@ -9369,6 +9369,20 @@ async fn emit_conversation_update(
             .await;
         }
         SessionUpdate::SessionInfoUpdate(info) => {
+            if let Some(suggestions) = info.meta.as_ref()
+                .and_then(|meta| meta.get("promptSuggestions"))
+                .and_then(|value| value.get("suggestions"))
+                .and_then(serde_json::Value::as_array)
+            {
+                let text = suggestions.iter().filter_map(|item| item.get("text")?.as_str())
+                    .map(str::trim).find(|text| !text.is_empty() && text.len() <= 32_768)
+                    .map(str::to_owned);
+                let session_id = state.read().await.external_id.clone();
+                if let Some(session_id) = session_id {
+                    emit_with_state(state, emitter, AcpEvent::PromptSuggestion { session_id, text }).await;
+                }
+            }
+
             if crate::internal_xinghe_worker::is_desktop_agent(agent_type) {
                 if let Some(message) = info
                     .meta

@@ -530,7 +530,9 @@ impl ThreadHistoryBuilder {
         self.current_rollout_index = self.next_rollout_index;
         self.next_rollout_index += 1;
         match item {
-            RolloutItem::EventMsg(event) => self.handle_event(event),
+            RolloutItem::EventMsg { event, .. } => {
+                self.handle_event(event);
+            }
             RolloutItem::Compacted(payload) => self.handle_compacted(payload),
             RolloutItem::ResponseItem(item) => self.handle_response_item(&item.item),
             RolloutItem::InterAgentCommunication(_)
@@ -654,6 +656,7 @@ impl ThreadHistoryBuilder {
                 .moderation
                 .as_ref()
                 .map(|decision| AgentMessageModeration {
+                    prompt_wellbeing_results: decision.prompt_wellbeing_results.clone(),
                     moderated: decision.moderated,
                     display: decision.display.clone(),
                 }),
@@ -1092,6 +1095,7 @@ impl ThreadHistoryBuilder {
             input_images: Vec::new(),
             imagegen_request_id: None,
             generation_id: None,
+            image_metadata: Default::default(),
         });
         self.upsert_item_in_current_turn(item);
     }
@@ -1108,6 +1112,7 @@ impl ThreadHistoryBuilder {
             input_images: payload.input_images.clone(),
             imagegen_request_id: None,
             generation_id: payload.generation_id.clone(),
+            image_metadata: payload.image_metadata.clone(),
         });
         self.upsert_item_in_current_turn(item);
     }

@@ -64,10 +64,13 @@ export function SideQuestionPanel({
         )}
         {side.entries.map((entry) => (
           <section key={entry.id} className="mb-5 border-b pb-4">
+            <h3 className="mb-2 text-xs font-medium">
+              {features(
+                entry.purpose === "verification" ? "verification" : "discussion"
+              )}
+            </h3>
             <p className="rounded-lg bg-muted p-3 text-sm whitespace-pre-wrap break-words">
-              {entry.purpose === "suggestion"
-                ? features("suggest")
-                : entry.question}
+              {entry.question}
             </p>
             <div
               className="mt-3 whitespace-pre-wrap break-words text-sm"
@@ -89,7 +92,7 @@ export function SideQuestionPanel({
               )}
               {entry.answer}
             </div>
-            {entry.thread && entry.answer && entry.purpose !== "suggestion" && (
+            {entry.thread && entry.answer && (
               <Button
                 type="button"
                 variant="ghost"
@@ -116,18 +119,14 @@ export function SideQuestionPanel({
                 title={promoteDisabled ? t("promoteEditing") : undefined}
                 onClick={() =>
                   onPromote(
-                    entry.purpose === "suggestion"
-                      ? entry.answer!
-                      : t("quote", {
-                          question: entry.question,
-                          answer: entry.answer!,
-                        })
+                    t("quote", {
+                      question: entry.question,
+                      answer: entry.answer!,
+                    })
                   )
                 }
               >
-                {entry.purpose === "suggestion"
-                  ? features("useSuggestion")
-                  : t("promote")}
+                {t("promote")}
               </Button>
             )}
           </section>

@@ -77,6 +77,8 @@ pub struct EventEnvelope {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AcpEvent {
+    /// 原生下一条建议，不写入对话正文或历史。
+    PromptSuggestion { session_id: String, text: Option<String> },
     RuntimeTasksChanged {
         revision: u64,
         persistent: bool,
@@ -860,6 +862,8 @@ pub struct ForkProtocolResult {
 pub struct ForkResultInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit_send_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_send_blocks: Option<Vec<PromptInputBlock>>,
     pub forked_session_id: String,
     pub original_session_id: String,
     /// DB id of the sibling conversation row that backend created to preserve

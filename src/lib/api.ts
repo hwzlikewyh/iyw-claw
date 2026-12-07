@@ -481,6 +481,7 @@ export async function acpSideQuestion(
 
 export interface ForkResult {
   editSendError?: string
+  editSendBlocks?: import("./types").PromptInputBlock[]
   forkedSessionId: string
   originalSessionId: string
   siblingConversationId: number

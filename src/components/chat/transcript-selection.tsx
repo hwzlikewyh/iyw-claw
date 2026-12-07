@@ -1,59 +1,192 @@
 "use client"
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react"
+import { createPortal } from "react-dom"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
+
+const MAX_QUOTE_LENGTH = 30000
+const TOOLBAR_WIDTH = 280
+const TOOLBAR_HEIGHT = 44
+const EDGE_GAP = 8
+interface SelectedPassage {
+  text: string
+  left: number
+  top: number
+}
+type SelectionAction = (text: string, verify: boolean) => void
+
+function editableNode(node: Node | null) {
+  const element = node instanceof Element ? node : node?.parentElement
+  return !!element?.closest('input, textarea, [contenteditable="true"]')
+}
+
+function selectedRange(container: HTMLElement) {
+  const selection = window.getSelection()
+  if (
+    !selection?.rangeCount ||
+    selection.isCollapsed ||
+    !container.contains(selection.anchorNode) ||
+    !container.contains(selection.focusNode) ||
+    editableNode(selection.anchorNode) ||
+    editableNode(selection.focusNode)
+  )
+    return null
+  const text = selection.toString().trim()
+  if (!text || text.length > MAX_QUOTE_LENGTH) return null
+  const bounds = container.getBoundingClientRect()
+  const rect = Array.from(selection.getRangeAt(0).getClientRects()).find(
+    (r) =>
+      r.bottom > Math.max(bounds.top, 0) &&
+      r.top < Math.min(bounds.bottom, innerHeight) &&
+      r.width > 0
+  )
+  return rect ? { text, rect } : null
+}
+
+function readPassage(
+  container: HTMLElement,
+  toolbar: HTMLElement | null
+): SelectedPassage | null {
+  const selected = selectedRange(container)
+  if (!selected) return null
+  const width = toolbar?.offsetWidth || TOOLBAR_WIDTH
+  const height = toolbar?.offsetHeight || TOOLBAR_HEIGHT
+  const { text, rect } = selected
+  const above = rect.top - height - EDGE_GAP
+  return {
+    text,
+    left: Math.max(
+      EDGE_GAP,
+      Math.min(rect.left, innerWidth - width - EDGE_GAP)
+    ),
+    top: Math.max(
+      EDGE_GAP,
+      Math.min(
+        above >= EDGE_GAP ? above : rect.bottom + EDGE_GAP,
+        innerHeight - height - EDGE_GAP
+      )
+    ),
+  }
+}
+
+function usePassage(
+  container: RefObject<HTMLDivElement | null>,
+  enabled: boolean
+) {
+  const toolbar = useRef<HTMLDivElement | null>(null)
+  const [passage, setPassage] = useState<SelectedPassage | null>(null)
+  const toolbarRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      toolbar.current = node
+      if (node && container.current)
+        setPassage(readPassage(container.current, node))
+    },
+    [container]
+  )
+  useEffect(() => {
+    if (!enabled) return
+    let frame = 0
+    const update = (event: Event) => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (
+          event.type === "selectionchange" &&
+          toolbar.current?.contains(document.activeElement)
+        )
+          return
+        setPassage(
+          container.current
+            ? readPassage(container.current, toolbar.current)
+            : null
+        )
+      })
+    }
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && passage) {
+        setPassage(null)
+        window.getSelection()?.removeAllRanges()
+      }
+    }
+    document.addEventListener("selectionchange", update)
+    document.addEventListener("scroll", update, true)
+    window.addEventListener("resize", update)
+    document.addEventListener("keydown", dismiss)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener("selectionchange", update)
+      document.removeEventListener("scroll", update, true)
+      window.removeEventListener("resize", update)
+      document.removeEventListener("keydown", dismiss)
+    }
+  }, [container, enabled, passage])
+  return { passage, setPassage, toolbarRef }
+}
+
+function SelectionActions({
+  passage,
+  toolbarRef,
+  onAction,
+}: {
+  passage: SelectedPassage
+  toolbarRef: (node: HTMLDivElement | null) => void
+  onAction: SelectionAction
+}) {
+  const t = useTranslations("ConversationFeatures")
+  return createPortal(
+    <div
+      ref={toolbarRef}
+      role="group"
+      aria-label={t("selectionActions")}
+      className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1 rounded-md border bg-popover p-1 shadow-md"
+      style={{ left: passage.left, top: passage.top }}
+    >
+      {(["askSelection", "verifySelection"] as const).map((key) => (
+        <Button
+          key={key}
+          type="button"
+          size="sm"
+          variant="ghost"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => onAction(passage.text, key === "verifySelection")}
+        >
+          {t(key)}
+        </Button>
+      ))}
+    </div>,
+    document.body
+  )
+}
 
 export function TranscriptSelection({
   children,
   onAction,
 }: {
   children: ReactNode
-  onAction?: (text: string, verify: boolean) => void
+  onAction?: SelectionAction
 }) {
-  const t = useTranslations("ConversationFeatures")
   const container = useRef<HTMLDivElement>(null)
-  const [quote, setQuote] = useState("")
-  useEffect(() => {
-    if (!onAction) return
-    const update = () => {
-      const s = window.getSelection()
-      const el = container.current
-      const selected =
-        s &&
-        !s.isCollapsed &&
-        el?.contains(s.anchorNode) &&
-        el.contains(s.focusNode)
-          ? s.toString().trim()
-          : ""
-      setQuote(selected.length <= 30000 ? selected : "")
-    }
-    document.addEventListener("selectionchange", update)
-    return () => document.removeEventListener("selectionchange", update)
-  }, [onAction])
+  const { passage, setPassage, toolbarRef } = usePassage(container, !!onAction)
   return (
-    <div className="relative flex min-h-24 flex-1 flex-col">
-      <div ref={container} className="min-h-0 flex-1 overflow-auto">
-        {children}
-      </div>
-      {onAction && quote && (
-        <div className="absolute bottom-2 right-3 z-10 flex gap-1 rounded-md border bg-popover p-1 shadow">
-          {(["askSelection", "verifySelection"] as const).map((key) => (
-            <Button
-              key={key}
-              type="button"
-              size="sm"
-              variant="ghost"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                onAction(quote, key === "verifySelection")
-                setQuote("")
-              }}
-            >
-              {t(key)}
-            </Button>
-          ))}
-        </div>
+    <div ref={container} className="relative flex min-h-0 flex-1 flex-col">
+      {children}
+      {onAction && passage && (
+        <SelectionActions
+          passage={passage}
+          toolbarRef={toolbarRef}
+          onAction={(text, verify) => {
+            setPassage(null)
+            window.getSelection()?.removeAllRanges()
+            onAction(text, verify)
+          }}
+        />
       )}
     </div>
   )

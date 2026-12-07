@@ -1529,7 +1529,8 @@ impl SessionState {
                 // 等待方保留状态以读取根因；必须显式释放失败的握手信号。
                 self.session_started_tx.take();
             }
-            AcpEvent::ClaudeSdkMessage { .. }
+            AcpEvent::PromptSuggestion { .. }
+            | AcpEvent::ClaudeSdkMessage { .. }
             | AcpEvent::AutoContinuation { .. }
             | AcpEvent::UserPromptSent { .. } => {
                 // 这些事件不直接修改 SessionState 的可见字段。

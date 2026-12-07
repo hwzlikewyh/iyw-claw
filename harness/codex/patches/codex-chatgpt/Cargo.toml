@@ -1,6 +1,6 @@
 [package]
 name = "codex-chatgpt"
-version = "0.173.0"
+version = "0.174.0"
 edition = "2024"
 license = "Apache-2.0"
 autobins = false
@@ -20,48 +20,44 @@ features = [ "derive",]
 
 [dependencies.codex-connectors]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-core]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-features]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-runtime-agent-instance]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-git-utils]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-http-client]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-login]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-model-provider]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-plugin]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-utils-cli]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.serde]
 version = "1"
 features = [ "rc", "derive",]
-
-[dependencies.tokio]
-version = "1"
-features = [ "full",]

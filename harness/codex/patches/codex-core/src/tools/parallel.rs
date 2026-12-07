@@ -39,13 +39,14 @@ use codex_extension_api::ToolCallOutcome;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::models::ResponseInputItem;
+use codex_tool_call_id::ToolCallId;
 
 struct ToolCallTimingGuard {
     started_at: Option<Instant>,
     call_state: Arc<ToolCallState>,
     conversation_id: String,
     turn_id: String,
-    call_id: String,
+    call_id: ToolCallId,
     tool_name: codex_tools::ToolName,
     extensions: Arc<codex_extension_api::ExtensionRegistry<crate::config::Config>>,
 }
@@ -97,7 +98,7 @@ fn direct_path_incomplete_reasons(
             &[CodeModeUnsupported]
         }
         "send_input" | "close_agent" | "resume_agent" | "list_agents" | "followup_task"
-        | "interrupt_agent" | "send_message" => &[UnsupportedOperation],
+        | "interrupt_agent" | "stop_agent" | "send_message" => &[UnsupportedOperation],
         _ => &[],
     };
     let trusted = registered_tool.is_some_and(|tool| tool.is_trusted);
@@ -503,15 +504,16 @@ impl ToolCallRuntime {
 
     fn failure_response(call: ToolCall, err: FunctionCallError) -> ResponseInputItem {
         let message = err.to_string();
+        let call_id = call.call_id.into();
         match call.payload {
             ToolPayload::ToolSearch { .. } => ResponseInputItem::ToolSearchOutput {
-                call_id: call.call_id,
+                call_id,
                 status: "completed".to_string(),
                 execution: "client".to_string(),
                 tools: Vec::new(),
             },
             ToolPayload::Custom { .. } => ResponseInputItem::CustomToolCallOutput {
-                call_id: call.call_id,
+                call_id,
                 name: None,
                 output: codex_protocol::models::FunctionCallOutputPayload {
                     body: codex_protocol::models::FunctionCallOutputBody::Text(message),
@@ -519,7 +521,7 @@ impl ToolCallRuntime {
                 },
             },
             _ => ResponseInputItem::FunctionCallOutput {
-                call_id: call.call_id,
+                call_id,
                 output: codex_protocol::models::FunctionCallOutputPayload {
                     body: codex_protocol::models::FunctionCallOutputBody::Text(message),
                     success: Some(false),
@@ -533,20 +535,22 @@ impl ToolCallRuntime {
     }
 
     fn stopped_response(call: &ToolCall, stop: ToolAbort) -> AnyToolResult {
-        let message = match stop {
-            ToolAbort::BeforeDispatch => "aborted before dispatch".to_string(),
+        let output = match stop {
+            ToolAbort::BeforeDispatch => AbortedToolOutput {
+                message: "aborted before dispatch".to_string(),
+            },
             ToolAbort::User(secs)
                 if call.tool_name.is_default_namespace()
                     && call.tool_name.name == "exec_command" =>
             {
-                format!("Wall time: {secs:.1} seconds\naborted by user")
+                AbortedToolOutput::exec_command(secs)
             }
-            ToolAbort::User(secs) => format!("aborted by user after {secs:.1}s"),
+            ToolAbort::User(secs) => AbortedToolOutput::user(secs),
         };
         AnyToolResult {
             call_id: call.call_id.clone(),
             payload: call.payload.clone(),
-            result: Box::new(AbortedToolOutput { message }),
+            result: Box::new(output),
             post_tool_use_payload: None,
         }
     }
