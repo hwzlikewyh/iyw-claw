@@ -858,6 +858,8 @@ pub struct ForkProtocolResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkResultInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_send_error: Option<String>,
     pub forked_session_id: String,
     pub original_session_id: String,
     /// DB id of the sibling conversation row that backend created to preserve

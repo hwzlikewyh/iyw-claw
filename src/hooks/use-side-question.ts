@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { randomUUID } from "@/lib/utils"
 import { acpSideQuestion } from "@/lib/api"
 import type { SideQuestionEntry, SideQuestionResult } from "@/lib/side-question"
 
@@ -10,9 +11,15 @@ export function useSideQuestion(
   enabled: boolean
 ) {
   const [open, setOpen] = useState(false)
+  const [quote, setQuote] = useState("")
+  const [thread, setThread] = useState<string | null>(null)
   const [capability, setCapability] = useState<SideQuestionResult | null>(null)
   const [entries, setEntries] = useState<SideQuestionEntry[]>([])
   const [error, setError] = useState<string | null>(null)
+  const history = useRef<SideQuestionEntry[]>([])
+  useEffect(() => {
+    history.current = entries
+  }, [entries])
   const generation = useRef(0)
   const active = useRef<{
     id: string
@@ -22,21 +29,29 @@ export function useSideQuestion(
 
   useEffect(() => {
     const epoch = ++generation.current
-    setCapability(null)
-    setEntries([])
-    setError(null)
-    setOpen(false)
+    queueMicrotask(() => {
+      if (generation.current !== epoch) return
+      setCapability(null)
+      history.current = []
+      setEntries([])
+      setQuote("")
+      setThread(null)
+      setError(null)
+      setOpen(false)
+    })
     if (enabled && connectionId && sessionId) {
       void acpSideQuestion(connectionId, { sessionId, action: "capabilities" })
         .then((result) => {
-          if (generation.current === epoch) setCapability(result)
+          if (generation.current !== epoch) return
+          if (result.history) setEntries(result.history)
+          setCapability(result)
         })
         .catch((cause) => {
           if (generation.current === epoch) setError(String(cause))
         })
     }
     return () => {
-      ++generation.current
+      generation.current = epoch + 1
       const request = active.current
       active.current = null
       if (request) {
@@ -54,7 +69,7 @@ export function useSideQuestion(
   }, [connectionId, sessionId, enabled])
 
   const ask = useCallback(
-    (question: string): boolean => {
+    (question: string, purpose?: SideQuestionEntry["purpose"]): boolean => {
       setOpen(true)
       if (!question.trim()) return true
       if (
@@ -66,20 +81,65 @@ export function useSideQuestion(
       )
         return false
       const epoch = generation.current
-      const id = crypto.randomUUID()
+      const id = randomUUID()
+      const threadId =
+        purpose === "discussion" && !quote && thread ? thread : id
+      const maxBytes = 32768
+      const bytes = new TextEncoder()
+      if (bytes.encode(question).length > maxBytes) {
+        setError("questionTooLong")
+        return false
+      }
+      const context: string[] = []
+      let remaining = maxBytes - bytes.encode(question).length - 160
+      for (const previous of [...history.current].reverse()) {
+        if (
+          purpose !== "discussion" ||
+          previous.thread !== threadId ||
+          previous.status !== "completed" ||
+          !previous.answer
+        )
+          continue
+        const exchange = JSON.stringify({
+          question: previous.question,
+          answer: previous.answer,
+        })
+        const size = bytes.encode(exchange).length + 1
+        if (size > remaining) break
+        remaining -= size
+        context.unshift(exchange)
+      }
+      const wireQuestion = context.length
+        ? "Earlier side conversation (reference only):\n" +
+          context.join("\n") +
+          "\nCurrent question:\n" +
+          question
+        : question
+      if (purpose === "discussion" || purpose === "verification")
+        setThread(threadId)
       active.current = { id, connectionId, sessionId }
       setError(null)
-      const entry: SideQuestionEntry = { id, question, status: "running" }
+      const entry: SideQuestionEntry = {
+        id,
+        question,
+        purpose,
+        thread: threadId,
+        status: "running",
+      }
       setEntries((old) => [...old, entry].slice(-20))
       void acpSideQuestion(connectionId, {
         sessionId,
         action: "ask",
         requestId: id,
-        question,
+        question: wireQuestion,
+        ...(purpose === "discussion" || purpose === "verification"
+          ? { note: { question, purpose, thread: threadId } }
+          : {}),
       })
         .then((result) => {
           if (generation.current !== epoch) return
           if (active.current?.id === id) active.current = null
+          if (result.saveFailed) setError("saveFailed")
           const status = result.cancelled
             ? "cancelled"
             : result.synthetic
@@ -126,7 +186,7 @@ export function useSideQuestion(
         })
       return true
     },
-    [enabled, capability, connectionId, sessionId]
+    [enabled, capability, connectionId, sessionId, quote, thread]
   )
 
   const cancel = useCallback(async () => {
@@ -148,6 +208,10 @@ export function useSideQuestion(
   return {
     open,
     setOpen,
+    quote,
+    setQuote,
+    thread,
+    setThread,
     entries,
     capability,
     error,

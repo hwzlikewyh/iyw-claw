@@ -2002,6 +2002,7 @@ impl ConnectionManager {
             None,
             None,
             Some(request.origin),
+            None,
         )
         .await
     }
@@ -2036,6 +2037,7 @@ impl ConnectionManager {
             None,
             None,
             None,
+            None,
         )
         .await
     }
@@ -2053,8 +2055,12 @@ impl ConnectionManager {
         user_messages_override: Option<Vec<(String, Vec<crate::acp::UserMessageBlock>)>>,
         accepted: Option<tokio::sync::oneshot::Sender<()>>,
         channel_origin: Option<crate::chat_channel::task_context::PreparedOrigin>,
+        owned_guards: Option<(tokio::sync::OwnedRwLockReadGuard<()>, tokio::sync::OwnedMutexGuard<()>)>,
     ) -> Result<Option<i32>, AcpError> {
-        let _operation_guard = self.acquire_operation_read().await?;
+        let (_operation_guard, owned_prompt) = match owned_guards {
+            Some((operation, prompt)) => (operation, Some(prompt)),
+            None => (self.acquire_operation_read().await?, None),
+        };
         let upload_monitor = crate::acp::capability_policy::monitor_prompt_file_upload(&blocks)
             .await
             .map_err(AcpError::from_capability_error)?;
@@ -2094,8 +2100,10 @@ impl ConnectionManager {
         // racing the UI) are now strictly serialized — the second waiter
         // observes `already_linked == true` after the first commits, so
         // it can't double-create a conversation row.
-        let prompt_lock = self.clone_prompt_lock(conn_id).await?;
-        let _prompt_guard = prompt_lock.lock_owned().await;
+        let _prompt_guard = match owned_prompt {
+            Some(guard) => guard,
+            None => self.clone_prompt_lock(conn_id).await?.lock_owned().await,
+        };
         self.wait_for_connection_launch(conn_id).await?;
         if let Some(monitor) = upload_monitor.as_ref() {
             monitor
@@ -2594,6 +2602,7 @@ impl ConnectionManager {
             Some(user_messages),
             Some(accepted),
             None,
+            None,
         )
         .await?;
         acceptance.await.map_err(|_| AcpError::ProcessExited)?;
@@ -2621,15 +2630,35 @@ impl ConnectionManager {
                 "Side-question session does not match connection",
             ));
         }
+        let action = request.action;
+        let id = request.request_id.clone();
+        let note = request.note.clone();
+        let prefix = super::side_transcript::prefix(state.read().await.agent_type, &request.session_id);
         let (reply, result) = tokio::sync::oneshot::channel();
         // Intentionally outside prompt_lock: side requests run alongside prompts.
         tx.send(ConnectionCommand::SideQuestion { request, reply })
             .await
             .map_err(|_| AcpError::ProcessExited)?;
-        tokio::time::timeout(Duration::from_secs(200), result)
+        let mut response = tokio::time::timeout(Duration::from_secs(200), result)
             .await
             .map_err(|_| AcpError::protocol("Side-question connection request timed out"))?
-            .map_err(|_| AcpError::ProcessExited)?
+            .map_err(|_| AcpError::ProcessExited)??;
+        if let Some(db) = self.version_center_db.get() {
+            if action == super::side_question::SideAction::Capabilities {
+                match super::side_transcript::recent(db, &prefix).await {
+                    Ok(entries) => response["history"] = serde_json::json!(entries),
+                    Err(error) => tracing::warn!(%error, "无法读取侧问历史"),
+                }
+            } else if let (Some(note), Some(id), Some(answer)) = (note, id, response["response"].as_str()) {
+                if response["cancelled"] != true && response["synthetic"] != true {
+                    if let Err(error) = super::side_transcript::save(db, (&prefix, &id), (&note, answer)).await {
+                        tracing::warn!(%error, request_id = %id, "无法保存侧问历史");
+                        response["saveFailed"] = serde_json::json!(true);
+                    }
+                }
+            }
+        }
+        Ok(response)
     }
 
     pub async fn set_mode(&self, conn_id: &str, mode_id: String) -> Result<(), AcpError> {
@@ -2842,12 +2871,25 @@ impl ConnectionManager {
         // future could strand and no window where a prompt's side effects (row
         // create / InProgress) commit only to lose the gate to a fork and roll
         // back to `Cancelled`.
+        let operation_guard = self.acquire_operation_read().await?;
         let prompt_lock = self.clone_prompt_lock(conn_id).await?;
         let prompt_guard = prompt_lock.lock_owned().await;
 
         // A resumed historical session is row-linked only when its first prompt
         // is sent. Fork-send happens before that prompt, so adopt the caller's
         // existing row while holding the same lock used by prompt linkage.
+        if let Some(target) = target.as_ref().filter(|t| t.edit.is_some()) {
+            let cid = link_conversation_id.ok_or_else(|| AcpError::protocol("缺少待编辑会话"))?;
+            let row = conversation_service::get_by_id(&db.conn, cid).await.map_err(|e| AcpError::protocol(e.to_string()))?;
+            let snapshot = state_arc.read().await;
+            if row.external_id.as_deref() != Some(target.session_id.as_str())
+                || Some(row.folder_id) != link_folder_id
+                || row.agent_type != snapshot.agent_type
+                || snapshot.conversation_id.is_some_and(|linked| linked != cid)
+                || snapshot.external_id != row.external_id || row.parent_id.is_some() {
+                return Err(AcpError::protocol("消息与当前会话不匹配"));
+            }
+        }
         if state_arc.read().await.conversation_id.is_none() {
             if let (Some(conversation_id), Some(folder_id)) = (link_conversation_id, link_folder_id)
             {
@@ -2886,7 +2928,7 @@ impl ConnectionManager {
             return Err(AcpError::TurnInProgress);
         }
 
-        let fork_point = if let Some(target) = target {
+        let (fork_point, replacement) = if let Some(target) = target {
             let state = state_arc.read().await;
             if state.external_id.as_deref() != Some(target.session_id.as_str()) {
                 return Err(AcpError::protocol("会话已切换，请刷新后重新选择分叉消息"));
@@ -2898,9 +2940,26 @@ impl ConnectionManager {
                 state.native_history_fork,
             )?;
             drop(state);
-            Some(crate::acp::fork_target::resolve(agent, target).await?)
+            if target.edit.is_some() {
+                if state_arc.read().await.turn_completion_pending || !state_arc.read().await.active_delegations.is_empty() {
+                    return Err(AcpError::TurnInProgress);
+                }
+                let items = crate::db::service::agent_input_outbox_service::list_visible(&db.conn, conversation_id).await
+                    .map_err(|e| AcpError::protocol(e.to_string()))?;
+                if items.iter().any(|i| matches!(i.status, super::AgentInputStatus::Waiting | super::AgentInputStatus::Dispatching | super::AgentInputStatus::FallbackQueued)) {
+                    return Err(AcpError::protocol("请先处理排队中的消息"));
+                }
+            }
+            let (point, replacement) = crate::acp::fork_target::resolve(agent, target).await?;
+            if let Some(blocks) = &replacement {
+                crate::acp::capability_policy::require_prompt_file_upload(blocks).await
+                    .map_err(AcpError::from_capability_error)?;
+                crate::commands::iyw_account::iyw_account_ensure_can_consume_core(&db.conn).await
+                    .map_err(|error| AcpError::protocol(error.to_string()))?;
+            }
+            (Some(point), replacement)
         } else {
-            None
+            (None, None)
         };
 
         // CANCELLATION SHIELD. Up to here the fork is side-effect-free: if THIS
@@ -2921,6 +2980,7 @@ impl ConnectionManager {
         let db_conn = db.conn.clone();
         let chat_channel_manager = chat_channel_manager.clone_ref();
         let conn_id_for_task = conn_id.to_string();
+        let manager = self.clone_ref();
         let handle = tokio::spawn(async move {
             // Holding the owned guard for the whole task is what shields the
             // persistence from caller cancellation.
@@ -2974,7 +3034,17 @@ impl ConnectionManager {
                 )
                 .await;
 
+                // 将原历史保留在旧会话，编辑后的首条输入与定位操作共用同一把锁。
+                let edit_send_error = if let Some(blocks) = replacement {
+                    let db = AppDatabase { conn: db_conn.clone() };
+                    let folder = state_arc.read().await.folder_id;
+                    manager.send_prompt_linked_with_user_messages(
+                        &db, &conn_id_for_task, blocks, folder, Some(conversation_id),
+                        None, None, None, None, None, Some((operation_guard, _prompt_guard)),
+                    ).await.err().map(|e| e.to_string())
+                } else { None };
                 Ok(ForkResultInfo {
+                    edit_send_error,
                     forked_session_id,
                     original_session_id,
                     sibling_conversation_id: sibling_id,
@@ -4399,6 +4469,18 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
     ) -> Result<String, crate::acp::delegation::spawner::SpawnerError> {
+        self.spawn_for_resume(parent_connection_id, agent_type, working_dir, preferred_mode_id, preferred_config_values, None).await
+    }
+
+    async fn spawn_for_resume(
+        &self,
+        parent_connection_id: &str,
+        agent_type: AgentType,
+        working_dir: Option<String>,
+        preferred_mode_id: Option<String>,
+        preferred_config_values: BTreeMap<String, String>,
+        session_id: Option<&str>,
+    ) -> Result<String, crate::acp::delegation::spawner::SpawnerError> {
         use crate::acp::delegation::spawner::SpawnerError;
         // Resolve the parent connection so we can inherit its emitter and
         // owner_window. Falling back is not safe: a child whose emitter is
@@ -4432,7 +4514,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         let runtime_env = crate::commands::acp::build_session_runtime_env(
             &self.db,
             agent_type,
-            None,
+            session_id,
             self.data_dir.as_path(),
         )
         .await
@@ -4447,7 +4529,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             .spawn_agent_with_origin(
                 agent_type,
                 effective_working_dir,
-                None,
+                session_id.map(str::to_owned),
                 runtime_env,
                 owner_window,
                 emitter,
@@ -4457,6 +4539,19 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             )
             .await
             .map_err(|e| SpawnerError::Spawn(e.to_string()))
+    }
+
+    async fn continue_child(&self, conn_id: &str, row: &crate::acp::delegation::types::ResumeChild, task: &str)
+        -> Result<i32, crate::acp::delegation::spawner::SpawnerError> {
+        use crate::acp::delegation::spawner::SpawnerError;
+        let (_, state) = self.manager.wait_for_connection_launch(conn_id).await.map_err(|e| SpawnerError::Send(e.to_string()))?;
+        if state.read().await.external_id.as_deref() != Some(&row.session_id) {
+            return Err(SpawnerError::Send("无法恢复原子会话".into()));
+        }
+        self.manager.send_prompt_linked(&self.db, conn_id,
+            vec![PromptInputBlock::Text { text: task.to_owned() }], Some(row.folder_id),
+            Some(row.conversation_id), None).await.map_err(|e| SpawnerError::Send(e.to_string()))?;
+        Ok(row.conversation_id)
     }
 
     async fn send_prompt_linked_for_delegation(

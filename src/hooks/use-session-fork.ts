@@ -2,6 +2,15 @@ import { useCallback, useRef, useState } from "react"
 import { acpFork, type ForkResult, type ForkTarget } from "@/lib/api"
 import { toErrorMessage } from "@/lib/app-error"
 
+export class EditSendError extends Error {
+  constructor(
+    message: string,
+    readonly sessionId: string
+  ) {
+    super(message)
+  }
+}
+
 interface SessionForkOptions {
   connectionId: string | null
   conversationId: number | null
@@ -59,6 +68,8 @@ export function useSessionFork(options: SessionForkOptions) {
           target,
         })
         options.onForked(result)
+        if (result.editSendError)
+          throw new EditSendError(result.editSendError, result.forkedSessionId)
         return true
       } finally {
         pendingRef.current = false

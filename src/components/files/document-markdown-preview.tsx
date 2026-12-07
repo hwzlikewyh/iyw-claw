@@ -11,6 +11,7 @@ import {
 } from "react"
 import { useTranslations } from "next-intl"
 import { Streamdown, type Components } from "streamdown"
+import { localPathCodeBlockComponents } from "@/components/ai-elements/local-path-code-block"
 import { ListTree } from "lucide-react"
 import { useStreamdownPlugins } from "@/components/ai-elements/streamdown-plugins"
 import { useWorkspaceMarkdownOptions } from "@/components/message/markdown-workspace-links"
@@ -108,6 +109,7 @@ function useDocumentOptions(props: MarkdownProps) {
   )
   const components = useMemo<Components>(
     () => ({
+      ...localPathCodeBlockComponents,
       ...options.components,
       img: (image) => <MarkdownImage {...image} rootPath={rootPath} />,
       a: (anchor) => {
