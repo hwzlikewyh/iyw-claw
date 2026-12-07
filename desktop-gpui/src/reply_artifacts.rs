@@ -12,6 +12,9 @@ mod actions;
 mod registration;
 #[path = "reply_artifact_view.rs"]
 mod view;
+#[path = "artifact_operations.rs"]
+mod operations;
+pub(crate) use operations::ArtifactOperations;
 pub(crate) use registration::registered_ids;
 
 #[derive(Clone, Deserialize)]
@@ -24,6 +27,12 @@ pub(crate) struct Artifact {
     display_name: String,
     kind: String,
     status: String,
+}
+impl From<crate::search::Artifact> for Artifact {
+    fn from(item: crate::search::Artifact) -> Self {
+        Self { id: item.id, conversation_id: item.conversation_id, message_id: None,
+            path: item.path, display_name: item.display_name, kind: item.kind, status: item.status }
+    }
 }
 #[derive(Default)]
 pub(crate) struct Artifacts {

@@ -172,6 +172,7 @@ impl Service {
             .post(format!("{}/api/{}", self.origin, command))
             .header("Authorization", format!("Bearer {}", self.token));
         let request = match command {
+            "send_artifact_to_channels" => request.config().timeout_global(Some(Duration::from_secs(300))).build(),
             "health" => request.config().timeout_global(Some(Duration::from_secs(4))).build(),
             "inspect_request_host" => request.config()
                 .timeout_global(Some(Duration::from_secs(10))).build(),

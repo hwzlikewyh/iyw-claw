@@ -54,7 +54,7 @@ impl Preview {
                     ),
                     cx,
                 )
-                .disabled(self.item.kind == "url")
+                .disabled(self.item.kind == "url" || self.item.status != "available")
                 .on_click(move |_, _, cx| cx.reveal_path(std::path::Path::new(&path))),
             )
             .child(self.more_menu(cx))
@@ -76,7 +76,7 @@ impl Preview {
                     .on_click(cx.listener(|s, _, _, cx| s.toggle_fullscreen(cx))),
             )
     }
-    fn header_button(
+    pub(super) fn header_button(
         &self,
         (key, label, icon): (&'static str, &'static str, IconName),
         cx: &Context<Self>,
@@ -103,6 +103,8 @@ impl Preview {
                 m.set_layout(
                     if self.fullscreen {
                         DialogLayout::FileFullscreen
+                    } else if self.resource {
+                        DialogLayout::ConversationTools
                     } else {
                         DialogLayout::Artifact
                     },

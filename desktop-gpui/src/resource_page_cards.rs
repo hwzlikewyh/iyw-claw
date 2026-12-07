@@ -42,8 +42,10 @@ impl Resources {
         let bg=match kind{"文档"=>0x0ea5e9,"代码"=>0x6366f1,"表格"=>0x10b981,"视频"|"音频"=>0xf43f5e,_=>0x64748b};
         let placeholder=h_flex().size(px(64.)).rounded(px(10.)).justify_center().bg(rgb(color)).child(Icon::from(icon).size(px(36.)).text_color(white()));
         let visual=if kind=="图片" && a.status=="available" {
-            if a.kind=="url" {img(SharedString::from(a.path.clone())).absolute().inset_0().size_full().object_fit(ObjectFit::Contain).into_any_element()}
-            else {img(PathBuf::from(&a.path)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain).into_any_element()}
+            let image=if a.kind=="url" {img(SharedString::from(a.path.clone()))}else{img(PathBuf::from(&a.path))};
+            image.image_cache(&self.image_cache).absolute().inset_0().size_full().object_fit(ObjectFit::Contain)
+                .with_fallback(||div().flex().size_full().justify_center().items_center().text_xs().child("图片加载失败").into_any_element())
+                .into_any_element()
         } else {placeholder.into_any_element()};
         h_flex().w_full().flex_shrink_0().h(px({
             let columns=((self.width+16.)/256.).floor().clamp(1.,24.);
@@ -65,7 +67,7 @@ fn source_label(item:&crate::search::Artifact,cx:&App)->Div{
         .child(div().flex_shrink_0().text_size(px(10.)).child("来自会话"))
         .child(div().truncate().child(item.conversation_title.clone().filter(|s|!s.is_empty()).unwrap_or_else(||"未命名会话".into())))
 }
-fn kind(item:&Item)->(&'static str,IconName,u32){
+pub(super) fn kind(item:&Item)->(&'static str,IconName,u32){
     let a=&item.artifact;
     if a.kind=="directory"{return ("文件夹",IconName::Folder,0xf59e0b);}
     let url=url::Url::parse(&a.path).ok();

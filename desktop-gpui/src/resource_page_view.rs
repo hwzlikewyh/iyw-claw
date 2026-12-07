@@ -12,6 +12,7 @@ impl Render for Resources {
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("资源区")))
             .child(v_flex().px(px(side)).flex_1().min_h_0().min_w_0()
                 .child(self.heading(cx)).child(self.toolbar(w,cx))
+                .children(self.operations.read(cx).feedback(cx))
                 .children(self.selection_bar(cx)).child(self.results(cx))
                 .children((!self.loading && self.error.is_none() && self.items.total>0).then(||self.pagination(cx)))
                 .on_children_prepainted(move|bounds,w,cx|{
@@ -40,9 +41,9 @@ impl Resources {
             .child(stat(sessions,"个会话")).child(stat(count,"项本页今日交付")))
             .child(h_flex().gap_1p5().text_xs().text_color(c.muted_fg).child(Icon::from(IconName::PackageCheck).size(px(14.))).child(if filtered{"筛选结果"}else{"全部会话"}))
     }
-    fn toolbar(&self,w:&Window,cx:&Context<Self>)->Div{
+    fn toolbar(&self,_w:&Window,cx:&Context<Self>)->Div{
         let c=Colors::get(cx);
-        let wide=w.viewport_size().width>=px(640.);
+        let wide=self.width>=640.;
         let choose=Select::new(&self.sessions).flex_shrink_0().search_placeholder("搜索会话名称").accessibility_label("按会话筛选")
             .menu_width(px(352.)).rounded_md().when(wide,|v|v.w(px(224.))).when(!wide,|v|v.w_full());
         let search=Input::new(&self.query).prefix(Icon::from(IconName::Search).size_4().text_color(c.muted_fg))
@@ -52,10 +53,13 @@ impl Resources {
                 Button::new(title).ghost().size_8().p_0().rounded_sm().accessibility_label(title).tooltip(title).icon(icon)
                     .when(self.grid==grid,|b|b.bg(c.background).shadow_sm())
                     .on_click(cx.listener(move|s,_,_,cx|{s.grid=grid;cx.notify();}))));
+        let refresh=Button::new("refresh-resources").ghost().size_8().icon(IconName::RefreshCw)
+            .accessibility_label("刷新").tooltip("刷新").disabled(self.loading||self.refreshing).on_click(cx.listener(|s,_,_,cx|s.load(true,cx)));
+        let controls=h_flex().flex_shrink_0().gap_3().when(!wide,|v|v.w_full())
+            .child(div().when(!wide,|v|v.flex_1().min_w_0()).child(choose)).child(switches).child(refresh);
         div().w_full().flex().flex_shrink_0().when(!wide,|v|v.flex_col()).items_center().gap_3().pb_4().border_b_1().border_color(c.border)
-            .child(div().min_w_0().flex_shrink_0().w(px(if wide{(self.width-368.).max(150.)}else{self.width.max(1.)})).child(search)).child(choose)
-            .child(switches.flex_shrink_0()).child(Button::new("refresh-resources").ghost().size_8().icon(IconName::RefreshCw)
-                .accessibility_label("刷新").tooltip("刷新").disabled(self.loading||self.refreshing).on_click(cx.listener(|s,_,_,cx|s.load(true,cx))))
+            .child(div().min_w_0().flex_shrink_0().w(px(if wide{(self.width-368.).max(150.)}else{self.width.max(1.)})).child(search))
+            .child(controls)
     }
     fn selection_bar(&self,cx:&Context<Self>)->Option<Div>{
         if self.selected.is_empty(){return None;}

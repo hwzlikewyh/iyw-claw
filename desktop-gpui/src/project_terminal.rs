@@ -1,6 +1,18 @@
 use super::*;
 
 impl Workspace {
+    pub(crate) fn open_artifact_in_workspace(&mut self, path: String, w: &mut Window, cx: &mut Context<Self>) {
+        self.auxiliary_open = true;
+        self.sync_aux_scope(w, cx);
+        if let Some(panel) = &self.auxiliary {
+            panel.update(cx, |p, cx| {
+                p.pending_file = Some(path);
+                p.set_open(true, cx);
+                p.flush_file(cx);
+            });
+        }
+        cx.notify();
+    }
     pub(crate) fn open_project_terminal(
         &mut self,
         project: crate::service::Project,
@@ -22,6 +34,15 @@ impl Workspace {
 }
 
 impl ToolSurface {
+    pub(super) fn flush_file(&mut self, cx: &App) {
+        let (Some(path), Some(web)) = (&self.pending_file, &self.web) else { return; };
+        let detail = serde_json::json!({"view":self.key,"path":path});
+        match web.read(cx).raw().evaluate_script(&format!(
+            "window.__IYW_OPEN_FILE__={detail};window.dispatchEvent(new Event('gpui-open-file'))")) {
+            Ok(()) => self.pending_file = None,
+            Err(error) => eprintln!("打开成果工作区失败：{error}"),
+        }
+    }
     pub(super) fn flush_terminal(&mut self, cx: &App) {
         if !self.plugin_listener_ready {
             return;

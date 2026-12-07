@@ -41,6 +41,7 @@ impl ToolSurface {
             self.plugin_listener_ready = true;
             self.flush_promotion(cx);
             self.flush_terminal(cx);
+            self.flush_file(cx);
             if let Err(error) = self.flush_plugin_open(cx) {
                 eprintln!("插件打开监听器就绪后分发失败：{error}");
             }

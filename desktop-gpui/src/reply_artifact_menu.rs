@@ -3,7 +3,7 @@ use gpui_kit::{
     assets::IconName,
     component::{
         button::{Button as Trigger, ButtonVariants},
-        menu::{PopupMenu, PopupMenuItem},
+        menu::PopupMenu,
         popover::{Popover, PopoverState},
         Sizable,
     },
@@ -13,8 +13,6 @@ impl Preview {
     pub(super) fn more_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let owner = cx.weak_entity();
         let close = owner.clone();
-        let unavailable =
-            self.saving || self.item.status != "available" || self.item.kind == "directory";
         Popover::new("artifact-more-menu")
             .appearance(false)
             .overlay_closable(false)
@@ -35,24 +33,24 @@ impl Preview {
                     });
                 }
             })
-            .content(move |_, w, cx| content((owner.clone(), unavailable), w, cx))
+            .content(move |_, w, cx| content(owner.clone(), w, cx))
     }
 }
 
-fn content(
-    (owner, unavailable): (WeakEntity<Preview>, bool),
-    w: &mut Window,
-    cx: &mut Context<PopoverState>,
-) -> Div {
+fn content(owner: WeakEntity<Preview>, w: &mut Window, cx: &mut Context<PopoverState>) -> Div {
     let Some(view) = owner.upgrade() else {
         return div();
     };
     let menu = if let Some(menu) = view.read(cx).menu.clone() {
         menu
     } else {
-        let actions = owner.clone();
-        let menu = PopupMenu::build(w, cx, move |menu, _, _| {
-            items(menu, actions.clone(), unavailable)
+        let actions = view.read(cx).operations.clone();
+        let item = view.read(cx).item.clone();
+        let menu = PopupMenu::build(w, cx, move |menu, _, cx| {
+            actions.update(cx, |s, cx| {
+                let menu = s.menu(menu, item.clone(), cx);
+                s.channel_menu(menu, item.clone(), cx)
+            })
         });
         view.update(cx, |s, _| s.menu = Some(menu.clone()));
         menu.focus_handle(cx).focus(w, cx);
@@ -71,7 +69,9 @@ fn content(
             let owner = owner.clone();
             w.defer(cx, move |_, cx| {
                 let _ = owner.update(cx, |s, cx| {
-                    if s.menu.is_none() { return; }
+                    if s.menu.is_none() {
+                        return;
+                    }
                     if let Some(body) = &s.body {
                         body.set_occlusion(Some(bounds), cx);
                     }
@@ -79,30 +79,4 @@ fn content(
             });
         })
         .child(menu)
-}
-
-fn items(menu: PopupMenu, owner: WeakEntity<Preview>, unavailable: bool) -> PopupMenu {
-    let save = owner.clone();
-    menu.item(
-        PopupMenuItem::new("下载")
-            .icon(Icon::from(IconName::Download))
-            .disabled(unavailable)
-            .on_click(move |_, w, cx| {
-                let owner = save.clone();
-                w.defer(cx, move |w, cx| {
-                    let _ = owner.update(cx, |s, cx| s.save(w, cx));
-                });
-            }),
-    )
-    .item(
-        PopupMenuItem::new("复制路径")
-            .icon(Icon::from(IconName::Copy))
-            .on_click(move |_, _, cx| {
-                if let Some(view) = owner.upgrade() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        view.read(cx).item.path.clone(),
-                    ));
-                }
-            }),
-    )
 }

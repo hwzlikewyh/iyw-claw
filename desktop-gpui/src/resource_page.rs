@@ -27,10 +27,13 @@ struct Resources{
  session_count:usize,session:i32,page:usize,items:Page,grid:bool,loading:bool,refreshing:bool,
  selected:HashSet<i64>,error:Option<String>,generation:u64,debounce:Option<Task<()>>, reload_pending:bool,
  delete_busy:bool, watch:Option<Task<()>>,width:f32,
+ operations:Entity<crate::reply_artifacts::ArtifactOperations>,
+ image_cache:Entity<RetainAllImageCache>,
 }
 impl Workspace {
  pub(crate) fn open_resources(&mut self,w:&mut Window,cx:&mut Context<Self>){
     let Some(api)=self.api.clone() else{return;};
+    if self.page_view.as_ref().is_some_and(|(title,_)|title=="资源区"){return;}
     self.file_task.take();self.page_request.take();self.preview.take();
     let owner=cx.weak_entity();
     let sessions=self.sessions.iter().map(|s|Session(s.id,s.title.as_deref().filter(|t|!t.is_empty()).unwrap_or("未命名会话").to_owned().into())).collect();
@@ -54,7 +57,9 @@ impl Resources{
     cx.subscribe(&sessions,|s:&mut Self,_,e:&SelectEvent<Options>,cx|{let SelectEvent::Confirm(id)=e;
         if s.session!=id.unwrap_or(0){s.session=id.unwrap_or(0);s.page=1;s.load(false,cx);}
     }).detach();
-    let mut s=Self{api,owner,query,sessions,session_count,session:0,page:1,items:Default::default(),grid:true,loading:true,refreshing:false,selected:Default::default(),error:None,generation:0,debounce:None,reload_pending:false,delete_busy:false,watch:None,width:0.};
+    let operations=cx.new(|cx|crate::reply_artifacts::ArtifactOperations::new(api.clone(),owner.clone(),cx));
+    cx.observe(&operations,|_,_,cx|cx.notify()).detach();
+    let mut s=Self{api,owner,query,sessions,session_count,session:0,page:1,items:Default::default(),grid:true,loading:true,refreshing:false,selected:Default::default(),error:None,generation:0,debounce:None,reload_pending:false,delete_busy:false,watch:None,width:0.,operations,image_cache:RetainAllImageCache::new(cx)};
     s.load(false,cx);s.watch(cx);s
  }
  fn load(&mut self,background:bool,cx:&mut Context<Self>){
@@ -70,7 +75,11 @@ impl Resources{
             if s.generation!=g{return;}
             s.loading=false;s.refreshing=false;
             match result{
-                Ok(page)=>{s.items=page;let last=s.items.total.div_ceil(PAGE_SIZE).max(1);
+                Ok(page)=>{s.selected.retain(|id|page.items.iter().any(|i|i.artifact.id==*id));
+                    if s.items.items.iter().map(|i|i.artifact.id).ne(page.items.iter().map(|i|i.artifact.id)){
+                        s.image_cache=RetainAllImageCache::new(cx);
+                    }
+                    s.items=page;let last=s.items.total.div_ceil(PAGE_SIZE).max(1);
                     if s.page>last{s.page=last;s.load(false,cx);return;}}
                 Err(e)=>s.error=Some(e)
             }
