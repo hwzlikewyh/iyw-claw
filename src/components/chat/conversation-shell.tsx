@@ -38,6 +38,8 @@ import { ConversationPresentationProvider } from "./conversation-presentation-co
 import { ConversationActivityVisibility } from "@/components/message/conversation-activity-visibility"
 import { ConversationConnectionAlert } from "./conversation-connection-alert"
 import { RuntimeTaskDetailHost } from "./runtime-task-detail-host"
+import { PermissionHistory } from "./permission-history"
+import { TranscriptSelection } from "./transcript-selection"
 import { ConversationTaskToolbar } from "./conversation-task-toolbar"
 import {
   ConversationShareProvider,
@@ -53,6 +55,7 @@ interface ConversationShellProps {
   conversationTitle?: string
   runtimeConnectionId?: string | null
   conversationId?: number | null
+  canManageChildren?: boolean
   shareConversationId?: number | null
   onReconnect?: () => Promise<void>
   canResumeOffline?: boolean
@@ -157,6 +160,8 @@ interface ConversationShellProps {
    *  omitted. */
   topBanner?: ReactNode
   persistentTask?: ReactNode
+  onSelectionAction?: (text: string, verify: boolean) => void
+  onSuggest?: () => void
   sidePanel?: ReactNode
   onSideQuestion?: (question: string) => boolean
   sideInject?: ComposerInjectContent | null
@@ -188,6 +193,7 @@ export function ConversationShell(props: ConversationShellProps) {
         conversationId={props.conversationId}
         status={props.status}
         awaitingInput={awaitingInput}
+        canManageChildren={props.canManageChildren}
       >
         <ConversationActivityVisibility
           key={props.activityContextKey ?? props.conversationId}
@@ -206,6 +212,8 @@ export function ConversationShell(props: ConversationShellProps) {
 }
 
 function ConversationShellContent({
+  shareConversationId,
+  runtimeConnectionId,
   activityContextKey,
   conversationTitle,
   onReconnect,
@@ -271,6 +279,8 @@ function ConversationShellContent({
   topBanner,
   persistentTask,
   sidePanel,
+  onSelectionAction,
+  onSuggest,
   onSideQuestion,
   sideInject,
   onSideInjectConsumed,
@@ -285,6 +295,16 @@ function ConversationShellContent({
           title={conversationTitle}
           task={persistentTask}
           onSideQuestion={onSideQuestion}
+          onSuggest={onSuggest}
+          permissionHistory={
+            shareConversationId != null && shareConversationId > 0 ? (
+              <PermissionHistory
+                key={shareConversationId}
+                conversationId={shareConversationId}
+                connectionId={runtimeConnectionId}
+              />
+            ) : undefined
+          }
         />
         <div className="conversation-top-status shrink-0">{topBanner}</div>
         {!hideInput && (
@@ -294,7 +314,9 @@ function ConversationShellContent({
           />
         )}
         <AccountRequestsBanner />
-        <div className="min-h-24 flex-1 overflow-auto">{children}</div>
+        <TranscriptSelection onAction={onSelectionAction}>
+          {children}
+        </TranscriptSelection>
         <ConversationSharePanel />
 
         {/* 待处理卡片共享高度上限，为状态栏和输入框留出空间；输入框菜单可向上展开。 */}

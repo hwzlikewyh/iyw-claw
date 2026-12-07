@@ -29,7 +29,12 @@ import { OfficePreview } from "@/components/files/office-preview"
 import { BinaryFilePreview } from "@/components/files/binary-file-preview"
 import { binaryPreviewKind } from "@/lib/binary-preview"
 import { DocumentMarkdownPreview } from "@/components/files/document-markdown-preview"
-import { isHtmlPreviewable, isOfficePreviewable } from "@/lib/language-detect"
+import { DiagramOrHtmlPreview } from "@/components/ai-elements/diagram-or-html-preview"
+import {
+  isPlantUmlFile,
+  isHtmlPreviewable,
+  isOfficePreviewable,
+} from "@/lib/language-detect"
 import { DiffViewer } from "@/components/diff/diff-viewer"
 import { UnifiedDiffPreview } from "@/components/diff/unified-diff-preview"
 import {
@@ -1745,6 +1750,24 @@ export function FileWorkspacePanel({ isVisible }: { isVisible: boolean }) {
         rootPath={activeIo?.rootPath ?? null}
         relPath={activeIo?.ioPath ?? null}
       />
+    )
+  }
+
+  if (
+    isFileTab &&
+    activeFileTab &&
+    isPlantUmlFile(activeFileTab.path) &&
+    previewFileTabIds.has(activeFileTab.id)
+  ) {
+    return (
+      <div className="h-full overflow-auto">
+        <DiagramOrHtmlPreview
+          key={activeFileTab.id}
+          language="plantuml"
+          source={renderedContent}
+          initiallyOpen
+        />
+      </div>
     )
   }
 

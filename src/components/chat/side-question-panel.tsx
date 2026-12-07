@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { Loader2, MessageCircleQuestionMark, X } from "lucide-react"
 import type { useSideQuestion } from "@/hooks/use-side-question"
@@ -16,6 +16,8 @@ export function SideQuestionPanel({
   promoteDisabled?: boolean
 }) {
   const t = useTranslations("SideQuestion")
+  const features = useTranslations("ConversationFeatures")
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const [draft, setDraft] = useState("")
   if (!side.open) return null
   return (
@@ -55,13 +57,17 @@ export function SideQuestionPanel({
             role="alert"
             className="mb-3 whitespace-pre-wrap break-words text-xs text-destructive"
           >
-            {side.error}
+            {side.error === "saveFailed" || side.error === "questionTooLong"
+              ? features(side.error)
+              : side.error}
           </p>
         )}
         {side.entries.map((entry) => (
           <section key={entry.id} className="mb-5 border-b pb-4">
             <p className="rounded-lg bg-muted p-3 text-sm whitespace-pre-wrap break-words">
-              {entry.question}
+              {entry.purpose === "suggestion"
+                ? features("suggest")
+                : entry.question}
             </p>
             <div
               className="mt-3 whitespace-pre-wrap break-words text-sm"
@@ -83,6 +89,24 @@ export function SideQuestionPanel({
               )}
               {entry.answer}
             </div>
+            {entry.thread && entry.answer && entry.purpose !== "suggestion" && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={side.running}
+                aria-pressed={side.thread === entry.thread}
+                onClick={() => {
+                  side.setQuote("")
+                  side.setThread(entry.thread!)
+                  inputRef.current?.focus()
+                }}
+              >
+                {features(
+                  side.thread === entry.thread ? "following" : "followThread"
+                )}
+              </Button>
+            )}
             {entry.answer && (
               <Button
                 variant="ghost"
@@ -92,14 +116,18 @@ export function SideQuestionPanel({
                 title={promoteDisabled ? t("promoteEditing") : undefined}
                 onClick={() =>
                   onPromote(
-                    t("quote", {
-                      question: entry.question,
-                      answer: entry.answer!,
-                    })
+                    entry.purpose === "suggestion"
+                      ? entry.answer!
+                      : t("quote", {
+                          question: entry.question,
+                          answer: entry.answer!,
+                        })
                   )
                 }
               >
-                {t("promote")}
+                {entry.purpose === "suggestion"
+                  ? features("useSuggestion")
+                  : t("promote")}
               </Button>
             )}
           </section>
@@ -109,10 +137,38 @@ export function SideQuestionPanel({
         className="border-t p-3"
         onSubmit={(event) => {
           event.preventDefault()
-          if (draft.trim() && side.ask(draft.trim())) setDraft("")
+          const question = side.quote
+            ? features("quotedQuestion", {
+                quote: side.quote,
+                question: draft.trim(),
+              })
+            : draft.trim()
+          if (
+            draft.trim() &&
+            side.ask(
+              question,
+              side.quote || side.thread ? "discussion" : undefined
+            )
+          ) {
+            setDraft("")
+            side.setQuote("")
+          }
         }}
       >
+        {side.quote && (
+          <blockquote className="mb-2 max-h-28 overflow-auto border-l-2 pl-2 text-xs">
+            {side.quote}
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={() => side.setQuote("")}
+            >
+              {features("removeQuote")}
+            </button>
+          </blockquote>
+        )}
         <textarea
+          ref={inputRef}
           aria-label={t("question")}
           placeholder={t("placeholder")}
           value={draft}
@@ -121,7 +177,7 @@ export function SideQuestionPanel({
         />
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="text-[11px] text-muted-foreground">
-            {t("temporary")}
+            {features("retention")}
           </span>
           {side.running ? (
             <Button
