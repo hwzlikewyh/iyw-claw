@@ -3,12 +3,20 @@ import { useRef, useState } from "react"
 import { Pencil } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
+import { MessageAction } from "@/components/ai-elements/message"
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import type { ForkTarget } from "@/lib/api"
 
 export interface EditablePrompt {
   target: ForkTarget
   turnId: string
   originalText: string
+  hasAttachments: boolean
 }
 
 export function EditSentMessage({
@@ -16,7 +24,7 @@ export function EditSentMessage({
   disabled,
   submit,
 }: {
-  prompt: EditablePrompt
+  prompt?: EditablePrompt
   disabled: boolean
   submit: (target: ForkTarget) => Promise<boolean>
 }) {
@@ -26,27 +34,14 @@ export function EditSentMessage({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const lock = useRef(false)
-  if (!editing)
-    return (
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          onClick={() => {
-            setText(prompt.originalText)
-            setError("")
-            setEditing(true)
-          }}
-        >
-          <Pencil className="size-3" />
-          {t("edit")}
-        </Button>
-      </div>
-    )
   const send = async () => {
-    if (lock.current || disabled || !text.trim()) return
+    if (
+      !prompt ||
+      lock.current ||
+      disabled ||
+      (!text.trim() && !prompt.hasAttachments)
+    )
+      return
     lock.current = true
     setBusy(true)
     setError("")
@@ -71,34 +66,63 @@ export function EditSentMessage({
     }
   }
   return (
-    <div className="ml-auto max-w-2xl space-y-2 rounded-md border p-3">
-      <textarea
+    <>
+      <MessageAction
+        tooltip={t(!prompt ? "editUnavailable" : disabled ? "busy" : "edit")}
         aria-label={t("edit")}
-        autoFocus
-        className="min-h-24 w-full rounded-md border p-2"
-        value={text}
-        disabled={busy}
-        onChange={(e) => setText(e.target.value)}
-      />
-      <p className="text-xs text-muted-foreground">{t("editHint")}</p>
-      {error && <p role="alert">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => setEditing(false)}
-        >
-          {t("cancel")}
-        </Button>
-        <Button
-          size="sm"
-          disabled={disabled || busy || !text.trim()}
-          onClick={() => void send()}
-        >
-          {t("resend")}
-        </Button>
-      </div>
-    </div>
+        size="icon-xs"
+        className="self-end opacity-0 transition-opacity group-hover/user-msg:opacity-100 focus-visible:opacity-100"
+        aria-disabled={disabled || !prompt}
+        onClick={() => {
+          if (!prompt || disabled) return
+          setText(prompt.originalText)
+          setError("")
+          setEditing(true)
+        }}
+      >
+        <Pencil className="size-3" />
+      </MessageAction>
+      <Dialog
+        open={editing}
+        onOpenChange={(open) => {
+          if (!lock.current) setEditing(open)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("edit")}</DialogTitle>
+          </DialogHeader>
+          <textarea
+            aria-label={t("edit")}
+            autoFocus
+            className="min-h-24 w-full rounded-md border p-2"
+            value={text}
+            disabled={busy}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">{t("editHint")}</p>
+          {error && <p role="alert">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => setEditing(false)}
+            >
+              {t("cancel")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={
+                disabled || busy || (!text.trim() && !prompt?.hasAttachments)
+              }
+              onClick={() => void send()}
+            >
+              {t("resend")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

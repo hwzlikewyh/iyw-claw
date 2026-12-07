@@ -1,7 +1,6 @@
 "use client"
 
 import "./conversation-presentation.css"
-import { ExecutionIndex } from "./execution-index"
 import { EditSentMessage, type EditablePrompt } from "./edit-sent-message"
 
 import {
@@ -537,6 +536,7 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   autoOpenErrors,
   isLatest = false,
   actions,
+  editAction,
 }: {
   group: ResolvedMessageGroup
   completion?: TurnCompletion | null
@@ -562,6 +562,7 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   autoOpenErrors: boolean
   isLatest?: boolean
   actions?: ReactNode
+  editAction?: ReactNode
 }) {
   if (group.role === "system") {
     return <CollapsibleSystemMessage group={group} />
@@ -587,10 +588,12 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
             />
             {enableUserMemoryActions && (
               <UserMemoryMessageActions
+                rememberOnly
                 content={userText}
                 agentType={agentType}
               />
             )}
+            {editAction}
             <MessageContent>
               <ContentPartsRenderer
                 parts={group.parts}
@@ -1003,13 +1006,12 @@ export function MessageListView({
     const prompts = new Map<string, EditablePrompt>()
     if (!editMessage || !persistedSessionId) return prompts
     const turns = session?.detail?.turns ?? []
-    for (let i = 1; i < turns.length; i++) {
+    for (let i = 0; i < turns.length; i++) {
       const user = turns[i],
         before = turns[i - 1]
       if (
         user.role !== "user" ||
-        before.role !== "assistant" ||
-        !before.fork_message_id
+        (agentType !== "codex" && (!before || !user.fork_message_id))
       )
         continue
       if (user.blocks.some((b) => b.type !== "text" && b.type !== "image"))
@@ -1020,14 +1022,15 @@ export function MessageListView({
       prompts.set(user.id, {
         turnId: user.id,
         originalText,
+        hasAttachments: user.blocks.some((block) => block.type === "image"),
         target: {
           sessionId: persistedSessionId,
-          messageId: before.fork_message_id,
+          messageId: user.fork_message_id ?? user.id,
         },
       })
     }
     return prompts
-  }, [session?.detail?.turns, persistedSessionId, editMessage])
+  }, [session?.detail?.turns, persistedSessionId, editMessage, agentType])
 
   const renderThreadItem = useCallback(
     (item: ThreadRenderItem, index: number) => {
@@ -1095,6 +1098,17 @@ export function MessageListView({
                   collapseCompletedTurn={collapseCompletedTurn}
                   autoOpenErrors={autoOpenErrors}
                   isLatest={item.key === lastAssistantItem?.key}
+                  editAction={
+                    editMessage &&
+                    item.phase === "persisted" &&
+                    item.group.role === "user" ? (
+                      <EditSentMessage
+                        prompt={editablePrompts.get(item.group.id)}
+                        disabled={editDisabled}
+                        submit={editMessage}
+                      />
+                    ) : undefined
+                  }
                   actions={
                     item.phase === "persisted" &&
                     (item.group.forkTarget ||
@@ -1103,16 +1117,6 @@ export function MessageListView({
                       : undefined
                   }
                 />
-                {editMessage &&
-                  item.phase === "persisted" &&
-                  item.group.role === "user" &&
-                  editablePrompts.has(item.group.id) && (
-                    <EditSentMessage
-                      prompt={editablePrompts.get(item.group.id)!}
-                      disabled={editDisabled}
-                      submit={editMessage}
-                    />
-                  )}
               </div>
             </MessageEntrance>
           )
@@ -1333,19 +1337,6 @@ export function MessageListView({
       persistedConversationId={resolvedArtifactConversationId}
     >
       <BackgroundTaskStatusScope turns={timelineTurns}>
-        {showMessageNav && hasRenderableContent && (
-          <div className="shrink-0 px-2">
-            <ExecutionIndex
-              items={threadItems}
-              earlier={(historyStart ?? 0) > 0}
-              loading={!!session?.detailLoading}
-              loadEarlier={() => loadEarlierHistory(conversationId)}
-              jump={(index) =>
-                scrollApiRef.current?.scrollToIndex(index, { align: "start" })
-              }
-            />
-          </div>
-        )}
         <ConversationHistoryControls
           key={conversationId}
           historyStart={historyStart}

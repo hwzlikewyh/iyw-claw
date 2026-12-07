@@ -30,7 +30,7 @@ impl RmcpClient {
     pub fn supports_local_reconnect(&self) -> bool {
         match &self.transport_recipe {
             TransportRecipe::InProcess { .. } => true,
-            TransportRecipe::Stdio { .. } => false,
+            TransportRecipe::Stdio { .. } | TransportRecipe::ParentSocket(_) => false,
             TransportRecipe::StreamableHttp { url, .. } => is_loopback_endpoint(url),
         }
     }
@@ -64,6 +64,12 @@ impl RmcpClient {
                 }
             }
         });
+    }
+
+    async fn reinitialize_session(&self, service: &Arc<LocalService>) -> Result<()> {
+        let session = self.current_session().await?;
+        if !Arc::ptr_eq(&session.service, service) { return Ok(()); }
+        self.reinitialize_after_session_expiry(&session).await.map(|_| ())
     }
 
     async fn reconnect_local(&self, service: &Arc<LocalService>) -> Result<()> {

@@ -5,7 +5,8 @@ import { toErrorMessage } from "@/lib/app-error"
 export class EditSendError extends Error {
   constructor(
     message: string,
-    readonly sessionId: string
+    readonly sessionId: string,
+    readonly blocks?: import("@/lib/types").PromptInputBlock[]
   ) {
     super(message)
   }
@@ -69,7 +70,11 @@ export function useSessionFork(options: SessionForkOptions) {
         })
         options.onForked(result)
         if (result.editSendError)
-          throw new EditSendError(result.editSendError, result.forkedSessionId)
+          throw new EditSendError(
+            result.editSendError,
+            result.forkedSessionId,
+            result.editSendBlocks
+          )
         return true
       } finally {
         pendingRef.current = false

@@ -223,7 +223,7 @@ pub(crate) async fn run(
 /// `continue:false`; `SubagentStart` stays context-injection-only.
 fn parse_completed(
     handler: &ConfiguredHandler,
-    run_result: HandlerRunResult,
+    mut run_result: HandlerRunResult,
     turn_id: Option<String>,
 ) -> dispatcher::ParsedHandler<SessionStartHandlerData> {
     let mut entries = Vec::new();
@@ -328,6 +328,18 @@ fn parse_completed(
                 });
             }
         },
+    }
+
+    if status != HookRunStatus::Failed {
+        additional_contexts_for_model.extend(run_result.encrypted_context.drain(..).map(
+            |payload| AdditionalContext {
+                context: crate::HookContext {
+                    payload,
+                    metadata: run_result.context_metadata.clone(),
+                },
+                limit: handler.additional_context_limit,
+            },
+        ));
     }
 
     if let Some(reason) = common::apply_failure_policy(handler, &mut status, &mut entries) {

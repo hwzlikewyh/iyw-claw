@@ -2941,6 +2941,14 @@ impl ConnectionManager {
             )?;
             drop(state);
             if target.edit.is_some() {
+                if agent == AgentType::Codex && !state_arc.read().await.native_history_fork {
+                    return Err(AcpError::protocol("当前星河适配器不支持用户消息之前的原生分叉，请使用更新后的内置星河"));
+                }
+                if agent == AgentType::ClaudeCode && state_arc.read().await.managed_agent_version.as_deref()
+                    .and_then(|version| semver::Version::parse(version).ok())
+                    .is_none_or(|version| version < semver::Version::new(0, 115, 0)) {
+                    return Err(AcpError::protocol("编辑重发需要远山 0.115.0 或更新版本，请先更新智能体"));
+                }
                 if state_arc.read().await.turn_completion_pending || !state_arc.read().await.active_delegations.is_empty() {
                     return Err(AcpError::TurnInProgress);
                 }
@@ -3035,6 +3043,7 @@ impl ConnectionManager {
                 .await;
 
                 // 将原历史保留在旧会话，编辑后的首条输入与定位操作共用同一把锁。
+                let edit_send_blocks = replacement.clone();
                 let edit_send_error = if let Some(blocks) = replacement {
                     let db = AppDatabase { conn: db_conn.clone() };
                     let folder = state_arc.read().await.folder_id;
@@ -3044,6 +3053,7 @@ impl ConnectionManager {
                     ).await.err().map(|e| e.to_string())
                 } else { None };
                 Ok(ForkResultInfo {
+                    edit_send_blocks: edit_send_error.as_ref().and(edit_send_blocks),
                     edit_send_error,
                     forked_session_id,
                     original_session_id,

@@ -1682,7 +1682,7 @@ pub(crate) fn group_into_turns(messages: Vec<UnifiedMessage>) -> Vec<MessageTurn
             i += 1;
         } else {
             turns.push(MessageTurn {
-                fork_message_id: None,
+                fork_message_id: (!msg.id.is_empty()).then(|| msg.id.clone()),
                 id: format!("turn-{}", turns.len()),
                 role: TurnRole::User,
                 blocks: msg.content.clone(),

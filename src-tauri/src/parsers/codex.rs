@@ -1212,7 +1212,8 @@ impl CodexParser {
                                 }
 
                                 messages.push(UnifiedMessage {
-                                    id: format!("user-{}", messages.len()),
+                                    id: payload.get("history_item_id").and_then(serde_json::Value::as_str)
+                                        .map(str::to_owned).unwrap_or_else(|| format!("user-{}", messages.len())),
                                     role: MessageRole::User,
                                     content: blocks,
                                     timestamp,
@@ -2497,7 +2498,7 @@ fn group_into_turns(messages: Vec<UnifiedMessage>) -> Vec<MessageTurn> {
 
         if matches!(msg.role, MessageRole::User) {
             turns.push(MessageTurn {
-                fork_message_id: None,
+                fork_message_id: (!msg.id.strip_prefix("user-").is_some_and(|index| index.parse::<usize>().is_ok()) && !msg.id.is_empty()).then(|| msg.id.clone()),
                 id: format!("turn-{}", turns.len()),
                 role: TurnRole::User,
                 blocks: msg.content.clone(),
