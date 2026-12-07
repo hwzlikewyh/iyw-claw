@@ -22,7 +22,7 @@ pub(super) fn menu_item(
     let text = if id.starts_with(TRAY_MENU_ID_RECENT_PREFIX) {
         project_label(text)
     } else {
-        text.to_owned()
+        text.replace("原助理", crate::brand::name())
     };
     let decoded = image::load_from_memory(bytes)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?

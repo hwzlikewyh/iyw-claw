@@ -967,12 +967,14 @@ pub async fn update_appearance_mode(
 const MACOS_TRAY_TEMPLATE_PNG: &[u8] = include_bytes!("../../icons/tray-icon-template.png");
 
 #[cfg(all(feature = "tauri-runtime", target_os = "macos"))]
-fn load_macos_tray_template_icon() -> Result<tauri::image::Image<'static>, String> {
-    let decoded = image::load_from_memory(MACOS_TRAY_TEMPLATE_PNG)
+fn load_macos_tray_icon() -> Result<(tauri::image::Image<'static>, bool), String> {
+    let custom_logo = crate::brand::logo()
+        .filter(|_| crate::brand::id() != "iyw");
+    let decoded = image::load_from_memory(custom_logo.unwrap_or(MACOS_TRAY_TEMPLATE_PNG))
         .map_err(|e| format!("decode tray template png: {e}"))?
         .to_rgba8();
     let (w, h) = (decoded.width(), decoded.height());
-    Ok(tauri::image::Image::new_owned(decoded.into_raw(), w, h))
+    Ok((tauri::image::Image::new_owned(decoded.into_raw(), w, h), custom_logo.is_none()))
 }
 
 /// Stable id namespace for tray menu items. Routed through the app-wide
@@ -1212,9 +1214,9 @@ pub fn install_tray_icon(
     // (Windows tray, Linux indicators) want the regular colored icon.
     #[cfg(target_os = "macos")]
     {
-        match load_macos_tray_template_icon() {
-            Ok(icon) => {
-                builder = builder.icon(icon).icon_as_template(true);
+        match load_macos_tray_icon() {
+            Ok((icon, template)) => {
+                builder = builder.icon(icon).icon_as_template(template);
             }
             Err(err) => {
                 tracing::warn!("[Tray] failed to load template icon, falling back: {err}");
@@ -1269,7 +1271,7 @@ pub fn refresh_tray_menu(
     let menu = build_tray_menu(app, locale, recent_projects)?;
 
     tray.set_menu(Some(menu))?;
-    tray.set_tooltip(Some(tray_labels_for(locale).status))?;
+    tray.set_tooltip(Some(tray_labels_for(locale).status.replace("原助理", crate::brand::name())))?;
     Ok(())
 }
 
