@@ -31,6 +31,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import { useTranslations } from "next-intl"
 
 import { AgentIcon } from "@/components/agent-icon"
+import { PermissionHistory } from "@/components/chat/permission-history"
 import { MessageListView } from "@/components/message/message-list-view"
 import {
   Dialog,
@@ -378,6 +379,10 @@ function SubAgentSessionBody({
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
           {agentType ? getAgentDisplayName(agentType) : t("unknownAgent")}
         </span>
+        <PermissionHistory
+          conversationId={childConversationId}
+          connectionId={childConnectionId}
+        />
       </div>
       <div className="max-h-[50%] min-h-0 min-w-0 shrink-0 overflow-y-auto overscroll-contain">
         {childPendingPermission && (

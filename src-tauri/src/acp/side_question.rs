@@ -31,10 +31,37 @@ pub struct SideQuestionRequest {
     pub request_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
+    /// Only selected-passage discussions and explicit verifications are kept by the host.
+    #[serde(default, skip_serializing)]
+    pub note: Option<SideNote>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SideNote {
+    pub thread: String,
+    pub question: String,
+    pub purpose: NotePurpose,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotePurpose {
+    Discussion,
+    Verification,
 }
 
 impl SideQuestionRequest {
     pub fn validate(&self) -> Result<(), AcpError> {
+        if let Some(note) = &self.note {
+            if self.action != SideAction::Ask
+                || uuid::Uuid::parse_str(&note.thread).is_err()
+                || note.question.trim().is_empty()
+                || note.question.len() > 32_768
+            {
+                return Err(AcpError::protocol("Invalid side discussion"));
+            }
+        }
         if self.session_id.trim().is_empty() || self.session_id.len() > 256 {
             return Err(AcpError::protocol("Invalid side-question session"));
         }

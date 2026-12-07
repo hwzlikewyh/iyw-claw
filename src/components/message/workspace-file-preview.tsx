@@ -4,6 +4,8 @@ import { AlertCircle, FileCode2, Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useState } from "react"
 import dynamic from "next/dynamic"
+import { DiagramOrHtmlPreview } from "@/components/ai-elements/diagram-or-html-preview"
+import { isPlantUmlFile } from "@/lib/language-detect"
 import { HtmlPreview } from "@/components/files/html-preview"
 import { OfficePreview } from "@/components/files/office-preview"
 import { EditableImagePreview } from "@/components/ui/editable-image-preview"
@@ -207,6 +209,14 @@ export function WorkspaceFilePreview({
       />
     )
   }
+  if (state.status === "text" && !state.truncated && isPlantUmlFile(state.path))
+    return (
+      <DiagramOrHtmlPreview
+        language="plantuml"
+        source={state.content}
+        initiallyOpen
+      />
+    )
   return <TextPreview state={state} />
 }
 

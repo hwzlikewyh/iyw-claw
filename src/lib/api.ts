@@ -480,12 +480,14 @@ export async function acpSideQuestion(
 }
 
 export interface ForkResult {
+  editSendError?: string
   forkedSessionId: string
   originalSessionId: string
   siblingConversationId: number
 }
 
 export interface ForkTarget {
+  edit?: { turnId: string; originalText: string; text: string }
   sessionId: string
   messageId: string
 }

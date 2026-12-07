@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { MessageCircleQuestionMark } from "lucide-react"
+import { Lightbulb, MessageCircleQuestionMark } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { ConversationShareButton } from "@/components/share/conversation-share-button"
@@ -15,11 +15,16 @@ export function ConversationTaskToolbar({
   title,
   task,
   onSideQuestion,
+  onSuggest,
+  permissionHistory,
 }: {
   title?: string
   task?: ReactNode
+  onSuggest?: () => void
+  permissionHistory?: ReactNode
   onSideQuestion?: (question: string) => boolean
 }) {
+  const t = useTranslations("ConversationFeatures")
   const characters = Array.from(title ?? "")
   const displayTitle =
     characters.length > MAX_TITLE_LENGTH
@@ -38,7 +43,20 @@ export function ConversationTaskToolbar({
       )}
       <div className="conversation-task-toolbar-slot">{task}</div>
       <div className="conversation-toolbar-actions flex shrink-0 items-center gap-1">
+        {onSuggest && (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            onClick={onSuggest}
+            title={t("suggest")}
+            aria-label={t("suggest")}
+          >
+            <Lightbulb className="size-4" />
+          </Button>
+        )}
         {onSideQuestion && <SideQuestionButton onAsk={onSideQuestion} />}
+        {permissionHistory}
         <ConversationShareButton />
       </div>
     </div>

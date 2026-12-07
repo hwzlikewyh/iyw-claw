@@ -133,6 +133,7 @@ pub mod session_info;
 mod session_recovery;
 pub mod session_state;
 pub mod side_question;
+mod side_transcript;
 pub mod skill_package;
 pub mod skill_routing;
 pub(crate) mod skill_tree_hash;
@@ -144,6 +145,7 @@ pub mod transcript;
 pub mod trusted_agents;
 pub(crate) mod turn_output;
 pub(crate) mod turn_timing;
+pub(crate) mod permission_history;
 pub mod types;
 pub mod version_center;
 #[cfg(windows)]

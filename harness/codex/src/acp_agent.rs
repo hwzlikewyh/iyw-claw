@@ -522,7 +522,10 @@ async fn handle_command(
             }
             let has_active_turn = upstream.active_turn_for(thread_id).await.is_some();
             authority.interactions.cancel_session(cx, thread_id)?;
-            upstream.cancel_owned_tree(thread_id).await.map_err(to_sacp_error)?;
+            upstream
+                .cancel_main_turn(thread_id)
+                .await
+                .map_err(to_sacp_error)?;
             if let Some(pending) = pending_prompt.take() {
                 if pending.thread_id == thread_id {
                     let _ = pending
