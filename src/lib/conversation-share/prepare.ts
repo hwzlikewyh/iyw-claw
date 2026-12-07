@@ -4,6 +4,7 @@ import {
   readFileBase64,
 } from "@/lib/api"
 import type { AgentType, MessageTurn } from "@/lib/types"
+import { shareFilename } from "./filename"
 import {
   fetchDisplayAsset,
   isDisplayAssetUri,
@@ -152,7 +153,8 @@ export async function prepareShareFiles(candidates: ShareCandidate[]) {
   const blobs = new Map<string, Blob>()
   let total = 0
   for (const candidate of candidates) {
-    const blob = await candidateBlob(candidate)
+    const fileName = shareFilename(candidate)
+    const blob = await candidateBlob({ ...candidate, name: fileName })
     total += blob.size
     if (
       !blob.size ||
@@ -173,7 +175,7 @@ export async function prepareShareFiles(candidates: ShareCandidate[]) {
     specs.push({
       reference: candidate.reference,
       messageId: candidate.messageId,
-      fileName: candidate.name,
+      fileName,
       contentType: blob.type || "application/octet-stream",
       sizeBytes: blob.size,
       sha256,
