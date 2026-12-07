@@ -73,7 +73,7 @@ import { FeedbackNotesDisplay } from "@/components/chat/feedback-notes-display"
 import { FeedbackDialog } from "@/components/chat/feedback-dialog"
 import { useFeedbackEnabled } from "@/hooks/use-feedback-enabled"
 import { useSessionFeedback } from "@/hooks/use-session-feedback"
-import { useSessionFork } from "@/hooks/use-session-fork"
+import { EditSendError, useSessionFork } from "@/hooks/use-session-fork"
 import { AgentSelector } from "@/components/chat/agent-selector"
 import { ChatInput } from "@/components/chat/chat-input"
 import { WelcomeHero } from "@/components/chat/welcome-hero"
@@ -983,7 +983,24 @@ const ConversationTabView = memo(function ConversationTabView({
     connSessionId,
     sideEligible
   )
-  const setSideOpen = sideQuestion.setOpen
+  const features = useTranslations("ConversationFeatures")
+  const {
+    ask: askSide,
+    setOpen: setSideOpen,
+    setQuote: setSideQuote,
+  } = sideQuestion
+  const selectForSide = useCallback(
+    (text: string, verify: boolean) => {
+      if (verify) {
+        if (sideQuestion.running) toast.error(features("sideBusy"))
+        else askSide(features("verifyPrompt", { quote: text }), "verification")
+      } else {
+        setSideQuote(text)
+        setSideOpen(true)
+      }
+    },
+    [askSide, features, setSideOpen, setSideQuote, sideQuestion.running]
+  )
   useEffect(() => {
     setPendingSideInject((pending) =>
       pending?.scope === sideScope ? pending : null
@@ -3543,6 +3560,30 @@ const ConversationTabView = memo(function ConversationTabView({
         conn.pendingChannelConfirmation
       )}
       scrollPositionRef={messageScrollPositionRef}
+      editMessage={
+        sideEligible && conn.supportsFork && hasPersistedConversation
+          ? async (target) => {
+              try {
+                return await fork(target)
+              } catch (error) {
+                if (error instanceof EditSendError && target.edit) {
+                  setPendingSideInject({
+                    scope: (conn.connectionId ?? "") + ":" + error.sessionId,
+                    content: { text: target.edit.text, append: true },
+                  })
+                  toast.error(error.message)
+                }
+                throw error
+              }
+            }
+          : undefined
+      }
+      editDisabled={
+        !canFork ||
+        connStatus !== "connected" ||
+        msgQueue.length > 0 ||
+        forkPending
+      }
       sessionActions={
         conn.supportsFork && hasPersistedConversation
           ? (target) => {
@@ -3644,8 +3685,23 @@ const ConversationTabView = memo(function ConversationTabView({
       conversationId={effectiveConversationId}
       shareConversationId={dbConversationId}
       canResumeOffline={canResumeOffline}
+      canManageChildren={!conn.isViewer}
       onReconnect={reconnect}
       onSideQuestion={sideEligible ? sideQuestion.ask : undefined}
+      onSelectionAction={
+        sideEligible && sideQuestion.capability?.supported
+          ? selectForSide
+          : undefined
+      }
+      onSuggest={
+        sideEligible &&
+        sideQuestion.capability?.supported &&
+        connStatus === "connected" &&
+        hasPersistedConversation &&
+        !sideQuestion.running
+          ? () => askSide(features("suggestPrompt"), "suggestion")
+          : undefined
+      }
       sideInject={sideInject}
       onSideInjectConsumed={consumeSideInject}
       sidePanel={

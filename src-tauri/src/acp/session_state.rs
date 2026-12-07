@@ -282,6 +282,7 @@ pub struct SessionStartedTransition {
 /// 已完成的 turn 不存在这里——它们由 parser 从 agent JSONL 读。
 #[derive(Debug)]
 pub struct SessionState {
+    pub(crate) permission_history_db: Option<sea_orm::DatabaseConnection>,
     pub(crate) runtime_tasks: crate::acp::runtime_tasks::RuntimeTasks,
     // 身份
     pub connection_id: String,
@@ -683,6 +684,7 @@ impl SessionState {
         let (launch_model_catalog, launch_model_budgets) = crate::acp::model_catalog::budget_snapshot_for(agent_type);
         Self {
             runtime_tasks: Default::default(),
+            permission_history_db: None,
             connection_id,
             conversation_id: None,
             requested_external_id: None,
@@ -1258,7 +1260,10 @@ impl SessionState {
                 // turn completes; clearing it would drop the running binding from
                 // the snapshot the instant the parent turn ends (the original
                 // web-only bug). It's removed per-entry by `DelegationCompleted`.
-                self.pending_permission = None;
+                if !self.pending_permission.as_ref().is_some_and(|p|
+                    p.tool_call.pointer("/_meta/iyw/childThreadId").and_then(|v| v.as_str()).is_some()) {
+                    self.pending_permission = None;
+                }
                 // A blocked `ask_user_question` can't outlive its turn: if the
                 // turn ends (cancel / stop) the card is moot. The backend's
                 // answer one-shot is cleaned via the listener's peer-close race;
