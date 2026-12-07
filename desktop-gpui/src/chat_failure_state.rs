@@ -43,6 +43,25 @@ impl ChatFailure {
         self.accepted = Some((connection.to_owned(), next));
     }
 
+    pub(crate) fn is_prompt(&self, message_id: &str) -> bool {
+        self.message_id == message_id
+    }
+
+    pub(crate) fn confirms_turn(&self, data: &Value) -> bool {
+        self.accepted.as_ref().is_some_and(|(connection, generation)| {
+            data["connection_id"].as_str() == Some(connection.as_str())
+                && generation.is_some_and(|next| data["turn_generation"].as_i64() == Some(next))
+        })
+    }
+
+    pub(crate) fn awaits_turn(&self, data: &Value) -> bool {
+        self.accepted.as_ref().is_some_and(|(connection, generation)| {
+            data["connection_id"].as_str() == Some(connection.as_str())
+                && generation.zip(data["turn_generation"].as_i64())
+                    .is_some_and(|(next, current)| current < next)
+        })
+    }
+
     fn observe_prompt(&mut self, data: &Value) {
         let pending = data["pending_user_message"]["message_id"].as_str();
         self.history_id = pending.map(str::to_owned);
@@ -70,6 +89,12 @@ impl ChatFailure {
                 .rev()
                 .find(|r| r["resolved"] != true && r["severity"] != "warning")
         });
+        // 配置失败属于选择器，不能把已完成的回复标成请求失败并提供重发。
+        let configuration_error = data["last_error"]["message"].as_str().is_some_and(|message|
+            message.starts_with("Failed to set config option:") || message.starts_with("Failed to set mode:"));
+        if active.is_none() && configuration_error && data["status"] == "connected" {
+            return (String::new(), String::new(), false);
+        }
         let message = active
             .and_then(|r| {
                 r["details"]

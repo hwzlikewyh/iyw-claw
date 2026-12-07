@@ -38,6 +38,7 @@ fn current() -> &'static runtime::Brand {
         .as_ref()
         .expect("brand initialization succeeded")
 }
+pub(crate) fn identifier() -> &'static str { &current().identifier }
 pub(crate) fn name() -> &'static str {
     &current().name
 }
@@ -52,6 +53,7 @@ pub(crate) fn observe_scale<T:'static>(window:&mut Window,cx:&mut gpui_kit::Cont
     let mut scale=window.scale_factor();
     cx.observe_window_bounds(window,move|_,window,cx|{
         let next=window.scale_factor();
+        crate::tray::refresh_icon(cx);
         if next==scale{return;}
         scale=next;
         if let Err(error)=apply(window,cx){eprintln!("更新窗口图标缩放失败：{error}");}

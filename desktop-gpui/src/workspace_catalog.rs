@@ -39,6 +39,8 @@ impl Workspace {
             }
         }
         self.rebuild_tree();
+        #[cfg(windows)]
+        if !self.panes.secondary {crate::tray::refresh_recent(cx);}
     }
 
     pub(crate) fn refresh_sidebar(&mut self, cx: &mut Context<Self>) {

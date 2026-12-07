@@ -45,7 +45,7 @@ impl Workspace {
         let scope = self.selector_scope();
         let choice = self.selector_selection();
         let catalog = self.controls.catalogs.get(&scope.0);
-        let selected = choice.values.get("model");
+        let selected = self.controls.requested_model.as_ref().or_else(||choice.values.get("model"));
         let model = catalog.and_then(|c| c.models.iter().find(|m| Some(&m.id) == selected));
         let label = model.map(|m| m.name.clone()).unwrap_or_else(|| {
             selected
@@ -76,8 +76,9 @@ impl Workspace {
             .bg(c.primary.opacity(0.1))
             .text_size(px(12.))
             .accessibility_label(format!("模型：{label}"))
-            .tooltip("选择模型")
-            .disabled(self.controls.saving.is_some() || self.pending || self.busy)
+            .tooltip(if self.controls.requested_model.is_some(){format!("正在切换到 {label}")}else{"选择模型".into()})
+            .disabled(self.pending || self.busy)
+            .children(self.controls.requested_model.as_ref().map(|_|gpui_kit::component::spinner::Spinner::new().with_size(px(12.))))
             .child(
                 model
                     .and_then(|m| m.icon.as_ref())

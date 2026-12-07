@@ -65,8 +65,8 @@ impl Channels {
         if report["inboundVerified"] == true {
             badges = badges.child(badge(&label(&["market", "inboundVerified"]), cx));
         }
-        let error = report["lastError"]
-            .as_str()
+        let error = self.operation_errors.get(&id).map(String::as_str)
+            .or_else(|| report["lastError"].as_str())
             .or_else(|| row["last_error"].as_str())
             .unwrap_or_default();
         let meta = h_flex()

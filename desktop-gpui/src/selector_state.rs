@@ -25,6 +25,8 @@ pub(crate) struct Controls {
     pub selections: HashMap<Scope, Selection>,
     pub live_options: HashMap<Scope, serde_json::Value>,
     pub saving: Option<Scope>,
+    pub requested_model: Option<String>,
+    pub queued_model: Option<String>,
     pub error: Option<String>,
     pub icons: HashMap<String, Option<std::sync::Arc<gpui_kit::Image>>>,
     pub awaiting: HashMap<Scope, (String, String)>,
@@ -50,6 +52,8 @@ impl Controls {
         self.selections.clear();
         self.live_options.clear();
         self.saving = None;
+        self.requested_model = None;
+        self.queued_model = None;
         self.error = None;
     }
     pub fn selection(&self, scope: &Scope, stored_model: Option<&str>) -> Selection {

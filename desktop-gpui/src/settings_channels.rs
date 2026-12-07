@@ -11,6 +11,7 @@ use gpui_kit::{
 use serde_json::{json, Value};
 #[path = "settings_channel_connected.rs"]
 mod connected;
+#[path="settings_channel_actions.rs"] mod actions;
 #[path = "settings_channel_market.rs"]
 mod market;
 #[path = "settings_channel_notifications.rs"]
@@ -42,6 +43,7 @@ pub(super) struct Channels {
     readiness: Vec<Value>,
     loading: bool,
     error: Option<String>,
+    operation_errors: std::collections::HashMap<i64,String>,
     busy: std::collections::HashSet<i64>,
     selected: &'static str,
     query: Entity<InputState>,
@@ -87,6 +89,7 @@ impl Channels {
             readiness: vec![],
             loading: true,
             error: None,
+            operation_errors: Default::default(),
             busy: Default::default(),
             selected: "connected",
             query,
@@ -205,75 +208,6 @@ impl Channels {
         } else {
             self.runtime = None;
         }
-        cx.notify();
-    }
-    fn run(
-        &mut self,
-        channel: Value,
-        (command, input): (&'static str, Value),
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(id) = channel["id"].as_i64() else {
-            return;
-        };
-        if !self.busy.insert(id) {
-            return;
-        }
-        self.error = None;
-        let api = self.api.clone();
-        cx.spawn_in(w, async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = api.call::<Value>(command, input)?;
-                    if matches!(
-                        command,
-                        "quick_check_chat_channel" | "full_loop_chat_channel"
-                    ) {
-                        if result["roundtrip"].is_object()
-                            && result["roundtrip"]["verified"] != true
-                        {
-                            return Err(result["roundtrip"]["details"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(Value::as_str)
-                                .collect::<Vec<_>>()
-                                .join("; "));
-                        }
-                        if let Some(stage) = result["readiness"]["stages"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .find(|v| v["ok"] != true)
-                        {
-                            return Err(stage["error"]
-                                .as_str()
-                                .or_else(|| stage["key"].as_str())
-                                .unwrap_or("诊断失败")
-                                .into());
-                        }
-                    }
-                    Ok(())
-                })
-                .await;
-            let _ = view.update_in(cx, |s, w, cx| {
-                s.busy.remove(&id);
-                match result {
-                    Ok(()) => s.load(false, cx),
-                    Err(error) => {
-                        if channel["channel_type"] == "weixin" {
-                            s.authorize(channel, w, cx);
-                        } else {
-                            s.error = Some(error);
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
         cx.notify();
     }
     fn open_setup(

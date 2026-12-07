@@ -41,6 +41,8 @@ pub(crate) fn apply(settings: &Value, cx: &mut App) {
     if ENGLISH.swap(english, Ordering::Relaxed) != english {
         cx.set_global(LanguageChanged);
         cx.refresh_windows();
+        #[cfg(windows)]
+        crate::tray::refresh(cx);
     }
 }
 pub(crate) fn english() -> bool {

@@ -5,6 +5,7 @@ use serde_json::Value;
 #[derive(Default)]
 pub(crate) struct SessionUsage {
     pub stats: Value,
+    pub last_model: Option<String>,
     pub live: Value,
     pub consumption: Value,
     pub loading: bool,
@@ -14,6 +15,7 @@ pub(crate) struct SessionUsage {
 impl SessionUsage {
     pub fn history(&mut self, page: &Value) {
         self.stats = page["session_stats"].clone();
+        self.last_model = page["summary"]["model"].as_str().map(str::to_owned);
         self.consumption = page["backend_consumption"]["session"].clone();
     }
     pub fn context(&self, agent: &str) -> (Option<u64>, Option<u64>) {

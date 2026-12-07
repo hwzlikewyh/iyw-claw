@@ -66,10 +66,17 @@ impl Workspace {
         );
     }
     pub(crate) fn set_selector(&mut self, key: String, value: String, cx: &mut Context<Self>) {
-        if self.controls.saving.is_some() || self.pending || self.busy {
+        if self.pending || self.busy { return; }
+        let scope = self.selector_scope();
+        if self.controls.saving.is_some() {
+            if key=="model" && self.controls.saving.as_ref()==Some(&scope)
+                && self.controls.requested_model.as_ref()!=Some(&value) {
+                self.controls.requested_model=Some(value.clone());
+                self.controls.queued_model=Some(value);
+                cx.notify();
+            }
             return;
         }
-        let scope = self.selector_scope();
         let mut selected = self.selector_selection();
         if key == "mode" {
             selected.mode = Some(value.clone());
@@ -81,24 +88,30 @@ impl Workspace {
         }
         selected.dirty = true;
         self.controls.error = None;
-        let Some(connection) = self.connection.clone() else {
+        let Some(connection) = self.connection.clone().filter(|_| self.selected.is_some()) else {
             self.controls.save(&scope, selected, &key);
+            self.preparation = None;
+            self.prepare_session(cx);
             cx.notify();
             return;
         };
         let epoch = self.controls.epoch;
+        let workspace_epoch = self.epoch;
         self.controls.saving = Some(scope.clone());
+        self.controls.requested_model=(key=="model").then(||value.clone());
         self.run(
             cx,
             {
                 let (key, value, conn) = (key.clone(), value.clone(), connection.clone());
                 move |api| api.set_selector(&conn, (&key, &value))
             },
-            move |s, result, _| {
-                if s.controls.epoch != epoch {
+            move |s, result, cx| {
+                if s.controls.epoch != epoch || s.epoch != workspace_epoch {
                     return;
                 }
                 s.controls.saving = None;
+                s.controls.requested_model=None;
+                let queued=s.controls.queued_model.take();
                 if s.connection.as_deref() != Some(&connection) || s.selector_scope() != scope {
                     return;
                 }
@@ -115,8 +128,14 @@ impl Workspace {
                             .insert(scope.clone(), (key.clone(), value.clone()));
                         s.controls.save(&scope, selected, &key);
                     }
-                    Err(error) => s.controls.error = Some(format!("设置未应用：{error}")),
+                    Err(error) => {
+                        eprintln!("会话设置未确认，conversation={:?}, setting={key}：{error}",scope.1);
+                        s.controls.error=Some(if key=="model" {
+                            "模型切换失败，运行时未确认所选模型。请重新选择后发送。".into()
+                        }else{format!("设置未应用：{error}")});
+                    }
                 }
+                if let Some(next)=queued{s.set_selector("model".into(),next,cx);}
             },
         );
         cx.notify();

@@ -1,5 +1,14 @@
 use super::*;
 
+struct PromptDelivery {
+    id: i32,
+    message_id: String,
+    draft: PromptDraft,
+    binding: String,
+    baseline: Option<Value>,
+    result: Result<Value, String>,
+}
+
 impl Workspace {
     pub(super) fn prompt(
         &mut self,
@@ -14,35 +23,57 @@ impl Workspace {
         self.connection = Some(conn.clone());
         let api = self.api.clone().expect("connected workspace");
         cx.spawn_in(window, async move |view, cx| {
+            let baseline = api.read_async::<Option<Value>>(
+                cx.background_executor(), "acp_get_session_snapshot",
+                json!({"connectionId":conn}),
+            ).await.ok().flatten();
+            let watching = view.update(cx, |s, cx| {
+                s.observe_outgoing_prompt((item.id, &conn), baseline.as_ref(), cx)
+            }).unwrap_or(false);
+            if !watching { return; }
+            let delivery_id = message_id.clone();
             let outgoing = draft.clone();
             let binding = conn.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let baseline = api
-                        .call::<Option<Value>>(
-                            "acp_get_session_snapshot",
-                            json!({"connectionId":conn}),
-                        )
-                        .ok()
-                        .flatten();
-                    let response =
-                        outgoing.prepared_blocks(&api, (item.id, &item.agent_type, &folder.path)).and_then(|blocks| {
+                    outgoing.prepared_blocks(&api, (item.id, &item.agent_type, &folder.path)).and_then(|blocks| {
                             api.call::<Value>(
                                 "acp_prompt",
                                 json!({"connectionId":conn,"folderId":folder.id,
                     "conversationId":item.id,"blocks":blocks,
                     "clientMessageId":message_id}),
                             )
-                        });
-                    (baseline, response)
+                        })
                 })
                 .await;
             let _ = view.update_in(cx, |this, window, cx| {
-                this.finish_prompt((item.id, draft, binding, result), window, cx);
+                this.finish_prompt(PromptDelivery {
+                    id: item.id, message_id: delivery_id, draft, binding, baseline, result,
+                }, window, cx);
             });
         })
         .detach();
+    }
+
+    fn observe_outgoing_prompt(
+        &mut self,
+        (id, binding): (i32, &str),
+        baseline: Option<&Value>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.active(id) || self.connection.as_deref() != Some(binding) {
+            return false;
+        }
+        if let Some(data) = baseline {
+            self.failure.baseline(data);
+            self.snapshot_after = data["event_seq"].as_u64();
+        }
+        self.failure.accepted(binding, baseline);
+        // 请求回执可能晚于实际输出，先订阅并用发送前游标隔离上一轮快照。
+        self.streaming = true;
+        self.observe(id, binding.to_owned(), cx);
+        true
     }
 
     pub(super) fn restore_failed_draft(
@@ -60,38 +91,36 @@ impl Workspace {
 
     fn finish_prompt(
         &mut self,
-        delivery: (
-            i32,
-            PromptDraft,
-            String,
-            (Option<Value>, Result<Value, String>),
-        ),
+        delivery: PromptDelivery,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (id, draft, binding, result) = delivery;
-        self.busy = false;
-        if !self.active(id) {
+        let PromptDelivery { id, message_id, draft, binding, baseline, result } = delivery;
+        if !self.active(id) || self.connection.as_deref() != Some(binding.as_str())
+            || !self.failure.is_prompt(&message_id) {
             return;
         }
-        if let Some(baseline) = &result.0 {
-            self.failure.baseline(baseline);
-            self.snapshot_after = baseline["event_seq"].as_u64();
+        // 完成事件已交付时，只释放本次附件；迟到回执不能恢复草稿或覆盖下一轮。
+        if !self.busy && !self.streaming {
+            self.retain_attachment_payloads(cx);
+            return;
         }
-        match result.1 {
+        self.busy = false;
+        match result {
             Ok(_) => {
-                self.failure.accepted(&binding, result.0.as_ref());
-                let queued = result.0.as_ref().and_then(|s|s["agent_inputs"].as_array())
+                let queued = baseline.as_ref().and_then(|s|s["agent_inputs"].as_array())
                     .is_some_and(|items|items.iter().any(|item| matches!(item["status"].as_str(),
                         Some("waiting" | "dispatching" | "fallback_queued"))));
                 let task = (!queued).then(||crate::composer_task::Mode::draft(draft.content.tokens())).flatten();
                 self.tasks.accept(id,&binding,task);
-                self.streaming = true;
+                // 实时事件可能已经结束本轮，迟到的回执不能重新设置加载状态。
                 self.observe(id, binding, cx);
                 self.retain_attachment_payloads(cx);
                 self.status.clear();
             }
             Err(message) => {
+                self.watch.take();
+                self.streaming = false;
                 self.restore_failed_draft(&draft, window, cx);
                 self.show_send_error(message, cx);
             }

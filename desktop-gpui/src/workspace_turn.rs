@@ -197,6 +197,10 @@ impl Workspace {
                 return false;
             }
         };
+        // 提交准备阶段仍可能收到上一轮的新事件，不能提前把当前轮判为完成。
+        if self.streaming && self.failure.awaits_turn(&data) {
+            return true;
+        }
         if self
             .snapshot_after
             .is_some_and(|seq| data["event_seq"].as_u64().is_some_and(|next| next <= seq))
@@ -217,6 +221,9 @@ impl Workspace {
         self.sync_selectors(&data);
         self.history.sync_pending(&data, cx);
         let running = matches!(data["status"].as_str(), Some("connecting" | "prompting"));
+        if !running && self.failure.confirms_turn(&data) {
+            self.busy = false;
+        }
         let changed = running != self.streaming;
         self.streaming = running;
         self.draw_activity_border = data["status"] == "prompting"

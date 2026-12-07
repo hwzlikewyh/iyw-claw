@@ -107,8 +107,11 @@ impl Turn {
                     let _=owner.update(cx,|s,cx|s.fork_at(target.clone(),cx));
                 }));
         }
+        let last_model=workspace.selected.as_ref().filter(|s|s.agent_type=="claude_code")
+            .filter(|_|(0..workspace.history.len()).rev().find(|i|workspace.history.row(*i).1.role()=="assistant")==Some(index))
+            .and(workspace.session_usage.last_model.as_deref());
         for model in &self.stats.models {
-            row = row.child(model_label(model, workspace, cx));
+            row = row.child(model_label((model,last_model), workspace, cx));
         }
         row = row.child(div().px_2().child(format!("用时：{}", self.stats.elapsed)));
         if let Some(jump) = self.jump_action(workspace, index, theme) {

@@ -182,7 +182,8 @@ impl ModelPicker {
         let current = self.owner.upgrade().is_some_and(|o| {
             o.read(cx).selector_selection().values.get("model") == Some(&model.id)
         });
-        if current && !self.model_settings(model, cx).is_empty() {
+        let switching=self.owner.upgrade().is_some_and(|o|o.read(cx).controls.saving.is_some());
+        if current && !switching && !self.model_settings(model, cx).is_empty() {
             self.preview = Some(model.id.clone());
             cx.notify();
         } else {

@@ -30,8 +30,10 @@ impl SettingsWindow {
 impl Workspace {
     pub(crate) fn bind_settings_lifetime(&self, w: &Window, cx: &mut Context<Self>) {
         let owner = cx.weak_entity();
-        w.on_window_should_close(cx, move |_, cx| {
+        w.on_window_should_close(cx, move |w, cx| {
             let _ = owner.update(cx, |s, cx| s.close_settings_window(cx));
+            #[cfg(windows)]
+            if crate::tray::available(cx){crate::tray::set_visible(w,false);return false;}
             true
         });
         cx.on_release(|s, cx| s.close_settings_window(cx)).detach();

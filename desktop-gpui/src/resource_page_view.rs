@@ -43,7 +43,7 @@ impl Resources {
     fn toolbar(&self,w:&Window,cx:&Context<Self>)->Div{
         let c=Colors::get(cx);
         let wide=w.viewport_size().width>=px(640.);
-        let choose=Select::new(&self.sessions).search_placeholder("搜索会话名称").accessibility_label("按会话筛选")
+        let choose=Select::new(&self.sessions).flex_shrink_0().search_placeholder("搜索会话名称").accessibility_label("按会话筛选")
             .menu_width(px(352.)).rounded_md().when(wide,|v|v.w(px(224.))).when(!wide,|v|v.w_full());
         let search=Input::new(&self.query).prefix(Icon::from(IconName::Search).size_4().text_color(c.muted_fg))
             .aria_label("搜索文件名、路径或会话").h_9().rounded_md().bg(c.muted.opacity(0.25)).cleanable(true);
@@ -52,9 +52,9 @@ impl Resources {
                 Button::new(title).ghost().size_8().p_0().rounded_sm().accessibility_label(title).tooltip(title).icon(icon)
                     .when(self.grid==grid,|b|b.bg(c.background).shadow_sm())
                     .on_click(cx.listener(move|s,_,_,cx|{s.grid=grid;cx.notify();}))));
-        div().flex().flex_wrap().items_center().gap_2().pb_4().border_b_1().border_color(c.border)
-            .child(div().min_w(px(if wide{150.}else{0.})).when(wide,|v|v.flex_1()).when(!wide,|v|v.w_full()).child(search)).child(choose)
-            .child(switches).child(Button::new("refresh-resources").ghost().size_8().icon(IconName::RefreshCw)
+        div().w_full().flex().flex_shrink_0().when(!wide,|v|v.flex_col()).items_center().gap_3().pb_4().border_b_1().border_color(c.border)
+            .child(div().min_w_0().flex_shrink_0().w(px(if wide{(self.width-368.).max(150.)}else{self.width.max(1.)})).child(search)).child(choose)
+            .child(switches.flex_shrink_0()).child(Button::new("refresh-resources").ghost().size_8().icon(IconName::RefreshCw)
                 .accessibility_label("刷新").tooltip("刷新").disabled(self.loading||self.refreshing).on_click(cx.listener(|s,_,_,cx|s.load(true,cx))))
     }
     fn selection_bar(&self,cx:&Context<Self>)->Option<Div>{

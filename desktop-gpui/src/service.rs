@@ -191,7 +191,7 @@ impl Service {
             "backup_create_ticket" | "backup_inspect" | "backup_restore_stage" | "backup_scan_external_conflicts" => request
                 .config().timeout_global(Some(Duration::from_secs(3600))).build(),
             "submit_log_report" => request.config().timeout_global(Some(Duration::from_secs(780))).build(),
-            "connect_chat_channel" | "wecom_start_auth" => request.config().timeout_global(Some(Duration::from_secs(420))).build(),
+            "update_chat_channel" | "connect_chat_channel" | "wecom_start_auth" => request.config().timeout_global(Some(Duration::from_secs(420))).build(),
             "poll_chat_channel_qr" => request.config().timeout_global(Some(Duration::from_secs(120))).build(),
             "full_loop_chat_channel" => request.config().timeout_global(Some(Duration::from_secs(180))).build(),
             "acp_download_agent_binary" | "acp_prepare_npx_agent" | "acp_install_uv_tool" |

@@ -314,6 +314,10 @@ impl Workspace {
         self.composer_activity.update(cx,|s,cx|s.reset(cx));
         self.preparation = None;
         self.page_request.take();
+        self.controls.error = None;
+        self.controls.saving = None;
+        self.controls.requested_model = None;
+        self.controls.queued_model = None;
         self.page_view.take();
         let id = self.tab_id();
         self.failure.retry.timer.take();
@@ -376,6 +380,8 @@ impl Workspace {
             .cloned().unwrap_or_else(|| self.selector_scope().0);
         self.restore_draft_in(Some((Some(project), agent)), window, cx);
         self.rebuild_tree();
+        #[cfg(windows)]
+        crate::tray::refresh_recent(cx);
         cx.notify();
     }
 

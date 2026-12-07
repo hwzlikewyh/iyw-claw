@@ -170,7 +170,7 @@ fn main() {
     app.with_assets(WorkspaceAssets).run(move |cx| {
         gpui_kit::init(cx);
         #[cfg(windows)]
-        cx.set_app_identity("app.iywclaw", desktop_brand::name());
+        cx.set_app_identity(desktop_brand::identifier(), desktop_brand::name());
         workspace_settings::preferences::Preferences::load(cx);
         dialog_controls::init(cx);
         workspace_tab_bar::init(cx);
@@ -221,6 +221,7 @@ fn main() {
             }
         })
         .detach();
+        let mut tray_workspace=None;
         let result = if !replay && initial.is_none() {
             gpui_kit::open_window(
                 window_geometry::options(
@@ -237,7 +238,7 @@ fn main() {
                     cx.new(|cx| workspace::Workspace::new(window, cx))
                 },
             )
-            .map(|(window, _)| window)
+            .map(|(window, view)| {tray_workspace=Some(view.downgrade());window})
         } else {
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 window.set_window_title("原助理 · GPUI");
@@ -258,7 +259,7 @@ fn main() {
             Ok(_window) =>
             {
                 #[cfg(target_os = "windows")]
-                if let Err(error) = tray::install(_window, cx) {
+                if let Err(error) = tray::install((_window,tray_workspace), cx) {
                     eprintln!("系统托盘创建失败：{error}");
                 }
             }

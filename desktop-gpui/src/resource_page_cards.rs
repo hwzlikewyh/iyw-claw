@@ -13,7 +13,7 @@ impl Resources {
                 cx.stop_propagation();cx.notify();
             }));
         let body=if self.grid {
-            v_flex().relative().min_w_0().h_full().rounded(px(10.)).border_1().border_color(c.border).overflow_hidden()
+            v_flex().relative().w_full().min_w_0().h_full().rounded(px(10.)).border_1().border_color(c.border).overflow_hidden()
                 .child(self.cover(item,(kind,icon,color),cx))
                 .child(v_flex().w_full().min_w_0().p_4().gap_3()
                     .child(div().min_h(px(40.)).text_sm().line_height(px(20.)).line_clamp(2).font_weight(FontWeight::MEDIUM).child(name.clone()))
@@ -23,7 +23,7 @@ impl Resources {
                         .children(status(a,cx))))
                 .child(div().absolute().top_2().left_2().child(toggle))
         }else{
-            v_flex().min_w_0().py_1().border_b_1().border_color(c.border.opacity(0.6))
+            v_flex().w_full().min_w_0().py_1().border_b_1().border_color(c.border.opacity(0.6))
                 .child(source_label(a,cx))
                 .child(h_flex().min_w_0().gap_3().p_2().child(toggle).child(Icon::from(icon).size_5().text_color(rgb(color)))
                     .child(v_flex().min_w_0().flex_1().child(div().truncate().text_sm().child(name.clone()))
@@ -32,7 +32,7 @@ impl Resources {
         let actions=cx.weak_entity();let target=item.clone();
         let click=item.clone();
         gpui_kit::base::Button::new(("resource",id as usize)).accessibility_label(name)
-            .w_full().min_w_0().rounded(px(10.)).child(body)
+            .flex().items_stretch().justify_start().w_full().min_w_0().h_full().rounded(px(10.)).child(body)
             .on_click(cx.listener(move|s,_,w,cx|s.preview(&click,w,cx)))
             .context_menu(move |menu,_,cx|Self::menu(menu,(actions.clone(),target.clone()),cx))
     }
@@ -42,10 +42,13 @@ impl Resources {
         let bg=match kind{"文档"=>0x0ea5e9,"代码"=>0x6366f1,"表格"=>0x10b981,"视频"|"音频"=>0xf43f5e,_=>0x64748b};
         let placeholder=h_flex().size(px(64.)).rounded(px(10.)).justify_center().bg(rgb(color)).child(Icon::from(icon).size(px(36.)).text_color(white()));
         let visual=if kind=="图片" && a.status=="available" {
-            if a.kind=="url" {img(SharedString::from(a.path.clone())).size_full().object_fit(ObjectFit::Contain).into_any_element()}
-            else {img(PathBuf::from(&a.path)).size_full().object_fit(ObjectFit::Contain).into_any_element()}
+            if a.kind=="url" {img(SharedString::from(a.path.clone())).absolute().inset_0().size_full().object_fit(ObjectFit::Contain).into_any_element()}
+            else {img(PathBuf::from(&a.path)).absolute().inset_0().size_full().object_fit(ObjectFit::Contain).into_any_element()}
         } else {placeholder.into_any_element()};
-        h_flex().w_full().aspect_ratio(16./9.).relative().justify_center().overflow_hidden()
+        h_flex().w_full().flex_shrink_0().h(px({
+            let columns=((self.width+16.)/256.).floor().clamp(1.,24.);
+            ((self.width-16.*(columns-1.))/columns)*9./16.
+        })).relative().justify_center().overflow_hidden()
             .border_b_1().border_color(c.border).bg(c.background.blend(Hsla::from(rgb(bg)).opacity(if c.dark{0.13}else{0.045})))
             .child(visual).child(div().absolute().left_3().bottom_3().px_1p5().py_0p5().rounded_sm().border_1().border_color(c.border.opacity(0.6))
                 .bg(c.background.opacity(0.95)).text_size(px(10.)).text_color(c.muted_fg).child(kind))
