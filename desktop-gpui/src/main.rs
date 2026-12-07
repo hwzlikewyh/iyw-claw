@@ -66,6 +66,7 @@ mod message_nav;
 mod model_picker;
 mod model_picker_format;
 mod motion;
+mod page_motion;
 mod native_assets;
 mod native_qr;
 mod native_language;

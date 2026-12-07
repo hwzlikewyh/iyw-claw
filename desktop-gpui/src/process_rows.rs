@@ -20,9 +20,7 @@ impl ProcessSurface {
                 );
                 continue;
             }
-            if row.fold.sample(cx.reduce_motion() || !window.is_visible()) {
-                window.request_animation_frame();
-            }
+            self.moving |= row.fold.sample(cx.reduce_motion() || !window.is_visible());
             let key = row.data.key.clone();
             let header = row_button(row, index, self.stage == Stage::Streaming, window, cx)
                 .on_click(cx.listener(move |s, _, _, cx| {

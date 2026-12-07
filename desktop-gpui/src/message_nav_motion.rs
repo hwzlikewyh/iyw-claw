@@ -47,7 +47,7 @@ impl Marker {
             self.to = target;
             self.started = Instant::now();
         }
-        if reduce {
+        if reduce || !w.is_visible() {
             self.from = target;
             return target;
         }
@@ -73,7 +73,7 @@ impl Workspace {
         self.history.navigation.generation = self.history.navigation.generation.wrapping_add(1);
         self.history.navigation.update_current(row, false);
         self.reading_history = true;
-        if !cx.reduce_motion() && (end - source).abs() > px(1.) {
+        if w.is_visible() && !cx.reduce_motion() && (end - source).abs() > px(1.) {
             list.set_offset_from_scrollbar(point(px(0.), source));
             self.animate_nav(
                 (row, self.history.navigation.generation),
@@ -102,7 +102,7 @@ impl Workspace {
                     return;
                 }
                 let elapsed = (frame.2.elapsed().as_secs_f32() / 0.22).min(1.);
-                if elapsed >= 1. || cx.reduce_motion() {
+                if elapsed >= 1. || cx.reduce_motion() || !w.is_visible() {
                     s.history.layout.scroll_to(ListOffset {
                         item_ix: key.0,
                         offset_in_item: px(0.),

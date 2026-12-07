@@ -111,6 +111,7 @@ impl Channels {
             label(&["deleteConfirmMessage"])
         };
         w.open_dialog(cx, move |dialog, _, cx| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             let (owner, channel) = (owner.clone(), channel.clone());
             dialog
                 .title(title.clone())

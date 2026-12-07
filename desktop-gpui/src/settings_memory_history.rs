@@ -33,6 +33,7 @@ impl History {
             s
         });
         w.open_dialog(cx, move |dialog, w, _| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             dialog
                 .title(label(&["authority", "history"]))
                 .w((w.viewport_size().width - px(32.)).min(px(672.)))

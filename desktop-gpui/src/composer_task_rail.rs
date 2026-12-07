@@ -5,7 +5,6 @@ use gpui_kit::{
     component::{h_flex, v_flex, ActiveTheme, Icon},
     *,
 };
-use std::time::Duration;
 
 impl Workspace {
     pub(crate) fn task_rail(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -41,7 +40,7 @@ impl Workspace {
                         .text_size(rems(0.6875))
                         .text_color(accent)
                         .flex_shrink_0()
-                        .child(status_dot(sky, sent, pulse))
+                        .child(status_dot(sky, sent, pulse, w.rem_size()))
                         .child(if sent { "指令已发送" } else { "待发送" }),
                 )
                 .child(
@@ -158,15 +157,10 @@ fn option(mode: Mode, cx: &App) -> Button {
         )
 }
 
-fn status_dot(sky: Hsla, sent: bool, pulse: bool) -> AnyElement {
+fn status_dot(sky: Hsla, sent: bool, pulse: bool, rem: Pixels) -> AnyElement {
     let dot = div().size(rems(0.375)).rounded_full().bg(sky.opacity(if sent { 1. } else { 0.7 }));
     if pulse {
-        dot.with_animation(
-            "sent-task-pulse",
-            Animation::new(Duration::from_secs(2)).repeat(),
-            |dot, progress| dot.opacity(0.75 + 0.25 * (progress * std::f32::consts::TAU).cos()),
-        )
-        .into_any_element()
+        crate::running_badge::pulse_dot(rem * 0.375, sky).into_any_element()
     } else {
         dot.into_any_element()
     }

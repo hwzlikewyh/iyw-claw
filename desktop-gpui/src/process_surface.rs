@@ -47,6 +47,7 @@ pub struct ProcessSurface {
     groups: HashMap<String, Fold>,
     preferences: Option<ConversationDisplay>,
     stage: Stage,
+    moving: bool,
 }
 
 pub fn completion_label(duration_ms: Option<u64>) -> String {
@@ -71,6 +72,7 @@ impl ProcessSurface {
             groups: HashMap::new(),
             preferences: None,
             stage,
+            moving: false,
         }
     }
     pub fn sync(&mut self, steps: Vec<Step>, stage: Stage, cx: &mut Context<Self>) {
@@ -166,9 +168,12 @@ impl ProcessSurface {
 impl Render for ProcessSurface {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let display = self.settings(cx);
-        match self.stage {
+        self.moving = false;
+        let content = match self.stage {
             Stage::Streaming => self.streaming(display, w, cx),
             Stage::Settled => self.segments(display, w, cx),
-        }
+        };
+        if self.moving { w.request_animation_frame(); }
+        content
     }
 }

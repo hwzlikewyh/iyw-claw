@@ -25,6 +25,7 @@ impl Conflict {
             error: None,
         });
         w.open_dialog(cx, move |dialog, w, _| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             dialog
                 .title(label(&["reconcile", "compare"]))
                 .w(w.viewport_size().width.min(px(800.)) - px(32.))

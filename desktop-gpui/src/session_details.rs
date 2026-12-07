@@ -152,6 +152,7 @@ impl Details {
     pub(crate) fn open_settings(api: Service, data: (Value, Value), w: &mut Window, cx: &mut App) {
         let details = cx.new(|cx| Self::new(api, data, cx));
         w.open_dialog(cx, move |dialog, w, _| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             dialog
                 .centered()
                 .close_button(false)

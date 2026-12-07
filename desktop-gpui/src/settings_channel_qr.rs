@@ -37,6 +37,7 @@ impl Qr {
         );
         let view = cx.new(|cx| Self::new((host, channel, variant, setup), w, cx));
         w.open_dialog(cx, move |dialog, _, _| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             dialog.title(title.clone()).w(px(384.)).child(view.clone())
         });
     }

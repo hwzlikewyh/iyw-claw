@@ -46,6 +46,7 @@ impl Deletion {
             s
         });
         w.open_dialog(cx, move |dialog, _, cx| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             let state = view.read(cx);
             dialog
                 .title(if state.entry.is_some() {

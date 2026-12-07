@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 impl Workspace {
-    pub fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn body(&self, opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.history.is_empty() && self.tail.is_empty();
         let main = v_flex().flex_1().min_w_0().min_h_0();
         let main = if empty && self.selected.is_none() {
@@ -22,7 +22,7 @@ impl Workspace {
                 .flex_shrink_0().h_full().when(narrow,|p|p.absolute().right_0().top_0())
                 .child(panel)));
         let columns = columns.children(self.collapsed_plugin_rail(window, cx));
-        self.arrange_conversations(columns, cx)
+        self.arrange_conversations(crate::page_motion::present(columns, opacity), cx)
     }
 
     fn chat_column(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -122,10 +122,18 @@ impl Render for Workspace {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .when(!self.panes.secondary, |m| m.child(self.sidebar(window, cx)));
+        use crate::page_motion::WorkspacePage;
+        let route = match &self.page_view {
+            Some((_, crate::workspace_pages::Page::Native(view))) => WorkspacePage::Native(view.entity_id()),
+            Some(_) => WorkspacePage::Web,
+            None => WorkspacePage::Chat(self.tab_id()),
+        };
+        let animate = route != WorkspacePage::Web && !cx.reduce_motion();
+        let opacity = self.page_motion.sample(route, animate, window);
         main = if let Some((title, panel)) = &self.page_view {
-            main.child(self.web_panel(title, panel, cx))
+            main.child(crate::page_motion::present(self.web_panel(title, panel, cx), opacity))
         } else {
-            main.child(self.body(window, cx))
+            main.child(self.body(opacity, window, cx))
         };
         if let Some(preview) = &self.preview {
             main = main.child(

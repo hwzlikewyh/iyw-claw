@@ -35,6 +35,7 @@ impl SkillPack {
                                 let api = s.api.clone();
                                 let config = cx.new(|cx| internet_config::Config::new(api, w, cx));
                                 w.open_dialog(cx, move |dialog, _, _| {
+                                    let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
                                     dialog
                                         .title(label(&[
                                             "InternetToolsSettings",

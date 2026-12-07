@@ -37,6 +37,7 @@ impl Setup {
         let view = cx.new(|cx| Self::new((host, kind, working, mode), w, cx));
         let owner = view.downgrade();
         w.open_dialog(cx, move |dialog, w, cx| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             let state = view.read(cx);
             let title = match state.mode {
                 Mode::Edit => label(&["editChannel"]),

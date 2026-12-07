@@ -21,7 +21,7 @@ function Market() {
   return (
     <StartupLoginGate>
       {status === "authenticated" && (
-        <div className="fixed inset-0">
+        <div className="fixed inset-0 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
           <WorkbenchRouteProvider>
             <SkillMarketPage initialSection={section} />
           </WorkbenchRouteProvider>

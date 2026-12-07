@@ -235,12 +235,7 @@ fn status_dot(status: &str, w: &Window, cx: &App) -> AnyElement {
     };
     let dot = div().size_2().rounded_full().bg(color);
     if status == "connecting" && w.is_visible() && !cx.reduce_motion() {
-        dot.with_animation(
-            "channel-connect-pulse",
-            Animation::new(Duration::from_secs(2)).repeat(),
-            |dot, t| dot.opacity(0.5 + 0.5 * (std::f32::consts::TAU * t).cos().abs()),
-        )
-        .into_any_element()
+        crate::running_badge::pulse_dot(w.rem_size() * 0.5, color).into_any_element()
     } else {
         dot.into_any_element()
     }

@@ -20,6 +20,7 @@ impl Migration {
             s
         });
         w.open_dialog(cx, move |dialog, w, _| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             dialog
                 .title(label(&["maintenance", "preview"]))
                 .w((w.viewport_size().width - px(32.)).min(px(768.)))

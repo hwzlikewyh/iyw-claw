@@ -106,9 +106,7 @@ impl ProcessSurface {
                 .insert(key.clone(), previous.unwrap_or_else(|| Fold::new(failed)));
         }
         let fold = self.groups.get_mut(&key).unwrap();
-        if fold.sample(cx.reduce_motion() || !w.is_visible()) {
-            w.request_animation_frame();
-        }
+        self.moving |= fold.sample(cx.reduce_motion() || !w.is_visible());
         let show = fold.height > 0. || fold.open;
         let trigger = self.group_trigger((&key, &label, range.clone()), w, cx);
         let mut body = v_flex().min_w_0().w_full().child(trigger);

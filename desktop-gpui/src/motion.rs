@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 const WIDTH_TIME: Duration = Duration::from_millis(180);
 const LAYER_TIME: Duration = Duration::from_millis(150);
 pub const EXPANDED_OFFSET: f32 = 4.0;
-const DIALOG_TIME: Duration = Duration::from_millis(100);
+pub(crate) const DIALOG_TIME: Duration = Duration::from_millis(100);
+pub(crate) const FORM_ENTRANCE: gpui_kit::component::dialog::DialogEntrance =
+    gpui_kit::component::dialog::DialogEntrance::FadeSlide;
 pub(crate) const CONVERSATION_TOOLS_RADIUS: f32 = 10.;
 #[derive(Clone, Copy)]
 pub enum DialogLayout {

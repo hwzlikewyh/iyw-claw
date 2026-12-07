@@ -56,6 +56,7 @@ impl Wizard {
     pub(super) fn regenerate(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let owner = cx.weak_entity();
         w.open_dialog(cx, move |dialog, _, cx| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             let owner = owner.clone();
             dialog
                 .title(label(&["market", "wecomAgent", "regenerateTitle"]))

@@ -25,7 +25,7 @@ impl Render for DragMessage {
     }
 }
 impl QuickMessages {
-    pub(super) fn list_panel(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn list_panel(&mut self, w: &Window, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let header = h_flex()
             .p_3()
@@ -46,6 +46,13 @@ impl QuickMessages {
                     .on_click(cx.listener(|s, _, w, cx| s.create(w, cx))),
             );
         let visible = self.visible(cx);
+        let progress = self.reorder_progress(Instant::now());
+        let moving = !visible.is_empty() && progress > 0. && w.is_visible() && !cx.reduce_motion();
+        if moving {
+            w.request_animation_frame();
+        } else {
+            self.motion = None;
+        }
         let mut list = panel(c)
             .when(f32::from(w.viewport_size().width) >= 1024., |v| {
                 v.rounded_r_none()
@@ -72,7 +79,7 @@ impl QuickMessages {
             .rows
             .iter()
             .filter(|m| visible.contains(&m.id))
-            .map(|m| self.card(m, w, cx));
+            .map(|m| self.card(m, self.offset(m.id, progress), cx));
         list = list.child(
             v_flex()
                 .id("quick-cards")
@@ -86,7 +93,7 @@ impl QuickMessages {
         );
         list
     }
-    fn card(&self, m: &Message, w: &Window, cx: &Context<Self>) -> impl IntoElement {
+    fn card(&self, m: &Message, shift: f32, cx: &Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let id = m.id;
         let title = m.label().to_owned();
@@ -133,7 +140,6 @@ impl QuickMessages {
                         )),
                 )
             });
-        let shift = self.offset(id, w, cx);
         Button::new(("quick-item", id as usize))
             .accessibility_label(title)
             .w_full()
@@ -168,15 +174,20 @@ impl QuickMessages {
             .on_drop(cx.listener(move |s, d: &DragMessage, w, cx| s.reorder(d.id, id, w, cx)))
     }
     pub(super) fn apply_order(&mut self, order: &[i32], cx: &App) {
-        let old = self.positions(cx);
+        let now = Instant::now();
+        let mut old = self.positions(cx);
+        let progress = self.reorder_progress(now);
+        for (&id, position) in &mut old {
+            *position += self.offset(id, progress);
+        }
         let mut map: HashMap<_, _> = self.rows.drain(..).map(|m| (m.id, m)).collect();
         self.rows = order.iter().filter_map(|id| map.remove(id)).collect();
-        let offsets = self
+        let offsets: HashMap<_, _> = self
             .positions(cx)
             .into_iter()
             .filter_map(|(k, y)| old.get(&k).filter(|p| **p != y).map(|p| (k, p - y)))
             .collect();
-        self.motion = Some((Instant::now(), offsets));
+        self.motion = (!offsets.is_empty() && !cx.reduce_motion()).then_some((now, offsets));
     }
     fn positions(&self, cx: &App) -> HashMap<i32, f32> {
         let visible: std::collections::HashSet<_> = self.visible(cx).into_iter().collect();
@@ -196,16 +207,14 @@ impl QuickMessages {
             })
             .collect()
     }
-    fn offset(&self, id: i32, w: &Window, cx: &App) -> f32 {
-        let Some((begin, offset)) = &self.motion else {
-            return 0.;
-        };
-        let t = begin.elapsed().as_secs_f32() * 1000. / REORDER_MS;
-        if t >= 1. || cx.reduce_motion() {
-            return 0.;
-        }
-        w.request_animation_frame();
-        offset.get(&id).copied().unwrap_or_default()
-            * (1. - gpui_kit::base::motion::Easing::EaseOut.sample(t))
+    fn reorder_progress(&self, now: Instant) -> f32 {
+        self.motion.as_ref().map_or(0., |(start, _)| {
+            let t = now.duration_since(*start).as_secs_f32() * 1000. / REORDER_MS;
+            1. - gpui_kit::base::motion::Easing::EaseOut.sample(t.min(1.))
+        })
+    }
+
+    fn offset(&self, id: i32, progress: f32) -> f32 {
+        self.motion.as_ref().and_then(|(_, offsets)| offsets.get(&id)).copied().unwrap_or(0.) * progress
     }
 }

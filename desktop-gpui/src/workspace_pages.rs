@@ -180,7 +180,7 @@ impl Workspace {
         title: &str,
         panel: &Page,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
         div()
             .flex_1()
             .h_full()

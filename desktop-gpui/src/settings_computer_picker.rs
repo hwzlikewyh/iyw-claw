@@ -24,6 +24,7 @@ impl Picker {
     pub(super) fn open(api: Service, w: &mut Window, cx: &mut App) {
         let picker = cx.new(|cx| Self::new(api, cx));
         w.open_dialog(cx, move |dialog, w, _| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             dialog
                 .title(label(&["picker", "title"]))
                 .w((w.viewport_size().width - px(32.)).min(px(1024.)))

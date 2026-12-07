@@ -1,5 +1,5 @@
 use gpui_kit::RenderImage;
-use std::{ffi::c_void, sync::Arc};
+use std::{ffi::c_void, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 type Handle = *mut c_void;
 const CLIENT_ONLY: u32 = 1;
 const FULL_CONTENT: u32 = 2;
@@ -85,14 +85,15 @@ impl Drop for Capture {
         }
     }
 }
-pub(super) fn blur(window: isize, scale: f32) -> Option<Arc<RenderImage>> {
+pub(super) fn blur((window, scale): (isize, f32), (clean_frame, pixels_ready): (&AtomicBool, &AtomicBool)) -> Option<Arc<RenderImage>> {
+    if !clean_frame.load(Ordering::Acquire) { return None; }
     let _dpi = DpiScope(unsafe { SetThreadDpiAwarenessContext((-4isize) as Handle) });
     let hwnd = window as Handle;
-    let source = unsafe { pixels(hwnd) }?;
+    let source = unsafe { pixels(hwnd, clean_frame, pixels_ready) }?;
     let blurred = image::imageops::fast_blur(&source, BLUR_RADIUS * scale / SAMPLE_STEP as f32);
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(blurred)])))
 }
-unsafe fn pixels(hwnd: Handle) -> Option<image::RgbaImage> {
+unsafe fn pixels(hwnd: Handle, clean_frame: &AtomicBool, pixels_ready: &AtomicBool) -> Option<image::RgbaImage> {
     let mut rect = Rect::default();
     if IsWindow(hwnd) == 0 || GetClientRect(hwnd, &mut rect) == 0 {
         return None;
@@ -126,9 +127,12 @@ unsafe fn pixels(hwnd: Handle) -> Option<image::RgbaImage> {
         return None;
     }
     capture.previous = SelectObject(capture.target, capture.bitmap);
-    if PrintWindow(hwnd, capture.target, CLIENT_ONLY | FULL_CONTENT) == 0 {
+    if PrintWindow(hwnd, capture.target, CLIENT_ONLY | FULL_CONTENT) == 0
+        || !clean_frame.load(Ordering::Acquire) {
         return None;
     }
+    // 此后只处理已经复制的像素。窗口可以呈现下一帧，不必等待缩采样和模糊完成。
+    pixels_ready.store(true, Ordering::Release);
     let data = std::slice::from_raw_parts(bits.cast::<u8>(), length * 4);
     let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, data)?;
     // 保留快照时只需要模糊背景，直接从 DIB 缩采样，省去原尺寸的图像副本和纹理。

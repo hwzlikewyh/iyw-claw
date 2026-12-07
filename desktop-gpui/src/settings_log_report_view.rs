@@ -27,6 +27,7 @@ impl Report {
             }
         });
         w.open_dialog(cx, move |dialog, w, cx| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             let busy = owner.upgrade().is_some_and(|s| s.read(cx).busy);
             let close = owner.clone();
             dialog

@@ -33,6 +33,7 @@ impl Wizard {
     pub(super) fn open((host, working): (Host, Option<Value>), w: &mut Window, cx: &mut App) {
         let view = cx.new(|cx| Self::new((host, working), w, cx));
         w.open_dialog(cx, move |dialog, w, _| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             dialog
                 .title(label(&["market", "wecomAgent", "title"]))
                 .w((w.viewport_size().width - px(32.)).min(px(896.)))

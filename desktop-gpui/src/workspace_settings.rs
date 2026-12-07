@@ -66,6 +66,7 @@ struct Settings {
     api: Service,
     search: Entity<InputState>,
     section: Section,
+    page_motion: crate::page_motion::PageMotion<&'static str>,
     drawer: bool,
     intelligent_ui: Option<bool>,
     intelligent_pending: bool,
@@ -117,6 +118,7 @@ impl Settings {
             api,
             search,
             section,
+            page_motion: Default::default(),
             drawer: false,
             intelligent_ui: None,
             intelligent_pending: false,
@@ -268,6 +270,10 @@ impl Render for Settings {
                         .on_click(cx.listener(|s, _, _, cx| s.toggle_drawer(cx))),
                 )
             });
+        let animate = !self.web_section_active() && !cx.reduce_motion();
+        let opacity = self.page_motion.sample(self.section.key, animate, w);
+        let drawer = crate::page_motion::drawer(self.drawer, narrow, w, cx);
+        let content = crate::page_motion::present(div().size_full().child(self.body(w, cx)), opacity);
         let main = h_flex()
             .flex_1()
             .w_full()
@@ -279,7 +285,8 @@ impl Render for Settings {
                     .min_h_0()
                     .min_w_0()
                     .h_full()
-                    .child(self.body(w, cx)),
+                    .overflow_hidden()
+                    .child(content),
             );
         v_flex()
             .relative()
@@ -294,24 +301,25 @@ impl Render for Settings {
                     .child(head),
             )
             .child(main)
-            .when(narrow && self.drawer, |v| {
+            .when(narrow && drawer.should_render(), |v| {
                 v.child(
                     div()
                         .absolute()
                         .inset_0()
                         .occlude()
-                        .bg(black().opacity(0.75))
-                        .on_mouse_down(
+                        .bg(black().opacity(0.75 * drawer.progress))
+                        .when(self.drawer, |backdrop| backdrop.on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|s, _, _, cx| s.toggle_drawer(cx)),
-                        ),
+                        )),
                 )
                 .child(
                     self.nav(true, cx)
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .left_0()
+                        .left(px(-40. * (1. - drawer.progress)))
+                        .opacity(drawer.progress)
                         .occlude(),
                 )
             })

@@ -8,7 +8,7 @@ use std::{
 };
 
 #[path="dialog_backdrop.rs"] mod backdrop;
-const DURATION: Duration = Duration::from_millis(100);
+use crate::motion::DIALOG_TIME as DURATION;
 type Body = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 type CanClose = Rc<dyn Fn(&App) -> bool>;
 
@@ -22,9 +22,10 @@ pub struct NativeDialog {
     title: &'static str,
     focus: FocusHandle,
     restore: Option<FocusHandle>,
-    opened: Instant,
+    opened: Option<Instant>,
+    last_visibility: f32,
     backdrop: backdrop::Backdrop,
-    leaving: Option<(Instant, f32)>,
+    leaving: Option<(Instant, f32, Duration)>,
     id: usize,
 }
 
@@ -50,7 +51,8 @@ impl Workspace {
             title,
             focus: focus.clone(),
             restore,
-            opened: Instant::now(),
+            opened: None,
+            last_visibility: 0.,
             backdrop: Default::default(),
             leaving: None,
             id,
@@ -73,6 +75,15 @@ impl Workspace {
         if index == self.native_dialogs.len() {
             if let Some(focus) = dialog.read(cx).restore.clone() {
                 window.focus(&focus, cx);
+            }
+        } else {
+            let restore = dialog.read(cx).restore.clone();
+            for (offset, layer) in self.native_dialogs[index..].iter().enumerate() {
+                layer.update(cx, |state, cx| {
+                    state.id = index + offset;
+                    if offset == 0 { state.restore = restore.clone(); }
+                    cx.notify();
+                });
             }
         }
         self.dialog_count -= 1;
@@ -110,7 +121,8 @@ impl NativeDialog {
         self.layout = DialogLayout::Artifact;
         self.title = "成果预览";
         self.body = body;
-        self.opened = Instant::now();
+        self.opened = None;
+        self.last_visibility = 0.;
         w.focus(&self.focus, cx);
         cx.notify();
         true
@@ -125,15 +137,14 @@ impl NativeDialog {
     pub fn is_closing(&self) -> bool {
         self.leaving.is_some()
     }
-    fn visibility(&self) -> f32 {
-        if let Some((start, from)) = self.leaving {
-            from * (1.
-                - Easing::Ease
-                    .sample((start.elapsed().as_secs_f32() / DURATION.as_secs_f32()).min(1.)))
-        } else {
-            Easing::Ease
-                .sample((self.opened.elapsed().as_secs_f32() / DURATION.as_secs_f32()).min(1.))
-        }
+    fn visibility(&mut self, now: Instant) -> f32 {
+        let (start, from, to, duration) = match self.leaving {
+            Some((start, from, duration)) => (start, from, 0., duration),
+            None => (*self.opened.get_or_insert(now), 0., 1., DURATION),
+        };
+        if duration.is_zero() { return to; }
+        let progress = now.duration_since(start).as_secs_f32() / duration.as_secs_f32();
+        from + (to - from) * Easing::Ease.sample(progress.min(1.))
     }
 
     pub fn dismiss(dialog: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
@@ -148,14 +159,14 @@ impl NativeDialog {
         if self.leaving.is_some() || !(self.can_close)(cx) {
             return;
         }
-        self.leaving = Some((Instant::now(), self.visibility()));
         let owner = self.owner.clone();
         let id = cx.entity_id();
-        let duration = if cx.reduce_motion() {
+        let duration = if cx.reduce_motion() || !window.is_visible() {
             Duration::ZERO
         } else {
-            DURATION
+            DURATION.mul_f32(self.last_visibility)
         };
+        self.leaving = Some((Instant::now(), self.last_visibility, duration));
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(duration).await;
             let _ = owner.update_in(cx, |s, w, cx| s.remove_native_dialog(id, w, cx));
@@ -168,13 +179,18 @@ impl NativeDialog {
 impl Render for NativeDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = crate::appearance::Colors::get(cx);
-        let visibility = if self.backdrop.pending {0.} else if cx.reduce_motion() {
-            1.
+        let now = Instant::now();
+        let waiting = !self.is_closing() && self.backdrop.waiting_for_pixels(window);
+        let visibility = if waiting {
+            0.
+        } else if cx.reduce_motion() || !window.is_visible() {
+            if self.is_closing() { 0. } else { 1. }
         } else {
-            self.visibility()
+            self.visibility(now)
         };
+        self.last_visibility = visibility;
         let animating = if self.is_closing() { visibility > 0. } else { visibility < 1. };
-        if animating && !self.backdrop.pending && !cx.reduce_motion() && window.is_visible() {
+        if animating && !waiting && !cx.reduce_motion() && window.is_visible() {
             window.request_animation_frame();
         }
         let scale = if matches!(self.layout, DialogLayout::Image) {
@@ -220,7 +236,7 @@ impl Render for NativeDialog {
                 .blur_radius(px(50. * scale))
                 .spread_radius(px(-12. * scale)),
         ];
-        let body = if self.backdrop.pending {div().into_any_element()} else {(self.body)(window, cx)};
+        let body = if waiting { div().into_any_element() } else { (self.body)(window, cx) };
         let surface = DialogPopup::new()
             .relative()
             .w(px(width * scale))
@@ -249,7 +265,7 @@ impl Render for NativeDialog {
             .on_close(move |_, w, cx| Self::dismiss(&weak, w, cx))
 .backdrop(self.backdrop.render((if matches!(self.layout,DialogLayout::Image){0.55}
                 else if matches!(self.layout,DialogLayout::SpaceSwitch){if colors.dark{0.48}else{0.32}}
-                else{0.8},visibility),window))
+                else{0.8},visibility),window,cx))
             .popup(surface);
         if matches!(self.layout, DialogLayout::LoginGate) {
             dialog.child(crate::account::window_controls())

@@ -19,7 +19,9 @@ impl MenuPosition {
         let Some((start, from, open)) = self.motion else {
             return (1., false);
         };
-        let t = (start.elapsed().as_secs_f32() / MOTION.as_secs_f32()).min(1.);
+        let distance = if open { 1. - from } else { from };
+        if distance <= 0. { return (from, false); }
+        let t = (start.elapsed().as_secs_f32() / (MOTION.as_secs_f32() * distance)).min(1.);
         let alpha = if open {
             from + (1. - from) * Easing::Ease.sample(t)
         } else {
@@ -59,13 +61,13 @@ impl Workspace {
         if let Some(f) = account.position.previous_focus.take() {
             w.focus(&f, cx);
         }
-        let from = account.position.frame().0;
+        let from = if cx.reduce_motion() { 1. } else { account.position.frame().0 };
         let started = Instant::now();
         account.position.motion = Some((started, from, false));
         let delay = if cx.reduce_motion() {
             Duration::ZERO
         } else {
-            MOTION
+            MOTION.mul_f32(from)
         };
         cx.spawn(async move |owner, cx| {
             cx.background_executor().timer(delay).await;

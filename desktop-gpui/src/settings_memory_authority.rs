@@ -115,6 +115,7 @@ impl Panel {
     fn confirm_authority(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let owner = cx.weak_entity();
         w.open_dialog(cx, move |dialog, _, cx| {
+            let dialog = dialog.entrance(crate::motion::FORM_ENTRANCE);
             let Some(panel) = owner.upgrade() else {
                 return dialog;
             };
