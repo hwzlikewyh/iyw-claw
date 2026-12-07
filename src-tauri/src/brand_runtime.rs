@@ -19,6 +19,7 @@ struct Configuration {
     #[serde(default = "default_channel")]
     promotion_channel: String,
     logo_file: Option<String>,
+    icon_file: Option<String>,
 }
 
 pub struct Brand {
@@ -31,6 +32,7 @@ pub struct Brand {
     pub release_id: String,
     pub promotion_channel: String,
     pub logo: Option<Vec<u8>>,
+    pub icon_path: Option<PathBuf>,
 }
 
 fn default_id() -> String { "iyw".to_string() }
@@ -40,7 +42,7 @@ impl Default for Brand {
     fn default() -> Self {
         Self { id: default_id(), name: "原助理".into(), company_name: ORIGINAL_COMPANY.into(), identifier: "app.iywclaw".into(),
             scheme: "iyw-assistant".into(), credential_service: "iyw-claw".into(),
-            release_id: String::new(), promotion_channel: default_channel(), logo: None }
+            release_id: String::new(), promotion_channel: default_channel(), logo: None, icon_path: None }
     }
 }
 
@@ -72,10 +74,11 @@ pub fn load() -> Result<Brand, String> {
     let suffix = if custom { format!("-{}", input.brand_id) } else { String::new() };
     let identifier = if custom { format!("app.iywclaw.{}", input.brand_id) } else { "app.iywclaw".into() };
     let logo = input.logo_file.as_deref().map(|file| load_logo(&path, file)).transpose()?;
+    let icon_path = input.icon_file.as_deref().map(|file| asset_path(&path, file)).transpose()?;
     let company_name = input.company_name.unwrap_or_else(|| if custom { String::new() } else { ORIGINAL_COMPANY.into() });
     Ok(Brand { id: input.brand_id, name: input.display_name, company_name, identifier,
         scheme: format!("iyw-assistant{suffix}"), credential_service: format!("iyw-claw{suffix}"),
-        release_id: input.release_id, promotion_channel: input.promotion_channel, logo })
+        release_id: input.release_id, promotion_channel: input.promotion_channel, logo, icon_path })
 }
 
 fn validate(input: &Configuration) -> Result<(), String> {
@@ -109,12 +112,16 @@ fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn load_logo(configuration: &Path, relative: &str) -> Result<Vec<u8>, String> {
+fn asset_path(configuration: &Path, relative: &str) -> Result<PathBuf, String> {
     let relative = Path::new(relative);
     if relative.as_os_str().is_empty() || relative.components().any(|part| !matches!(part, Component::Normal(_))) {
-        return Err("Logo 必须使用配置目录中的相对路径".into());
+        return Err("品牌图标必须使用配置目录中的相对路径".into());
     }
-    let bytes = read_limited(&configuration.parent().unwrap().join(relative), MAX_LOGO_BYTES)?;
+    Ok(configuration.parent().unwrap().join(relative))
+}
+
+fn load_logo(configuration: &Path, relative: &str) -> Result<Vec<u8>, String> {
+    let bytes = read_limited(&asset_path(configuration, relative)?, MAX_LOGO_BYTES)?;
     if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("品牌 Logo 必须为 PNG".into()); }
     let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
     let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());

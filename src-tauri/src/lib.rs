@@ -142,8 +142,7 @@ mod tauri_app {
 
     #[cfg(target_os = "windows")]
     fn set_app_user_model_id() {
-        const APP_USER_MODEL_ID: &str = "app.iywclaw";
-        let app_id = APP_USER_MODEL_ID
+        let app_id = crate::brand::identifier()
             .encode_utf16()
             .chain([0])
             .collect::<Vec<_>>();
@@ -154,6 +153,7 @@ mod tauri_app {
         if result < 0 {
             tracing::warn!(
                 target: "iyw_claw_startup",
+                identifier = crate::brand::identifier(),
                 hresult = result,
                 "failed to set Windows AppUserModelID"
             );
@@ -256,6 +256,8 @@ mod tauri_app {
             target: "iyw_claw_startup",
             event = "process_context",
             app_version = env!("CARGO_PKG_VERSION"),
+            brand_id = crate::brand::id(),
+            app_identifier = crate::brand::identifier(),
             pid = std::process::id(),
             os = std::env::consts::OS,
             arch = std::env::consts::ARCH,

@@ -6,6 +6,9 @@ mod runtime;
 #[cfg(feature = "tauri-runtime")]
 #[path = "brand_desktop.rs"]
 mod desktop;
+#[cfg(all(feature = "tauri-runtime", windows))]
+#[path = "brand_windows.rs"]
+mod windows;
 #[cfg(feature = "tauri-runtime")]
 pub use desktop::{configure, plugin};
 
@@ -24,6 +27,7 @@ fn current() -> &'static runtime::Brand {
 
 pub fn id() -> &'static str { &current().id }
 pub fn name() -> &'static str { &current().name }
+pub(crate) fn logo() -> Option<&'static [u8]> { current().logo.as_deref() }
 pub fn company_name() -> &'static str { &current().company_name }
 pub fn prompt_identity() -> String {
     let assistant = serde_json::Value::from(name());

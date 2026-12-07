@@ -1,5 +1,12 @@
 <img src=".github/splash.png" alt="TAO - Window Creation Library" />
 
+This vendored 0.34.5 includes the upstream Windows input deadlock fix from
+[tao#1215](https://github.com/tauri-apps/tao/pull/1215), merged as
+`c704261c519c58cfdd0bc2d58ba24e06a0b71c92`. Keyboard and IME message peeks
+run before the input-state locks are acquired, because PeekMessageW can
+dispatch sent focus messages and re-enter the window procedure. The
+keyboard-layout helper uses this version's existing lazy_static declaration.
+
 [![](https://img.shields.io/crates/v/tao?style=flat-square)](https://crates.io/crates/tao)
 [![](https://img.shields.io/docsrs/tao?style=flat-square)](https://docs.rs/tao/)
 [![License](https://img.shields.io/badge/License-Apache%202-green.svg)](https://opencollective.com/tauri)
