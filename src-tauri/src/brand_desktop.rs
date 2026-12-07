@@ -2,8 +2,6 @@ use base64::Engine;
 use tauri::{plugin::TauriPlugin, Context, Wry};
 
 pub fn configure(mut context: Context<Wry>) -> Context<Wry> {
-    #[cfg(windows)]
-    set_taskbar_identity();
     context.config_mut().identifier = super::identifier().into();
     context.config_mut().product_name = Some(super::name().into());
     context.config_mut().plugins.0.insert("deep-link".into(),
@@ -18,19 +16,6 @@ pub fn configure(mut context: Context<Wry>) -> Context<Wry> {
     context
 }
 
-#[cfg(windows)]
-fn set_taskbar_identity() {
-    use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-
-    let identifier = super::identifier();
-    let wide: Vec<u16> = identifier.encode_utf16().chain(std::iter::once(0)).collect();
-    // 在创建窗口前，让运行进程与安装器写入的快捷方式使用同一个 AppUserModelID。
-    let result = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
-    if result < 0 {
-        tracing::warn!(identifier, hresult = result, "failed to set Windows taskbar identity");
-    }
-}
-
 pub fn plugin() -> TauriPlugin<Wry> {
     let logo = super::current().logo.as_ref().map(|bytes|
         format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
@@ -42,6 +27,14 @@ pub fn plugin() -> TauriPlugin<Wry> {
         "Object.defineProperty(window,'__IYW_BRAND__',{{value:{data},writable:false,configurable:false}});"
     );
     tauri::plugin::Builder::new("installed-brand").js_init_script(script)
+        .on_window_ready(|window| {
+            #[cfg(windows)]
+            if let Err(error) = super::windows::configure(&window) {
+                tracing::warn!(window_label = window.label(), %error, "failed to configure branded taskbar entry");
+            }
+            #[cfg(not(windows))]
+            let _ = window;
+        })
         .setup(|_, _| {
             #[cfg(target_os = "macos")]
             set_dock_icon();
