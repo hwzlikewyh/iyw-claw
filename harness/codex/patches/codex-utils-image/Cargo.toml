@@ -1,6 +1,6 @@
 [package]
 name = "codex-utils-image"
-version = "0.173.0"
+version = "0.174.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -27,7 +27,7 @@ features = [ "zlib-rs",]
 
 [dependencies.codex-utils-cache]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.mime_guess]
 version = "2.0.5"
@@ -38,6 +38,9 @@ version = "2.0.17"
 [dependencies.tokio]
 version = "1"
 features = [ "fs", "rt", "rt-multi-thread", "macros",]
+
+[dependencies.blake3]
+version = "1.8.2"
 
 [package.metadata.cargo-shear]
 ignored = [ "png",]

@@ -1388,6 +1388,7 @@ export interface ToolCallImageWire {
 
 // ACP events pushed from Rust backend (discriminated by "type" field)
 export type AcpEvent =
+  | { type: "prompt_suggestion"; session_id: string; text: string | null }
   | {
       type: "runtime_tasks_changed"
       revision: number

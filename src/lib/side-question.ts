@@ -22,7 +22,7 @@ export interface SideQuestionResult {
 
 export interface SideQuestionEntry {
   thread?: string
-  purpose?: "suggestion" | "verification" | "discussion"
+  purpose?: "verification" | "discussion"
   id: string
   question: string
   answer?: string

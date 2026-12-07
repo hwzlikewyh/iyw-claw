@@ -27,14 +27,10 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use crate::turn_metadata::ExecutionMetadata;
 
-pub(crate) struct ExtensionToolAdapter(
-    Arc<dyn for<'call> codex_tools::ToolExecutor<ExtensionToolCall<'call>>>,
-);
+pub(crate) struct ExtensionToolAdapter(Arc<dyn ToolExecutor>);
 
 impl ExtensionToolAdapter {
-    pub(crate) fn new(
-        executor: Arc<dyn for<'call> codex_tools::ToolExecutor<ExtensionToolCall<'call>>>,
-    ) -> Self {
+    pub(crate) fn new(executor: Arc<dyn ToolExecutor>) -> Self {
         Self(executor)
     }
 }
@@ -60,10 +56,7 @@ impl ToolExecutor<ToolInvocation> for ExtensionToolAdapter {
         self.0.search_info()
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let step = &invocation.step_context;
             let selected: Vec<_> = match &invocation.environments {
@@ -239,7 +232,7 @@ async fn to_extension_call<'a>(
         .and_then(|metadata| to_ascii_json_string(&metadata).ok());
     ExtensionToolCall {
         turn_id: invocation.turn.sub_id.clone(),
-        call_id: invocation.call_id.clone(),
+        call_id: invocation.call_id.to_string(),
         tool_name: invocation.tool_name.clone(),
         model: settings.model_info.slug.clone(),
         codex_turn_metadata,

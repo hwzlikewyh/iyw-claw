@@ -25,7 +25,12 @@ pub async fn fork_session(
             .await
             .map(ForkSessionResponse::new);
     }
-    let untyped_req = UntypedMessage::new("session/fork", &req)
+    let mut wire = serde_json::to_value(&req)
+        .map_err(|e| AcpError::protocol(format!("Failed to encode fork request: {e}")))?;
+    if let Some(cursor) = wire.pointer("/_meta/jetbrains/air/fork/cursorId").cloned() {
+        wire["cursorId"] = cursor;
+    }
+    let untyped_req = UntypedMessage::new("session/fork", &wire)
         .map_err(|e| AcpError::protocol(format!("Failed to build fork request: {e}")))?;
 
     let raw_response: serde_json::Value = cx

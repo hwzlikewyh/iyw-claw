@@ -34,6 +34,7 @@ mod update_thread_metadata;
 
 
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::realtime::RealtimeItem;
 use codex_rollout::ResponseItemEnvelope;
@@ -543,10 +544,14 @@ impl ThreadStore for LocalThreadStore {
         )
     }
 
-    fn model_ids(&self) -> Option<Arc<dyn codex_state::SessionModelIdStore>> {
-        self.state_db
+    fn model_ids(&self) -> ThreadStoreResult<Arc<dyn codex_state::SessionModelIdStore>> {
+        let state_db = self
+            .state_db
             .clone()
-            .map(|db| db as Arc<dyn codex_state::SessionModelIdStore>)
+            .ok_or_else(|| ThreadStoreError::Internal {
+                message: "session model IDs require an initialized state database".into(),
+            })?;
+        Ok(state_db)
     }
 
     fn default_history_mode(&self) -> ThreadHistoryMode {
@@ -646,6 +651,13 @@ impl ThreadStore for LocalThreadStore {
         params: LoadThreadHistoryParams,
     ) -> ThreadStoreFuture<'_, StoredThreadHistory> {
         Box::pin(LocalThreadStore::load_history(self, params))
+    }
+
+    fn read_session_meta(
+        &self,
+        params: LoadThreadHistoryParams,
+    ) -> ThreadStoreFuture<'_, SessionMeta> {
+        Box::pin(read_thread::read_session_meta(self, params))
     }
 
     fn load_latest_model_context(

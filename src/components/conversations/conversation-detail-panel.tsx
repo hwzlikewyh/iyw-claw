@@ -1,5 +1,7 @@
 "use client"
 
+import { useNativePromptSuggestion } from "@/hooks/use-native-prompt-suggestion"
+
 import { PersistentTaskStrip } from "@/components/chat/persistent-task-strip"
 import { buildVirtualConversationId } from "@/lib/conversation-window-state"
 import type { RuntimeTask } from "@/lib/runtime-tasks"
@@ -983,6 +985,20 @@ const ConversationTabView = memo(function ConversationTabView({
     connSessionId,
     sideEligible
   )
+  useNativePromptSuggestion({
+    connectionId: conn.connectionId,
+    sessionId: connSessionId,
+    enabled: sideEligible && isVisible,
+    receive: (text) =>
+      setPendingSideInject((pending) =>
+        pending && !pending.content.suggestion
+          ? pending
+          : {
+              scope: sideScope,
+              content: { text, suggestion: true },
+            }
+      ),
+  })
   const features = useTranslations("ConversationFeatures")
   const {
     ask: askSide,
@@ -992,8 +1008,16 @@ const ConversationTabView = memo(function ConversationTabView({
   const selectForSide = useCallback(
     (text: string, verify: boolean) => {
       if (verify) {
-        if (sideQuestion.running) toast.error(features("sideBusy"))
-        else askSide(features("verifyPrompt", { quote: text }), "verification")
+        if (sideQuestion.running) {
+          setSideQuote(text)
+          setSideOpen(true)
+          toast.error(features("sideBusy"))
+        } else if (
+          !askSide(features("verifyPrompt", { quote: text }), "verification")
+        ) {
+          setSideQuote(text)
+          setSideOpen(true)
+        }
       } else {
         setSideQuote(text)
         setSideOpen(true)
@@ -3567,10 +3591,16 @@ const ConversationTabView = memo(function ConversationTabView({
                 return await fork(target)
               } catch (error) {
                 if (error instanceof EditSendError && target.edit) {
-                  setPendingSideInject({
-                    scope: (conn.connectionId ?? "") + ":" + error.sessionId,
-                    content: { text: target.edit.text, append: true },
-                  })
+                  mqEnqueue(
+                    {
+                      displayText: target.edit.text,
+                      blocks: error.blocks ?? [
+                        { type: "text", text: target.edit.text },
+                      ],
+                    },
+                    null,
+                    { blocked: true }
+                  )
                   toast.error(error.message)
                 }
                 throw error
@@ -3688,20 +3718,7 @@ const ConversationTabView = memo(function ConversationTabView({
       canManageChildren={!conn.isViewer}
       onReconnect={reconnect}
       onSideQuestion={sideEligible ? sideQuestion.ask : undefined}
-      onSelectionAction={
-        sideEligible && sideQuestion.capability?.supported
-          ? selectForSide
-          : undefined
-      }
-      onSuggest={
-        sideEligible &&
-        sideQuestion.capability?.supported &&
-        connStatus === "connected" &&
-        hasPersistedConversation &&
-        !sideQuestion.running
-          ? () => askSide(features("suggestPrompt"), "suggestion")
-          : undefined
-      }
+      onSelectionAction={sideEligible ? selectForSide : undefined}
       sideInject={sideInject}
       onSideInjectConsumed={consumeSideInject}
       sidePanel={

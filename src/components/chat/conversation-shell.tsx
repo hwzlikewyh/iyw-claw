@@ -161,7 +161,6 @@ interface ConversationShellProps {
   topBanner?: ReactNode
   persistentTask?: ReactNode
   onSelectionAction?: (text: string, verify: boolean) => void
-  onSuggest?: () => void
   sidePanel?: ReactNode
   onSideQuestion?: (question: string) => boolean
   sideInject?: ComposerInjectContent | null
@@ -280,7 +279,6 @@ function ConversationShellContent({
   persistentTask,
   sidePanel,
   onSelectionAction,
-  onSuggest,
   onSideQuestion,
   sideInject,
   onSideInjectConsumed,
@@ -295,7 +293,6 @@ function ConversationShellContent({
           title={conversationTitle}
           task={persistentTask}
           onSideQuestion={onSideQuestion}
-          onSuggest={onSuggest}
           permissionHistory={
             shareConversationId != null && shareConversationId > 0 ? (
               <PermissionHistory

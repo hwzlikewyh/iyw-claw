@@ -19,7 +19,9 @@ use codex_config::version_for_toml;
 use codex_plugin::PluginHookSource;
 use codex_plugin::bundled_hook_app_connector_id;
 use codex_plugin::is_allowlisted_bundled_cleanup_hook;
+use codex_protocol::hooks::MAX_MCP_HOOK_CONTEXT_TOKENS;
 use codex_protocol::protocol::HookEventName;
+use codex_protocol::protocol::HookHandlerType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
@@ -715,26 +717,13 @@ fn append_matcher_groups(
                             source.path.display()
                         ));
                     }
-                    let additional_context_limit = if matches!(
+                    let additional_context_limit = normalize_additional_context_limit(
                         event_name,
-                        codex_protocol::protocol::HookEventName::PreToolUse
-                            | codex_protocol::protocol::HookEventName::PostToolUse
-                            | codex_protocol::protocol::HookEventName::SessionStart
-                            | codex_protocol::protocol::HookEventName::UserPromptSubmit
-                            | codex_protocol::protocol::HookEventName::SubagentStart
-                    ) {
-                        additional_context_limit
-                    } else {
-                        if additional_context_limit.is_some() {
-                            warnings.push(format!(
-                                "ignoring additionalContextLimit for {event_name:?} hook in {}: this event cannot emit additionalContext",
-                                source.path.display()
-                            ));
-                        }
-                        None
-                    };
-                    let normalized_additional_context_limit = additional_context_limit
-                        .filter(|limit| *limit != DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT);
+                        HookHandlerType::Command,
+                        additional_context_limit,
+                        source.path.as_path(),
+                        warnings,
+                    );
                     let config = HookHandlerConfig::Command {
                         command: command.clone(),
                         command_windows: None,
@@ -742,7 +731,8 @@ fn append_matcher_groups(
                         r#async,
                         status_message: status_message.clone(),
                         on_failure,
-                        additional_context_limit: normalized_additional_context_limit,
+                        additional_context_limit: additional_context_limit
+                            .filter(|limit| *limit != DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT),
                     };
                     let command = source.env.iter().fold(command, |command, (key, value)| {
                         command.replace(&format!("${{{key}}}"), value)
@@ -766,6 +756,7 @@ fn append_matcher_groups(
                     timeout_sec,
                     status_message,
                     on_failure,
+                    additional_context_limit,
                 } => {
                     if event_name == HookEventName::SessionEnd {
                         source.record_load_failure(
@@ -794,6 +785,13 @@ fn append_matcher_groups(
                         source.path.as_path(),
                         warnings,
                     );
+                    let additional_context_limit = normalize_additional_context_limit(
+                        event_name,
+                        HookHandlerType::McpTool,
+                        additional_context_limit,
+                        source.path.as_path(),
+                        warnings,
+                    );
                     let config = HookHandlerConfig::McpTool {
                         server: server.clone(),
                         tool: tool.clone(),
@@ -801,6 +799,8 @@ fn append_matcher_groups(
                         timeout_sec: Some(timeout_sec),
                         status_message: status_message.clone(),
                         on_failure,
+                        additional_context_limit: additional_context_limit
+                            .filter(|limit| *limit != DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT),
                     };
                     NormalizedHandler {
                         config,
@@ -812,7 +812,7 @@ fn append_matcher_groups(
                         },
                         timeout_sec,
                         status_message,
-                        additional_context_limit: None,
+                        additional_context_limit,
                     }
                 }
                 HookHandlerConfig::Prompt {} => {
@@ -979,6 +979,40 @@ fn append_matcher_groups(
             *display_order += 1;
         }
     }
+}
+
+fn normalize_additional_context_limit(
+    event_name: HookEventName,
+    handler_type: HookHandlerType,
+    limit: Option<usize>,
+    path: &Path,
+    warnings: &mut Vec<String>,
+) -> Option<usize> {
+    let limit = limit?;
+    if !matches!(
+        event_name,
+        HookEventName::PreToolUse
+            | HookEventName::PostToolUse
+            | HookEventName::SessionStart
+            | HookEventName::UserPromptSubmit
+            | HookEventName::SubagentStart
+    ) {
+        warnings.push(format!(
+            "ignoring additionalContextLimit for {event_name:?} hook in {}: this event cannot emit additionalContext",
+            path.display()
+        ));
+        return None;
+    }
+    if handler_type == HookHandlerType::McpTool
+        && !(1..=MAX_MCP_HOOK_CONTEXT_TOKENS).contains(&limit)
+    {
+        warnings.push(format!(
+            "clamping additionalContextLimit from {limit} to {MAX_MCP_HOOK_CONTEXT_TOKENS} for MCP hook in {}",
+            path.display()
+        ));
+        return Some(MAX_MCP_HOOK_CONTEXT_TOKENS);
+    }
+    Some(limit)
 }
 
 /// Normalizes hook timeouts. SessionEnd and Interrupt default to one second and are capped at three

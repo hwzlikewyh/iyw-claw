@@ -1,6 +1,6 @@
 [package]
 name = "codex-feedback"
-version = "0.173.0"
+version = "0.174.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -15,23 +15,23 @@ version = "1.10.1"
 
 [dependencies.codex-http-client]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-login]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-rollout]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-state]
 git = "https://github.com/openai/codex.git"
-rev = "fcff6f6317b59220fa4a928b10c8f75cc706960d"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.flate2]
 version = "1.1.8"

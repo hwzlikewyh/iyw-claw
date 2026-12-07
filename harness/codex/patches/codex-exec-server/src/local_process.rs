@@ -591,7 +591,7 @@ impl LocalProcess {
         let deadline = tokio::time::Instant::now() + wait;
 
         loop {
-            let (response, output_notify) = {
+            let (response, output_changed) = {
                 let process_map = self.inner.processes.lock().await;
                 let process = process_map.get(&params.process_id).ok_or_else(|| {
                     invalid_request(format!("unknown process id {}", params.process_id))
@@ -631,7 +631,9 @@ impl LocalProcess {
                         failure: None,
                         sandbox_denied: process.sandbox_denied,
                     },
-                    Arc::clone(&process.output_notify),
+                    // The last stream can wake this read just before exit is published.
+                    // Subscribe under the lock so we cannot miss that next notification.
+                    Arc::clone(&process.output_notify).notified_owned(),
                 )
             };
 
@@ -654,7 +656,7 @@ impl LocalProcess {
             if remaining.is_zero() {
                 return Ok(response);
             }
-            let _ = tokio::time::timeout(remaining, output_notify.notified()).await;
+            let _ = tokio::time::timeout(remaining, output_changed).await;
         }
     }
 
@@ -929,6 +931,10 @@ impl LocalExecProcess {
 }
 
 impl ExecProcess for LocalExecProcess {
+    fn exit_reported(&self) -> bool {
+        self.events.exit_reported()
+    }
+
     fn process_id(&self) -> &ProcessId {
         &self.process_id
     }
@@ -1106,11 +1112,11 @@ fn watch_exit(
     }
     async move {
         let exit_code = exit_rx.await.unwrap_or(-1);
-        let sandboxed = {
+        let wait_for_output = {
             let mut processes = inner.processes.lock().await;
             match processes.get_mut(&process_id) {
                 Some(ProcessEntry::Running(process)) => {
-                    let sandboxed = process.sandbox != SandboxType::None;
+                    process.events.report_exit();
                     if let Some(metrics) = process.metrics.take() {
                         metrics.finish(if process.termination_requested {
                             "terminated"
@@ -1120,13 +1126,16 @@ fn watch_exit(
                             "error"
                         });
                     }
-                    sandboxed
+                    // Subscribe under the lock so the last stream cannot close between
+                    // checking the count and registering for its notification.
+                    (process.sandbox != SandboxType::None && process.open_streams > 0)
+                        .then(|| output_notify.notified())
                 }
-                Some(ProcessEntry::Starting(_)) | None => false,
+                Some(ProcessEntry::Starting(_)) | None => None,
             }
         };
-        if sandboxed {
-            let _ = tokio::time::timeout(Duration::from_millis(20), output_notify.notified()).await;
+        if let Some(wait_for_output) = wait_for_output {
+            let _ = tokio::time::timeout(Duration::from_millis(20), wait_for_output).await;
         }
         let notification = {
             let mut processes = inner.processes.lock().await;
@@ -1209,6 +1218,9 @@ async fn finish_output_stream(process_id: ProcessId, inner: Arc<Inner>) {
 
         if process.open_streams > 0 {
             process.open_streams -= 1;
+            if process.open_streams == 0 && process.sandbox != SandboxType::None {
+                process.output_notify.notify_waiters();
+            }
         }
     }
 

@@ -13,9 +13,9 @@ pub struct UpstreamPin {
 /// Keep this value synchronized with `upstream.lock`.
 pub const UPSTREAM_PIN: UpstreamPin = UpstreamPin {
     repository: "https://github.com/openai/codex.git",
-    release_ref: "rust-v0.173.0",
-    tag_object: "1920a2494b8717bb64337a9b49a3fac4af586109",
-    commit: "fcff6f6317b59220fa4a928b10c8f75cc706960d",
+    release_ref: "rust-v0.174.0",
+    tag_object: "1aa9d8b4d3737552402b954ea6cd8a83e8307605",
+    commit: "2d42293d1d32079068f1e4ed8aa70fdbf146ec01",
     protocol_components: &[
         "codex-rs/app-server",
         "codex-rs/app-server-client",

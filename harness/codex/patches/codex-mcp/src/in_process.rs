@@ -20,6 +20,7 @@ pub(crate) fn factory(
         env_http_headers,
         bearer_token_env_var,
         http_headers_helper,
+        http_headers_helper_env_vars,
     } = &config.transport
     else {
         return Ok(None);
@@ -30,6 +31,7 @@ pub(crate) fn factory(
     if !config.is_local_environment()
         || bearer_token_env_var.is_some()
         || http_headers_helper.is_some()
+        || http_headers_helper_env_vars.as_ref().is_some_and(|names| !names.is_empty())
         || env_http_headers
             .as_ref()
             .is_some_and(|headers| !headers.is_empty())

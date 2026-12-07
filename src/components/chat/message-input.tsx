@@ -283,6 +283,8 @@ import {
  * token).
  */
 export interface ComposerInjectContent {
+  /** 原生建议只填空草稿，随后全选供直接替换或局部编辑。 */
+  suggestion?: boolean
   /** 案例指定的逻辑模型，由欢迎页既有模型选择流程处理。 */
   model?: string
   text: string
@@ -1057,6 +1059,9 @@ export function MessageInput({
   const showPlaceholderActivity =
     (sendPending || animatePlaceholder) && windowShown
   const composerMutationVersionRef = useRef(0)
+  const nativeSuggestionRef = useRef<{ text: string; version: number } | null>(
+    null
+  )
   const programmaticResetRef = useRef(false)
   const setAttachments = useCallback(
     (update: SetStateAction<InputAttachment[]>) => {
@@ -1555,6 +1560,30 @@ export function MessageInput({
     const raf = requestAnimationFrame(() => {
       const handle = editorRef.current
       if (handle) {
+        if (payload.suggestion && !payload.text) {
+          const previous = nativeSuggestionRef.current
+          if (
+            previous &&
+            previous.version === composerMutationVersionRef.current &&
+            handle.getText() === previous.text
+          )
+            handle.clear()
+          nativeSuggestionRef.current = null
+          onInjectConsumed?.()
+          return
+        }
+        if (
+          payload.suggestion &&
+          (isEditingQueueItem ||
+            !handle.isEmpty() ||
+            attachmentsRef.current.length > 0 ||
+            handle.getEditor()?.view.composing ||
+            !!document.activeElement?.closest('[role="dialog"]') ||
+            window.getSelection()?.isCollapsed === false)
+        ) {
+          onInjectConsumed?.()
+          return
+        }
         if (payload.append) {
           handle.appendText(`\n\n${payload.text}`)
         } else if (payload.scenario) {
@@ -1584,7 +1613,16 @@ export function MessageInput({
           }
         }
         setComposerEmpty(false)
-        handle.focus()
+        if (payload.suggestion) {
+          nativeSuggestionRef.current = {
+            text: handle.getText(),
+            version: composerMutationVersionRef.current,
+          }
+          handle.getEditor()?.chain().focus().selectAll().run()
+        } else {
+          nativeSuggestionRef.current = null
+          handle.focus()
+        }
       }
       onInjectConsumed?.()
     })
