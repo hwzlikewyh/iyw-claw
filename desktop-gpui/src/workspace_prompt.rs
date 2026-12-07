@@ -71,7 +71,6 @@ impl Workspace {
         }
         self.failure.accepted(binding, baseline);
         // 请求回执可能晚于实际输出，先订阅并用发送前游标隔离上一轮快照。
-        self.streaming = true;
         self.observe(id, binding.to_owned(), cx);
         true
     }
@@ -96,16 +95,19 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let PromptDelivery { id, message_id, draft, binding, baseline, result } = delivery;
-        if !self.active(id) || self.connection.as_deref() != Some(binding.as_str())
-            || !self.failure.is_prompt(&message_id) {
+        if !self.active(id) || !self.failure.is_prompt(&message_id) {
             return;
         }
         // 完成事件已交付时，只释放本次附件；迟到回执不能恢复草稿或覆盖下一轮。
-        if !self.busy && !self.streaming {
+        if self.failure.terminal_received {
             self.retain_attachment_payloads(cx);
             return;
         }
         self.busy = false;
+        if self.connection.as_deref().is_some_and(|current| current != binding) {
+            cx.notify();
+            return;
+        }
         match result {
             Ok(_) => {
                 let queued = baseline.as_ref().and_then(|s|s["agent_inputs"].as_array())

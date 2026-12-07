@@ -33,8 +33,10 @@ impl Workspace {
         let active = self.pending || self.streaming || self.busy;
         let hint = if self.pending {
             "正在准备会话..."
-        } else if active {
+        } else if self.streaming {
             "原助理正在工作..."
+        } else if self.busy {
+            "正在提交消息..."
         } else if welcome {
             WELCOME_HINT
         } else {

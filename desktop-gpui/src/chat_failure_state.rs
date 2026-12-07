@@ -4,6 +4,7 @@ use serde_json::Value;
 impl ChatFailure {
     pub fn begin(&mut self, value: &crate::composer_content::PromptDraft, message_id: &str) {
         self.retry_allowed = false;
+        self.terminal_received = false;
         self.last_prompt = Some(value.clone());
         self.message_id = message_id.to_owned();
         self.accepted = None;

@@ -59,13 +59,13 @@ impl Workspace {
 
     pub(super) fn followup_send(&self,cx:&Context<Self>)->Button {
         Button::new("send-followup").primary().size(rems(2.)).rounded_full().accessibility_label("回复时发送")
-            .tooltip(self.delivery.behavior.label()).disabled(self.delivery.submitting(self.tab_id())||self.pending||self.uploading)
+            .tooltip(self.delivery.behavior.label()).disabled(self.delivery.submitting(self.tab_id())||self.pending||self.busy||self.uploading)
             .icon(crate::sidebar_controls::icon(include_bytes!("../assets/chat/Send.svg"),16.))
             .on_click(cx.listener(|s,_,w,cx|s.send(w,cx)))
     }
     pub(super) fn send_control(&self, cx: &mut Context<Self>) -> Button {
-        let active = (self.busy || self.streaming) && !self.side.command;
-        let disabled = !active && (self.pending || self.uploading || self.delivery.submitting(self.tab_id())
+        let active = self.streaming && !self.side.command;
+        let disabled = !active && (self.pending || self.busy || self.uploading || self.delivery.submitting(self.tab_id())
             || self.controls.saving.is_some() || !self.can_send_draft);
         let action = if active {
             Button::new("stop")

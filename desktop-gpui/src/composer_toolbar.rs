@@ -23,7 +23,7 @@ impl Workspace {
                 }))
             .child(self.composer_ui_toggle(w, cx))
             .child(self.session_usage_ring(cx))
-            .when((self.streaming || self.busy) && self.can_send_draft && !self.side.command, |b| b.child(self.followup_send(cx)))
+            .when(self.streaming && self.can_send_draft && !self.side.command, |b| b.child(self.followup_send(cx)))
             .child(self.send_control(cx));
         div()
             .w_full()

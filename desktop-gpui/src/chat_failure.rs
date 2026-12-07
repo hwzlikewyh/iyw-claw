@@ -26,6 +26,7 @@ pub(crate) struct ChatFailure {
     history_start: Option<i64>,
     history_id: Option<String>,
     last_snapshot: String,
+    pub(crate) terminal_received: bool,
 }
 impl Workspace {
     pub(crate) fn show_send_error(&mut self, error: String, cx: &mut Context<Self>) {
