@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react"
 import { useTheme } from "next-themes"
+import { useRouter } from "next/navigation"
 import { AppToaster } from "@/components/ui/app-toaster"
 
 function notify(view: string, action: string, mode?: string) {
@@ -19,7 +20,20 @@ export function NativeSettingsContent({
   view: string
 }) {
   const { theme } = useTheme()
+  const router = useRouter()
   const previous = useRef(theme)
+  useEffect(() => {
+    const navigate = (event: Event) => {
+      const request = (event as CustomEvent<{ view: string; section: string }>)
+        .detail
+      if (request?.view !== view || !/^[a-z-]+$/.test(request.section)) return
+      const query = new URLSearchParams({ nativePane: view })
+      router.push(`/settings/${request.section}?${query}`)
+    }
+    window.addEventListener("gpui-settings-navigate", navigate)
+    notify(view, "ready")
+    return () => window.removeEventListener("gpui-settings-navigate", navigate)
+  }, [router, view])
   useEffect(() => {
     if (previous.current && theme && theme !== previous.current)
       notify(view, "theme", theme)

@@ -42,8 +42,9 @@ impl Workspace {
                 )
             })
             .child(log)
+            .children(self.share_footer(window, cx))
             .child(self.pending_rows(window, cx))
-            .child(
+            .when(self.conversation_share.is_none(), |view| view.child(
                 h_flex().w_full().justify_center().child(
                     div()
                         .w_full()
@@ -53,7 +54,7 @@ impl Workspace {
                 ),
             )
             .child(h_flex().w_full().justify_center().child(self.composer_activity.clone()))
-            .child(self.composer(window, cx))
+            .child(self.composer(window, cx)))
     }
 
     pub(super) fn followup_send(&self,cx:&Context<Self>)->Button {
@@ -111,6 +112,9 @@ impl Render for Workspace {
         crate::appearance::Preferences::selected(cx).apply_zoom(window);
         self.prepare_side_panel(window, cx);
         self.sync_aux_scope(window, cx);
+        if self.page_view.is_some() && self.conversation_share.take().is_some() {
+            self.show_web_layers(self.dialog_count == 0, cx);
+        }
         let mut main = h_flex()
             .flex_1()
             .min_h_0()
@@ -184,7 +188,9 @@ impl Render for Workspace {
         }
         v_flex()
             .size_full()
+            .relative()
             .key_context("NativeWorkspace")
+            .on_action(cx.listener(Self::user_shortcut))
             .on_action(
                 cx.listener(|s, _: &crate::conversation_tools::ToggleAuxPanel, w, cx| {
                     s.toggle_aux(w, cx)
@@ -224,12 +230,13 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|s, _: &crate::search::ToggleSearch, w, cx| s.search_dialog(w, cx)),
             )
-            .when(!self.panes.secondary || self.panes.detached, |root| root.child(self.chrome(cx)))
+            .when(!self.panes.secondary || self.panes.detached, |root| root.child(self.chrome(window, cx)))
             .child(main)
             .when(self.paint_account_menu(), |root| {
                 root.child(self.account_menu(window, cx))
             })
             .children(self.native_dialogs.iter().cloned())
             .children(self.title_popover_layer(window,cx))
+            .children(self.share_overlay(cx))
     }
 }

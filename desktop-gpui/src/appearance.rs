@@ -123,7 +123,8 @@ impl Preferences {
 }
 
 fn apply_palette(palette: &Palette, cx: &mut App) {
-    let theme = Theme::global_mut(cx);
+    // 组件与 Base 层分别缓存颜色，统一写入才能让按钮、开关与应用配色一致。
+    Theme::update(cx, |theme| {
     macro_rules! color {
         ($field:ident, $token:literal) => {
             theme.colors.$field = palette.token($token, theme.colors.$field);
@@ -162,8 +163,15 @@ fn apply_palette(palette: &Palette, cx: &mut App) {
         .colors
         .background
         .blend(theme.colors.primary.opacity(0.75));
+    theme.colors.button_secondary = theme.colors.secondary;
+    theme.colors.button_secondary_foreground = theme.colors.secondary_foreground;
+    theme.colors.button_secondary_hover = theme.colors.background.blend(theme.colors.secondary.opacity(0.8));
+    theme.colors.button_secondary_active = theme.colors.button_secondary_hover;
+    theme.colors.switch = theme.colors.muted_foreground.opacity(0.3);
+    theme.colors.switch_thumb = theme.colors.background;
     theme.colors.caret = theme.colors.foreground;
     theme.colors.selection = theme.colors.primary.opacity(0.25);
+    });
 }
 
 impl Appearance {
@@ -252,6 +260,9 @@ impl Workspace {
         );
         if let Some(panel) = self.page_view.as_ref().and_then(|(_, page)| page.web()) {
             let _ = panel.read(cx).raw().evaluate_script(&script);
+        }
+        if let Some(share) = &self.conversation_share {
+            share.read(cx).sync_preferences(&script, cx);
         }
         if let Some(settings) = &self.settings_window {
             settings.sync_preferences(script, cx);

@@ -16,6 +16,7 @@ mod actions;
 mod editor;
 #[path = "automation_page_events.rs"]
 mod events;
+pub(crate) use events::read_change;
 #[path = "automation_page_filters.rs"]
 mod filters;
 #[path = "automation_page_records.rs"]

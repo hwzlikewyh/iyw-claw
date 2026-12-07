@@ -22,7 +22,10 @@ mod request_error;
 mod request_retry;
 mod request_diagnostics;
 mod reply_artifacts;
+mod resource_page;
 mod chrome;
+mod brand_icon;
+mod conversation_share;
 mod chrome_status;
 mod title_popover;
 mod network_panel;
@@ -64,6 +67,9 @@ mod model_picker;
 mod model_picker_format;
 mod motion;
 mod native_assets;
+mod native_qr;
+mod native_language;
+mod task_notifications;
 mod native_text_preview;
 #[cfg(target_os="windows")]
 mod native_pdf;
@@ -104,6 +110,7 @@ mod sidebar_resize;
 mod sidebar_sessions;
 mod sidebar_session_menu;
 mod session_action_window;
+mod session_details;
 mod sidebar_tree;
 mod summary_text;
 mod tool_activity;
@@ -162,6 +169,9 @@ fn main() {
     let initial = argument.filter(|_| !replay).map(PathBuf::from);
     app.with_assets(WorkspaceAssets).run(move |cx| {
         gpui_kit::init(cx);
+        #[cfg(windows)]
+        cx.set_app_identity("app.iywclaw", desktop_brand::name());
+        workspace_settings::preferences::Preferences::load(cx);
         dialog_controls::init(cx);
         workspace_tab_bar::init(cx);
         motion::sync_system_preference(cx);
@@ -204,6 +214,7 @@ fn main() {
             KeyBinding::new(search_key, search::ToggleSearch, Some("NativeWorkspace")),
             KeyBinding::new(search_key, search::ToggleSearch, Some("NativeSearch")),
         ]);
+        workspace_settings::shortcuts::install(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

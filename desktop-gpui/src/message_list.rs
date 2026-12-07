@@ -69,6 +69,11 @@ impl Workspace {
                     } else {
                         row.into_any_element()
                     };
+                    let row = if workspace.conversation_share.is_some() {
+                        workspace.sharing_row((turn.share_ids(), turn.role()), row, cx)
+                    } else {
+                        row
+                    };
                     (key.to_owned(), row)
                 } else {
                     (

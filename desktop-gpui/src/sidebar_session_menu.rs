@@ -197,6 +197,10 @@ impl Workspace {
                 "update_conversation_status",
                 json!({"conversationId":id,"status":op}),
             ),
+            "details" => {
+                self.show_session_details(chat, w, cx);
+                return;
+            }
             "copy-title" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(
                     chat.title.clone().unwrap_or_else(|| "未命名会话".into()),

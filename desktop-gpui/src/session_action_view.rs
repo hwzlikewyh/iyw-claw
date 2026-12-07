@@ -116,50 +116,6 @@ impl SessionAction {
                     ),
             )
     }
-    fn details(&self, detail: &Value, cx: &Context<Self>) -> Div {
-        let summary = &detail["summary"];
-        let stats = &detail["session_stats"];
-        let c = Colors::get(cx);
-        let mut list = v_flex().gap_3();
-        for (label, value) in [
-            ("会话编号", summary["id"].to_string()),
-            ("标题", value(&summary["title"])),
-            (
-                "智能体",
-                crate::session_manager::builtin_name(summary["agent_type"].as_str().unwrap_or(""))
-                    .unwrap_or("智能体")
-                    .into(),
-            ),
-            ("模型", value(&summary["model"])),
-            ("状态", status(summary["status"].as_str().unwrap_or(""))),
-            ("创建时间", value(&summary["created_at"])),
-            ("更新时间", value(&summary["updated_at"])),
-            ("会话标识", value(&summary["external_id"])),
-            ("总 Token", value(&stats["total_tokens"])),
-            ("输入 Token", value(&stats["total_usage"]["input_tokens"])),
-            ("输出 Token", value(&stats["total_usage"]["output_tokens"])),
-            (
-                "缓存读取",
-                value(&stats["total_usage"]["cache_read_input_tokens"]),
-            ),
-            (
-                "缓存写入",
-                value(&stats["total_usage"]["cache_creation_input_tokens"]),
-            ),
-            (
-                "确认消耗点数",
-                value(&stats["confirmed_consumption"]["amount"]),
-            ),
-        ] {
-            list = list.child(
-                v_flex()
-                    .gap_1()
-                    .child(div().text_xs().text_color(c.muted_fg).child(text(label)))
-                    .child(text(value)),
-            );
-        }
-        list
-    }
 }
 fn value(v: &Value) -> String {
     match v {
@@ -168,16 +124,6 @@ fn value(v: &Value) -> String {
         _ => v.to_string(),
     }
 }
-fn status(s: &str) -> String {
-    match s {
-        "in_progress" => "进行中",
-        "pending_review" => "待复查",
-        "completed" => "已完成",
-        "cancelled" => "已取消",
-        _ => "—",
-    }
-    .into()
-}
 impl Render for SessionAction {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
@@ -185,7 +131,6 @@ impl Render for SessionAction {
         if let Some(detail) = &self.detail {
             body = body.child(match self.op {
                 "search" => self.search(detail, cx),
-                "details" => self.details(detail, cx),
                 "rename" => v_flex().child(
                     Input::new(&self.input)
                         .aria_label("会话标题")

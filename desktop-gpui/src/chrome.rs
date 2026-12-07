@@ -53,7 +53,8 @@ pub(crate) fn brand() -> &'static str {
 }
 
 impl Workspace {
-    pub fn chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn chrome(&self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let logo = crate::brand_icon::render(w, cx);
         let update = self.update_check.as_ref().map(|u| u.read(cx));
         let version = update.and_then(|u| u.available());
         let update_label =
@@ -62,7 +63,7 @@ impl Workspace {
             h_flex()
                 .flex_1()
                 .gap_2()
-                .child(img(logo()).size(px(16.)))
+                .child(logo)
                 .child(
                     div()
                         .text_xs()

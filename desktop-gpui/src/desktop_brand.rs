@@ -13,7 +13,7 @@ mod runtime;
 static BRAND: OnceLock<Result<runtime::Brand, String>> = OnceLock::new();
 const ICON_RESOURCE_VERSION: u32 = 0x00030000;
 const LARGE_ICON_SIZE: u32 = 256;
-const SMALL_ICON_SIZE: u32 = 32;
+const SMALL_ICON_SIZE: f32 = 16.;
 
 pub(crate) fn initialize() -> Result<(), String> {
     let brand = BRAND
@@ -47,6 +47,16 @@ pub(crate) fn png() -> &'static [u8] {
         .as_deref()
         .unwrap_or(include_bytes!("../../src-tauri/icons/128x128@2x.png"))
 }
+pub(crate) fn custom_logo() -> bool { current().logo.is_some() }
+pub(crate) fn observe_scale<T:'static>(window:&mut Window,cx:&mut gpui_kit::Context<T>) {
+    let mut scale=window.scale_factor();
+    cx.observe_window_bounds(window,move|_,window,cx|{
+        let next=window.scale_factor();
+        if next==scale{return;}
+        scale=next;
+        if let Err(error)=apply(window,cx){eprintln!("更新窗口图标缩放失败：{error}");}
+    }).detach();
+}
 pub(crate) fn startup_error(error: &str) {
     eprintln!("品牌初始化失败：{error}");
     let message: Vec<u16> = format!("无法读取安装品牌配置，应用未启动。\n{error}")
@@ -73,7 +83,7 @@ impl Drop for IconHandle {
 }
 struct Icons {
     large: IconHandle,
-    small: IconHandle,
+    small: std::collections::HashMap<u32, IconHandle>,
 }
 impl Global for Icons {}
 
@@ -82,8 +92,14 @@ pub(crate) fn apply(window: &Window, cx: &mut App) -> Result<(), String> {
         let image = image::load_from_memory_with_format(png(), image::ImageFormat::Png)
             .map_err(|e| e.to_string())?;
         let large = create_icon(&image, LARGE_ICON_SIZE)?;
-        let small = create_icon(&image, SMALL_ICON_SIZE)?;
-        cx.set_global(Icons { large, small });
+        cx.set_global(Icons { large, small: Default::default() });
+    }
+    let small_side = (SMALL_ICON_SIZE * window.scale_factor()).round().max(1.) as u32;
+    if !cx.global::<Icons>().small.contains_key(&small_side) {
+        let image = image::load_from_memory_with_format(png(), image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        let icon = create_icon(&image, small_side)?;
+        cx.global_mut::<Icons>().small.insert(small_side, icon);
     }
     let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
     let RawWindowHandle::Win32(native) = handle.as_raw() else {
@@ -101,7 +117,7 @@ pub(crate) fn apply(window: &Window, cx: &mut App) -> Result<(), String> {
             native.hwnd.get() as _,
             WM_SETICON,
             ICON_SMALL as usize,
-            icons.small.0 as isize,
+            icons.small[&small_side].0 as isize,
         );
     }
     Ok(())

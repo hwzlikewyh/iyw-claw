@@ -93,8 +93,8 @@ impl Workspace {
                 cx,
             );
             let window = gpui_kit::open_window(options, cx, |w, cx| {
-                w.set_window_title("设置");
-                cx.new(|cx| Settings::new(owner, api, section, w, cx))
+                w.set_window_title(crate::native_language::label("SettingsShell",&["title"]).unwrap_or("设置"));
+                cx.new(|cx| Settings::new((owner,main), api, section, w, cx))
             });
             workspace.update(cx, |s, cx| match window {
                 Ok((window, page)) => {

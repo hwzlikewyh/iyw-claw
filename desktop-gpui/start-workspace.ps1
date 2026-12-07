@@ -12,6 +12,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $privateDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'iyw-claw-gpui-workspace'
 [void][IO.Directory]::CreateDirectory($privateDir)
 $statePath = Join-Path $privateDir 'service.clixml'
+. (Join-Path $PSScriptRoot 'workspace-secret.ps1')
 
 function Resolve-WorkspacePath($explicit, $candidates, $parameter) {
     if ($explicit) { return (Resolve-Path -LiteralPath $explicit).Path }
@@ -108,10 +109,16 @@ function New-Service($previous) {
     if ([string]::IsNullOrWhiteSpace($env:IYW_CLAW_MODEL_GATEWAY_BASE_URL)) {
         $env:IYW_CLAW_MODEL_GATEWAY_BASE_URL = 'https://gateway.iyw.cn/iyw-fusion-api'
     }
+    $previousSecretKey = [Environment]::GetEnvironmentVariable('IYW_CLAW_SECRET_STORE_KEY')
+    $secretKey = Get-WorkspaceSecretKey $privateDir
     $env:IYW_CLAW_TOKEN = [Net.NetworkCredential]::new('', $token).Password
+    $env:IYW_CLAW_SECRET_STORE_KEY = [Net.NetworkCredential]::new('', $secretKey).Password
     try {
         $process = Start-Process -FilePath $serverExe -WorkingDirectory (Split-Path -Parent $serverExe) -WindowStyle Hidden -PassThru
-    } finally { Remove-Item Env:IYW_CLAW_TOKEN -ErrorAction SilentlyContinue }
+    } finally {
+        Remove-Item Env:IYW_CLAW_TOKEN -ErrorAction SilentlyContinue
+        [Environment]::SetEnvironmentVariable('IYW_CLAW_SECRET_STORE_KEY', $previousSecretKey)
+    }
     $record = [pscustomobject]@{ProcessId=$process.Id; StartTicks=$process.StartTime.ToUniversalTime().Ticks; Port=$port; Token=$token}
     $record | Export-Clixml -LiteralPath $statePath
     return $record

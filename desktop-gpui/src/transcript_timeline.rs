@@ -143,6 +143,23 @@ impl Timeline {
     }
 }
 impl Turn {
+    pub(crate) fn channel_message(&self,host:&PictureHost,w:&mut Window,cx:&mut App)->Div {
+        let c=Colors::get(cx);let process=self.timeline.entries.iter().filter_map(|entry|if let Entry::Process(_,view)=entry{Some(view.clone())}else{None}).collect::<Vec<_>>();
+        let mut row=v_flex().w_full().min_w_0().gap_2().px_4().py_3().border_b_1().border_color(c.border)
+            .when(self.role()=="user",|v|v.bg(c.muted.opacity(0.3)))
+            .child(gpui_kit::component::h_flex().flex_wrap().gap_2().text_xs().line_height(rems(1.)).text_color(c.muted_fg)
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(c.foreground).child(match self.role(){"user"=>"用户","system"=>"系统",_=>"助手"}))
+                .child(self.records.first().map(|r|r.timestamp.clone()).unwrap_or_default()))
+            .child(self.body(host,w,cx));
+        if !self.resources.is_empty(){row=row.child(crate::history_references::resources::view(&self.resources,w,cx));}
+        if !process.is_empty(){let state=self.system_open.clone();let open=state.get();
+            row=row.child(gpui_kit::base::Button::new("channel-message-process").accessibility_label("处理过程").flex().justify_start().text_xs().text_color(c.muted_fg)
+                .child(Icon::new(if open{IconName::ChevronDown}else{IconName::ChevronRight}).size_3()).child("处理过程")
+                .on_click(move|_,w,_|{state.set(!state.get());w.refresh();}))
+                .when(open,|v|v.child(v_flex().mt_2().children(process)));
+        }
+        row
+    }
     pub(super) fn assistant(
         &self,
         agent: &str,

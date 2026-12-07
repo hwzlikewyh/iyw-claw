@@ -76,7 +76,6 @@ fn title(op: &str) -> &'static str {
     match op {
         "rename" => "重命名会话",
         "delete" => "删除会话",
-        "details" => "会话详情",
         "search" => "查找消息",
         "copy-content" => "复制会话内容",
         _ => "导出会话",

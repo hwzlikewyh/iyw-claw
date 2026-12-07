@@ -30,6 +30,9 @@ pub(crate) struct Turn {
 }
 
 impl Turn {
+    pub(crate) fn share_ids(&self) -> Vec<String> {
+        self.records.iter().map(|record| record.key.clone()).collect()
+    }
     pub(crate) fn artifact_references(&self)->(Vec<i64>,Vec<String>){
         (self.records.iter().flat_map(|r|r.artifact_ids.iter().copied()).collect(),
          self.records.iter().map(|r|r.key.clone()).collect())

@@ -76,6 +76,15 @@ struct Envelope {
 }
 
 impl ToolSurface {
+    pub(crate) fn close_file_tabs(&self,cx:&App) {
+        if let Some(web)=&self.web {
+            let detail=serde_json::json!({"view":self.key});
+            let _=web.read(cx).raw().evaluate_script(&format!("window.dispatchEvent(new CustomEvent('gpui-close-file-tabs',{{detail:{detail}}}));"));
+        }
+    }
+    pub(crate) fn sync_app_preferences(&self,script:&str,cx:&App) {
+        if let Some(web)=&self.web {let _=web.read(cx).raw().evaluate_script(script);}
+    }
     pub(crate) fn sync_browser_visibility(&self, visible: bool, cx: &App) {
         if let Some(web) = &self.web {
             let script=format!("localStorage.setItem('workspace:browser-visible','{visible}');window.dispatchEvent(new StorageEvent('storage',{{key:'workspace:browser-visible',newValue:'{visible}'}}))");

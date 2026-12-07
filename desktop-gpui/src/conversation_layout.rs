@@ -18,7 +18,6 @@ mod branch_picker;
 impl Workspace {
     pub(crate) fn conversation_heading(&self, cx:&mut Context<Self>) -> Div {
         let title = self.selected.as_ref().and_then(|s| s.title.clone()).unwrap_or_default();
-        if title.is_empty() && !self.side_eligible() { return div(); }
         let mut short: String = title.chars().take(12).collect();
         if title.chars().count() > 12 {
             short.push('…');
@@ -46,7 +45,9 @@ impl Workspace {
                     .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx)),
             ))
             .child(div().flex_1())
-            .children(self.side_eligible().then(|| self.side_trigger(cx)))
+            .child(h_flex().flex_shrink_0().gap_1()
+                .children(self.side_eligible().then(|| self.side_trigger(cx)))
+                .children(self.selected.as_ref().filter(|s|s.id>0).map(|_|self.share_trigger(cx))))
     }
 
     pub(crate) fn conversation_context(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {

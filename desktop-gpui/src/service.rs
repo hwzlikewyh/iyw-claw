@@ -5,6 +5,7 @@ use std::{io::Read, sync::Arc, time::Duration};
 use std::{collections::HashMap, sync::Mutex};
 
 const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
+#[path="service_backup.rs"] mod backup_transfer;
 
 #[derive(Clone)]
 pub struct Service {
@@ -171,6 +172,7 @@ impl Service {
             .post(format!("{}/api/{}", self.origin, command))
             .header("Authorization", format!("Bearer {}", self.token));
         let request = match command {
+            "health" => request.config().timeout_global(Some(Duration::from_secs(4))).build(),
             "inspect_request_host" => request.config()
                 .timeout_global(Some(Duration::from_secs(10))).build(),
             "acp_side_question" => request.config().timeout_global(Some(Duration::from_secs(
@@ -186,6 +188,19 @@ impl Service {
                 .config()
                 .timeout_global(Some(Duration::from_secs(120)))
                 .build(),
+            "backup_create_ticket" | "backup_inspect" | "backup_restore_stage" | "backup_scan_external_conflicts" => request
+                .config().timeout_global(Some(Duration::from_secs(3600))).build(),
+            "submit_log_report" => request.config().timeout_global(Some(Duration::from_secs(780))).build(),
+            "connect_chat_channel" | "wecom_start_auth" => request.config().timeout_global(Some(Duration::from_secs(420))).build(),
+            "poll_chat_channel_qr" => request.config().timeout_global(Some(Duration::from_secs(120))).build(),
+            "full_loop_chat_channel" => request.config().timeout_global(Some(Duration::from_secs(180))).build(),
+            "acp_download_agent_binary" | "acp_prepare_npx_agent" | "acp_install_uv_tool" |
+            "officecli_install" | "internet_tool_install" | "internet_tools_install_channels" => request
+                .config().timeout_global(Some(Duration::from_secs(630))).build(),
+            "internet_tools_agent_reach_doctor" | "internet_tools_opencli_doctor" | "internet_tools_import_browser" => request
+                .config().timeout_global(Some(Duration::from_secs(150))).build(),
+            "agent_version_center_install_agent" | "agent_version_center_install_tool" | "acp_uninstall_agent" => request
+                .config().timeout_global(Some(Duration::from_secs(900))).build(),
             "bootstrap_initialize" | "skill_market_install" => request
                 .config()
                 .timeout_global(Some(Duration::from_secs(1800)))

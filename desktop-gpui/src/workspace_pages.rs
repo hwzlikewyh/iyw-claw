@@ -121,6 +121,10 @@ impl Workspace {
         if self.page_view.as_ref().is_some_and(|(name, page)| name == title && page.is_current(path, title)) {
             return;
         }
+        if path == "/workspace/panel?section=resources" {
+            self.open_resources(window,cx);
+            return;
+        }
         if path == "library" {
             self.open_library(window, cx);
             return;
@@ -209,9 +213,10 @@ impl crate::service::Service {
         let script = self.web_login()?;
         let preferences = crate::appearance::Preferences::selected(cx);
         let appearance = format!(
-            "{};{}",
+            "{};{};{}",
             preferences.web_script(false),
-            crate::display_preferences::Display::current(cx).web_script(preferences, false)
+            crate::display_preferences::Display::current(cx).web_script(preferences, false),
+            crate::workspace_settings::preferences::Preferences::current(cx).web_script()
         );
         let theme_origin = serde_json::to_string(&origin).expect("loopback origin");
         let script = format!(

@@ -5,7 +5,6 @@ use crate::{
 use gpui_kit::{component::input::InputContent, *};
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-const DEFAULT_TAB_LIMIT: usize = 8;
 pub(super) type TabId = Option<i32>;
 
 pub(crate) struct Tabs {
@@ -40,6 +39,9 @@ impl Default for Tabs {
 gpui_kit::actions!(conversation_tabs, [NextTab, PreviousTab, CloseTab]);
 
 impl Tabs {
+    pub(crate) fn observed_connections(&self) -> impl Iterator<Item=(i32,&str)> {
+        self.event_cursors.iter().map(|(chat,(connection,_))|(*chat,connection.as_str()))
+    }
     pub(crate) fn event_cursor(&mut self, chat: i32, connection: &str) -> Rc<Cell<Option<u64>>> {
         let entry = self.event_cursors.entry(chat).or_default();
         if entry.0 != connection {
@@ -57,8 +59,9 @@ impl Workspace {
         if self.tabs.order.contains(&id) {
             return true;
         }
-        if self.tabs.order.len() >= DEFAULT_TAB_LIMIT {
-            self.status = format!("已达到 {DEFAULT_TAB_LIMIT} 个会话标签上限，请先关闭标签。");
+        let limit = crate::workspace_settings::preferences::Preferences::current(cx).tab_limit;
+        if limit > 0 && self.tabs.order.len() >= limit {
+            self.status = format!("已达到 {limit} 个会话标签上限，请先关闭标签，或在设置中调整。");
             cx.notify();
             return false;
         }

@@ -25,34 +25,43 @@ pub(crate) struct MessageTime {
 
 impl MessageTime {
     pub fn parse(iso: &str, local_clock: bool) -> Option<Self> {
-        let (date, time) = iso.split_once('T')?;
-        let gpui_kit::base::Date::Single(Some(day)) =
-            gpui_kit::base::Date::Single(Some(date.parse().ok()?))
-        else {
-            return None;
-        };
-        let zone = time.find(['Z', '+', '-'])?;
-        let offset = &time[zone..];
-        let clock = time[..zone].parse().ok()?;
-        let zoned = day.to_datetime(clock).in_tz("UTC").ok()?;
-        let offset = offset_seconds(offset)?;
-        let delta = std::time::Duration::from_secs(offset.unsigned_abs());
-        let adjusted = if offset < 0 {
-            zoned.checked_add(delta)
-        } else {
-            zoned.checked_sub(delta)
-        }
-        .ok()?;
-        let millis = adjusted.timestamp().as_millisecond();
+        let (millis, local_clock) = timestamp(iso, local_clock.then_some("%H:%M"))?;
         Some(Self {
             millis,
-            local_clock: if local_clock {
-                in_system_zone(adjusted)?.strftime("%H:%M").to_string()
-            } else {
-                String::new()
-            },
+            local_clock,
         })
     }
+}
+
+pub(crate) fn local_date_text(iso: &str, pattern: &str) -> Option<String> {
+    timestamp(iso, Some(pattern)).map(|(_, text)| text)
+}
+
+fn timestamp(iso: &str, pattern: Option<&str>) -> Option<(i64, String)> {
+    let (date, time) = iso.split_once('T')?;
+    let gpui_kit::base::Date::Single(Some(day)) =
+        gpui_kit::base::Date::Single(Some(date.parse().ok()?))
+    else {
+        return None;
+    };
+    let zone = time.find(['Z', '+', '-'])?;
+    let offset = &time[zone..];
+    let clock = time[..zone].parse().ok()?;
+    let zoned = day.to_datetime(clock).in_tz("UTC").ok()?;
+    let offset = offset_seconds(offset)?;
+    let delta = std::time::Duration::from_secs(offset.unsigned_abs());
+    let adjusted = if offset < 0 {
+        zoned.checked_add(delta)
+    } else {
+        zoned.checked_sub(delta)
+    }
+    .ok()?;
+    let millis = adjusted.timestamp().as_millisecond();
+    let text = match pattern {
+        Some(pattern) => in_system_zone(adjusted)?.strftime(pattern).to_string(),
+        None => String::new(),
+    };
+    Some((millis, text))
 }
 
 // GPUI 日历使用 Jiff。SystemTime 往返转换会应用系统时区和该时刻的夏令时规则。

@@ -14,11 +14,15 @@ import { NativeSessionManager } from "@/components/conversations/native-session-
 import { NativeSessionAction } from "@/components/conversations/native-session-action"
 
 import { PluginAppContent } from "@/components/message/plugin-app-content"
+import { NativeConversationShare } from "@/components/share/native-conversation-share"
 
 function WorkbenchPanel() {
   const params = useSearchParams()
   const section = params.get("section")
   switch (section) {
+    case "conversation-share":
+      return <NativeConversationShare conversationId={Number(params.get("conversation"))}
+        agent={params.get("agent") ?? ""} view={params.get("view") ?? ""} />
     case "inline-plugin": {
       const conversation = Number(params.get("conversation"))
       const instance = params.get("instance")

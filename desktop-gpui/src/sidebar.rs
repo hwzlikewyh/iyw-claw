@@ -16,7 +16,7 @@ impl Workspace {
         ));
         cx.notify();
     }
-    fn begin_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn begin_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending || self.busy {
             return;
         }

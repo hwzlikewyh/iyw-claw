@@ -12,6 +12,7 @@ pub(crate) const CONVERSATION_TOOLS_RADIUS: f32 = 10.;
 #[derive(Clone, Copy)]
 pub enum DialogLayout {
     Standard,
+    SessionDetails,
     MemoryCorrection,
     Update,
     Knowledge,
@@ -40,7 +41,7 @@ impl DialogLayout {
             Self::LibraryUpload => 672.,
             Self::LibraryPoints => 768.,
             Self::Image => (viewport * 0.92).min(1200.),
-            Self::ProjectReference => 576.,
+            Self::ProjectReference | Self::SessionDetails => 576.,
             Self::Knowledge => 864.,
             Self::ConversationTools => 1152.,
             Self::Artifact | Self::Manager => 1024.,
@@ -69,6 +70,10 @@ pub fn configure_dialogs(cx: &mut App) {
 
 impl Workspace {
     pub(crate) fn show_web_layers(&self, visible: bool, cx: &mut App) {
+        if let Some(share) = &self.conversation_share {
+            share.update(cx, |s, cx| s.sync_visibility(visible && self.page_view.is_none(), cx));
+        }
+        let visible = visible && !self.share_expanded(cx);
         if let Some(browser) = &self.browser {
             browser.update(cx, |browser, cx| browser.show_active(visible, cx));
         }

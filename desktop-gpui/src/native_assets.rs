@@ -5,8 +5,13 @@ use std::borrow::Cow;
 gpui_kit::assets::icon_assets!(
     WorkspaceIcons,
     [
-        BookOpenText, Cog, Workflow, MessageSquareText, Link2, Focus, Check,
-        MessageCircleQuestionMark, MessageSquare, GitBranch,
+        LayoutGrid, LibraryBig, PackageCheck, Coins, Timer, BookOpenText, Cog, Workflow, MessageSquareText, Link2, Focus, Check, SquarePen, Bot, Keyboard,
+        Bell, Bubbles, Earth, PanelsTopLeft, Gauge, GripVertical, Save, Pin, PinOff, Shuffle,
+        Wifi, Languages, Upload, DatabaseBackup, ImagePlus, ShieldAlert, CalendarDays, Stethoscope,
+        Layers, MousePointerClick, ScreenShare, ShieldOff, FileStack, MonitorCog,
+        Database, Activity, HeartPulse, ScanEye, WandSparkles, FileDiff, Settings2, List, Code, SkipForward,
+        SendHorizontal, Bird, RadioTower, ScanLine, EyeOff,
+        MessageCircleQuestionMark, MessageSquare, GitBranch, Share2,
         GitFork, Star, ListChecks, ListTodo, LogOut, Building2, UserRound,
         Columns2, Rows2, CircleArrowUp, Globe, PanelLeft, PanelRightClose,
         CalendarClock, Clock, Play, MessageCircle, ArrowRight, ArrowLeft, Plus, Pause,
@@ -80,6 +85,7 @@ gpui_kit::assets::icon_assets!(
         Sparkles,
         Square,
         SquareTerminal,
+        Terminal,
         Users,
         Video,
         Wrench,

@@ -96,7 +96,16 @@ impl Workspace {
         if !self.active(item.conversation_id) {
             return;
         }
-        let root = self.project.as_ref().map(|p| std::path::Path::new(&p.path));
+        let root=self.project.as_ref().map(|p|PathBuf::from(&p.path));
+        self.present_artifact(item,root,w,cx);
+    }
+    pub(crate) fn open_resource_artifact(&mut self,item:crate::search::Artifact,folder:i32,w:&mut Window,cx:&mut Context<Self>){
+        let root=self.projects.iter().find(|p|p.id==folder).map(|p|PathBuf::from(&p.path));
+        self.present_artifact(Artifact{id:item.id,conversation_id:item.conversation_id,message_id:None,
+            path:item.path,display_name:item.display_name,kind:item.kind,status:item.status},root,w,cx);
+    }
+    fn present_artifact(&mut self,item:Artifact,root:Option<PathBuf>,w:&mut Window,cx:&mut Context<Self>){
+        let root=root.as_deref();
         let body = FileContent::open((&item, self.api.as_ref(), root), w, cx);
         let view = cx.new(|_| {
             Preview {

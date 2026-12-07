@@ -15,6 +15,7 @@ impl Workspace {
             cursor.set(self.snapshot_after);
         }
         if !self.visible {
+            self.sync_task_notifications(cx);
             return;
         }
         self.watch = Some(cx.spawn(async move |view, cx| {

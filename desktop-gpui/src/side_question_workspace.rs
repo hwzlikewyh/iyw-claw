@@ -50,13 +50,8 @@ impl SideQuestions {
 impl Workspace {
     pub(crate) fn side_eligible(&self) -> bool {
         let agent = self.selected.as_ref().map_or(self.agent.as_str(), |s| s.agent_type.as_str());
-        let owns_or_offline = self.connection.as_ref().is_none_or(|binding| {
-            self.selected
-                .as_ref()
-                .zip(self.api.as_ref())
-                .is_some_and(|(chat, api)| api.owns_connection(chat.id, binding))
-        });
-        matches!(agent, "codex" | "claude_code") && owns_or_offline
+        // 恢复历史连接并不代表当前窗口只能旁观；是否可侧问由运行时能力探测决定。
+        matches!(agent, "codex" | "claude_code")
     }
 
     pub(crate) fn side_trigger(&self, cx: &mut Context<Self>) -> Button {

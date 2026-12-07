@@ -22,6 +22,7 @@ import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { usePluginComposerContext } from "@/lib/plugin-composer-context"
 import { observeNativeDraft } from "@/lib/native-plugin-draft"
 import { registerNativePluginModel } from "@/lib/native-plugin-model"
+import { useNativeFileShortcuts } from "@/hooks/use-native-file-shortcuts"
 import { toast } from "sonner"
 import { getFolder } from "@/lib/api"
 import { isAgentType } from "@/lib/types"
@@ -96,6 +97,7 @@ function useToolScope(
 }
 
 export function NativeConversationTools(props: Props) {
+  useNativeFileShortcuts(props.view)
   const common = useTranslations("Folder.common")
   const artifacts = useTranslations("Folder.taskArtifacts")
   const [attempt, setAttempt] = useState(0)

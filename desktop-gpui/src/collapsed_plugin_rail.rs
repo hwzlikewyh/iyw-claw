@@ -13,17 +13,19 @@ pub(super) struct RailTab {
 impl Workspace {
     pub(crate) fn collapsed_plugin_rail(
         &self,
-        w: &Window,
-        cx: &Context<Self>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let surface = self.auxiliary.as_ref()?.read(cx);
+        let auxiliary = self.auxiliary.as_ref()?;
         if self.auxiliary_open
             || self.dialog_count > 0
-            || surface.rail_tabs.is_empty()
-            || !surface.matches(self)
+            || auxiliary.read(cx).rail_tabs.is_empty()
+            || !auxiliary.read(cx).matches(self)
         {
             return None;
         }
+        let hover = w.use_keyed_state("collapsed-plugin-hover", cx, |_, _| None::<String>);
+        let surface = auxiliary.read(cx);
         let right = if w.viewport_size().width >= px(1024.) {
             rems(2.)
         } else {
@@ -43,19 +45,25 @@ impl Workspace {
                     surface
                         .rail_tabs
                         .iter()
-                        .map(|tab| self.plugin_rail_button(tab, cx)),
+                        .map(|tab| self.plugin_rail_button((tab, &hover), cx)),
                 ),
         )
     }
 
-    fn plugin_rail_button(&self, tab: &RailTab, cx: &Context<Self>) -> impl IntoElement {
+    fn plugin_rail_button(
+        &self,
+        (tab, hover): (&RailTab, &Entity<Option<String>>),
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let id = tab.id.clone();
+        let hover_id = id.clone();
+        let expanded = hover.read(cx).as_deref() == Some(id.as_str());
+        let hover = hover.clone();
         let name = crate::plugin_presentation::label(Some(&tab.slug), &tab.label, cx);
         let label = format!("打开 {name}");
         let colors = Colors::get(cx);
         let icon = crate::plugin_presentation::icon(Some(&tab.slug), IconName::Boxes, px(24.), cx);
         Button::new(SharedString::from(format!("restore-plugin-{id}")))
-            .group("restore-plugin")
             .accessibility_label(label.clone())
             .rounded_l_full()
             .bg(colors.muted.opacity(0.85))
@@ -66,15 +74,10 @@ impl Workspace {
             .focus_visible(move |s| s.border_color(colors.primary))
             .child(
                 h_flex()
-                    .child(
-                        div()
-                            .hidden()
-                            .group_hover("restore-plugin", |s| s.flex())
-                            .pl_3()
-                            .pr_1()
-                            .text_sm()
-                            .child(label.clone()),
-                    )
+                    // 在下一帧渲染前决定文字是否存在，避免绘制时改变 display 跳过预布局。
+                    .when(expanded, |row| {
+                        row.child(div().flex().pl_3().pr_1().text_sm().child(label.clone()))
+                    })
                     .child(
                         div()
                             .size(rems(2.))
@@ -84,6 +87,19 @@ impl Workspace {
                             .child(icon),
                     ),
             )
+            .on_hover(move |over, _, cx| {
+                hover.update(cx, |current, cx| {
+                    let next = if *over {
+                        Some(hover_id.clone())
+                    } else {
+                        current.as_ref().filter(|id| *id != &hover_id).cloned()
+                    };
+                    if *current != next {
+                        *current = next;
+                        cx.notify();
+                    }
+                });
+            })
             .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
             .when(!tab.moving, |b| {
                 b.cursor_pointer()

@@ -25,6 +25,7 @@ pub struct Workspace {
     pub(crate) controls: crate::selector_state::Controls,
     pub(crate) session_usage: crate::session_usage::SessionUsage,
     pub(crate) side: crate::side_question::SideQuestions,
+    pub(crate) conversation_share: Option<Entity<crate::conversation_share::Share>>,
     pub sessions: Vec<Conversation>,
     pub selected: Option<Conversation>,
     pub(crate) tree: crate::sidebar_tree::SidebarTree,
@@ -56,6 +57,7 @@ pub struct Workspace {
     pub(crate) reply_artifacts: crate::reply_artifacts::Artifacts,
     pub visible: bool,
     pub watch: Option<Task<()>>,
+    pub(crate) notifications: crate::task_notifications::HiddenWatch,
     pub preview: Option<Preview>,
     pub(crate) browser: Option<Entity<crate::browser_panel::Browser>>,
     pub(crate) hovered_tool: Option<crate::conversation_tools::Tool>,
@@ -76,6 +78,9 @@ impl Workspace {
         Self::new_view(false, window, cx)
     }
     pub(crate) fn new_view(pane: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::observe_app_preferences(cx);
+        #[cfg(target_os="windows")]
+        crate::desktop_brand::observe_scale(window,cx);
         #[cfg(target_os="windows")]
         if let Err(error)=crate::desktop_brand::apply(window,cx){eprintln!("设置品牌窗口图标失败：{error}");}
         crate::sidebar_session_menu::load_favorites(cx);
@@ -121,6 +126,7 @@ impl Workspace {
             controls: crate::selector_state::Controls::load(),
             session_usage: Default::default(),
             side: Default::default(),
+            conversation_share: None,
             sessions: vec![],
             selected: None,
             tree: {
@@ -159,6 +165,7 @@ impl Workspace {
             preparation: None,
             cards: Default::default(),
             watch: None,
+            notifications: Default::default(),
             preview: None,
             browser: None,
             hovered_tool: None,
@@ -227,11 +234,13 @@ impl Workspace {
             ) {
                 this.observe(id, binding, cx);
             }
+            this.sync_task_notifications(cx);
             cx.notify();
         })
         .detach();
         this.load_home(cx);
         if !pane {
+            if let Some(api)=this.api.clone(){crate::native_language::load(api,cx);}
             this.bind_settings_lifetime(window, cx);
             this.init_update_check(cx);
             this.watch_latency(cx);
@@ -333,6 +342,7 @@ impl Workspace {
         self.session_usage = Default::default();
         self.delivery.reset();
         self.side.reset(cx);
+        self.conversation_share.take();
         self.cards = Default::default();
         self.failure = Default::default();
         self.status.clear();
@@ -346,6 +356,7 @@ impl Workspace {
         self.history.clear();
         self.tail.clear();
         self.retain_attachment_payloads(cx);
+        self.show_web_layers(self.dialog_count == 0, cx);
     }
 
     pub fn select_project(

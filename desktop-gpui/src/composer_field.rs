@@ -131,6 +131,20 @@ impl Render for ComposerField {
         let preview_owner = owner.clone();
         let focus = self.input.clone();
         let mut input = div()
+            .key_context("NativeComposer")
+            .on_action(cx.listener(|s, action: &crate::workspace_settings::shortcuts::Dispatch, w, cx| {
+                if !matches!(action.id.as_str(), "send_message" | "newline_in_message") {
+                    cx.propagate();
+                    return;
+                }
+                let composing = s.input.update(cx, |input, cx| input.marked_text_range(w, cx).is_some());
+                if composing { return; }
+                if action.id == "send_message" {
+                    let _ = s.owner.update(cx, |owner, cx| owner.send(w, cx));
+                } else if action.id == "newline_in_message" {
+                    s.input.update(cx, |input, cx| input.replace("\n", w, cx));
+                }
+            }))
             .relative()
             .flex_1()
             .w_full()

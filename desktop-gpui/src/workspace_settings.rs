@@ -7,6 +7,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     component::{
+        ActiveTheme,
         h_flex,
         input::{Input, InputEvent, InputState},
         v_flex,
@@ -14,6 +15,26 @@ use gpui_kit::{
     *,
 };
 use std::time::Duration;
+
+#[path = "settings_form.rs"]
+mod form;
+#[path = "settings_preferences.rs"]
+pub(crate) mod preferences;
+#[path = "settings_general.rs"]
+mod general;
+#[path = "settings_agents.rs"]
+mod agents;
+#[path = "settings_usage.rs"]
+mod usage;
+#[path = "settings_shortcuts.rs"]
+pub(crate) mod shortcuts;
+#[path="settings_system.rs"] mod system;
+#[path="settings_skill_pack.rs"] mod skill_pack;
+#[path="settings_event_feed.rs"] mod event_feed;
+#[path="settings_computer.rs"] mod computer;
+#[path="settings_skills.rs"] mod skills;
+#[path="settings_memory.rs"] mod memory;
+#[path="settings_channels.rs"] mod channels;
 
 #[path = "appearance_controls.rs"]
 mod appearance_controls;
@@ -41,6 +62,7 @@ pub(crate) use runtime::RuntimeEnvironment;
 
 struct Settings {
     workspace: WeakEntity<Workspace>,
+    main:AnyWindowHandle,
     api: Service,
     search: Entity<InputState>,
     section: Section,
@@ -52,6 +74,10 @@ struct Settings {
     generation: u64,
     pane: Option<AnyView>,
     web: Option<Entity<gpui_webview::WebView>>,
+    web_loading: bool,
+    web_ready: bool,
+    web_section: Option<&'static str>,
+    web_view_id: String,
     error: Option<String>,
 }
 
@@ -61,15 +87,24 @@ pub(crate) use window::SettingsWindow;
 
 impl Settings {
     fn new(
-        workspace: WeakEntity<Workspace>,
+        (workspace,main): (WeakEntity<Workspace>,AnyWindowHandle),
         api: Service,
         section: Section,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::appearance::Preferences::selected(cx).apply(w, cx);
+        #[cfg(target_os="windows")]
+        crate::desktop_brand::observe_scale(w,cx);
         #[cfg(target_os="windows")]
         if let Err(error)=crate::desktop_brand::apply(w,cx){eprintln!("设置品牌设置窗口图标失败：{error}");}
-        let search = cx.new(|cx| InputState::new(w, cx).placeholder("搜索设置..."));
+        let hint=||crate::native_language::label("SettingsShell",&["searchPlaceholder"]).unwrap_or("搜索设置...");
+        let search = cx.new(|cx| InputState::new(w,cx).placeholder(hint()));
+        cx.observe_global_in::<crate::native_language::LanguageChanged>(w,move|s,w,cx| {
+            s.search.update(cx,|input,cx|input.set_placeholder(hint(),w,cx));
+            w.set_window_title(crate::native_language::label("SettingsShell",&["title"]).unwrap_or("设置"));
+            cx.notify();
+        }).detach();
         cx.subscribe(&search, |_, _, e, cx| {
             if matches!(e, InputEvent::Change) {
                 cx.notify();
@@ -78,6 +113,7 @@ impl Settings {
         .detach();
         let mut s = Self {
             workspace,
+            main,
             api,
             search,
             section,
@@ -89,6 +125,10 @@ impl Settings {
             generation: 0,
             pane: None,
             web: None,
+            web_loading: false,
+            web_ready: false,
+            web_section: None,
+            web_view_id: String::new(),
             error: None,
         };
         s.activate(section, w, cx);
@@ -98,13 +138,39 @@ impl Settings {
         w.remove_window();
     }
     fn activate(&mut self, section: Section, w: &mut Window, cx: &mut Context<Self>) {
+        if self.section.key == section.key && self.error.is_none()
+            && (self.web_loading || self.web.is_some() || self.pane.is_some()
+                || (section.key == "appearance" && (self.intelligent_pending || self.intelligent_ui.is_some()))) {
+            self.drawer = false;
+            self.sync_web_visibility(cx);
+            cx.notify();
+            return;
+        }
         self.drawer = false;
         self.section = section;
-        self.generation += 1;
         self.pane = None;
-        self.web = None;
         self.error = None;
-        if section.key == "quick-messages" {
+        if !self.web_section_active() {
+            self.web = None;
+            self.web_ready = false;
+            self.web_loading = false;
+            self.web_section = None;
+            self.generation += 1;
+        }
+        if matches!(section.key, "general" | "agents" | "usage" | "shortcuts" | "system" | "skills" | "user-memory" | "chat-channels") {
+            let (api, owner) = (self.api.clone(), self.workspace.clone());
+            let page: AnyView = {
+                if section.key == "chat-channels" { cx.new(|cx|channels::Channels::new((api,owner,self.main),w,cx)).into() }
+                else if section.key == "user-memory" { cx.new(|cx|memory::Memory::new((api,owner,self.main),w,cx)).into() }
+                else if section.key == "skills" { cx.new(|cx|skills::Skills::new(api,w,cx)).into() }
+                else if section.key == "system" { cx.new(|cx|system::System::new((api,owner),w,cx)).into() }
+                else if section.key == "shortcuts" { cx.new(shortcuts::Shortcuts::new).into() }
+                else if section.key == "usage" { cx.new(|cx| usage::Usage::new(api, cx)).into() }
+                else if section.key == "agents" { cx.new(|cx| agents::Agents::new(api, owner, w, cx)).into() }
+                else { cx.new(|cx| general::General::new(api, owner, w, cx)).into() }
+            };
+            self.pane = Some(page);
+        } else if section.key == "quick-messages" {
             let api = self.api.clone();
             self.pane = Some(
                 cx.new(|cx| quick_messages::QuickMessages::new(api, w, cx))
@@ -129,13 +195,12 @@ impl Settings {
         } else {
             self.open_body(w, cx);
         }
+        self.sync_web_visibility(cx);
         cx.notify();
     }
     fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         self.drawer = !self.drawer;
-        if let Some(web) = &self.web {
-            web.update(cx, |v, _| if self.drawer { v.hide() } else { v.show() });
-        }
+        self.sync_web_visibility(cx);
         cx.notify();
     }
     fn body(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
@@ -187,7 +252,7 @@ impl Render for Settings {
                 div()
                     .font_weight(FontWeight::BOLD)
                     .text_sm()
-                    .child(text("设置")),
+                    .child(text(crate::native_language::label("SettingsShell",&["title"]).unwrap_or("设置"))),
             )
             .when(narrow, |h| {
                 h.child(

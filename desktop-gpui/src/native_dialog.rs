@@ -192,6 +192,7 @@ impl Render for NativeDialog {
             | DialogLayout::Knowledge
             | DialogLayout::Update
             | DialogLayout::Manager
+            | DialogLayout::SessionDetails
             | DialogLayout::ProjectReference => 10.,
             DialogLayout::ConversationTools => crate::motion::CONVERSATION_TOOLS_RADIUS,
             DialogLayout::MemoryCorrection | DialogLayout::LibraryForm | DialogLayout::LibraryUpload | DialogLayout::LibraryPoints => 10.,

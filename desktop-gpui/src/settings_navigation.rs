@@ -83,6 +83,15 @@ const SECTIONS: [Section; 12] = [
     },
 ];
 impl Section {
+    fn label(&self)->&'static str{
+        if !crate::native_language::english(){return self.title;}
+        crate::native_language::label("SettingsShell",&["nav",&self.key.replace('-',"_")]).unwrap_or(self.title)
+    }
+    fn group_label(&self)->&'static str{
+        let key=match self.group{"个性化"=>"personalization","AI 与模型"=>"aiModels","效率工具"=>"productivity","集成"=>"integrations",_=>"system"};
+        crate::native_language::label("SettingsShell",&["navGroups",key]).unwrap_or(self.group)
+    }
+
     pub fn from_key(key: &str) -> Self {
         SECTIONS
             .iter()
@@ -123,7 +132,7 @@ impl Settings {
         let mut list = v_flex().gap(px(2.));
         let mut group = "";
         for section in SECTIONS {
-            if !section.title.to_lowercase().contains(&query) {
+            if !section.label().to_lowercase().contains(&query) {
                 continue;
             }
             if query.is_empty() && group != section.group {
@@ -135,7 +144,7 @@ impl Settings {
                         .text_size(px(10.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.muted_fg.opacity(0.65))
-                        .child(text(section.group)),
+                        .child(text(section.group_label())),
                 );
             }
             group = section.group;
@@ -148,7 +157,7 @@ impl Settings {
                     .py_6()
                     .text_xs()
                     .text_color(c.muted_fg)
-                    .child(text("未找到匹配项")),
+                    .child(text(crate::native_language::label("SettingsShell",&["searchEmpty"]).unwrap_or("未找到匹配项"))),
             );
         }
         let search = div()
@@ -157,7 +166,7 @@ impl Settings {
             .pb_1()
             .child(Styled::h(
                 Input::new(&self.search)
-                    .aria_label("搜索设置...")
+                    .aria_label(crate::native_language::label("SettingsShell",&["searchPlaceholder"]).unwrap_or("搜索设置..."))
                     .pl(px(28.))
                     .text_xs()
                     .rounded(px(8.))
@@ -193,7 +202,7 @@ impl Settings {
             .child(
                 div().border_t_1().border_color(c.border).pt_2().child(
                     Button::new("settings-return")
-                        .accessibility_label("返回主界面")
+                        .accessibility_label(crate::native_language::label("SettingsShell",&["backToWorkspace"]).unwrap_or("返回主界面"))
                         .w_full()
                         .h(px(32.))
                         .flex()
@@ -206,7 +215,7 @@ impl Settings {
                         .text_color(c.muted_fg)
                         .hover(move |b| b.bg(c.muted))
                         .child(glyph("ArrowLeft", 14.))
-                        .child(text("返回主界面"))
+                        .child(text(crate::native_language::label("SettingsShell",&["backToWorkspace"]).unwrap_or("返回主界面")))
                         .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
                 ),
             )
@@ -215,7 +224,7 @@ impl Settings {
         let c = Colors::get(cx);
         let active = section.key == self.section.key;
         Button::new(section.key)
-            .accessibility_label(section.title)
+            .accessibility_label(section.label())
             .selected(active)
             .w_full()
             .h(px(32.))
@@ -233,7 +242,7 @@ impl Settings {
             } else {
                 c.muted_fg
             }))
-            .child(text(section.title))
+            .child(text(section.label()))
             .on_click(cx.listener(move |s, _, w, cx| {
                 if s.section.key != section.key {
                     s.activate(section, w, cx);

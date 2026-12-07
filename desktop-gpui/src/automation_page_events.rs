@@ -10,7 +10,7 @@ impl Automations {
                 let api = api.clone();
                 let (socket, changed) = cx
                     .background_executor()
-                    .spawn(async move { read_change(api, connection) })
+                    .spawn(async move { read_change(api, connection,"automation://changed") })
                     .await;
                 connection = socket;
                 if owner
@@ -32,7 +32,7 @@ impl Automations {
 }
 
 type Socket = tungstenite::WebSocket<std::net::TcpStream>;
-fn read_change(api: Service, connection: Option<Socket>) -> (Option<Socket>, bool) {
+pub(crate) fn read_change(api: Service, connection: Option<Socket>, channel: &str) -> (Option<Socket>, bool) {
     let mut socket = match connection {
         Some(socket) => socket,
         None => match api.notification_socket() {
@@ -47,10 +47,7 @@ fn read_change(api: Service, connection: Option<Socket>) -> (Option<Socket>, boo
     };
     let changed = match socket.read() {
         Ok(Message::Text(text)) => serde_json::from_str::<Value>(&text).is_ok_and(|event| {
-            matches!(
-                event["channel"].as_str(),
-                Some("automation://changed" | "__ready__")
-            )
+            event["channel"] == channel || event["channel"] == "__ready__"
         }),
         Ok(Message::Close(_)) => return (None, false),
         Ok(_) => false,
