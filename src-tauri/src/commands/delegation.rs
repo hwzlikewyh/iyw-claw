@@ -31,6 +31,8 @@ use crate::app_error::AppCommandError;
 use crate::db::service::app_metadata_service;
 use crate::models::AgentType;
 
+pub(crate) mod resume;
+
 pub const KEY_DELEGATION_ENABLED: &str = "delegation.enabled";
 pub const KEY_DELEGATION_DEPTH: &str = "delegation.depth_limit";
 /// Single JSON-serialized key for the per-agent delegation overrides.

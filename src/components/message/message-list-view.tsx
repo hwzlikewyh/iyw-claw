@@ -1,6 +1,8 @@
 "use client"
 
 import "./conversation-presentation.css"
+import { ExecutionIndex } from "./execution-index"
+import { EditSentMessage, type EditablePrompt } from "./edit-sent-message"
 
 import {
   memo,
@@ -157,6 +159,8 @@ interface MessageListViewProps {
   standaloneStatus?: ReactNode
   scrollPositionRef?: RefObject<MessageScrollPosition | null>
   /** null 表示最新位置的完整会话操作，其余参数指向已保存的消息终点。 */
+  editMessage?: (target: ForkTarget) => Promise<boolean>
+  editDisabled?: boolean
   sessionActions?: (target: ForkTarget | null) => ReactNode
 }
 
@@ -736,6 +740,8 @@ export function MessageListView({
   standaloneStatus,
   scrollPositionRef,
   sessionActions,
+  editMessage,
+  editDisabled = false,
 }: MessageListViewProps) {
   const resolvedArtifactConversationId = resolveArtifactConversationId(
     conversationId,
@@ -993,6 +999,36 @@ export function MessageListView({
     return null
   }, [threadItems])
 
+  const editablePrompts = useMemo(() => {
+    const prompts = new Map<string, EditablePrompt>()
+    if (!editMessage || !persistedSessionId) return prompts
+    const turns = session?.detail?.turns ?? []
+    for (let i = 1; i < turns.length; i++) {
+      const user = turns[i],
+        before = turns[i - 1]
+      if (
+        user.role !== "user" ||
+        before.role !== "assistant" ||
+        !before.fork_message_id
+      )
+        continue
+      if (user.blocks.some((b) => b.type !== "text" && b.type !== "image"))
+        continue
+      const originalText = user.blocks
+        .flatMap((b) => (b.type === "text" ? [b.text] : []))
+        .join("\n")
+      prompts.set(user.id, {
+        turnId: user.id,
+        originalText,
+        target: {
+          sessionId: persistedSessionId,
+          messageId: before.fork_message_id,
+        },
+      })
+    }
+    return prompts
+  }, [session?.detail?.turns, persistedSessionId, editMessage])
+
   const renderThreadItem = useCallback(
     (item: ThreadRenderItem, index: number) => {
       switch (item.kind) {
@@ -1067,6 +1103,16 @@ export function MessageListView({
                       : undefined
                   }
                 />
+                {editMessage &&
+                  item.phase === "persisted" &&
+                  item.group.role === "user" &&
+                  editablePrompts.has(item.group.id) && (
+                    <EditSentMessage
+                      prompt={editablePrompts.get(item.group.id)!}
+                      disabled={editDisabled}
+                      submit={editMessage}
+                    />
+                  )}
               </div>
             </MessageEntrance>
           )
@@ -1111,6 +1157,9 @@ export function MessageListView({
       session?.detail?.summary.model,
       session?.detail?.summary.status,
       sessionActions,
+      editablePrompts,
+      editMessage,
+      editDisabled,
     ]
   )
 
@@ -1284,6 +1333,19 @@ export function MessageListView({
       persistedConversationId={resolvedArtifactConversationId}
     >
       <BackgroundTaskStatusScope turns={timelineTurns}>
+        {showMessageNav && hasRenderableContent && (
+          <div className="shrink-0 px-2">
+            <ExecutionIndex
+              items={threadItems}
+              earlier={(historyStart ?? 0) > 0}
+              loading={!!session?.detailLoading}
+              loadEarlier={() => loadEarlierHistory(conversationId)}
+              jump={(index) =>
+                scrollApiRef.current?.scrollToIndex(index, { align: "start" })
+              }
+            />
+          </div>
+        )}
         <ConversationHistoryControls
           key={conversationId}
           historyStart={historyStart}

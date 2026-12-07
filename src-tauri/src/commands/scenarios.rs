@@ -66,9 +66,15 @@ pub struct ScenarioCatalog {
 }
 
 pub async fn scenarios_catalog_core(db: &AppDatabase) -> Result<ScenarioCatalog, AppCommandError> {
-    let builder =
-        super::skill_market::client::request(&db.conn, Method::GET, "/scenarios/catalog").await?;
-    super::skill_market::parse_value(super::skill_market::client::send(builder).await?, None)
+    use super::skill_market::client;
+
+    let token = super::iyw_account::iyw_account_access_token_core(&db.conn).await?;
+    let mut builder =
+        client::http_client()?.request(Method::GET, client::endpoint("/scenarios/catalog")?);
+    if let Some(token) = token {
+        builder = builder.header("token", token.expose());
+    }
+    super::skill_market::parse_value(client::send(builder).await?, None)
 }
 
 #[cfg(feature = "tauri-runtime")]

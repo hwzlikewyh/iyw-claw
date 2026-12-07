@@ -62,9 +62,14 @@ pub(super) async fn prepare_managed(
     };
     scope.check(token.expose())
         .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
-    finish_resource(db, image, resource).await?;
+    let url = finish_resource(db, image, resource).await?;
     scope.check(token.expose())
         .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
+    if agent_type == crate::models::AgentType::ClaudeCode {
+        tracing::info!(target: "chat.image", agent_type = %agent_type,
+            image_bytes = image.bytes.len(), "prepared managed image URL for Agent input");
+        return Ok(Some(ImageUploadOutcome::Uploaded(url)));
+    }
     Ok(Some(ImageUploadOutcome::Managed))
 }
 
@@ -91,7 +96,7 @@ async fn finish_resource(
     db: &DatabaseConnection,
     image: &EncodedChatImage,
     resource: ResourceResponse,
-) -> Result<(), AppCommandError> {
+) -> Result<String, AppCommandError> {
     let digest = format!("{:x}", Sha256::digest(&image.bytes));
     if !resource.found
         || resource.sha256.as_deref() != Some(&digest)
@@ -104,8 +109,16 @@ async fn finish_resource(
     let url = resource
         .image_url
         .ok_or_else(|| AppCommandError::network("Prepared image resource has no access URL"))?;
+    if !reqwest::Url::parse(&url).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+    }) {
+        return Err(AppCommandError::network("Prepared image resource has an invalid access URL"));
+    }
     super::super::chat_image_upload::check_managed_image(db, &url).await?;
-    Ok(())
+    Ok(url)
 }
 
 async fn request(

@@ -85,8 +85,13 @@ function resolveContext(input: SessionUsageInput) {
 }
 
 function usageRows(stats: SessionStats | null, agentType: AgentType | null) {
+  // 完整会话账单按请求和阶段去重，包含已关联子会话；回执未齐时沿用历史。
+  const consumption = stats?.confirmed_consumption
+  const sessionUsage =
+    consumption?.state === "confirmed" ? consumption.usage : null
   // Grok 历史只提供 totalTokens，解析器中的输入占位不能当作真实分类。
-  const usage = agentType === "grok" ? null : stats?.total_usage
+  const usage =
+    sessionUsage ?? (agentType === "grok" ? null : stats?.total_usage)
   const rows: SessionUsageData["rows"] = [
     { key: "input", value: tokenValue(usage?.input_tokens) },
     { key: "output", value: tokenValue(usage?.output_tokens) },
@@ -100,7 +105,7 @@ function usageRows(stats: SessionStats | null, agentType: AgentType | null) {
   const sum = rows.every((row) => row.value !== null)
     ? tokenValue(rows.reduce((sum, row) => sum + (row.value ?? 0), 0))
     : null
-  const total = tokenValue(stats?.total_tokens) ?? sum
+  const total = sessionUsage ? sum : (tokenValue(stats?.total_tokens) ?? sum)
   return { rows: [...rows, { key: "total" as const, value: total }], total }
 }
 

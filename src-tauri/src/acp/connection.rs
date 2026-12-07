@@ -10,6 +10,8 @@ use std::sync::{
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures::FutureExt;
+#[path = "prompt_wire_limit.rs"]
+mod prompt_wire_limit;
 use sacp::schema::{
     BlobResourceContents, CancelNotification, ContentBlock, ContentChunk, EmbeddedResource,
     EmbeddedResourceResource, ImageContent, LoadSessionRequest, LoadSessionResponse,
@@ -1503,6 +1505,7 @@ pub(crate) async fn spawn_agent_connection(
         owner_window_label.clone(),
         database_folder_id,
     );
+    initial_state.permission_history_db = version_center_db.clone();
     initial_state.apply_launch_model_catalog(&runtime_env);
     initial_state.config_options = context_window_option;
     // 已持久化的会话在 ACP 握手完成前就绑定，冷启动期间进入 durable
@@ -4560,6 +4563,9 @@ pub(crate) async fn handle_permission_request(
             tool_call_value["_meta"] = serde_json::json!({});
         }
         tool_call_value["_meta"]["iyw"] = serde_json::json!({ "requestKey": key });
+        if let Some(child) = req.meta.as_ref().and_then(|m| m.get("iyw")).and_then(|v| v.get("childThreadId")).and_then(|v| v.as_str()) {
+            tool_call_value["_meta"]["iyw"]["childThreadId"] = serde_json::json!(child);
+        }
     }
 
     // Resolve line numbers in rawInput for edit tool permission requests
@@ -6731,6 +6737,23 @@ async fn run_conversation_loop<'a>(
                 .await;
                 // Use Box::pin (heap) instead of tokio::pin! (stack) so the
                 // future can be moved into a background task on cancel.
+                if let Err(message) = prompt_wire_limit::validate(agent_type, &prompt_request) {
+                    emit_with_state(state, emitter, AcpEvent::Error {
+                        details: Some(message.clone()),
+                        message,
+                        agent_type: agent_type.to_string(),
+                        code: Some("prompt_payload_too_large".into()),
+                        terminal: false,
+                    }).await;
+                    PermissionRuntime::new(state, emitter, perms)
+                        .drain_then_emit("prompt_payload_rejected", AcpEvent::TurnComplete {
+                            session_id: sid.0.to_string(),
+                            stop_reason: "error".into(),
+                            agent_type: agent_type.to_string(),
+                        }).await;
+                    prompt_log.interrupted("prompt_payload_rejected", false, 0);
+                    continue;
+                }
                 let prompt_generation = state.read().await.turn_generation;
                 let mut prompt_response = Box::pin(
                     cx.clone()
@@ -7075,35 +7098,9 @@ async fn run_conversation_loop<'a>(
                                         )
                                         .await;
                                     }
-                                    // Cascade-cancel any pending delegations
-                                    // whenever the parent's turn ended for a
-                                    // reason other than clean `end_turn`. The
-                                    // `end_turn` path lets the legitimate
-                                    // delegation completion drain naturally;
-                                    // every other reason (cancelled / refusal /
-                                    // max_tokens / max_turn_requests / empty /
-                                    // unknown) means the parent will never
-                                    // consume the in-flight result, so the
-                                    // child must be torn down. The connection
-                                    // stays alive (only the turn ended), so use
-                                    // the turn-scoped cancel that keeps the
-                                    // parent's `consumed` tool_call memory — a
-                                    // late re-emit must not re-register and
-                                    // mis-bind the next same-key delegation.
-                                    //
-                                    // Await inline: the fast tracker +
-                                    // parked-call drain MUST finish before the
-                                    // loop accepts the next prompt so it stays
-                                    // scoped to the just-ended turn. The broker
-                                    // backgrounds the slow child teardown
-                                    // (spawner.cancel/disconnect) internally, so
-                                    // this won't block on slow agents; its
-                                    // idempotent drain also lets the cleanup-
-                                    // guard cascade at run_connection exit run
-                                    // without race-double-drain.
                                     if reason_str != "end_turn" {
                                         if let Some(inj) = delegation_injection {
-                                            inj.broker.cancel_by_parent_turn(conn_id).await;
+                                            inj.broker.finish_parent_turn(conn_id).await;
                                         }
                                     }
                                     break;
@@ -7292,7 +7289,7 @@ async fn run_conversation_loop<'a>(
                                         .await;
                                     }
                                     if let Some(inj) = delegation_injection {
-                                        inj.broker.cancel_by_parent_turn(conn_id).await;
+                                        inj.broker.finish_parent_turn(conn_id).await;
                                     }
                                     break;
                                 }
@@ -7521,18 +7518,9 @@ async fn run_conversation_loop<'a>(
                                 )
                                 .await;
                             }
-                            // Mirror the StopReason-message branch above:
-                            // cascade-cancel on any non-`end_turn` reason
-                            // so in-flight delegations don't dangle when
-                            // the parent's turn ended without consuming
-                            // their result. Turn-scoped (connection stays
-                            // alive → keep `consumed`) and awaited inline
-                            // (fast drain before the next prompt; broker
-                            // backgrounds the slow child teardown) for the
-                            // same reasons as that branch — see above.
                             if reason_str != "end_turn" {
                                 if let Some(inj) = delegation_injection {
-                                    inj.broker.cancel_by_parent_turn(conn_id).await;
+                                    inj.broker.finish_parent_turn(conn_id).await;
                                 }
                             }
                             break;
@@ -7675,36 +7663,8 @@ async fn run_conversation_loop<'a>(
                                             },
                                         )
                                         .await;
-                                    // Cascade-cancel any in-flight delegations owned by
-                                    // this parent connection. Idempotent with the
-                                    // cleanup-guard cancel_by_parent at the end of
-                                    // run_connection (#1: empty pending → no-op).
-                                    // Without this, a user-initiated cancel of a parent
-                                    // prompt mid-delegation would leave the child agent
-                                    // running indefinitely (broker no longer applies a
-                                    // timeout; only an MCP `notifications/cancelled` or
-                                    // a parent/child disconnect would otherwise tear
-                                    // the delegation down). Turn-scoped: the
-                                    // connection stays alive after a prompt cancel,
-                                    // so keep the parent's `consumed` tool_call
-                                    // memory (a re-emit must not mis-bind the next
-                                    // same-key delegation); the cleanup-guard
-                                    // teardown still clears everything when the
-                                    // connection finally goes away.
-                                    //
-                                    // Await inline so the fast tracker +
-                                    // parked-call drain is ordered before the
-                                    // next prompt (keeping it scoped to the
-                                    // just-ended turn); the broker backgrounds
-                                    // the slow child teardown internally, so the
-                                    // user-visible Cancel path doesn't wait on
-                                    // (potentially slow) child agent teardown.
-                                    // The user already saw the parent's
-                                    // TurnComplete above, and the broker's
-                                    // drain-first lock guarantees no double
-                                    // DelegationCompleted emit.
                                     if let Some(inj) = delegation_injection {
-                                        inj.broker.cancel_by_parent_turn(conn_id).await;
+                                        inj.broker.finish_parent_turn(conn_id).await;
                                     }
                                     // Do not accept a new prompt while the cancelled
                                     // request is still being drained. Reusing the ACP
@@ -8004,21 +7964,8 @@ async fn run_conversation_loop<'a>(
                 PermissionRuntime::new(state, emitter, perms)
                     .drain("idle_turn_cancelled")
                     .await;
-                // Cascade-cancel any pending delegations owned by this parent.
-                // Reached when Cancel arrives between prompts (idle path); the
-                // inner Cancel handler covers mid-prompt. Both must trigger
-                // because the per-prompt cancel path doesn't tear down the
-                // parent connection, so the cleanup-guard cancel_by_parent
-                // at run_connection's exit wouldn't fire. Turn-scoped for that
-                // same reason: the connection stays alive, so keep the parent's
-                // `consumed` tool_call memory (a re-emit must not mis-bind the
-                // next same-key delegation).
-                //
-                // Awaited inline (fast drain before the next prompt; broker
-                // backgrounds the slow child teardown): see inner Cancel
-                // handler above for rationale.
                 if let Some(inj) = delegation_injection {
-                    inj.broker.cancel_by_parent_turn(conn_id).await;
+                    inj.broker.finish_parent_turn(conn_id).await;
                 }
             }
             Some(ConnectionCommand::SafeCancel {

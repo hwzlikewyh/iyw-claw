@@ -2,6 +2,8 @@ use base64::Engine;
 use tauri::{plugin::TauriPlugin, Context, Wry};
 
 pub fn configure(mut context: Context<Wry>) -> Context<Wry> {
+    #[cfg(windows)]
+    set_taskbar_identity();
     context.config_mut().identifier = super::identifier().into();
     context.config_mut().product_name = Some(super::name().into());
     context.config_mut().plugins.0.insert("deep-link".into(),
@@ -14,6 +16,19 @@ pub fn configure(mut context: Context<Wry>) -> Context<Wry> {
         }
     }
     context
+}
+
+#[cfg(windows)]
+fn set_taskbar_identity() {
+    use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+    let identifier = super::identifier();
+    let wide: Vec<u16> = identifier.encode_utf16().chain(std::iter::once(0)).collect();
+    // 在创建窗口前，让运行进程与安装器写入的快捷方式使用同一个 AppUserModelID。
+    let result = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
+    if result < 0 {
+        tracing::warn!(identifier, hresult = result, "failed to set Windows taskbar identity");
+    }
 }
 
 pub fn plugin() -> TauriPlugin<Wry> {

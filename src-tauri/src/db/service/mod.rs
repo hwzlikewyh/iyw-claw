@@ -39,3 +39,4 @@ pub mod tab_service;
 pub mod task_artifact_service;
 pub mod thread_binding_service;
 pub mod usage_service;
+pub mod agent_prompt_receipt_service;

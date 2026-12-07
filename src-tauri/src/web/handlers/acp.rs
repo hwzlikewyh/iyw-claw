@@ -555,6 +555,18 @@ pub struct AcpSideQuestionParams {
     pub request: crate::acp::side_question::SideQuestionRequest,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionHistoryParams { conversation_id: i32 }
+
+pub async fn list_permission_decisions(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<PermissionHistoryParams>,
+) -> Result<Json<Vec<crate::acp::permission_history::Decision>>, AppCommandError> {
+    crate::acp::permission_history::list(&state.db.conn, params.conversation_id).await
+        .map(Json).map_err(|error| AppCommandError::task_execution_failed(error.to_string()))
+}
+
 pub async fn acp_side_question(
     Extension(state): Extension<Arc<AppState>>,
     Json(params): Json<AcpSideQuestionParams>,

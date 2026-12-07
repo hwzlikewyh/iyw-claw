@@ -18,7 +18,7 @@ interface DetailSnapshot {
   detailError: string | null
   acpLoadError: string | null
   dbConversationId: number | null
-  sendingOnBoundSession: boolean
+  hasRuntimeContent: boolean
 }
 
 interface UseConversationDetailOptions {
@@ -44,9 +44,11 @@ function useDetailSnapshot(conversationId: number): DetailSnapshot {
         detailError: session?.detailError ?? null,
         acpLoadError: session?.acpLoadError ?? null,
         dbConversationId: session?.dbConversationId ?? null,
-        sendingOnBoundSession:
-          session?.syncState === "awaiting_persist" &&
-          Boolean(session.externalId),
+        hasRuntimeContent:
+          session?.syncState === "awaiting_persist" ||
+          (session?.optimisticTurns.length ?? 0) > 0 ||
+          session?.liveMessage != null ||
+          (session?.localTurns.length ?? 0) > 0,
       }
     })
   )
@@ -66,13 +68,15 @@ export function useConversationDetail(
   // and consumers re-render only on a detail transition or database id binding.
   const snapshot = useDetailSnapshot(conversationId)
   const { detail, detailLoading, detailError, acpLoadError } = snapshot
-  // 本标签刚创建的会话由实时连接接收首轮消息，落盘后再读历史。
-  const awaitingFirstTurn =
+  // 本标签创建的会话已持有完整正文，完成后仍由 localTurns 展示。
+  // 自动补读只会把同一轮的历史副本叠上来；用量沿元数据同步补齐。
+  // 重新打开或运行时正文被释放后，再走历史加载。
+  const hasNewConversationContent =
     options?.newlyCreatedId != null &&
     options.newlyCreatedId === snapshot.dbConversationId &&
-    snapshot.sendingOnBoundSession
+    snapshot.hasRuntimeContent
   const canLoadDetail =
-    !awaitingFirstTurn &&
+    !hasNewConversationContent &&
     !isVirtualConversationId(snapshot.dbConversationId ?? conversationId)
   const { fetchDetail } = useConversationRuntimeActions()
   useEffect(() => {

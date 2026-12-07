@@ -1186,6 +1186,8 @@ pub fn build_router(
             post(handlers::runtime_tasks::control),
         )
         .route("/acp_fork", post(handlers::acp::acp_fork))
+        .route("/list_permission_decisions", post(handlers::acp::list_permission_decisions))
+        .route("/resume_delegation", post(handlers::delegation::resume_delegation))
         .route("/acp_side_question", post(handlers::acp::acp_side_question))
         .route(
             "/acp_respond_permission",

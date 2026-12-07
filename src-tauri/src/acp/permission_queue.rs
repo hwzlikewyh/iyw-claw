@@ -148,6 +148,61 @@ impl<R: PermissionResponder> PermissionQueue<R> {
         }
     }
 
+    /// Keep permissions belonging to independent child threads and promote the first survivor.
+    pub(crate) fn drain_main(
+        &mut self,
+        keep_visible: bool,
+    ) -> (PermissionDrain, Option<QueuedPermission>) {
+        self.waiting.retain(|card| {
+            card.tool_call
+                .pointer("/_meta/iyw/childThreadId")
+                .and_then(|v| v.as_str())
+                .is_some()
+        });
+        let mut kept: HashSet<String> = self
+            .waiting
+            .iter()
+            .map(|card| card.request_id.clone())
+            .collect();
+        if keep_visible {
+            kept.extend(self.visible_request_id.iter().cloned());
+        }
+        let removed: Vec<_> = self
+            .responders
+            .keys()
+            .filter(|id| !kept.contains(*id))
+            .cloned()
+            .collect();
+        let count = removed.len();
+        let delivery_failures = removed
+            .into_iter()
+            .filter_map(|id| self.responders.remove(&id))
+            .map(|responder| usize::from(responder.respond_cancelled()))
+            .sum();
+        self.request_keys.retain(|_, id| kept.contains(id));
+        let visible_request_id = if keep_visible {
+            None
+        } else {
+            self.visible_request_id.take()
+        };
+        let next = if self.visible_request_id.is_none() {
+            self.waiting.pop_front()
+        } else {
+            None
+        };
+        if let Some(card) = &next {
+            self.visible_request_id = Some(card.request_id.clone());
+        }
+        (
+            PermissionDrain {
+                visible_request_id,
+                count,
+                delivery_failures,
+            },
+            next,
+        )
+    }
+
     pub(crate) fn close_and_drain(&mut self) -> PermissionDrain {
         self.closed = true;
         self.drain()

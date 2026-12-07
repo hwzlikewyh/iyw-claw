@@ -548,6 +548,7 @@ pub(crate) async fn handle_event(
                 forward_turn_complete_to_broker(
                     db_conn,
                     b.as_ref(),
+                    &envelope.connection_id,
                     cid,
                     stop_reason.as_str(),
                     last_text,
@@ -610,7 +611,7 @@ pub(crate) async fn handle_event(
                 &state_arc,
                 &emitter,
                 &envelope.connection_id,
-                turn_generation,
+                (turn_generation, stop_reason),
             )
             .await
             {
@@ -647,6 +648,7 @@ pub(crate) async fn handle_event(
 async fn forward_turn_complete_to_broker(
     db_conn: &DatabaseConnection,
     broker: &DelegationBroker,
+    connection_id: &str,
     conversation_id: i32,
     stop_reason: &str,
     last_text: Option<String>,
@@ -708,7 +710,7 @@ async fn forward_turn_complete_to_broker(
             Some(conversation_id),
         ),
     };
-    broker.complete_call(&call_id, outcome).await;
+    broker.complete_call(&call_id, connection_id, outcome).await;
 }
 
 /// 恢复会话在建连时已绑定 ID，不会再发 ConversationLinked；首个生命周期

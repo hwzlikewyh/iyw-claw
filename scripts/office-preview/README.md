@@ -19,4 +19,6 @@ Word/PPT 通过上游 HCD 语义/固定几何视图显示，不承诺与 Microso
 
 当前固定Foldly v0.1.32，document-viewer.js在同一沙箱的Shadow DOM中渲染Word/PPT。构建替换点有精确计数校验；Excel适配器补充活动工作表与销毁状态约束，保留只读内容栏。入口仍使用grid.ts.in模板，升级时对替换后的源码单独执行严格类型检查。
 
+Word 和 PPT 每个分片只扫描一次带有 HCD ID 的节点，分批校验文字和图片后再显示。PPT 读取第一张幻灯片的尺寸后，按文稿比例为后续页面预留空间。新加载的页面只计算自身尺寸，视口宽度变化时才重算所有已显示页面。
+
 本地排版扩展：`word-pagination.mjs` 组装 Word 分页；`grid-layout.ts.in` 按原样式对窄单元格缩字，与入口一样在构建缓存中生成 TypeScript，避免主项目解析仅在构建时存在的上游模块；内置引擎 assets 下的 `slide-layout.js` 和 `office-fonts.js` 同时供实时视图与独立导出使用。源文件裁剪、缩字规则由 `preview_styles.rs` 提取为派生 CSS，不修改已校验的 HCD 内容。

@@ -3,9 +3,16 @@ export interface SideQuestionRequest {
   action: "capabilities" | "ask" | "cancel"
   requestId?: string
   question?: string
+  note?: {
+    question: string
+    purpose: "discussion" | "verification"
+    thread: string
+  }
 }
 
 export interface SideQuestionResult {
+  history?: SideQuestionEntry[]
+  saveFailed?: boolean
   supported?: boolean
   mode?: "native-context-only" | "native-read-only"
   response?: string
@@ -14,6 +21,8 @@ export interface SideQuestionResult {
 }
 
 export interface SideQuestionEntry {
+  thread?: string
+  purpose?: "suggestion" | "verification" | "discussion"
   id: string
   question: string
   answer?: string

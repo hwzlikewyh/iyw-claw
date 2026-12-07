@@ -69,6 +69,8 @@ pub mod web;
 mod webview_memory;
 #[cfg(feature = "tauri-runtime")]
 mod webview_permissions;
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+mod webview_recovery;
 pub mod wecom_ai;
 #[cfg(target_os = "windows")]
 mod windows_file_clipboard;
@@ -335,6 +337,8 @@ mod tauri_app {
         }));
 
         let builder = builder.plugin(crate::brand::plugin());
+        #[cfg(target_os = "windows")]
+        let builder = builder.plugin(crate::webview_recovery::plugin());
         let builder = builder.plugin(tauri_plugin_deep_link::init());
         let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
         let autostart = tauri_plugin_autostart::Builder::new().arg("--from-autostart");
@@ -1776,6 +1780,7 @@ mod tauri_app {
                 crate::commands::frontend_log::report_frontend_event,
                 crate::commands::log_report::get_log_report_context,
                 crate::commands::log_report::submit_log_report,
+                delegation_commands::resume::resume_delegation,
                 delegation_commands::get_delegation_settings,
                 delegation_commands::set_delegation_settings,
                 agent_concurrency_commands::get_agent_concurrency_settings,
@@ -1869,6 +1874,7 @@ mod tauri_app {
                 crate::commands::runtime_tasks::acp_runtime_task_detail,
                 crate::commands::runtime_tasks::acp_control_runtime_task,
                 acp_commands::acp_fork,
+                acp_commands::list_permission_decisions,
                 acp_commands::acp_side_question,
                 acp_commands::acp_respond_permission,
                 acp_commands::acp_answer_question,

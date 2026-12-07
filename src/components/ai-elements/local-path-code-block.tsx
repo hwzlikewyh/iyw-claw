@@ -11,6 +11,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
+import { DiagramOrHtmlPreview } from "./diagram-or-html-preview"
 import { Check, Copy } from "lucide-react"
 
 import { copyTextToClipboard } from "@/lib/utils"
@@ -141,6 +142,17 @@ function localPathCodeData(children: ReactNode) {
 function LocalPathPre({
   children,
 }: ComponentProps<"pre"> & { node?: unknown }) {
+  if (isValidElement<CodeChildProps>(children)) {
+    const lang = children.props.className?.match(
+      /language-(html|plantuml|puml)(?:\s|$)/i
+    )?.[1]
+    const source = children.props.children
+    if (lang && typeof source === "string") {
+      return (
+        <DiagramOrHtmlPreview language={lang.toLowerCase()} source={source} />
+      )
+    }
+  }
   const localPathCode = localPathCodeData(children)
   if (localPathCode) return <LocalPathCodeBlock {...localPathCode} />
   if (!isValidElement<CodeChildProps>(children)) return children

@@ -9381,6 +9381,12 @@ pub async fn acp_cancel(
 }
 
 #[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn list_permission_decisions(conversation_id: i32, db: State<'_, AppDatabase>) -> Result<Vec<crate::acp::permission_history::Decision>, String> {
+    crate::acp::permission_history::list(&db.conn, conversation_id).await.map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "tauri-runtime")]
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn acp_side_question(
     connection_id: String,

@@ -9,6 +9,16 @@ use crate::models::{AgentType, ContentBlock, TurnRole};
 pub struct ForkTarget {
     pub session_id: String,
     pub message_id: String,
+    #[serde(default)]
+    pub edit: Option<EditMessage>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditMessage {
+    pub turn_id: String,
+    pub original_text: String,
+    pub text: String,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +92,10 @@ pub fn validate_runtime(
     Ok(())
 }
 
-pub async fn resolve(agent: AgentType, target: ForkTarget) -> Result<ForkPoint, AcpError> {
+pub async fn resolve(
+    agent: AgentType,
+    target: ForkTarget,
+) -> Result<(ForkPoint, Option<Vec<super::types::PromptInputBlock>>), AcpError> {
     if !supports_history(agent) {
         return Err(AcpError::protocol("该智能体尚不支持历史消息分叉"));
     }
@@ -91,7 +104,10 @@ pub async fn resolve(agent: AgentType, target: ForkTarget) -> Result<ForkPoint, 
         .map_err(|error| AcpError::protocol(format!("分叉消息读取失败：{error}")))?
 }
 
-fn resolve_sync(agent: AgentType, target: ForkTarget) -> Result<ForkPoint, AcpError> {
+fn resolve_sync(
+    agent: AgentType,
+    target: ForkTarget,
+) -> Result<(ForkPoint, Option<Vec<super::types::PromptInputBlock>>), AcpError> {
     let detail = crate::parsers::parser_for_agent(agent)
         .get_conversation(&target.session_id)
         .map_err(|error| AcpError::protocol(format!("分叉历史读取失败：{error}")))?;
@@ -103,6 +119,55 @@ fn resolve_sync(agent: AgentType, target: ForkTarget) -> Result<ForkPoint, AcpEr
                 && turn.fork_message_id.as_deref() == Some(target.message_id.as_str())
         })
         .ok_or_else(|| AcpError::protocol("分叉消息已变化或尚未保存，请刷新会话后重试"))?;
+    let replacement = target
+        .edit
+        .as_ref()
+        .map(|edit| {
+            if !matches!(agent, AgentType::Codex | AgentType::ClaudeCode)
+                || edit.text.trim().is_empty()
+            {
+                return Err(AcpError::protocol("此消息不能编辑"));
+            }
+            let user = detail
+                .turns
+                .get(index + 1)
+                .filter(|t| matches!(t.role, TurnRole::User) && t.id == edit.turn_id)
+                .ok_or_else(|| AcpError::protocol("原消息的位置已变化，请刷新会话"))?;
+            let original = user
+                .blocks
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if original != edit.original_text {
+                return Err(AcpError::protocol("原消息内容已变化，请刷新会话"));
+            }
+            use super::types::PromptInputBlock as Input;
+            let mut blocks = vec![Input::Text {
+                text: edit.text.clone(),
+            }];
+            for block in &user.blocks {
+                match block {
+                    ContentBlock::Text { .. } => {}
+                    ContentBlock::Image {
+                        data,
+                        mime_type,
+                        uri,
+                    } => blocks.push(Input::Image {
+                        data: data.clone(),
+                        mime_type: mime_type.clone(),
+                        uri: uri.clone(),
+                        local_path: None,
+                    }),
+                    _ => return Err(AcpError::protocol("原消息含有无法重新发送的内容")),
+                }
+            }
+            Ok(blocks)
+        })
+        .transpose()?;
     let mut point = ForkPoint {
         version: 1,
         message_id: target.message_id,
@@ -127,7 +192,7 @@ fn resolve_sync(agent: AgentType, target: ForkTarget) -> Result<ForkPoint, AcpEr
             point.message_text = Some(text);
         }
     }
-    Ok(point)
+    Ok((point, replacement))
 }
 
 fn turn_text(blocks: &[ContentBlock]) -> String {

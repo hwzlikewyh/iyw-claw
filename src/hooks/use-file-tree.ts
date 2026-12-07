@@ -7,10 +7,7 @@ import {
   useRef,
   useCallback,
 } from "react"
-import {
-  loadReferenceFiles,
-  loadReferenceRoot,
-} from "@/lib/reference-file-loader"
+import { createReferenceFileScan } from "@/lib/reference-file-loader"
 import type { FileTreeNode } from "@/lib/types"
 
 export interface FlatFileEntry {
@@ -77,8 +74,13 @@ interface UseFileTreeResult {
 
 interface FileLoad {
   path: string
-  controller: AbortController
   promise: Promise<FlatFileEntry[]>
+}
+
+interface FileScan {
+  path: string
+  controller: AbortController
+  loader: ReturnType<typeof createReferenceFileScan>
 }
 
 const useCommitEffect =
@@ -94,39 +96,47 @@ export function useFileTree({
   const [loadedPath, setLoadedPath] = useState<string | null>(null)
   const current = useRef<FileLoad | null>(null)
   const rootRequest = useRef<FileLoad | null>(null)
+  const scan = useRef<FileScan | null>(null)
+
+  const cancel = useCallback(() => {
+    scan.current?.controller.abort()
+    scan.current = null
+    current.current = null
+    rootRequest.current = null
+  }, [])
 
   const reset = useCallback(() => {
-    current.current?.controller.abort()
-    current.current = null
-    rootRequest.current?.controller.abort()
-    rootRequest.current = null
+    cancel()
     setAllFiles([])
     setLoadedPath(null)
     setLoading(false)
-  }, [])
+  }, [cancel])
 
   useCommitEffect(() => {
     reset()
-    return () => {
-      current.current?.controller.abort()
-      current.current = null
-      rootRequest.current?.controller.abort()
-      rootRequest.current = null
-    }
-  }, [folderPath, enabled, reset])
+    return cancel
+  }, [folderPath, enabled, reset, cancel])
+
+  const getScan = useCallback((path: string) => {
+    if (scan.current?.path === path) return scan.current.loader
+    scan.current?.controller.abort()
+    const controller = new AbortController()
+    const loader = createReferenceFileScan(path, controller.signal)
+    scan.current = { path, controller, loader }
+    return loader
+  }, [])
 
   const load = useCallback((): Promise<FlatFileEntry[]> => {
     if (!enabled || !folderPath) return Promise.resolve([])
     if (current.current?.path === folderPath) return current.current.promise
-    const controller = new AbortController()
     const request: FileLoad = {
       path: folderPath,
-      controller,
       promise: Promise.resolve([]),
     }
     current.current = request
     setLoading(true)
-    request.promise = loadReferenceFiles(folderPath, controller.signal)
+    request.promise = getScan(folderPath)
+      .loadFiles()
       .then((files) => {
         if (current.current !== request) return []
         setLoadedPath(folderPath)
@@ -134,8 +144,11 @@ export function useFileTree({
         return files
       })
       .catch(() => {
-        controller.abort()
         if (current.current === request) {
+          if (scan.current?.path === folderPath) {
+            scan.current.controller.abort()
+            scan.current = null
+          }
           current.current = null
           setLoading(false)
         }
@@ -147,7 +160,7 @@ export function useFileTree({
         }
       })
     return request.promise
-  }, [enabled, folderPath])
+  }, [enabled, folderPath, getScan])
 
   const loadRoot = useCallback((): Promise<FlatFileEntry[]> => {
     if (!enabled || !folderPath) return Promise.resolve([])
@@ -155,23 +168,23 @@ export function useFileTree({
       return current.current.promise
     if (rootRequest.current?.path === folderPath)
       return rootRequest.current.promise
-    const controller = new AbortController()
     const request: FileLoad = {
       path: folderPath,
-      controller,
       promise: Promise.resolve([]),
     }
     rootRequest.current = request
-    request.promise = loadReferenceRoot(folderPath, controller.signal)
+    request.promise = getScan(folderPath)
+      .loadRoot()
       .then((files) => (rootRequest.current === request ? files : []))
       .catch((error) => {
-        if (rootRequest.current === request) rootRequest.current = null
-        if (!controller.signal.aborted)
+        if (rootRequest.current === request) {
+          rootRequest.current = null
           console.error("[reference-files] root load failed", { error })
+        }
         return []
       })
     return request.promise
-  }, [enabled, folderPath, loadedPath])
+  }, [enabled, folderPath, getScan, loadedPath])
 
   useEffect(() => {
     let canceled = false

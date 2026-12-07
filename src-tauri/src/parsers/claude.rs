@@ -1209,6 +1209,9 @@ pub(crate) fn extract_user_content(value: &serde_json::Value) -> Vec<ContentBloc
 }
 
 fn extract_claude_user_image(item: &serde_json::Value) -> Option<ContentBlock> {
+    if let Some(image) = extract_claude_url_image(item) {
+        return Some(image);
+    }
     let source = item.get("source");
     let source_data = source
         .and_then(|s| s.get("data"))
@@ -1250,6 +1253,26 @@ fn extract_claude_user_image(item: &serde_json::Value) -> Option<ContentBlock> {
         data: source_data.to_string(),
         mime_type: mime_type.to_string(),
         uri,
+    })
+}
+
+fn extract_claude_url_image(item: &serde_json::Value) -> Option<ContentBlock> {
+    let source = item.get("source")?;
+    if source.get("data").or_else(|| item.get("data"))
+        .and_then(|value| value.as_str()).is_some_and(|data| !data.trim().is_empty()) {
+        return None;
+    }
+    let uri = source.get("url")?.as_str()?;
+    let url = reqwest::Url::parse(uri).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return None;
+    }
+    let mime = source.get("media_type").and_then(|value| value.as_str())
+        .filter(|mime| mime.starts_with("image/")).unwrap_or("image/*");
+    Some(ContentBlock::Image {
+        data: String::new(),
+        mime_type: mime.to_owned(),
+        uri: Some(uri.to_owned()),
     })
 }
 

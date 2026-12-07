@@ -27,6 +27,8 @@ use super::conversation_title::{self, ConversationTitleContext};
 
 mod pages;
 mod search;
+#[path = "conversation_prompt_receipts.rs"]
+mod prompt_receipts;
 pub(crate) use pages::list_conversations_page_core;
 #[cfg(feature = "tauri-runtime")]
 pub use pages::*;
@@ -678,6 +680,9 @@ pub async fn get_folder_conversation_core(
         };
 
     strip_private_user_context(&mut turns);
+    if summary.agent_type == AgentType::ClaudeCode {
+        prompt_receipts::merge(conn, conversation_id, &mut turns).await?;
+    }
     parsed_title = parsed_title
         .map(|title| crate::user_memory::strip_user_context(&title))
         .filter(|title| !crate::acp::conversation_title_summary::is_private_title_candidate(title));
@@ -822,7 +827,7 @@ fn first_visible_user_title(turns: &[MessageTurn]) -> Option<String> {
 #[derive(PartialEq)]
 enum UserContentSig {
     Text(String),
-    Image { mime_type: String, data: String },
+    Image { mime_type: String, data: String, uri: Option<String> },
 }
 
 fn sig_from_user_message_blocks(
@@ -835,10 +840,11 @@ fn sig_from_user_message_blocks(
                 UserContentSig::Text(text.clone())
             }
             crate::acp::types::UserMessageBlock::Image {
-                data, mime_type, ..
+                data, mime_type, uri,
             } => UserContentSig::Image {
-                mime_type: mime_type.clone(),
+                mime_type: if data.is_empty() && uri.is_some() { String::new() } else { mime_type.clone() },
                 data: data.clone(),
+                uri: data.is_empty().then(|| uri.clone()).flatten(),
             },
         })
         .collect()
@@ -853,10 +859,11 @@ fn sig_from_turn_blocks(blocks: &[ContentBlock]) -> Option<Vec<UserContentSig>> 
         match b {
             ContentBlock::Text { text } => sig.push(UserContentSig::Text(text.clone())),
             ContentBlock::Image {
-                data, mime_type, ..
+                data, mime_type, uri,
             } => sig.push(UserContentSig::Image {
-                mime_type: mime_type.clone(),
+                mime_type: if data.is_empty() && uri.is_some() { String::new() } else { mime_type.clone() },
                 data: data.clone(),
+                uri: data.is_empty().then(|| uri.clone()).flatten(),
             }),
             _ => return None,
         }

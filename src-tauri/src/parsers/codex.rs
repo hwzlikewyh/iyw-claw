@@ -779,8 +779,13 @@ fn build_collab_wait_input(status: &serde_json::Map<String, serde_json::Value>) 
 fn parse_codex_subagent_stats(
     session_dir: &std::path::Path,
     agent_id: &str,
+    parent_id: &str,
 ) -> Option<AgentExecutionStats> {
-    if agent_id.len() > 64 || agent_id.contains("..") || agent_id.contains('/') {
+    if agent_id.is_empty()
+        || agent_id.len() > 64
+        || agent_id.contains("..")
+        || agent_id.contains(['/', '\\', ':'])
+    {
         return None;
     }
 
@@ -823,6 +828,7 @@ fn parse_codex_subagent_stats(
     let mut pending_calls: HashMap<String, AgentToolCall> = HashMap::new();
     let mut first_ts: Option<DateTime<Utc>> = None;
     let mut last_ts: Option<DateTime<Utc>> = None;
+    let mut child_usage = usage::ChildUsage::default();
 
     for line in reader.lines().map_while(Result::ok) {
         if line.trim().is_empty() {
@@ -840,6 +846,7 @@ fn parse_codex_subagent_stats(
             last_ts = Some(ts);
         }
 
+        child_usage.observe(&value, (agent_id, parent_id));
         if value.get("type").and_then(|t| t.as_str()) != Some("response_item") {
             continue;
         }
@@ -937,7 +944,7 @@ fn parse_codex_subagent_stats(
         agent_type: None,
         status: None,
         total_duration_ms,
-        total_tokens: None,
+        total_tokens: child_usage.tokens,
         total_tool_use_count: if tool_count > 0 {
             Some(tool_count)
         } else {
@@ -1089,6 +1096,9 @@ impl CodexParser {
                 "compacted" => super::compaction::codex_divider(&value, &mut messages),
                 "session_meta" => {
                     if let Some(payload) = value.get("payload") {
+                        if payload["id"].as_str() == Some(conversation_id) {
+                            usage_tracker.set_thread_boundary(payload);
+                        }
                         cwd = payload
                             .get("cwd")
                             .and_then(|s| s.as_str())
@@ -1466,7 +1476,7 @@ impl CodexParser {
                                     }
 
                                     if !info.is_null() {
-                                        if let Some(usage) = usage_tracker.observe(info) {
+                                        if let Some(usage) = usage_tracker.observe_record(&value, info) {
                                             task_usage_tracker.record(
                                                 &mut messages,
                                                 usage,
@@ -1956,7 +1966,7 @@ impl CodexParser {
                                     let stats = agent_stats_cache
                                         .entry(agent_id.to_string())
                                         .or_insert_with(|| {
-                                            parse_codex_subagent_stats(dir, agent_id)
+                                            parse_codex_subagent_stats(dir, agent_id, conversation_id)
                                         });
                                     if stats.is_some() {
                                         *agent_stats = stats.clone();
@@ -2025,8 +2035,11 @@ impl CodexParser {
         super::structurize_read_tool_output(&mut turns);
         super::resolve_patch_line_numbers(&mut turns, cwd.as_deref());
         let mut session_stats = super::compute_session_stats(&turns);
-        session_stats =
-            merge_codex_total_usage_stats(session_stats, latest_total_usage, latest_total_tokens);
+        if !usage_tracker.has_boundary() {
+            session_stats = merge_codex_total_usage_stats(
+                session_stats, latest_total_usage, latest_total_tokens,
+            );
+        }
         session_stats = merge_codex_context_window_stats(
             session_stats,
             context_window_used_tokens,

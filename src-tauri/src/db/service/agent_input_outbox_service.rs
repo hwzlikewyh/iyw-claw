@@ -154,9 +154,13 @@ fn parse_existing_or_reject(
     existing: agent_input_outbox::Model,
     serialized: &SerializedInput,
 ) -> Result<AgentInputItem, DbError> {
+    let payload: AgentInputPayload = serde_json::from_str(&existing.payload_json)
+        .map_err(|error| DbError::Validation(error.to_string()))?;
+    let payload_json = serde_json::to_string(&payload)
+        .map_err(|error| DbError::Validation(error.to_string()))?;
     if existing.conversation_id != serialized.conversation_id
         || existing.agent_type != serialized.agent_type
-        || existing.payload_json != serialized.payload_json
+        || payload_json != serialized.payload_json
     {
         return Err(DbError::Validation(
             "agent input message id is already bound to different content".into(),
@@ -222,7 +226,10 @@ pub async fn list_visible(
         .order_by_asc(agent_input_outbox::Column::Id)
         .all(conn)
         .await?;
-    rows.into_iter().map(parse_model).collect()
+    let sessions = super::agent_prompt_receipt_service::visible_sessions(conn, conversation_id).await?;
+    rows.into_iter()
+        .filter(|row| super::agent_prompt_receipt_service::belongs_to_sessions(&row.payload_json, &sessions))
+        .map(parse_model).collect()
 }
 
 pub async fn next_dispatchable(
@@ -259,6 +266,10 @@ pub async fn next_unsettled(
         .filter(agent_input_outbox::Column::ConversationId.eq(conversation_id))
         .filter(agent_input_outbox::Column::Status.is_in(statuses))
         .filter(agent_input_outbox::Column::DeletedAt.is_null())
+        // 普通发送的持久化回执由连接循环执行，队列不能再次派发。
+        .filter(Condition::any()
+            .add(agent_input_outbox::Column::Status.ne(AgentInputStatus::Dispatching.as_str()))
+            .add(agent_input_outbox::Column::Strategy.is_not_null()))
         .order_by_asc(agent_input_outbox::Column::SortIndex)
         .order_by_asc(agent_input_outbox::Column::CreatedAt)
         .order_by_asc(agent_input_outbox::Column::Id)
