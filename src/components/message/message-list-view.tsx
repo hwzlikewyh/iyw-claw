@@ -600,7 +600,7 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
               <ContentPartsRenderer
                 parts={group.parts}
                 role={group.role}
-                conversationId={conversationId}
+                conversationId={artifactConversationId ?? conversationId}
                 entranceKey={`${conversationId}:${group.id}`}
                 animationEnabled={animationEnabled}
               />
