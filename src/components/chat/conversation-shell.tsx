@@ -39,7 +39,10 @@ import { ConversationActivityVisibility } from "@/components/message/conversatio
 import { ConversationConnectionAlert } from "./conversation-connection-alert"
 import { RuntimeTaskDetailHost } from "./runtime-task-detail-host"
 import { PermissionHistory } from "./permission-history"
-import { TranscriptSelection } from "./transcript-selection"
+import {
+  TranscriptSelection,
+  type SelectionAction,
+} from "./transcript-selection"
 import { ConversationTaskToolbar } from "./conversation-task-toolbar"
 import {
   ConversationShareProvider,
@@ -160,7 +163,7 @@ interface ConversationShellProps {
    *  omitted. */
   topBanner?: ReactNode
   persistentTask?: ReactNode
-  onSelectionAction?: (text: string, verify: boolean) => void
+  onSelectionAction?: SelectionAction
   sidePanel?: ReactNode
   onSideQuestion?: (question: string) => boolean
   sideInject?: ComposerInjectContent | null
@@ -287,7 +290,7 @@ function ConversationShellContent({
   const sharing = !!useConversationShare()?.state
 
   return (
-    <div className="flex h-full min-h-0 min-w-0">
+    <div className="relative flex h-full min-h-0 min-w-0">
       <div className="conversation-shell-main relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
         <ConversationTaskToolbar
           title={conversationTitle}

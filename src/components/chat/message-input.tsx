@@ -113,6 +113,9 @@ import {
   clipboardHasText,
   imageFilesFromClipboardApi,
 } from "@/lib/clipboard-images"
+import { PromptPrediction } from "./composer/prompt-prediction"
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts"
+import { useIsMac } from "@/hooks/use-is-mac"
 import { useShortcutSettings } from "@/hooks/use-shortcut-settings"
 import { useWindowShown } from "@/hooks/use-window-shown"
 import {
@@ -1023,6 +1026,7 @@ export function MessageInput({
   )
   const skillPrefix = agentType === "codex" ? "$" : "/"
   const { shortcuts } = useShortcutSettings()
+  const isMac = useIsMac()
   const effectiveDraftStorageKey = draftStorageKey ?? null
   const editorRef = useRef<RichComposerHandle>(null)
   const updateInlineImage = useCallback(
@@ -1061,9 +1065,29 @@ export function MessageInput({
   const showPlaceholderActivity =
     (sendPending || animatePlaceholder) && windowShown
   const composerMutationVersionRef = useRef(0)
-  const nativeSuggestionRef = useRef<{ text: string; version: number } | null>(
-    null
-  )
+  const prediction =
+    injectContent?.suggestion &&
+    composerHydrated &&
+    composerEmpty &&
+    visible("suggest") &&
+    !isEditingQueueItem &&
+    !sendPending &&
+    !isPrompting &&
+    !attachments.length
+      ? injectContent.text
+      : ""
+  const acceptPrediction = useCallback(() => {
+    const handle = editorRef.current
+    if (
+      !prediction ||
+      !handle?.isEmpty() ||
+      handle.getEditor()?.view.composing ||
+      attachmentsRef.current.length
+    )
+      return
+    handle.setText(prediction)
+    handle.focus()
+  }, [prediction])
   const programmaticResetRef = useRef(false)
   const setAttachments = useCallback(
     (update: SetStateAction<InputAttachment[]>) => {
@@ -1204,7 +1228,7 @@ export function MessageInput({
 
   // 引用菜单按需读取文件；激活输入框只开放搜索，不预读整个工作区。
   const referenceSearch = useReferenceSearch({
-    defaultPath: visible("composer.project") ? defaultPath ?? null : null,
+    defaultPath: visible("composer.project") ? (defaultPath ?? null) : null,
     enabled: isActive,
     labels: referenceGroupLabels,
   })
@@ -1562,28 +1586,16 @@ export function MessageInput({
     const raf = requestAnimationFrame(() => {
       const handle = editorRef.current
       if (handle) {
-        if (payload.suggestion && !payload.text) {
-          const previous = nativeSuggestionRef.current
+        if (payload.suggestion) {
           if (
-            previous &&
-            previous.version === composerMutationVersionRef.current &&
-            handle.getText() === previous.text
+            composerHydrated &&
+            (!payload.text ||
+              isEditingQueueItem ||
+              !handle.isEmpty() ||
+              attachmentsRef.current.length > 0 ||
+              handle.getEditor()?.view.composing)
           )
-            handle.clear()
-          nativeSuggestionRef.current = null
-          onInjectConsumed?.()
-          return
-        }
-        if (
-          payload.suggestion &&
-          (isEditingQueueItem ||
-            !handle.isEmpty() ||
-            attachmentsRef.current.length > 0 ||
-            handle.getEditor()?.view.composing ||
-            !!document.activeElement?.closest('[role="dialog"]') ||
-            window.getSelection()?.isCollapsed === false)
-        ) {
-          onInjectConsumed?.()
+            onInjectConsumed?.()
           return
         }
         if (payload.append) {
@@ -1615,22 +1627,15 @@ export function MessageInput({
           }
         }
         setComposerEmpty(false)
-        if (payload.suggestion) {
-          nativeSuggestionRef.current = {
-            text: handle.getText(),
-            version: composerMutationVersionRef.current,
-          }
-          handle.getEditor()?.chain().focus().selectAll().run()
-        } else {
-          nativeSuggestionRef.current = null
-          handle.focus()
-        }
+        handle.focus()
       }
       onInjectConsumed?.()
     })
     return () => cancelAnimationFrame(raf)
   }, [
     injectContent,
+    composerHydrated,
+    attachments.length,
     composerReady,
     skillPrefix,
     onInjectConsumed,
@@ -1685,10 +1690,17 @@ export function MessageInput({
       }
     }
     if (programmaticResetRef.current) return
+    if (injectContent?.suggestion) onInjectConsumed?.()
     composerMutationVersionRef.current += 1
     scheduleDraftSave()
     detectSlashTriggerRef.current?.()
-  }, [setAttachments, syncComposerEmpty, scheduleDraftSave])
+  }, [
+    setAttachments,
+    syncComposerEmpty,
+    scheduleDraftSave,
+    injectContent,
+    onInjectConsumed,
+  ])
 
   const availableModes = useMemo(() => modes ?? [], [modes])
   const rawConfigOptions = useMemo(() => configOptions ?? [], [configOptions])
@@ -1769,7 +1781,7 @@ export function MessageInput({
     [previewAttachmentId, imageAttachments]
   )
   const hasAttachments = attachments.length > 0
-  const hasSendableContent = !composerEmpty || hasAttachments
+  const hasSendableContent = !composerEmpty || hasAttachments || !!prediction
   const hasUnstagedImage = imageAttachments.some(
     (attachment) => attachment.staging !== undefined
   )
@@ -4059,13 +4071,15 @@ export function MessageInput({
 
   const handleSend = useCallback(() => {
     if (voice.status !== "idle") return
+    if (prediction) acceptPrediction()
     sendCurrentDraft()
-  }, [sendCurrentDraft, voice.status])
+  }, [prediction, acceptPrediction, sendCurrentDraft, voice.status])
 
   const handleForkSendClick = useCallback(() => {
     if (accountRequestsBlocked || sendDisabled) return
     if (voice.status !== "idle") return
     if (!onForkSend) return
+    if (prediction) acceptPrediction()
     const draft = buildDraft()
     if (!draft) return
     if (parseSideQuestion(draft.displayText) !== null) {
@@ -4085,6 +4099,8 @@ export function MessageInput({
   }, [
     accountRequestsBlocked,
     onForkSend,
+    prediction,
+    acceptPrediction,
     sendDisabled,
     buildDraft,
     effectiveModeId,
@@ -4708,10 +4724,12 @@ export function MessageInput({
                   tabId={attachmentTabId}
                   editor={composerEditor}
                 />
-                {visible("library") && <KnowledgeComposerChip
-                  tabId={attachmentTabId}
-                  onOpen={() => setKnowledgeOpen(true)}
-                />}
+                {visible("library") && (
+                  <KnowledgeComposerChip
+                    tabId={attachmentTabId}
+                    onOpen={() => setKnowledgeOpen(true)}
+                  />
+                )}
               </div>
               {visibleTask && (
                 <TaskModeRail
@@ -4726,39 +4744,53 @@ export function MessageInput({
                   onRemove={handleTaskRemove}
                 />
               )}
-              <RichComposer
-                ref={editorRef}
-                placeholder={resolvedPlaceholder}
-                ariaLabel={resolvedPlaceholder}
-                autoFocus={autoFocus}
-                referenceSearch={referenceSearch}
-                onReferenceSelect={handleComposerReferenceSelect}
-                onReferenceGroupSelect={
-                  attachmentTabId
-                    ? (kind) => {
-                        if (visible("library") && kind === "knowledge") setKnowledgeOpen(true)
-                      }
-                    : undefined
-                }
-                mentionUiLabels={mentionUiLabels}
-                tabLabels={referenceGroupLabels}
-                onChange={handleComposerChange}
-                onReady={setComposerEditor}
-                onSubmit={handleSend}
-                onFocus={onFocus}
-                onPasteFiles={handlePasteFiles}
-                onPlainPaste={handlePlainPasteShortcut}
-                submitShortcut={shortcuts.send_message}
-                newlineShortcut={shortcuts.newline_in_message}
-                isExternalMenuOpen={slashMenuOpen && slashAutocompleteCount > 0}
-                onExternalMenuKeyDown={handleExternalMenuKeyDown}
-                partialText={voice.partialText}
-                className={cn(
-                  "min-h-0 flex-1",
-                  showPlaceholderActivity &&
-                    "iyw-claw-composer-placeholder-active"
-                )}
-              />
+              <PromptPrediction
+                text={voice.status === "idle" ? prediction : ""}
+                shortcut={formatShortcutLabel(shortcuts.send_message, isMac)}
+                onAccept={acceptPrediction}
+                onDismiss={onInjectConsumed}
+              >
+                <RichComposer
+                  ref={editorRef}
+                  placeholder={resolvedPlaceholder}
+                  ariaLabel={
+                    prediction
+                      ? t("predictionLabel", { text: prediction })
+                      : resolvedPlaceholder
+                  }
+                  autoFocus={autoFocus}
+                  referenceSearch={referenceSearch}
+                  onReferenceSelect={handleComposerReferenceSelect}
+                  onReferenceGroupSelect={
+                    attachmentTabId
+                      ? (kind) => {
+                          if (visible("library") && kind === "knowledge")
+                            setKnowledgeOpen(true)
+                        }
+                      : undefined
+                  }
+                  mentionUiLabels={mentionUiLabels}
+                  tabLabels={referenceGroupLabels}
+                  onChange={handleComposerChange}
+                  onReady={setComposerEditor}
+                  onSubmit={handleSend}
+                  onFocus={onFocus}
+                  onPasteFiles={handlePasteFiles}
+                  onPlainPaste={handlePlainPasteShortcut}
+                  submitShortcut={shortcuts.send_message}
+                  newlineShortcut={shortcuts.newline_in_message}
+                  isExternalMenuOpen={
+                    slashMenuOpen && slashAutocompleteCount > 0
+                  }
+                  onExternalMenuKeyDown={handleExternalMenuKeyDown}
+                  partialText={voice.partialText}
+                  className={cn(
+                    "min-h-0 flex-1",
+                    showPlaceholderActivity &&
+                      "iyw-claw-composer-placeholder-active"
+                  )}
+                />
+              </PromptPrediction>
               <div className="flex shrink-0 items-center justify-between gap-1 px-2 pb-2">
                 <div className="flex min-w-0 items-center gap-1">
                   <DropdownMenu onOpenChange={handleAddMenuOpenChange}>
@@ -4779,35 +4811,36 @@ export function MessageInput({
                       align="start"
                       className="min-w-48"
                     >
-                      {visible("composer.files") && (desktopMode ? (
-                        <DropdownMenuItem
-                          onClick={() => {
-                            handlePickFiles().catch((error) => {
-                              console.error(
-                                "[MessageInput] pick files from menu failed:",
-                                error
-                              )
-                            })
-                          }}
-                        >
-                          <Paperclip className="size-4" />
-                          {t("attachFiles")}
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem
-                          onClick={() => {
-                            handleUploadLocalFiles().catch((error) => {
-                              console.error(
-                                "[MessageInput] upload local files failed:",
-                                error
-                              )
-                            })
-                          }}
-                        >
-                          <Upload className="size-4" />
-                          {t("attachLocalUpload")}
-                        </DropdownMenuItem>
-                      ))}
+                      {visible("composer.files") &&
+                        (desktopMode ? (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              handlePickFiles().catch((error) => {
+                                console.error(
+                                  "[MessageInput] pick files from menu failed:",
+                                  error
+                                )
+                              })
+                            }}
+                          >
+                            <Paperclip className="size-4" />
+                            {t("attachFiles")}
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              handleUploadLocalFiles().catch((error) => {
+                                console.error(
+                                  "[MessageInput] upload local files failed:",
+                                  error
+                                )
+                              })
+                            }}
+                          >
+                            <Upload className="size-4" />
+                            {t("attachLocalUpload")}
+                          </DropdownMenuItem>
+                        ))}
                       {visible("composer.files") && !showNativePaperclip && (
                         <DropdownMenuItem
                           onClick={() => setServerFilePickerOpen(true)}
@@ -4816,20 +4849,24 @@ export function MessageInput({
                           {t("attachServerFile")}
                         </DropdownMenuItem>
                       )}
-                      {visible("composer.project") && (<DropdownMenuItem
-                        onClick={() => setProjectReferenceOpen(true)}
-                      >
-                        <FolderSearch className="size-4" />
-                        {t("projectReference.menuLabel")}
-                      </DropdownMenuItem>)}
+                      {visible("composer.project") && (
+                        <DropdownMenuItem
+                          onClick={() => setProjectReferenceOpen(true)}
+                        >
+                          <FolderSearch className="size-4" />
+                          {t("projectReference.menuLabel")}
+                        </DropdownMenuItem>
+                      )}
                       <ComputerSharingMenuItems control={computerSharing} />
-                      {visible("library") && (<DropdownMenuItem
-                        disabled={!attachmentTabId}
-                        onClick={() => setKnowledgeOpen(true)}
-                      >
-                        <BookOpenText className="size-4" />
-                        {t("cloudKnowledge")}
-                      </DropdownMenuItem>)}
+                      {visible("library") && (
+                        <DropdownMenuItem
+                          disabled={!attachmentTabId}
+                          onClick={() => setKnowledgeOpen(true)}
+                        >
+                          <BookOpenText className="size-4" />
+                          {t("cloudKnowledge")}
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
                           <Cog className="size-4" />
@@ -4903,26 +4940,32 @@ export function MessageInput({
                         skillPrefix={skillPrefix}
                         onSelect={handleTaskCommandSelect}
                       />
-                      {visible("composer.skills") && <ConversationSkillMenu
-                        skills={visibleEnabledSkills}
-                        disabled={!agentType}
-                        scanning={skillsMenuScanning}
-                        scanFailed={skillsMenuScanFailed}
-                        onOpenChange={handleSkillsMenuOpenChange}
-                        onSelect={handleSkillMenuSelect}
-                      />}
-                      {visible("composer.connectors") && <ConversationConnectorMenu tabId={attachmentTabId} />}
-                      {visible("composer.plugins") && <ConversationPluginMenu
-                        key={JSON.stringify([
-                          attachmentTabId,
-                          agentType,
-                          defaultPath,
-                        ])}
-                        tabId={attachmentTabId ?? null}
-                        agentType={agentType ?? null}
-                        workspacePath={defaultPath ?? null}
-                        onSelect={handlePluginMenuSelect}
-                      />}
+                      {visible("composer.skills") && (
+                        <ConversationSkillMenu
+                          skills={visibleEnabledSkills}
+                          disabled={!agentType}
+                          scanning={skillsMenuScanning}
+                          scanFailed={skillsMenuScanFailed}
+                          onOpenChange={handleSkillsMenuOpenChange}
+                          onSelect={handleSkillMenuSelect}
+                        />
+                      )}
+                      {visible("composer.connectors") && (
+                        <ConversationConnectorMenu tabId={attachmentTabId} />
+                      )}
+                      {visible("composer.plugins") && (
+                        <ConversationPluginMenu
+                          key={JSON.stringify([
+                            attachmentTabId,
+                            agentType,
+                            defaultPath,
+                          ])}
+                          tabId={attachmentTabId ?? null}
+                          agentType={agentType ?? null}
+                          workspacePath={defaultPath ?? null}
+                          onSelect={handlePluginMenuSelect}
+                        />
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                   {hasInlineSelectors && (
@@ -5001,19 +5044,21 @@ export function MessageInput({
                     popoverSide="top"
                     popoverSideOffset={8}
                   />
-                  {visible("composer.voice") && desktopMode && !isEditingQueueItem && (
-                    <RealtimeVoiceButton
-                      status={voice.status}
-                      autoSend={voice.autoSend}
-                      disabled={
-                        voice.status === "starting" ||
-                        voice.status === "stopping" ||
-                        (voice.status === "idle" && disabled)
-                      }
-                      onToggle={handleVoiceToggle}
-                      onAutoSendChange={voice.setAutoSend}
-                    />
-                  )}
+                  {visible("composer.voice") &&
+                    desktopMode &&
+                    !isEditingQueueItem && (
+                      <RealtimeVoiceButton
+                        status={voice.status}
+                        autoSend={voice.autoSend}
+                        disabled={
+                          voice.status === "starting" ||
+                          voice.status === "stopping" ||
+                          (voice.status === "idle" && disabled)
+                        }
+                        onToggle={handleVoiceToggle}
+                        onAutoSendChange={voice.setAutoSend}
+                      />
+                    )}
                   {!isEditingQueueItem && <AccountPointsNotice />}
                   {actionButtons}
                 </div>

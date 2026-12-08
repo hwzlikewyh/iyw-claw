@@ -1148,6 +1148,14 @@ pub async fn get_folder_conversation(
     })
 }
 
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn get_conversation_verifications(
+    db: tauri::State<'_, AppDatabase>, conversation_id: i32,
+) -> Result<Vec<serde_json::Value>, AppCommandError> {
+    Ok(crate::acp::side_transcript::verifications(&db.conn, conversation_id).await?)
+}
+
 pub struct ContextPrimerSource<'a> {
     pub conn: &'a sea_orm::DatabaseConnection,
     pub manager: &'a crate::acp::manager::ConnectionManager,

@@ -485,7 +485,7 @@ export interface ForkResult {
   editSendBlocks?: import("./types").PromptInputBlock[]
   forkedSessionId: string
   originalSessionId: string
-  siblingConversationId: number
+  siblingConversationId?: number
 }
 
 export interface ForkTarget {
@@ -1914,6 +1914,13 @@ export async function getFolderConversation(
     before,
     forceRefresh,
   })
+}
+
+export function getConversationVerifications(conversationId: number) {
+  return getTransport().call<import("./side-question").SideQuestionEntry[]>(
+    "get_conversation_verifications",
+    { conversationId }
+  )
 }
 
 export async function getConversationContextPrimer(

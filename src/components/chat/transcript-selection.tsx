@@ -10,6 +10,8 @@ import {
 } from "react"
 import { createPortal } from "react-dom"
 import { useTranslations } from "next-intl"
+import { selectedReplySource } from "@/lib/reply-verification"
+import type { ReplyAnchor } from "@/lib/side-question"
 import { Button } from "@/components/ui/button"
 
 const MAX_QUOTE_LENGTH = 30000
@@ -18,10 +20,15 @@ const TOOLBAR_HEIGHT = 44
 const EDGE_GAP = 8
 interface SelectedPassage {
   text: string
+  source?: ReplyAnchor
   left: number
   top: number
 }
-type SelectionAction = (text: string, verify: boolean) => void
+export type SelectionAction = (
+  text: string,
+  verify: boolean,
+  source?: ReplyAnchor
+) => void
 
 function editableNode(node: Node | null) {
   const element = node instanceof Element ? node : node?.parentElement
@@ -48,7 +55,9 @@ function selectedRange(container: HTMLElement) {
       r.top < Math.min(bounds.bottom, innerHeight) &&
       r.width > 0
   )
-  return rect ? { text, rect } : null
+  const common = selection.getRangeAt(0).commonAncestorContainer
+  const source = selectedReplySource(common, container)
+  return rect ? { text, rect, source } : null
 }
 
 function readPassage(
@@ -63,6 +72,7 @@ function readPassage(
   const above = rect.top - height - EDGE_GAP
   return {
     text,
+    source: selected.source,
     left: Math.max(
       EDGE_GAP,
       Math.min(rect.left, innerWidth - width - EDGE_GAP)
@@ -148,18 +158,22 @@ function SelectionActions({
       className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1 rounded-md border bg-popover p-1 shadow-md"
       style={{ left: passage.left, top: passage.top }}
     >
-      {(["askSelection", "verifySelection"] as const).map((key) => (
-        <Button
-          key={key}
-          type="button"
-          size="sm"
-          variant="ghost"
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => onAction(passage.text, key === "verifySelection")}
-        >
-          {t(key)}
-        </Button>
-      ))}
+      {(["askSelection", "verifySelection"] as const)
+        .filter((key) => key === "askSelection" || passage.source)
+        .map((key) => (
+          <Button
+            key={key}
+            type="button"
+            size="sm"
+            variant="ghost"
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() =>
+              onAction(passage.text, key === "verifySelection", passage.source)
+            }
+          >
+            {t(key)}
+          </Button>
+        ))}
     </div>,
     document.body
   )
@@ -181,10 +195,10 @@ export function TranscriptSelection({
         <SelectionActions
           passage={passage}
           toolbarRef={toolbarRef}
-          onAction={(text, verify) => {
+          onAction={(text, verify, source) => {
             setPassage(null)
             window.getSelection()?.removeAllRanges()
-            onAction(text, verify)
+            onAction(text, verify, source)
           }}
         />
       )}

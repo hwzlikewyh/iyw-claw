@@ -1,5 +1,7 @@
 "use client"
 
+import type { ReplyAnchor } from "@/lib/side-question"
+import { useConversationVerifications } from "@/hooks/use-conversation-verifications"
 import { useNativePromptSuggestion } from "@/hooks/use-native-prompt-suggestion"
 import { useBrandVisibility } from "@/lib/brand-visibility"
 import { PersistentTaskStrip } from "@/components/chat/persistent-task-strip"
@@ -987,6 +989,11 @@ const ConversationTabView = memo(function ConversationTabView({
     connSessionId,
     sideEligible
   )
+  const verificationEntries = useConversationVerifications(
+    brandFeatures("side-question") ? dbConversationId : null,
+    connSessionId ?? externalId,
+    sideQuestion.entries
+  )
   useNativePromptSuggestion({
     connectionId: conn.connectionId,
     sessionId: connSessionId,
@@ -1005,27 +1012,25 @@ const ConversationTabView = memo(function ConversationTabView({
   const {
     ask: askSide,
     setOpen: setSideOpen,
-    setQuote: setSideQuote,
+    discuss: discussSelection,
   } = sideQuestion
   const selectForSide = useCallback(
-    (text: string, verify: boolean) => {
-      if (verify) {
-        if (sideQuestion.running) {
-          setSideQuote(text)
-          setSideOpen(true)
-          toast.error(features("sideBusy"))
-        } else if (
-          !askSide(features("verifyPrompt", { quote: text }), "verification")
-        ) {
-          setSideQuote(text)
-          setSideOpen(true)
-        }
+    (text: string, verify: boolean, source?: ReplyAnchor) => {
+      if (verify && source) {
+        if (
+          !askSide(features("verifyPrompt", { quote: text }), "verification", {
+            source,
+            quote: text,
+          })
+        )
+          toast.error(
+            features(sideQuestion.running ? "sideBusy" : "checkUnavailable")
+          )
       } else {
-        setSideQuote(text)
-        setSideOpen(true)
+        discussSelection(text, source)
       }
     },
-    [askSide, features, setSideOpen, setSideQuote, sideQuestion.running]
+    [askSide, discussSelection, features, sideQuestion.running]
   )
   useEffect(() => {
     setPendingSideInject((pending) =>
@@ -3575,6 +3580,9 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const messageListNode = isVisible ? (
     <MessageListView
+      verificationEntries={
+        brandFeatures("side-question") ? verificationEntries : undefined
+      }
       onUiAsk={async (text) => {
         const accepted = await handleSend({
           blocks: [{ type: "text", text }],
@@ -4555,10 +4563,12 @@ export function ConversationDetailPanel() {
             {t("copyText")}
           </ContextMenuItem>
           <ContextMenuSeparator />
-          {visible("conversations.new") && (<ContextMenuItem onSelect={handleNewConversation}>
-            <SquarePen className="h-4 w-4" />
-            {t("newConversation")}
-          </ContextMenuItem>)}
+          {visible("conversations.new") && (
+            <ContextMenuItem onSelect={handleNewConversation}>
+              <SquarePen className="h-4 w-4" />
+              {t("newConversation")}
+            </ContextMenuItem>
+          )}
           <ContextMenuSub>
             <ContextMenuSubTrigger disabled={!canExport}>
               <Download className="h-4 w-4" />

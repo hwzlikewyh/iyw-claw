@@ -1,3 +1,12 @@
+export interface ReplyAnchor {
+  messageId: string
+  nativeId?: string
+  promptId?: string
+  fingerprint: string
+  start: number
+  end: number
+}
+
 export interface SideQuestionRequest {
   sessionId: string
   action: "capabilities" | "ask" | "cancel"
@@ -7,6 +16,7 @@ export interface SideQuestionRequest {
     question: string
     purpose: "discussion" | "verification"
     thread: string
+    source?: ReplyAnchor
   }
 }
 
@@ -21,6 +31,8 @@ export interface SideQuestionResult {
 }
 
 export interface SideQuestionEntry {
+  saveFailed?: boolean
+  source?: ReplyAnchor
   thread?: string
   purpose?: "verification" | "discussion"
   id: string

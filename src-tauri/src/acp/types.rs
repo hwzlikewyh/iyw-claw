@@ -866,8 +866,7 @@ pub struct ForkResultInfo {
     pub edit_send_blocks: Option<Vec<PromptInputBlock>>,
     pub forked_session_id: String,
     pub original_session_id: String,
-    /// DB id of the sibling conversation row that backend created to preserve
-    /// the pre-fork (S1) history. The current connection's conversation row
-    /// (still bound in `SessionState`) gets re-pointed to S2 in the same call.
-    pub sibling_conversation_id: i32,
+    /// 仅显式分叉时返回保存源历史的会话行 ID。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sibling_conversation_id: Option<i32>,
 }

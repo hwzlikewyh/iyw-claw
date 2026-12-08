@@ -133,7 +133,7 @@ pub mod session_info;
 mod session_recovery;
 pub mod session_state;
 pub mod side_question;
-mod side_transcript;
+pub(crate) mod side_transcript;
 pub mod skill_package;
 pub mod skill_routing;
 pub(crate) mod skill_tree_hash;

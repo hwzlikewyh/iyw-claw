@@ -2834,13 +2834,7 @@ impl ConnectionManager {
             .map_err(|_| AcpError::ProcessExited)
     }
 
-    /// Fork the agent's session and persist the resulting two-row layout in
-    /// one backend call: the current row gets re-pointed at S2 (the forked
-    /// session) with a `[Fork]` title prefix, and a freshly-created sibling
-    /// row preserves the pre-fork (S1) history at `PendingReview`. Frontend
-    /// no longer touches `external_id` or fork-related row creation —
-    /// the wire `ForkResultInfo` carries `sibling_conversation_id` for tab/UI
-    /// reconciliation.
+    /// 编辑重发沿用当前会话；主动分叉时另存源会话。
     pub async fn fork_session(
         &self,
         db: &AppDatabase,
@@ -2969,6 +2963,12 @@ impl ConnectionManager {
                     .map_err(AcpError::from_capability_error)?;
                 crate::commands::iyw_account::iyw_account_ensure_can_consume_core(&db.conn).await
                     .map_err(|error| AcpError::protocol(error.to_string()))?;
+                // 首次打开导入的历史行可能尚无源段，编辑前将其登记，避免再次导入时多出一行。
+                let source = state_arc.read().await.external_id.clone()
+                    .ok_or_else(|| AcpError::protocol("当前会话尚未就绪"))?;
+                crate::db::service::conversation_session_segment_service::ensure_edit_source(
+                    &db.conn, conversation_id, &source,
+                ).await.map_err(|error| AcpError::protocol(error.to_string()))?;
             }
             (Some(point), replacement)
         } else {
@@ -3018,8 +3018,8 @@ impl ConnectionManager {
                 let sibling_id = Self::persist_fork_outcome(
                     &db_conn,
                     conversation_id,
-                    forked_session_id.clone(),
-                    original_session_id.clone(),
+                    (&original_session_id, &forked_session_id),
+                    replacement.is_none(),
                 )
                 .await?;
 
@@ -3029,25 +3029,18 @@ impl ConnectionManager {
                     .fork_reconnect
                     .confirm(forked_session_id.clone());
 
-                // Fork mutates the sidebar in two ways the rest of the system
-                // never sees otherwise: the current row's title (`[Fork] …`) and
-                // external_id (→ S2) changed, and a brand-new sibling row now
-                // exists (external_id S1, PendingReview). The current row goes
-                // through the shared title coordinator so its sidebar and chat
-                // topic side effects cannot finish out of order with Agent,
-                // parser, or manual title changes.
+                // 当前行始终沿用原会话 ID；显式分叉才发布另一个侧栏条目。
                 let title_context = ConversationTitleContext {
                     conn: &db_conn,
                     emitter: &emitter,
                     chat_channel_manager: &chat_channel_manager,
                 };
                 conversation_title::notify_current(&title_context, conversation_id).await;
-                crate::commands::conversations::emit_conversation_upsert(
-                    &emitter, &db_conn, sibling_id,
-                )
-                .await;
+                if let Some(id) = sibling_id {
+                    crate::commands::conversations::emit_conversation_upsert(&emitter, &db_conn, id).await;
+                }
 
-                // 将原历史保留在旧会话，编辑后的首条输入与定位操作共用同一把锁。
+                // 编辑后的输入与原生历史切换共用同一把锁。
                 let edit_send_blocks = replacement.clone();
                 let edit_send_error = if let Some(blocks) = replacement {
                     let db = AppDatabase { conn: db_conn.clone() };
@@ -3090,7 +3083,7 @@ impl ConnectionManager {
         }
     }
 
-    /// Persist the two-row fork layout in one transaction.
+    /// 在同一事务内切换原生历史，并按请求决定是否保留独立会话。
     ///
     /// SQLite transactions start deferred, so the opening statement must be a
     /// write. Claiming the live row first avoids promoting a stale read snapshot
@@ -3098,28 +3091,24 @@ impl ConnectionManager {
     async fn persist_fork_outcome(
         db_conn: &DatabaseConnection,
         conversation_id: i32,
-        forked_session_id: String,
-        original_session_id: String,
-    ) -> Result<i32, AcpError> {
-        use sea_orm::sea_query::Expr;
-        use sea_orm::{ColumnTrait, ConnectionTrait, QueryFilter};
+        (original_session_id, forked_session_id): (&str, &str),
+        create_sibling: bool,
+    ) -> Result<Option<i32>, AcpError> {
+        use sea_orm::ConnectionTrait;
 
+        let original_session_id = original_session_id.to_owned();
+        let forked_session_id = forked_session_id.to_owned();
         db_conn
-            .transaction::<_, i32, sea_orm::DbErr>(|txn| {
+            .transaction::<_, Option<i32>, sea_orm::DbErr>(|txn| {
                 Box::pin(async move {
-                    let now = chrono::Utc::now();
-                    let claimed = conversation::Entity::update_many()
-                        .col_expr(conversation::Column::UpdatedAt, Expr::value(now))
-                        .filter(conversation::Column::Id.eq(conversation_id))
-                        .filter(conversation::Column::DeletedAt.is_null())
-                        .exec(txn)
-                        .await?;
-                    if claimed.rows_affected == 0 {
-                        return Err(sea_orm::DbErr::Custom(format!(
-                            "conversation {conversation_id} not found or already deleted"
-                        )));
+                    crate::db::service::conversation_session_segment_transition::persist_fork(
+                        txn, conversation_id, (&original_session_id, &forked_session_id),
+                    ).await.map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+                    // 编辑只切换当前行的原生历史；只有用户主动分叉才创建侧栏副本。
+                    if !create_sibling {
+                        return Ok(None);
                     }
-
+                    let now = chrono::Utc::now();
                     let current = conversation::Entity::find_by_id(conversation_id)
                         .one(txn)
                         .await?
@@ -3165,9 +3154,6 @@ impl ConnectionManager {
                     if let Some(ref clean) = clean_title {
                         active.title = Set(Some(format!("[Fork] {clean}")));
                     }
-                    crate::db::service::conversation_session_segment_transition::persist_fork(
-                        txn, conversation_id, (&original_session_id, &forked_session_id),
-                    ).await.map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
                     active.updated_at = Set(now);
                     active.update(txn).await?;
 
@@ -3200,7 +3186,7 @@ impl ConnectionManager {
                     txn.execute_raw(sea_orm::Statement::from_sql_and_values(sea_orm::DbBackend::Sqlite,
                         "INSERT OR IGNORE INTO intelligent_ui_state (conversation_id,turn_id,block_id,source_hash,state_json,revision,updated_at) SELECT ?,turn_id,block_id,source_hash,state_json,revision,updated_at FROM intelligent_ui_state WHERE conversation_id=?",
                         [inserted.id.into(), conversation_id.into()])).await?;
-                    Ok(inserted.id)
+                    Ok(Some(inserted.id))
                 })
             })
             .await

@@ -1524,6 +1524,7 @@ mod tauri_app {
                 conversations::import_local_conversations,
                 conversations::get_folder_conversation,
                 crate::commands::conversation_share::conversation_share_action,
+                conversations::get_conversation_verifications,
                 conversations::get_conversation_context_primer,
                 conversations::get_conversation_continuation_primer,
                 conversations::list_folders,

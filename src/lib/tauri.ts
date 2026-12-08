@@ -168,7 +168,7 @@ export async function acpCancel(connectionId: string): Promise<void> {
 export interface ForkResult {
   forkedSessionId: string
   originalSessionId: string
-  siblingConversationId: number
+  siblingConversationId?: number
 }
 
 export async function acpFork(

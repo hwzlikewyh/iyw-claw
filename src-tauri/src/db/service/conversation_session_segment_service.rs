@@ -87,6 +87,25 @@ async fn legacy_forks(
         .collect()
 }
 
+pub async fn ensure_edit_source(
+    conn: &DatabaseConnection, conversation_id: i32, source: &str,
+) -> Result<(), DbError> {
+    let txn = crate::db::begin_sqlite_write(conn).await?;
+    let row = conversation::Entity::find_by_id(conversation_id)
+        .one(&txn).await?.ok_or_else(|| DbError::NotFound(format!("conversation {conversation_id}")))?;
+    if row.external_id.as_deref() != Some(source) {
+        return Err(DbError::Validation("conversation changed before editing".into()));
+    }
+    // 旧版显式分叉的副本可能通过另一行的历史段持有同一个原生 ID。
+    let known = segment::Entity::find().filter(segment::Column::ExternalId.eq(source))
+        .filter(segment::Column::AgentType.eq(row.agent_type)).one(&txn).await?;
+    if known.is_none() {
+        ensure_active(&txn, conversation_id, source).await?;
+    }
+    txn.commit().await?;
+    Ok(())
+}
+
 pub async fn ensure_active<C: ConnectionTrait>(
     conn: &C,
     conversation_id: i32,
