@@ -6,6 +6,22 @@ use std::time::{Duration, Instant};
 
 const WIDTH_TIME: Duration = Duration::from_millis(180);
 const LAYER_TIME: Duration = Duration::from_millis(150);
+
+pub(crate) fn highlighted_text(
+    text: SharedString,
+    (base, shine): (Hsla, Hsla),
+    intensity: impl Fn(f32) -> f32,
+) -> StyledText {
+    let count = text.chars().count() as f32;
+    let highlights = text.char_indices().enumerate().filter_map(|(index, (start, ch))| {
+        let light = intensity((index as f32 + 0.5) / count).clamp(0., 1.);
+        (light > 0.).then(|| {
+            let color = base.blend(shine.opacity(light));
+            (start..start + ch.len_utf8(), HighlightStyle { color: Some(color), ..Default::default() })
+        })
+    });
+    StyledText::new(text.clone()).with_highlights(highlights)
+}
 pub const EXPANDED_OFFSET: f32 = 4.0;
 pub(crate) const DIALOG_TIME: Duration = Duration::from_millis(100);
 pub(crate) const FORM_ENTRANCE: gpui_kit::component::dialog::DialogEntrance =

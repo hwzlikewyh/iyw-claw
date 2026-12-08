@@ -88,20 +88,11 @@ impl Workspace {
 }
 
 fn painted_hint(text: &'static str, phase: f32, muted: Hsla, foreground: Hsla) -> StyledText {
-    let count = text.chars().count() as f32;
     let position = 1.2 * (1.0 - 2.0 * phase);
-    let highlights = text.char_indices().enumerate().map(|(index, (start, ch))| {
-        let location = ((index as f32 + 0.5) / count + 1.2 * position) / 2.2;
-        let light = ((location - 0.2) / 0.3)
-            .min((0.8 - location) / 0.3)
-            .clamp(0.0, 1.0);
-        let style = HighlightStyle {
-            color: Some(muted.blend(foreground.opacity(light))),
-            ..Default::default()
-        };
-        (start..start + ch.len_utf8(), style)
-    });
-    StyledText::new(text).with_highlights(highlights)
+    crate::motion::highlighted_text(text.into(), (muted, foreground), |offset| {
+        let location = (offset + 1.2 * position) / 2.2;
+        ((location - 0.2) / 0.3).min((0.8 - location) / 0.3)
+    })
 }
 
 impl Render for ComposerField {

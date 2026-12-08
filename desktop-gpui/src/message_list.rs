@@ -116,9 +116,10 @@ impl Workspace {
         if self.reading_history && !self.streaming {
             let control = Button::new("return-latest")
                 .outline()
+                .size_8()
+                .p_0()
                 .rounded_full()
                 .accessibility_label("查看最新回复")
-                .label("查看最新回复")
                 .icon(gpui_kit::component::IconName::ArrowDown)
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.history.layout.set_follow_mode(FollowMode::Tail);

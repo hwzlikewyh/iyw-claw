@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import { ArrowDown } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { cn } from "@/lib/utils"
 import { useStickToBottomContext } from "use-stick-to-bottom"
 import { useConversationActivityVisibility } from "./conversation-activity-visibility"
 
@@ -37,15 +38,19 @@ export function ConversationProgressButton(props: ProgressButtonProps) {
   return (
     <button
       type="button"
+      aria-label={t(unreadProgress ? "newProgress" : "returnLatest")}
       onClick={() => {
         setUnreadProgress(false)
         if (props.onReturnToReply) props.onReturnToReply()
         else void scrollToBottom()
       }}
-      className="conversation-progress-button absolute bottom-3 left-1/2 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border bg-background/95 px-3 py-2 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className={cn(
+        "conversation-progress-button absolute bottom-3 left-1/2 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center justify-center rounded-full border bg-background/95 text-xs shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        unreadProgress ? "gap-2 px-3 py-2" : "size-8"
+      )}
     >
       <ArrowDown aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>{t(unreadProgress ? "newProgress" : "returnLatest")}</span>
+      {unreadProgress && <span>{t("newProgress")}</span>}
     </button>
   )
 }
