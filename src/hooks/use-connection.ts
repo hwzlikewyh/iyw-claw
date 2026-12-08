@@ -59,6 +59,7 @@ export interface UseConnectionReturn {
   promptCapabilities: PromptCapabilitiesInfo
   supportsFork: boolean
   selectorsReady: boolean
+  replacementPending: boolean
   hasCachedSelectors: boolean
   sessionId: string | null
   /** The working directory the live connection was established with (null when
@@ -210,6 +211,15 @@ export function useConnection(contextKey: string): UseConnectionReturn {
     cache.stable = raw
     return raw
   }, [store, contextKey])
+  const getReplacing = useCallback(
+    () => store.isReplacing(contextKey),
+    [store, contextKey]
+  )
+  const replacementPending = useSyncExternalStore(
+    subscribe,
+    getReplacing,
+    getReplacing
+  )
   const connection = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
   const connectionId = connection?.connectionId ?? null
@@ -351,6 +361,7 @@ export function useConnection(contextKey: string): UseConnectionReturn {
       promptCapabilities,
       supportsFork,
       selectorsReady,
+      replacementPending,
       hasCachedSelectors,
       sessionId,
       connectedWorkingDir,
@@ -396,6 +407,7 @@ export function useConnection(contextKey: string): UseConnectionReturn {
       promptCapabilities,
       supportsFork,
       selectorsReady,
+      replacementPending,
       hasCachedSelectors,
       sessionId,
       connectedWorkingDir,

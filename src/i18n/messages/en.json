@@ -969,6 +969,7 @@
     "incomplete": "Some conversations could not be loaded. Please retry."
   },
   "ConversationFeatures": {
+    "editHistoryPending": "This message is not available in the saved history yet. Please retry.",
     "editUnavailable": "Native edit and resend is unavailable for this message: Yuanshan cannot fork before its first message; some attachments cannot be restored.",
     "selectionActions": "Selected text actions",
     "verification": "Verification",
