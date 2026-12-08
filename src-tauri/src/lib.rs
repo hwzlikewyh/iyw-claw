@@ -2066,6 +2066,7 @@ mod tauri_app {
                 file_io::save_text_file,
                 file_io::open_local_path,
                 remote_image_commands::fetch_remote_image,
+                chat_image_commands::preview::read_chat_image_preview,
                 display_asset_commands::read_display_asset,
                 browser_commands::browser_get_state,
                 browser_commands::browser_set_visibility,

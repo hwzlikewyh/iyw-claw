@@ -26,8 +26,26 @@ export async function fetchRemoteImageBlob(url: string): Promise<Blob> {
 async function fetchDesktopImage(url: string): Promise<Blob> {
   const { invoke } = await import("@tauri-apps/api/core")
   const raw = await invoke<RawBinary>("fetch_remote_image", { url })
+  const blob = desktopImageBlob(raw)
+  if (!blob) throw new Error("Remote image is empty")
+  return blob
+}
+
+export async function readChatImagePreview(
+  conversationId: number,
+  uri: string
+) {
+  const { invoke } = await import("@tauri-apps/api/core")
+  const raw = await invoke<RawBinary>("read_chat_image_preview", {
+    conversationId,
+    uri,
+  })
+  return desktopImageBlob(raw)
+}
+
+function desktopImageBlob(raw: RawBinary): Blob | null {
   const bytes = normalizeBytes(raw)
-  if (bytes.byteLength === 0) throw new Error("Remote image is empty")
+  if (bytes.byteLength === 0) return null
   return new Blob([bytes as BlobPart], { type: detectMimeType(bytes) })
 }
 
