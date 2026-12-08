@@ -568,7 +568,7 @@ pub async fn get_folder_conversation_core(
         .map_err(AppCommandError::from)?;
     let segment_specs =
         super::history_read::read(conn, conversation_id, || {
-            conversation_session_segment_service::list_for_conversation(conn, conversation_id)
+            conversation_session_segment_service::visible_history(conn, &summary)
         })
             .await
             .map_err(AppCommandError::from)?
@@ -578,7 +578,6 @@ pub async fn get_folder_conversation_core(
                     (
                         segment.id,
                         external_id,
-                        segment.history_mode == "full_fork",
                         segment.status == conversation_session_segment_service::STATUS_ACTIVE,
                     )
                 })
@@ -733,7 +732,7 @@ pub async fn get_folder_conversation_core(
 
 fn load_segmented_conversation(
     agent_type: AgentType,
-    segments: Vec<(i32, String, bool, bool)>,
+    segments: Vec<(i32, String, bool)>,
 ) -> Result<
     (
         Vec<MessageTurn>,
@@ -750,7 +749,7 @@ fn load_segmented_conversation(
     let mut stats = None;
     let mut title = None;
     let mut watermark = None;
-    for (segment_id, external_id, full_fork, active) in segments {
+    for (segment_id, external_id, active) in segments {
         let detail = match parser.get_conversation(&external_id) {
             Ok(detail) => detail,
             Err(crate::parsers::ParseError::ConversationNotFound(_)) if !active => {
@@ -763,10 +762,6 @@ fn load_segmented_conversation(
             }
             Err(error) => return Err(parse_error_to_app_error(error)),
         };
-        if full_fork {
-            turns.clear();
-            seen.clear();
-        }
         for turn in detail.turns {
             if seen.insert((segment_id, turn.id.clone())) {
                 turns.push(turn);

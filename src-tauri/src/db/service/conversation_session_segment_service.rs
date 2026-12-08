@@ -8,6 +8,7 @@ use crate::db::entities::{conversation, conversation_session_segment as segment}
 use crate::db::error::DbError;
 
 pub const MODE_ROOT: &str = "root";
+pub const MODE_FULL_FORK: &str = "full_fork";
 pub const MODE_CONTINUATION: &str = "continuation";
 pub const STATUS_PENDING: &str = "pending";
 pub const STATUS_ACTIVE: &str = "active";
@@ -23,6 +24,67 @@ pub async fn list_for_conversation(
         .order_by_asc(segment::Column::Ordinal)
         .all(conn)
         .await?)
+}
+
+/// 原生分叉包含源会话到编辑点的历史。替换对应的源段，保留更早的独立续聊段。
+pub async fn visible_history(
+    conn: &DatabaseConnection,
+    summary: &crate::models::DbConversationSummary,
+) -> Result<Vec<segment::Model>, DbError> {
+    let mut segments = list_for_conversation(conn, summary.id).await?;
+    segments.retain(|s| s.external_id.is_some());
+    let Some(end) = segments
+        .iter()
+        .rposition(|s| s.external_id == summary.external_id)
+    else {
+        return Ok(Vec::new());
+    };
+    segments.truncate(end + 1);
+    if segments.iter().any(|s| {
+        s.history_mode == MODE_CONTINUATION && s.recovery_attempt_id.starts_with("transition:")
+    }) {
+        let legacy = legacy_forks(conn, summary.id).await?;
+        for segment in &mut segments {
+            if legacy.contains(&segment.id) {
+                segment.history_mode = MODE_FULL_FORK.into();
+            }
+        }
+    }
+    let replaced: std::collections::HashSet<_> = segments
+        .iter()
+        .filter(|s| s.history_mode == MODE_FULL_FORK)
+        .filter_map(|s| s.predecessor_id)
+        .collect();
+    segments.retain(|s| !replaced.contains(&s.id));
+    Ok(segments)
+}
+
+// 0.1.428 的分叉事务为父原生会话创建了独立的同目录会话行，续聊恢复没有这条记录。
+async fn legacy_forks(
+    conn: &DatabaseConnection,
+    conversation_id: i32,
+) -> Result<std::collections::HashSet<i32>, DbError> {
+    let statement = sea_orm::Statement::from_sql_and_values(
+        sea_orm::DbBackend::Sqlite,
+        r#"
+        SELECT child.id FROM conversation_session_segment child
+        JOIN conversation_session_segment parent ON parent.id = child.predecessor_id
+        JOIN conversation active ON active.id = child.conversation_id
+        WHERE child.conversation_id = ? AND parent.conversation_id = active.id
+          AND child.history_mode = 'continuation'
+          AND child.recovery_attempt_id = 'transition:' || active.id || ':' || child.external_id
+          AND EXISTS (SELECT 1 FROM conversation sibling
+                      WHERE sibling.id > active.id AND sibling.folder_id = active.folder_id
+                        AND sibling.agent_type = parent.agent_type AND sibling.parent_id IS NULL
+                        AND sibling.external_id = parent.external_id AND sibling.title_summary_attempted = 1)
+    "#,
+        [conversation_id.into()],
+    );
+    conn.query_all_raw(statement)
+        .await?
+        .into_iter()
+        .map(|row| row.try_get("", "id").map_err(Into::into))
+        .collect()
 }
 
 pub async fn ensure_active<C: ConnectionTrait>(

@@ -114,30 +114,35 @@ struct ReceiptScope {
     model: Option<String>,
 }
 
-pub(super) fn belongs_to_sessions(payload: &str, sessions: &[String]) -> bool {
-    serde_json::from_str::<ReceiptScope>(payload)
-        .is_ok_and(|scope| scope.session_id.is_none_or(|id| sessions.contains(&id)))
+pub(super) struct VisibleSessions {
+    current_id: Option<String>,
+    segments: Vec<crate::db::entities::conversation_session_segment::Model>,
+}
+
+impl VisibleSessions {
+    pub(super) fn includes(&self, row: &agent_input_outbox::Model) -> bool {
+        use super::conversation_session_segment_service::MODE_FULL_FORK;
+        let Ok(scope) = serde_json::from_str::<ReceiptScope>(&row.payload_json) else {
+            return false;
+        };
+        if let Some(id) = scope.session_id.as_deref() {
+            return self.current_id.as_deref() == Some(id)
+                || self.segments.iter().any(|s| s.external_id.as_deref() == Some(id));
+        }
+        // 旧回执无原生会话 ID。分叉后只显示创建于当前可见会话段的输入。
+        !self.segments.iter().any(|s| s.history_mode == MODE_FULL_FORK)
+            || self.segments.iter().any(|s| s.created_at <= row.created_at
+                && s.closed_at.is_none_or(|end| row.created_at < end))
+    }
 }
 
 pub(super) async fn visible_sessions(
     conn: &DatabaseConnection,
     conversation_id: i32,
-) -> Result<Vec<String>, DbError> {
+) -> Result<VisibleSessions, DbError> {
     let summary = super::conversation_service::get_by_id(conn, conversation_id).await?;
-    let segments =
-        super::conversation_session_segment_service::list_for_conversation(conn, conversation_id)
-            .await?;
-    let start = segments
-        .iter()
-        .rposition(|segment| segment.history_mode == "full_fork" && segment.external_id.is_some())
-        .unwrap_or(0);
-    let mut sessions = segments
-        .into_iter()
-        .skip(start)
-        .filter_map(|segment| segment.external_id)
-        .collect::<Vec<_>>();
-    sessions.extend(summary.external_id);
-    Ok(sessions)
+    let segments = super::conversation_session_segment_service::visible_history(conn, &summary).await?;
+    Ok(VisibleSessions { current_id: summary.external_id, segments })
 }
 
 pub async fn fail_dispatch(
@@ -187,7 +192,7 @@ pub async fn list_history(
         .all(conn)
         .await?;
     rows.into_iter()
-        .filter(|row| belongs_to_sessions(&row.payload_json, &sessions))
+        .filter(|row| sessions.includes(row))
         .map(|row| {
             let model = serde_json::from_str::<ReceiptScope>(&row.payload_json)
                 .ok().and_then(|scope| scope.model);

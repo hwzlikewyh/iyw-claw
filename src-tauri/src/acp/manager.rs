@@ -3165,7 +3165,9 @@ impl ConnectionManager {
                     if let Some(ref clean) = clean_title {
                         active.title = Set(Some(format!("[Fork] {clean}")));
                     }
-                    active.external_id = Set(Some(forked_session_id));
+                    crate::db::service::conversation_session_segment_transition::persist_fork(
+                        txn, conversation_id, (&original_session_id, &forked_session_id),
+                    ).await.map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
                     active.updated_at = Set(now);
                     active.update(txn).await?;
 
