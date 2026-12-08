@@ -3,6 +3,7 @@
 import { FolderPlus, Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { cn } from "@/lib/utils"
 import { useProjectActions } from "./use-new-project"
 
@@ -17,6 +18,7 @@ export function NewFolderDropdown({
 }) {
   const t = useTranslations("SidebarDesign")
   const { pending, addProject } = useProjectActions()
+  if (!useBrandVisibility()("projects.add")) return null
   return (
     <Button
       variant={showLabel ? "outline" : "ghost"}

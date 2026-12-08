@@ -1368,7 +1368,7 @@
     "updateError": "更新异常：{message}",
     "checking": "检查中...",
     "checkUpdate": "检查更新",
-    "updating": "升级中...",
+    "updating": "更新中",
     "downloading": "下载中...",
     "upgradeTo": "升级到 v{version}",
     "viewRelease": "查看 v{version} 发布",

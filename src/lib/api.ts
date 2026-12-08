@@ -1,3 +1,4 @@
+import { brandVisible } from "./brand-visibility"
 import { APP_NAME } from "@/lib/brand"
 import { referenceToMarkdown } from "@/components/chat/composer/reference-text"
 import { parseFusionFileReference } from "@/components/chat/composer/reference-uri"
@@ -2401,6 +2402,7 @@ export async function openSettingsWindow(
   section?: SettingsSection,
   options?: OpenSettingsDialogOptions
 ): Promise<void> {
+  if (!brandVisible("settings")) return
   const normalizedSection = normalizeSettingsSection(section)
   if (!isDesktop() && requestSettingsDialog(normalizedSection, options)) return
 

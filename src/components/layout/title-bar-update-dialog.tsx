@@ -34,7 +34,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { openUrl } from "@/lib/platform"
-import type { AppUpdateState } from "@/lib/updater"
+import { usesTauriUpdater, type AppUpdateState } from "@/lib/updater"
+import { DesktopUpdateProgress, useDesktopUpdateProgress } from "./desktop-update-progress"
 import { cn } from "@/lib/utils"
 
 const LATEST_RELEASE_URL =
@@ -264,6 +265,11 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
   const visibleUpdate = dialog.checkErrorKind
     ? null
     : getVisibleUpdate(update.state, dialog.details)
+  const desktop = usesTauriUpdater()
+  const value = useDesktopUpdateProgress(update.state, desktop)
+  if (desktop && ["downloading", "verifying", "installing", "ready_to_restart"].includes(update.state.status)) {
+    return <DesktopUpdateProgress value={value} restart={<UpdateAction update={update} dialog={dialog} />} />
+  }
   return (
     <DialogContent className="max-w-lg rounded-lg">
       <DialogHeader>

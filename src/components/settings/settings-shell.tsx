@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { APP_NAME } from "@/lib/brand"
 
 import {
@@ -263,6 +264,7 @@ export function SettingsShell({
   updateDocumentTitle = true,
 }: SettingsShellProps) {
   const t = useTranslations("SettingsShell")
+  const visible = useBrandVisibility()
   const pathname = usePathname()
   const router = useRouter()
   const normalizedPathname = normalizeSettingsNavPath(activePath ?? pathname)
@@ -313,14 +315,22 @@ export function SettingsShell({
   // Filter groups by search query
   const filteredGroups = useMemo<SettingsNavGroup[]>(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return NAV_GROUPS_BASE
     return NAV_GROUPS_BASE.map((group) => ({
       ...group,
       items: group.items.filter((item) =>
-        t(`nav.${item.labelKey}`).toLowerCase().includes(q)
+        visible("settings." + item.href.split("/").pop()) && t(`nav.${item.labelKey}`).toLowerCase().includes(q)
       ),
     })).filter((group) => group.items.length > 0)
-  }, [search, t])
+  }, [search, t, visible])
+
+  const allowed = visible("settings." + normalizedPathname.split("/").pop())
+  useEffect(() => {
+    if (allowed) return
+    const next = SETTINGS_NAV_ITEMS.find(item => visible("settings." + item.href.split("/").pop()))
+    if (next) navigateTo(next.href)
+    else if (onBack) onBack()
+    else void returnToWorkspace(href => router.replace(href))
+  }, [allowed, visible, navigateTo, onBack, router])
 
   const navContent = (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
@@ -478,7 +488,7 @@ export function SettingsShell({
           key={normalizedPathname}
           className="min-h-0 min-w-0 flex-1 overflow-hidden animate-in fade-in-0 slide-in-from-bottom-1 duration-150"
         >
-          {children}
+          {allowed && children}
         </section>
       </div>
 

@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import {
   createContext,
   useCallback,
@@ -65,7 +66,9 @@ interface AuxPanelProviderProps {
 export function AuxPanelProvider({ children }: AuxPanelProviderProps) {
   const storageKey = STORAGE_KEY
   const { activeFolderId } = useActiveFolder()
-  const [isOpen, setIsOpen] = useState(DEFAULT_IS_OPEN)
+  const allowed = useBrandVisibility()("aux-panel")
+  const [requestedOpen, setIsOpen] = useState(DEFAULT_IS_OPEN)
+  const isOpen = allowed && requestedOpen
   const [width, setWidthState] = useState(DEFAULT_WIDTH)
   const [restored, setRestored] = useState(false)
   const [activeTab, setActiveTab] = useState<AuxPanelTab>("home")

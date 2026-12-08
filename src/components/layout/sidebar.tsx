@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import {
   useCallback,
   useEffect,
@@ -54,6 +55,7 @@ export function Sidebar() {
   const td = useTranslations("SidebarDesign")
   const tTitleBar = useTranslations("Folder.folderTitleBar")
   const { isOpen, toggle, width } = useSidebarContext()
+  const visible = useBrandVisibility()
   const { newConversation } = useProjectActions()
   const isMac = useIsMac()
   const { shortcuts } = useShortcutSettings()
@@ -143,12 +145,12 @@ export function Sidebar() {
             </span>
           </div>
           <div className="grid shrink-0 gap-2 px-3 pb-4 pt-1">
-            <SidebarNavButton
+            {visible("conversations.new") && <SidebarNavButton
               icon={SquarePen}
               label={t("newChat")}
               onClick={handleNewConversation}
               tone="primary"
-            />
+            />}
             <SidebarProjectActions />
           </div>
           <SidebarWorkbench />
@@ -223,12 +225,12 @@ export function Sidebar() {
         >
           <div className="h-14 w-full shrink-0" />
           <div className="flex shrink-0 flex-col items-center gap-2 py-2">
-            <SidebarRailButton
+            {visible("conversations.new") && <SidebarRailButton
               icon={SquarePen}
               label={t("newChat")}
               onClick={handleNewConversation}
               tone="primary"
-            />
+            />}
             <SidebarProjectActions compact />
           </div>
           <SidebarWorkbench compact />

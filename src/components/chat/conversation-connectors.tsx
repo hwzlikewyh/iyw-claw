@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useEffect, useRef, useState } from "react"
 import { Link2, Loader2, Search, Settings2 } from "lucide-react"
 import { ComposerSourceIcon } from "./composer-source-chip"
@@ -140,6 +141,7 @@ export function ConversationConnectorMenu({
     data?.connectors.filter((item) =>
       item.name.toLocaleLowerCase().includes(normalizedQuery)
     ) ?? []
+  const visible = useBrandVisibility()
   return (
     <DropdownMenuSub
       open={open}
@@ -276,7 +278,7 @@ export function ConversationConnectorMenu({
           </div>
         )}
         <DropdownMenuSeparator />
-        <DropdownMenuItem
+        {visible("skills") && visible("settings.connectors") && (<DropdownMenuItem
           className="shrink-0"
           onSelect={() => {
             setOpen(false)
@@ -285,7 +287,7 @@ export function ConversationConnectorMenu({
         >
           <Settings2 className="size-4" />
           {t("market")}
-        </DropdownMenuItem>
+        </DropdownMenuItem>)}
       </DropdownMenuSubContent>
       <ConnectorMigrationDialog
         open={pendingMigration !== null}

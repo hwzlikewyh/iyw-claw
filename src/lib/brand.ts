@@ -1,4 +1,10 @@
+export type BrandPolicy = {
+  brandId: string
+  revisionId: string
+  hiddenFeatures: string[]
+}
 type InstalledBrand = {
+  policy?: BrandPolicy | null
   brandId: string
   displayName: string
   logoUrl?: string | null

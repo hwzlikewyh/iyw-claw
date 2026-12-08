@@ -1,7 +1,7 @@
 "use client"
 
 import { useNativePromptSuggestion } from "@/hooks/use-native-prompt-suggestion"
-
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { PersistentTaskStrip } from "@/components/chat/persistent-task-strip"
 import { buildVirtualConversationId } from "@/lib/conversation-window-state"
 import type { RuntimeTask } from "@/lib/runtime-tasks"
@@ -977,9 +977,11 @@ const ConversationTabView = memo(function ConversationTabView({
   const sideInject =
     pendingSideInject?.scope === sideScope ? pendingSideInject.content : null
   const consumeSideInject = useCallback(() => setPendingSideInject(null), [])
-  const sideEligible =
+  const brandFeatures = useBrandVisibility()
+  const eligibleAgent =
     !conn.isViewer &&
     (selectedAgent === "claude_code" || selectedAgent === "codex")
+  const sideEligible = eligibleAgent && brandFeatures("side-question")
   const sideQuestion = useSideQuestion(
     conn.connectionId,
     connSessionId,
@@ -988,7 +990,7 @@ const ConversationTabView = memo(function ConversationTabView({
   useNativePromptSuggestion({
     connectionId: conn.connectionId,
     sessionId: connSessionId,
-    enabled: sideEligible && isVisible,
+    enabled: eligibleAgent && brandFeatures("suggest") && isVisible,
     receive: (text) =>
       setPendingSideInject((pending) =>
         pending && !pending.content.suggestion
@@ -4136,6 +4138,7 @@ export function ConversationDetailPanel() {
   } = useTabActions()
   const isMobile = useIsMobile()
   const { isConversations } = useWorkbenchRoute()
+  const visible = useBrandVisibility()
   const { newConversation } = useProjectActions()
   const { disconnect: disconnectByKey } = useAcpActions()
   const { addTask, updateTask } = useTaskContext()
@@ -4552,10 +4555,10 @@ export function ConversationDetailPanel() {
             {t("copyText")}
           </ContextMenuItem>
           <ContextMenuSeparator />
-          <ContextMenuItem onSelect={handleNewConversation}>
+          {visible("conversations.new") && (<ContextMenuItem onSelect={handleNewConversation}>
             <SquarePen className="h-4 w-4" />
             {t("newConversation")}
-          </ContextMenuItem>
+          </ContextMenuItem>)}
           <ContextMenuSub>
             <ContextMenuSubTrigger disabled={!canExport}>
               <Download className="h-4 w-4" />

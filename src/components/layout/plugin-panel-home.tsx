@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { ChevronRight, RefreshCw } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
@@ -27,15 +28,16 @@ export function PluginPanelHome({ panels }: { panels: Panels }) {
 function PluginListHeading({ refresh }: { refresh: () => void }) {
   const t = useTranslations("PluginPanels")
   const route = usePluginMarketNavigation()
+  const visible = useBrandVisibility()
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 px-2">
       <h2 className="w-full min-w-0 text-sm font-semibold @min-[320px]:w-auto @min-[320px]:flex-1">
         {t("apps")}
       </h2>
-      <Button variant="link" size="xs" onClick={route.openPluginMarket}>
+      {visible("skills") && (<Button variant="link" size="xs" onClick={route.openPluginMarket}>
         {t("all")}
         <ChevronRight className="size-3" />
-      </Button>
+      </Button>)}
       <Button
         variant="ghost"
         size="icon-xs"

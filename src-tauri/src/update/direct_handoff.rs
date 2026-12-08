@@ -192,6 +192,7 @@ pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result
     } else {
         "--update-mode"
     });
+    command.env("IYW_UPDATE_DISPLAY_PERCENT", crate::commands::app_update::update_display_percent().to_string());
     arguments(&mut command, task, update)?;
     let mut child = spawn_installer(&mut command, &ready)?;
     wait_ready(&mut child, &ready).await?;

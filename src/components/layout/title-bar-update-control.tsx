@@ -27,6 +27,7 @@ import {
   normalizeAppUpdateError,
   usesTauriUpdater,
 } from "@/lib/updater"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { cn } from "@/lib/utils"
 import { OPEN_APP_UPDATE_EVENT } from "./sidebar-update-event"
 
@@ -290,7 +291,9 @@ export function TitleBarUpdateControl({
 }: {
   mobile?: boolean
 }) {
+  const visible = useBrandVisibility()
   const update = useAppUpdate()
   if (!update) return null
+  if (!visible("updates")) return null
   return <TitleBarUpdateControlInner update={update} mobile={mobile} />
 }

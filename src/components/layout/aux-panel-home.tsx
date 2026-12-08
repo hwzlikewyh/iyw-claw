@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import type { ReactNode } from "react"
 import { FileDiff, FolderOpen, Globe2, SquareTerminal } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -112,6 +113,7 @@ function ChangesHomeAction({ enabled }: { enabled: boolean }) {
 function TerminalHomeAction({ enabled }: { enabled: boolean }) {
   const t = useTranslations("Folder.auxPanel")
   const { isOpen, toggle } = useTerminalContext()
+  if (!useBrandVisibility()("terminal")) return null
   return (
     <HomeAction
       label={t("openTerminal")}

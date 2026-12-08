@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useEffect, useState } from "react"
 import { useTranslations } from "next-intl"
 import { Loader2 } from "lucide-react"
@@ -21,12 +22,14 @@ export function AuxPanel({
 }: {
   railSlot?: HTMLElement | null
 }) {
+  const visible = useBrandVisibility()
   const { profile, status } = useIywAccount(),
     [revision, setRevision] = useState(0)
   useEffect(
     () => onTransportChange(() => setRevision((value) => value + 1)),
     []
   )
+  if (!visible("aux-panel")) return null
   return (
     <AuxWorkspace
       railSlot={railSlot}

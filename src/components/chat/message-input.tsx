@@ -1,5 +1,6 @@
 "use client"
 
+import { brandVisible, useBrandVisibility } from "@/lib/brand-visibility"
 import { useAccountChatRequestsBlocked } from "@/components/account/use-account-request-guard"
 import { useComposerSendGuard } from "@/hooks/use-composer-send-guard"
 import { reportSendEvent } from "@/lib/send-diagnostics"
@@ -965,6 +966,7 @@ export function MessageInput({
     },
     [tAttach]
   )
+  const visible = useBrandVisibility()
   const desktopMode = isDesktop()
   // Cached for the window's lifetime: `getActiveRemoteConnectionId()` is
   // configured once when a remote-workspace window is created and never
@@ -1202,7 +1204,7 @@ export function MessageInput({
 
   // 引用菜单按需读取文件；激活输入框只开放搜索，不预读整个工作区。
   const referenceSearch = useReferenceSearch({
-    defaultPath: defaultPath ?? null,
+    defaultPath: visible("composer.project") ? defaultPath ?? null : null,
     enabled: isActive,
     labels: referenceGroupLabels,
   })
@@ -2668,7 +2670,7 @@ export function MessageInput({
 
   const appendFilesFromInput = useCallback(
     async (files: File[]) => {
-      if (files.length === 0) return
+      if (!brandVisible("composer.files") || files.length === 0) return
       await appendFilesAsResources(files)
     },
     [appendFilesAsResources]
@@ -2685,7 +2687,7 @@ export function MessageInput({
       // image fallback below would otherwise fire a stray async clipboard read),
       // so let the editor's own text paste proceed. Real pastes always carry a
       // (non-null) DataTransfer, so this never short-circuits a genuine paste.
-      if (!event.clipboardData) return false
+      if (!brandVisible("composer.files") || !event.clipboardData) return false
       const files = filesFromClipboard(event.clipboardData)
       if (files.length > 0) {
         void appendFilesFromInput(files).catch((error) => {
@@ -3122,6 +3124,7 @@ export function MessageInput({
       editor.view.pasteText(text)
       return
     }
+    if (!brandVisible("composer.files")) return
     // No text — try a pasted image (screenshot), mirroring `handlePasteFiles`.
     try {
       const imageFiles = await imageFilesFromClipboardApi()
@@ -3298,6 +3301,7 @@ export function MessageInput({
       | { type: "leave" }
 
     const handlePayload = (payload: DragDropPayload) => {
+      if (!brandVisible("composer.files")) return
       const host = containerRef.current
       if (!host) return
       if (payload.type === "leave") {
@@ -4036,7 +4040,7 @@ export function MessageInput({
   }, [])
 
   const voice = useRealtimeVoiceInput({
-    enabled: desktopMode && !isEditingQueueItem,
+    enabled: visible("composer.voice") && desktopMode && !isEditingQueueItem,
     scopeKey: attachmentTabId ?? effectiveDraftStorageKey,
     onFinal: handleVoiceFinal,
     onAutoSend: sendCurrentDraft,
@@ -4216,7 +4220,7 @@ export function MessageInput({
       if (!hasDragFiles(event.dataTransfer)) return
       event.preventDefault()
       setDragActiveIfChanged(false)
-      if (disabled) return
+      if (disabled || !brandVisible("composer.files")) return
       const files = Array.from(event.dataTransfer.files ?? [])
       // Tauri's native drop event carries real OS paths. When the DOM File
       // objects omit those paths, let the native event own the drop so large
@@ -4244,7 +4248,7 @@ export function MessageInput({
     ]
   )
 
-  const showDragActive = isDragActive && !disabled
+  const showDragActive = visible("composer.files") && isDragActive && !disabled
   const visibleTask = draftTask ?? (isPrompting ? runningTask : null)
 
   const inlineSelectorItems = (
@@ -4704,10 +4708,10 @@ export function MessageInput({
                   tabId={attachmentTabId}
                   editor={composerEditor}
                 />
-                <KnowledgeComposerChip
+                {visible("library") && <KnowledgeComposerChip
                   tabId={attachmentTabId}
                   onOpen={() => setKnowledgeOpen(true)}
-                />
+                />}
               </div>
               {visibleTask && (
                 <TaskModeRail
@@ -4732,7 +4736,7 @@ export function MessageInput({
                 onReferenceGroupSelect={
                   attachmentTabId
                     ? (kind) => {
-                        if (kind === "knowledge") setKnowledgeOpen(true)
+                        if (visible("library") && kind === "knowledge") setKnowledgeOpen(true)
                       }
                     : undefined
                 }
@@ -4775,7 +4779,7 @@ export function MessageInput({
                       align="start"
                       className="min-w-48"
                     >
-                      {desktopMode ? (
+                      {visible("composer.files") && (desktopMode ? (
                         <DropdownMenuItem
                           onClick={() => {
                             handlePickFiles().catch((error) => {
@@ -4803,8 +4807,8 @@ export function MessageInput({
                           <Upload className="size-4" />
                           {t("attachLocalUpload")}
                         </DropdownMenuItem>
-                      )}
-                      {!showNativePaperclip && (
+                      ))}
+                      {visible("composer.files") && !showNativePaperclip && (
                         <DropdownMenuItem
                           onClick={() => setServerFilePickerOpen(true)}
                         >
@@ -4812,20 +4816,20 @@ export function MessageInput({
                           {t("attachServerFile")}
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem
+                      {visible("composer.project") && (<DropdownMenuItem
                         onClick={() => setProjectReferenceOpen(true)}
                       >
                         <FolderSearch className="size-4" />
                         {t("projectReference.menuLabel")}
-                      </DropdownMenuItem>
+                      </DropdownMenuItem>)}
                       <ComputerSharingMenuItems control={computerSharing} />
-                      <DropdownMenuItem
+                      {visible("library") && (<DropdownMenuItem
                         disabled={!attachmentTabId}
                         onClick={() => setKnowledgeOpen(true)}
                       >
                         <BookOpenText className="size-4" />
                         {t("cloudKnowledge")}
-                      </DropdownMenuItem>
+                      </DropdownMenuItem>)}
                       <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
                           <Cog className="size-4" />
@@ -4899,16 +4903,16 @@ export function MessageInput({
                         skillPrefix={skillPrefix}
                         onSelect={handleTaskCommandSelect}
                       />
-                      <ConversationSkillMenu
+                      {visible("composer.skills") && <ConversationSkillMenu
                         skills={visibleEnabledSkills}
                         disabled={!agentType}
                         scanning={skillsMenuScanning}
                         scanFailed={skillsMenuScanFailed}
                         onOpenChange={handleSkillsMenuOpenChange}
                         onSelect={handleSkillMenuSelect}
-                      />
-                      <ConversationConnectorMenu tabId={attachmentTabId} />
-                      <ConversationPluginMenu
+                      />}
+                      {visible("composer.connectors") && <ConversationConnectorMenu tabId={attachmentTabId} />}
+                      {visible("composer.plugins") && <ConversationPluginMenu
                         key={JSON.stringify([
                           attachmentTabId,
                           agentType,
@@ -4918,7 +4922,7 @@ export function MessageInput({
                         agentType={agentType ?? null}
                         workspacePath={defaultPath ?? null}
                         onSelect={handlePluginMenuSelect}
-                      />
+                      />}
                     </DropdownMenuContent>
                   </DropdownMenu>
                   {hasInlineSelectors && (
@@ -4997,7 +5001,7 @@ export function MessageInput({
                     popoverSide="top"
                     popoverSideOffset={8}
                   />
-                  {desktopMode && !isEditingQueueItem && (
+                  {visible("composer.voice") && desktopMode && !isEditingQueueItem && (
                     <RealtimeVoiceButton
                       status={voice.status}
                       autoSend={voice.autoSend}
@@ -5132,21 +5136,21 @@ export function MessageInput({
       />
       {!showNativePaperclip && (
         <ServerFileBrowserDialog
-          open={serverFilePickerOpen}
+          open={visible("composer.files") && serverFilePickerOpen}
           onOpenChange={setServerFilePickerOpen}
           onSelect={handleServerFilesSelected}
           initialPath={defaultPath ?? undefined}
         />
       )}
       <ProjectReferenceDialog
-        open={projectReferenceOpen}
+        open={visible("composer.project") && projectReferenceOpen}
         onOpenChange={setProjectReferenceOpen}
         rootPath={defaultPath ?? null}
         onSelect={handleProjectReferenceSelect}
         onBrowseFolder={handlePickFolder}
       />
       <KnowledgeDialog
-        open={knowledgeOpen}
+        open={visible("library") && knowledgeOpen}
         onOpenChange={setKnowledgeOpen}
         tabId={attachmentTabId}
       />

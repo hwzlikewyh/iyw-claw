@@ -1,5 +1,6 @@
 "use client"
 
+import { brandVisible } from "@/lib/brand-visibility"
 import { useCallback } from "react"
 import { useTranslations } from "next-intl"
 import { create } from "zustand"
@@ -110,7 +111,7 @@ export function useProjectActions() {
   const run = useProjectRunner()
   const addProject = useCallback(
     () =>
-      run(() =>
+      !brandVisible("projects.add") ? Promise.resolve(false) : run(() =>
         pickProject(t(isLocalDesktop() ? "addProject" : "remoteProjectPath"))
       ),
     [run, t]
@@ -120,7 +121,7 @@ export function useProjectActions() {
     [run]
   )
   const newConversation = useCallback(
-    () => run(openCurrentProjectConversation),
+    () => brandVisible("conversations.new") ? run(openCurrentProjectConversation) : Promise.resolve(false),
     [run]
   )
   return { pending, addProject, selectProject, newConversation }

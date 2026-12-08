@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { ComposerSourceIcon } from "./composer-source-chip"
 import { useState } from "react"
 import { Boxes, Loader2, Search, Settings2 } from "lucide-react"
@@ -199,8 +200,10 @@ function PluginMenuRow({
 }
 
 function PluginMarketLink() {
+  const visible = useBrandVisibility()
   const t = useTranslations("ComposerPlugins"),
     route = useWorkbenchRoute()
+  if (!visible("skills")) return null
   return (
     <>
       <DropdownMenuSeparator />

@@ -1,5 +1,6 @@
 "use client"
 
+import { brandVisible, useBrandVisibility } from "@/lib/brand-visibility"
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslations } from "next-intl"
 import { AcpAgentSettings } from "@/components/settings/acp-agent-settings"
@@ -87,6 +88,7 @@ function SettingsDialogBody({ section, agentType }: SettingsDialogState) {
 export function SettingsDialog() {
   const t = useTranslations("SettingsShell")
   const tPages = useTranslations("SettingsPages")
+  const visible = useBrandVisibility()
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<SettingsDialogState>({
     section: "appearance",
@@ -94,6 +96,7 @@ export function SettingsDialog() {
   })
 
   const openSettings = useCallback((detail?: NativeSettingsPayload | null) => {
+    if (!brandVisible("settings")) return
     setState({
       section: normalizeSettingsSection(detail?.section),
       agentType: detail?.agentType ?? null,
@@ -154,7 +157,7 @@ export function SettingsDialog() {
   }, [])
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open && visible("settings")} onOpenChange={setOpen}>
       <DialogContent
         className="h-[min(760px,calc(100dvh-2rem))] max-w-[min(1120px,calc(100vw-2rem))] gap-0 overflow-hidden rounded-xl p-0"
         closeButtonClassName="top-1.5 right-2 z-50 h-7 w-7"

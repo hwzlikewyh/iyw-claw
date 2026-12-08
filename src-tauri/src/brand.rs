@@ -11,6 +11,9 @@ mod desktop;
 mod windows;
 #[cfg(feature = "tauri-runtime")]
 pub use desktop::{configure, plugin};
+#[cfg(feature = "tauri-runtime")]
+#[path = "brand_policy.rs"]
+pub mod policy;
 
 pub const PRODUCT: &str = "iyw-claw";
 pub const PACKAGE_IDENTIFIER: &str = "app.iywclaw";
