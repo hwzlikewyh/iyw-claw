@@ -2131,9 +2131,8 @@ function computeTimeline(
   // is in hand: the live stream carries the full reply (the attach snapshot is
   // built atomically and includes it), so this only ever hides from render
   // what the live stream is concurrently showing — never dropping a reply we
-  // can't re-show. The moment the turn ends, `liveMessage` clears and the
-  // persisted copy (now complete) renders normally; the brief promote→refetch
-  // grace window can show a transient visible duplicate, never a hidden turn.
+  // can't re-show. A promoted reply with the same prompt receipt also covers
+  // its stale in-flight snapshot until a settled history refresh arrives.
   //
   // The in-flight prompt is identified authoritatively by the backend, which
   // reports the id of the persisted user turn it stamped as the in-flight one
@@ -2144,9 +2143,23 @@ function computeTimeline(
   // machines. When the new prompt isn't persisted yet the backend reports no
   // id, so an earlier completed round's reply is never mistaken for a partial.
   const inFlightPromptId = session.detail?.in_flight_user_turn_id ?? null
+  // 回合刚完成时，本地回复已从 liveMessage 移入 localTurns。
+  // 仍以同一已落盘用户回执界定旧快照，直到完整历史接管。
+  const localReplyOwnsSnapshot =
+    inFlightPromptId !== null &&
+    session.localTurns.some(
+      (turn, index, turns) =>
+        turn.role === "user" &&
+        turn.id === inFlightPromptId &&
+        turns[index + 1]?.role === "assistant"
+    )
+  const activePromptMatchesSnapshot =
+    session.liveMessage !== null &&
+    (!session.optimisticTurns.length ||
+      session.optimisticTurns.some((turn) => turn.id === inFlightPromptId))
   const inFlightPromptIdx =
     !hasLiveOrLocalReply &&
-    session.liveMessage !== null &&
+    (activePromptMatchesSnapshot || localReplyOwnsSnapshot) &&
     inFlightPromptId !== null
       ? persistedTurns.findIndex(
           (t) => t.role === "user" && t.id === inFlightPromptId
@@ -2201,13 +2214,34 @@ function computeTimeline(
   }
 
   // Phase 2: Locally completed turns (promoted optimistic + completed streaming)
-  const local: ConversationTimelineTurn[] = session.localTurns.map(
-    (turn, index) => ({
-      key: `local-${conversationId}-${turn.id}-${index}`,
-      turn,
-      phase: "persisted",
-    })
-  )
+  const completedHistoryPrompts = new Set<string>()
+  if (inFlightPromptId && session.localTurns.length) {
+    let promptId: string | undefined
+    for (const turn of persistedTurns) {
+      if (turn.role === "user") {
+        if (turn.id === inFlightPromptId) break
+        promptId = turn.id
+      } else if (promptId && turn.role === "assistant") {
+        completedHistoryPrompts.add(promptId)
+      }
+    }
+  }
+  let localPromptId: string | undefined
+  const visibleLocal = completedHistoryPrompts.size
+    ? session.localTurns.filter((turn) => {
+        if (turn.role === "user") localPromptId = turn.id
+        return (
+          turn.role !== "assistant" ||
+          !localPromptId ||
+          !completedHistoryPrompts.has(localPromptId)
+        )
+      })
+    : session.localTurns
+  const local: ConversationTimelineTurn[] = visibleLocal.map((turn, index) => ({
+    key: `local-${conversationId}-${turn.id}-${index}`,
+    turn,
+    phase: "persisted",
+  }))
   const background: ConversationTimelineTurn[] = session.backgroundTurns.map(
     (entry) => ({
       key: `background-${conversationId}-${entry.turn.id}`,
@@ -2480,6 +2514,18 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
               parsedAssistantTurns,
               persistedAssistantCount: cur.historyAssistantBaseline ?? 0,
               parsedAssistantTurnsBefore: parsed.history_assistant_turns_before,
+            })
+            const promptModels = new Map(
+              parsed.turns.flatMap((turn) =>
+                turn.role === "user" && turn.model
+                  ? [[turn.id, turn.model] as const]
+                  : []
+              )
+            )
+            cur.localTurns.forEach((turn, index) => {
+              const model =
+                turn.role === "user" && !turn.model && promptModels.get(turn.id)
+              if (model) patches.push({ index, model })
             })
             for (const index of localAssistantIndices) {
               const messageId = resolveForkMessageId(

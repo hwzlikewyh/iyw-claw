@@ -19,7 +19,7 @@ pub const HISTORY_PAGE_TURNS: usize = 120;
 // 一次翻页补齐可见轮次，同时限制超长工具回合的单次内存和传输量。
 const MAX_HISTORY_PAGE_TURNS: usize = HISTORY_PAGE_TURNS * 8;
 const HISTORY_CACHE_DIR: &str = "conversation-history";
-const HISTORY_CACHE_PARSER_REVISION: u8 = 12;
+const HISTORY_CACHE_PARSER_REVISION: u8 = 13;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PageMeta {

@@ -612,6 +612,7 @@ impl ClaudeParser {
         let mut latest_context_tokens = None;
 
         let mut messages = Vec::new();
+        let mut record = AssistantRecord::default();
         let mut compactions = super::compaction::ClaudeCompactions::default();
         let mut cwd: Option<String> = None;
         let mut git_branch: Option<String> = None;
@@ -878,6 +879,7 @@ impl ClaudeParser {
 
                     merge_assistant_message(
                         &mut messages,
+                        (&mut record, &value),
                         UnifiedMessage {
                             id: uuid,
                             role: MessageRole::Assistant,
@@ -1357,23 +1359,41 @@ pub(crate) fn assistant_message_id(value: &serde_json::Value) -> String {
         .to_string()
 }
 
+#[derive(Default)]
+pub(crate) struct AssistantRecord {
+    uuid: String,
+    start: usize,
+    end: usize,
+}
+
 /// Claude Code can persist several consecutive records for one assistant
 /// message id while it progresses from thinking to text/tool output.
 pub(crate) fn merge_assistant_message(
     messages: &mut Vec<UnifiedMessage>,
+    (record, value): (&mut AssistantRecord, &serde_json::Value),
     incoming: UnifiedMessage,
 ) {
-    if !matches!(incoming.role, MessageRole::Assistant) || incoming.id.is_empty() {
-        messages.push(incoming);
-        return;
-    }
+    let uuid = value.get("uuid").and_then(|id| id.as_str()).unwrap_or_default();
+    let previous = std::mem::take(record);
+    record.uuid = uuid.to_owned();
+    record.end = incoming.content.len();
     let Some(existing) = messages.last_mut().filter(|message| {
-        matches!(message.role, MessageRole::Assistant) && message.id == incoming.id
+        !incoming.id.is_empty() && matches!(message.role, MessageRole::Assistant)
+            && message.id == incoming.id
     }) else {
         messages.push(incoming);
         return;
     };
-    existing.content.extend(incoming.content);
+    // 一条 JSONL 记录的 content 是完整快照。独立记录即使共享
+    // message.id 且正文相同，也可能是两个有意重复的内容块。
+    if !uuid.is_empty() && previous.uuid == uuid && previous.end <= existing.content.len() {
+        record.start = previous.start;
+        existing.content.splice(previous.start..previous.end, incoming.content);
+    } else {
+        record.start = existing.content.len();
+        existing.content.extend(incoming.content);
+    }
+    record.end += record.start;
     existing.completed_at = incoming.completed_at.or(existing.completed_at);
     existing.usage = incoming.usage.or(existing.usage.take());
     existing.duration_ms = incoming.duration_ms.or(existing.duration_ms);

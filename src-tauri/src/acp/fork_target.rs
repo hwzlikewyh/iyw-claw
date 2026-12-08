@@ -157,7 +157,15 @@ fn resolve_index(
     turns
         .iter()
         .position(|turn| match &target.edit {
-            Some(edit) => matches!(turn.role, TurnRole::User) && turn.id == edit.turn_id,
+            Some(edit) => {
+                if !matches!(turn.role, TurnRole::User) {
+                    return false;
+                }
+                match turn.fork_message_id.as_deref() {
+                    Some(native_id) => native_id == target.message_id,
+                    None => turn.id == edit.turn_id && target.message_id == edit.turn_id,
+                }
+            }
             None => {
                 matches!(turn.role, TurnRole::Assistant)
                     && turn.fork_message_id.as_deref() == Some(target.message_id.as_str())
@@ -184,9 +192,10 @@ fn replacement_blocks(
         .blocks
         .iter()
         .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
+            ContentBlock::Text { text } => Some(crate::user_memory::strip_user_context(text)),
             _ => None,
         })
+        .filter(|text| !text.is_empty() && !crate::acp::conversation_title_summary::is_private_user_context(text))
         .collect::<Vec<_>>()
         .join("\n");
     if original != edit.original_text {

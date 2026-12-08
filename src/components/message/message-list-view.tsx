@@ -107,6 +107,7 @@ import { ConversationProgressButton } from "./conversation-progress-button"
 import { PendingReplyIndicator as PendingTypingIndicator } from "./pending-reply-indicator"
 import { useConversationDisplayPreferences } from "@/contexts/conversation-display-context"
 import type { ForkTarget } from "@/lib/api"
+import { promptText, resolveEditHistory } from "./edit-history-target"
 import type { ConversationDisplayMode } from "@/lib/conversation-display-preferences"
 import {
   CompletionEntrance,
@@ -197,6 +198,7 @@ type ThreadRenderItem =
       showStats: boolean
       isRoleTransition: boolean
       previousUserIndex: number | null
+      promptModel?: string | null
       promptText?: string
       durationMs?: number | null
     }
@@ -521,7 +523,7 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   agentType,
   modelOptions,
   gatewayModels,
-  lastTurnModelId,
+  promptModel,
   enableUserMemoryActions,
   promptText,
   dimmed = false,
@@ -547,7 +549,7 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   agentType: AgentType
   modelOptions?: SessionConfigOptionInfo[]
   gatewayModels: GatewayModel[]
-  lastTurnModelId?: string | null
+  promptModel?: string | null
   enableUserMemoryActions: boolean
   dimmed?: boolean
   showStats?: boolean
@@ -653,11 +655,11 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
                 <TurnStats
                   usage={group.usage}
                   duration_ms={durationMs ?? group.duration_ms}
-                  model={group.model}
+                  model={group.model ?? promptModel}
                   models={group.models}
                   modelOptions={modelOptions}
                   gatewayModels={gatewayModels}
-                  lastTurnModelId={lastTurnModelId}
+                  promptModel={promptModel}
                   previousUserIndex={previousUserIndex}
                   isResponseComplete={isResponseComplete}
                   copyText={extractTextFromParts(group.parts)}
@@ -956,6 +958,7 @@ export function MessageListView({
           item.previousUserIndex = lastUserIdx
           const user = lastUserIdx === null ? null : items[lastUserIdx]
           if (user?.kind === "turn") {
+            item.promptModel = user.group.model
             item.promptText = extractTextFromParts(user.group.parts)
             item.durationMs = resolveTurnDuration({
               duration_ms: item.group.duration_ms,
@@ -1002,35 +1005,70 @@ export function MessageListView({
     return null
   }, [threadItems])
 
+  const editT = useTranslations("ConversationFeatures")
   const editablePrompts = useMemo(() => {
     const prompts = new Map<string, EditablePrompt>()
     if (!editMessage || !persistedSessionId) return prompts
-    const turns = session?.detail?.turns ?? []
-    for (let i = 0; i < turns.length; i++) {
-      const user = turns[i],
-        before = turns[i - 1]
-      if (
-        user.role !== "user" ||
-        (agentType !== "codex" && (!before || !user.fork_message_id))
-      )
-        continue
-      if (user.blocks.some((b) => b.type !== "text" && b.type !== "image"))
-        continue
-      const originalText = user.blocks
-        .flatMap((b) => (b.type === "text" ? [b.text] : []))
-        .join("\n")
-      prompts.set(user.id, {
-        turnId: user.id,
-        originalText,
-        hasAttachments: user.blocks.some((block) => block.type === "image"),
-        target: {
-          sessionId: persistedSessionId,
-          messageId: user.fork_message_id ?? user.id,
-        },
+    const saved = session?.detail?.turns ?? []
+    const local = session?.localTurns ?? []
+    const add = (
+      turn: (typeof saved)[number],
+      options: {
+        first: boolean
+        live?: boolean
+        reply?: (typeof saved)[number]
+      }
+    ) => {
+      const { first, live, reply } = options
+      if (turn.role !== "user" || (first && agentType === "claude_code")) return
+      if (turn.blocks.some((b) => b.type !== "text" && b.type !== "image"))
+        return
+      const target = {
+        sessionId: persistedSessionId,
+        messageId: turn.fork_message_id ?? turn.id,
+      }
+      const dbId = session?.dbConversationId ?? conversationId
+      prompts.set(turn.id, {
+        target,
+        turnId: turn.id,
+        originalText: promptText(turn),
+        hasAttachments: turn.blocks.some((b) => b.type === "image"),
+        resolve:
+          live || (!turn.fork_message_id && agentType === "claude_code")
+            ? () =>
+                resolveEditHistory({
+                  conversationId: dbId,
+                  sessionId: persistedSessionId,
+                  turn,
+                  reply,
+                  unavailable: editT("editHistoryPending"),
+                })
+            : undefined,
+      })
+    }
+    for (const [index, turn] of saved.entries())
+      add(turn, { first: (historyStart ?? 0) + index === 0 })
+    for (const [index, turn] of local.entries()) {
+      if (prompts.has(turn.id)) continue
+      const next = local[index + 1]
+      add(turn, {
+        first: !historyStart && !saved.length && index === 0,
+        live: true,
+        reply: next,
       })
     }
     return prompts
-  }, [session?.detail?.turns, persistedSessionId, editMessage, agentType])
+  }, [
+    session?.detail?.turns,
+    session?.localTurns,
+    session?.dbConversationId,
+    conversationId,
+    historyStart,
+    persistedSessionId,
+    editMessage,
+    agentType,
+    editT,
+  ])
 
   const renderThreadItem = useCallback(
     (item: ThreadRenderItem, index: number) => {
@@ -1071,11 +1109,8 @@ export function MessageListView({
                   agentType={agentType}
                   modelOptions={modelOptions}
                   gatewayModels={gatewayModels}
-                  lastTurnModelId={
-                    agentType === "claude_code" &&
-                    item.key === lastAssistantItem?.key
-                      ? session?.detail?.summary.model
-                      : null
+                  promptModel={
+                    agentType === "claude_code" ? item.promptModel : null
                   }
                   enableUserMemoryActions={enableUserMemoryActions}
                   dimmed={item.phase === "optimistic"}
@@ -1158,7 +1193,6 @@ export function MessageListView({
       lastAssistantItem?.key,
       modelOptions,
       gatewayModels,
-      session?.detail?.summary.model,
       session?.detail?.summary.status,
       sessionActions,
       editablePrompts,

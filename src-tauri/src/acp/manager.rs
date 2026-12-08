@@ -2444,13 +2444,18 @@ impl ConnectionManager {
         let receipt_generation = state_arc.read().await.turn_generation.saturating_add(1);
         if agent_type == AgentType::ClaudeCode && user_messages.len() == 1 {
             if let Some(cid) = conversation_id_for_status {
+                let (session_id, model, mode_id) = {
+                    let state = state_arc.read().await;
+                    (state.external_id.clone(), state.current_model.clone(), state.current_mode.clone())
+                };
                 crate::db::service::agent_prompt_receipt_service::record(&db.conn,
                     crate::db::service::agent_prompt_receipt_service::PromptReceipt {
                         id: user_messages[0].0.clone(),
                         conversation_id: cid,
                         connection_id: conn_id.to_owned(),
                         generation: receipt_generation,
-                        session_id: state_arc.read().await.external_id.clone().ok_or_else(|| AcpError::protocol("Agent session is not ready"))?,
+                        model,
+                        session_id: session_id.ok_or_else(|| AcpError::protocol("Agent session is not ready"))?,
                         agent_type,
                         payload: crate::acp::AgentInputPayload {
                             blocks: blocks.clone(),
@@ -2458,7 +2463,7 @@ impl ConnectionManager {
                                 PromptInputBlock::Text { text } => Some(text.as_str()),
                                 _ => None,
                             }).collect::<Vec<_>>().join("\n"),
-                            mode_id: state_arc.read().await.current_mode.clone(),
+                            mode_id,
                             delivery: crate::acp::InputDelivery::Smart,
                         },
                     }).await.map_err(|error| AcpError::protocol(error.to_string()))?;
