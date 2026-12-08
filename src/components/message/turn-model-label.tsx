@@ -11,7 +11,8 @@ import {
 function findModelAlias(
   models: GatewayModel[],
   value: string,
-  lastTurnModelId?: string | null
+  promptModel?: string | null,
+  billedNames?: string[]
 ) {
   const terms = value.toLowerCase().match(/[a-z0-9]+/g) ?? []
   if (terms.length < 2) return null
@@ -24,19 +25,25 @@ function findModelAlias(
     return next === terms.length
   })
   if (matches.length === 1) return matches[0]
-  return findUsageModel(matches, lastTurnModelId ?? null)
+  const billed = matches.filter((candidate) =>
+    billedNames?.includes(candidate.name)
+  )
+  if (billed.length === 1) return billed[0]
+  return findUsageModel(matches, promptModel ?? null)
 }
 
 export function TurnModelLabel({
   model,
   options,
   gatewayModels,
-  lastTurnModelId,
+  promptModel,
+  billedNames,
 }: {
   model: string
   options?: SessionConfigOptionInfo[]
   gatewayModels?: GatewayModel[]
-  lastTurnModelId?: string | null
+  promptModel?: string | null
+  billedNames?: string[]
 }) {
   const config = options?.find(isModelConfigOption)
   const choices = config
@@ -53,7 +60,7 @@ export function TurnModelLabel({
   const catalog = gatewayModels ?? []
   const catalogModel =
     findUsageModel(catalog, model.trim()) ??
-    findModelAlias(catalog, model, lastTurnModelId)
+    findModelAlias(catalog, model, promptModel, billedNames)
   const selectedName = selected?.name.trim()
   const displayName =
     (selectedName && selectedName !== selected?.value ? selectedName : null) ||

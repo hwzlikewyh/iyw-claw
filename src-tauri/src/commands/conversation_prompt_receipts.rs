@@ -13,11 +13,12 @@ pub(super) async fn merge(
         .map_err(AppCommandError::from)?;
     let mut restored = 0;
     let mut matched = std::collections::HashSet::new();
-    for (index, item) in items.iter().enumerate() {
-        let user = user_turn(item);
+    for (index, (item, model)) in items.iter().enumerate() {
+        let mut user = user_turn(item);
+        user.model = model.clone();
         let end = items
             .get(index + 1)
-            .map(|next| next.dispatched_at.unwrap_or(next.created_at));
+            .map(|(next, _)| next.dispatched_at.unwrap_or(next.created_at));
         let signature = super::sig_from_turn_blocks(&user.blocks);
         let existing = turns.iter().enumerate().position(|(position, turn)| {
             !matched.contains(&position)
@@ -32,6 +33,7 @@ pub(super) async fn merge(
             turns[position].id = item.id.clone();
             // 内容匹配后保留回执元数据，补齐原生 URL 图片缺失的 MIME。
             turns[position].blocks = user.blocks;
+            turns[position].model = user.model;
         } else {
             matched.insert(turns.len());
             turns.push(user);

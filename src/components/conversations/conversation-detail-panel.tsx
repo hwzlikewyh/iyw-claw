@@ -1231,7 +1231,11 @@ const ConversationTabView = memo(function ConversationTabView({
     },
     [draftConfigValues.model, selectedAgent, tConfig]
   )
-  const contextWindowPending = useContextWindowSync({
+  const {
+    blocked: contextWindowPending,
+    retry: retryContextWindow,
+    failed: contextFailed,
+  } = useContextWindowSync({
     connection: conn,
     desired: connectionConfigOptions.filter((option) =>
       isContextBudgetConfigId(option.id)
@@ -1513,6 +1517,18 @@ const ConversationTabView = memo(function ConversationTabView({
     draftConfigValues.model,
     liveModelOption,
   ])
+  // 上下文额度属于启动进程。新模型要求重新绑定额度时，在同一次
+  // 连接替换中提交两项配置，避免先发送 session/set_config_option。
+  const restartForModel = Boolean(
+    requestedModel &&
+    requestedModel === draftConfigValues.model &&
+    liveModelOption &&
+    liveModelOption.kind.current_value !== requestedModel &&
+    conn.modelSwitchCapability === "interactive" &&
+    !conn.isViewer &&
+    !conn.isDelegationChild &&
+    contextWindowPending
+  )
   const configSyncPendingRef = useRef(new Set<string>())
   const handleModelSwitchFailure = useCallback(
     (target: string, error?: unknown) => {
@@ -1588,7 +1604,7 @@ const ConversationTabView = memo(function ConversationTabView({
       const live = conn.configOptions?.find((option) => option.id === configId)
       const isModel =
         configId === "model" || (live && isModelConfigOption(live))
-      if (contextWindowPending && !isModel) continue
+      if (contextWindowPending && (!isModel || restartForModel)) continue
       if (isModel && failedModel === valueId) continue
       const sourceConnectionId = conn.connectionId
       const pendingKey = JSON.stringify([sourceConnectionId, configId, valueId])
@@ -1654,6 +1670,7 @@ const ConversationTabView = memo(function ConversationTabView({
     connectionReady,
     clearRequestedModel,
     contextWindowPending,
+    restartForModel,
     draftConfigValues,
     fixedOptions,
     failedModel,
@@ -1716,10 +1733,9 @@ const ConversationTabView = memo(function ConversationTabView({
         }
         return
       }
-      // 目录已更新，交给前面的配置同步请求确认，不把中间选值判为失败。
-      return
+      if (!restartForModel) return
     }
-    if (modelReapplyAttempt) return
+    if (modelReapplyAttempt || conn.replacementPending) return
 
     const sourceConnectionId = conn.connectionId
     setModelReapplyAttempt({
@@ -1753,6 +1769,8 @@ const ConversationTabView = memo(function ConversationTabView({
     selectedAgent,
     modelReapplyAttempt,
     requestedModel,
+    restartForModel,
+    conn.replacementPending,
     draftConfigValues,
     tabId,
   ])
@@ -1856,7 +1874,8 @@ const ConversationTabView = memo(function ConversationTabView({
         )
       ))
   const ensureSelectedModelReady = useCallback(() => {
-    if (contextWindowPending) return false
+    if (contextWindowPending || conn.replacementPending || modelReapplyAttempt)
+      return false
     const target = draftConfigValues.model
     if (
       dbConversationId == null &&
@@ -1881,10 +1900,7 @@ const ConversationTabView = memo(function ConversationTabView({
     )
       return true
     const unconfirmed =
-      (connectionReady ||
-        conn.selectorsReady ||
-        modelReapplyAttempt !== null ||
-        failedModel === target) &&
+      (connectionReady || conn.selectorsReady || failedModel === target) &&
       live?.kind.current_value !== target
     // 已确认的存活会话不受新目录可用性变化拦截，由请求后端返回实际结果。
     return !unconfirmed
@@ -1893,6 +1909,7 @@ const ConversationTabView = memo(function ConversationTabView({
     conn.configOptions,
     conn.modelSwitchCapability,
     conn.selectorsReady,
+    conn.replacementPending,
     connectionReady,
     contextWindowPending,
     dbConversationId,
@@ -1910,8 +1927,8 @@ const ConversationTabView = memo(function ConversationTabView({
   }, [selectedModelReady])
   useEffect(() => {
     if (
-      !failedModel ||
-      failedModel !== draftConfigValues.model ||
+      (!contextFailed &&
+        (!failedModel || failedModel !== draftConfigValues.model)) ||
       msgQueueLength === 0 ||
       msgQueueHeadBlocked
     )
@@ -1919,6 +1936,7 @@ const ConversationTabView = memo(function ConversationTabView({
     const next = mqDequeue()
     if (next) mqRequeueItemFront({ ...next, blocked: true })
   }, [
+    contextFailed,
     failedModel,
     draftConfigValues.model,
     msgQueueLength,
@@ -2131,6 +2149,7 @@ const ConversationTabView = memo(function ConversationTabView({
   const handleQueueSendNow = useCallback(
     (id: string) => {
       if (!mqMoveToFront(id)) return
+      retryContextWindow()
       if (
         connStatus !== "prompting" ||
         conn.isViewer ||
@@ -2170,6 +2189,7 @@ const ConversationTabView = memo(function ConversationTabView({
       mqDequeue,
       mqRequeueItemFront,
       mqMoveToFront,
+      retryContextWindow,
       tAgentInput,
     ]
   )
@@ -2599,6 +2619,8 @@ const ConversationTabView = memo(function ConversationTabView({
         sharedT("attachedResources"),
         queuedMessage ? `optimistic-${queuedMessage.id}` : undefined
       )
+      if (selectedAgent === "claude_code")
+        optimisticTurn.model = modelSelectionRef.current.actual
       const needsImageFallback =
         !conn.promptCapabilities.image &&
         draft.blocks.some((block) => block.type === "image")
@@ -3238,8 +3260,12 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const handleConfigOptionChange = useCallback(
     (configId: string, valueId: string, behaviorModelId?: string) => {
+      retryContextWindow()
       if (configId === "model") {
         manualModelSelectionRef.current = valueId
+        setModelReapplyAttempt((current) =>
+          current?.target === valueId ? current : null
+        )
         console.info("[ConversationTabView] selected session model", {
           agentType: selectedAgent,
           model: valueId,
@@ -3302,6 +3328,7 @@ const ConversationTabView = memo(function ConversationTabView({
       conn.connectionId,
       fixedModelOption,
       fixedOptions.config_options,
+      retryContextWindow,
       selectedAgent,
       updateRequestedModel,
     ]

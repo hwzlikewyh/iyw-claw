@@ -970,6 +970,7 @@
     "incomplete": "部分会话尚未加载，请重试。"
   },
   "ConversationFeatures": {
+    "editHistoryPending": "尚未找到这条消息的原生历史记录，请稍后重试。",
     "editUnavailable": "此消息暂不支持原生编辑重发：远山首条消息或无法还原的附件不能分叉。",
     "selectionActions": "选区操作",
     "verification": "核查结果",

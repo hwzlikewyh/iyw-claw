@@ -16,6 +16,7 @@ pub struct PromptReceipt {
     pub connection_id: String,
     pub generation: i64,
     pub session_id: String,
+    pub model: Option<String>,
     pub agent_type: AgentType,
     pub payload: AgentInputPayload,
 }
@@ -26,7 +27,7 @@ pub async fn record(conn: &DatabaseConnection, receipt: PromptReceipt) -> Result
         validate_existing(&existing, &receipt)?;
         agent_input_outbox::ActiveModel {
             id: Set(receipt.id.clone()),
-            payload_json: Set(receipt_payload(&existing.payload, &receipt.session_id)?),
+            payload_json: Set(receipt_payload(&existing.payload, &receipt)?),
             ..Default::default()
         }
         .update(conn)
@@ -50,7 +51,7 @@ fn receipt_model(
     receipt: &PromptReceipt,
     sort_index: i64,
 ) -> Result<agent_input_outbox::ActiveModel, DbError> {
-    let payload = receipt_payload(&receipt.payload, &receipt.session_id)?;
+    let payload = receipt_payload(&receipt.payload, receipt)?;
     let agent = serde_json::to_value(receipt.agent_type)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
@@ -94,11 +95,14 @@ fn validate_existing(item: &AgentInputItem, receipt: &PromptReceipt) -> Result<(
     Ok(())
 }
 
-fn receipt_payload(input: &AgentInputPayload, session_id: &str) -> Result<String, DbError> {
+fn receipt_payload(input: &AgentInputPayload, receipt: &PromptReceipt) -> Result<String, DbError> {
     let mut payload =
         serde_json::to_value(input).map_err(|error| DbError::Validation(error.to_string()))?;
     // 私有回执信息留在已有 JSON 内，不改变客户端载荷或数据库结构。
-    payload["_iyw_session_id"] = session_id.into();
+    payload["_iyw_session_id"] = receipt.session_id.as_str().into();
+    if let Some(model) = &receipt.model {
+        payload["_iyw_model"] = model.as_str().into();
+    }
     serde_json::to_string(&payload).map_err(|error| DbError::Validation(error.to_string()))
 }
 
@@ -106,6 +110,8 @@ fn receipt_payload(input: &AgentInputPayload, session_id: &str) -> Result<String
 struct ReceiptScope {
     #[serde(default, rename = "_iyw_session_id")]
     session_id: Option<String>,
+    #[serde(default, rename = "_iyw_model")]
+    model: Option<String>,
 }
 
 pub(super) fn belongs_to_sessions(payload: &str, sessions: &[String]) -> bool {
@@ -157,7 +163,7 @@ pub async fn fail_dispatch(
 pub async fn list_history(
     conn: &DatabaseConnection,
     conversation_id: i32,
-) -> Result<Vec<AgentInputItem>, DbError> {
+) -> Result<Vec<(AgentInputItem, Option<String>)>, DbError> {
     let sessions = visible_sessions(conn, conversation_id).await?;
     let rows = agent_input_outbox::Entity::find()
         .filter(agent_input_outbox::Column::ConversationId.eq(conversation_id))
@@ -182,6 +188,10 @@ pub async fn list_history(
         .await?;
     rows.into_iter()
         .filter(|row| belongs_to_sessions(&row.payload_json, &sessions))
-        .map(agent_input_outbox_service::parse_model)
+        .map(|row| {
+            let model = serde_json::from_str::<ReceiptScope>(&row.payload_json)
+                .ok().and_then(|scope| scope.model);
+            Ok((agent_input_outbox_service::parse_model(row)?, model))
+        })
         .collect()
 }

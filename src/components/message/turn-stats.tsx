@@ -21,6 +21,7 @@ import { formatElapsedLabel } from "@/lib/format-elapsed"
 import { copyTextToClipboard } from "@/lib/utils"
 import type { TurnUsage, SessionConfigOptionInfo } from "@/lib/types"
 import type { GatewayModel } from "@/lib/gateway-model-parser"
+import { consumptionBreakdown } from "@/lib/consumption-breakdown"
 import { TurnModelLabel } from "./turn-model-label"
 
 interface TurnStatsProps {
@@ -30,7 +31,7 @@ interface TurnStatsProps {
   models?: string[]
   modelOptions?: SessionConfigOptionInfo[]
   gatewayModels?: GatewayModel[]
-  lastTurnModelId?: string | null
+  promptModel?: string | null
   previousUserIndex?: number | null
   isResponseComplete?: boolean
   copyText?: string
@@ -49,7 +50,7 @@ export function TurnStats({
   models,
   modelOptions,
   gatewayModels,
-  lastTurnModelId,
+  promptModel,
   previousUserIndex,
   isResponseComplete = true,
   copyText = "",
@@ -96,6 +97,9 @@ export function TurnStats({
     : null
 
   const displayModels = models?.length ? models : model ? [model] : []
+  const billedNames = consumptionBreakdown(usage?.confirmed_points).flatMap(
+    (row) => (row.purpose === "generation" && row.name ? [row.name] : [])
+  )
   const hasCopy = copyText.trim().length > 0
   const hasUsage = Boolean(usage)
   const hasDuration =
@@ -166,7 +170,8 @@ export function TurnStats({
             model={name}
             options={modelOptions}
             gatewayModels={gatewayModels}
-            lastTurnModelId={lastTurnModelId}
+            promptModel={promptModel}
+            billedNames={billedNames}
           />
         ))}
         <span className="inline-flex min-h-8 items-center px-2 tabular-nums">

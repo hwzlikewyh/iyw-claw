@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, type RefObject } from "react"
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import type { UseConnectionReturn } from "@/hooks/use-connection"
 import { isContextBudgetConfigId } from "@/lib/model-context-window"
 import { isModelConfigOption } from "@/lib/model-display-name"
@@ -119,13 +119,18 @@ function applyContextWindow(
     "context_timeout"
   ).catch(async (error: unknown) => {
     await recoverContextWindow(request, error)
-    return false
+    throw error
   })
 }
 
 export function useContextWindowSync(params: ContextWindowSyncParams) {
   const pending = useRef<{ connectionId: string | null } | null>(null)
-  const deferred = useRef<string | null>(null)
+  const [deferredKey, setDeferredKey] = useState<string | null>(null)
+  const [failedKey, setFailedKey] = useState<string | null>(null)
+  const retry = useCallback(() => {
+    setFailedKey(null)
+    setDeferredKey(null)
+  }, [])
   const latest = useRef<ContextWindowRequest["latest"]["current"]>({
     signature: "",
     connectionId: null,
@@ -167,11 +172,13 @@ export function useContextWindowSync(params: ContextWindowSyncParams) {
   }, [])
   useEffect(() => {
     latest.current = { signature, connectionId, active: true }
-    if (!blocked || deferred.current !== attemptKey) deferred.current = null
+    if (!blocked || deferredKey !== attemptKey) setDeferredKey(null)
     if (
       !blocked ||
       pending.current?.connectionId === connectionId ||
-      deferred.current === attemptKey
+      params.connection.replacementPending ||
+      deferredKey === attemptKey ||
+      failedKey === attemptKey
     )
       return
     const change = applyContextWindow({
@@ -187,11 +194,12 @@ export function useContextWindowSync(params: ContextWindowSyncParams) {
     void change
       .then((applied) => {
         if (applied === false && pending.current === attempt)
-          deferred.current = attemptKey
+          setDeferredKey(attemptKey)
       })
       .catch((error: unknown) => {
-        if (pending.current === attempt) deferred.current = attemptKey
-        console.error("[ContextWindow] configuration recovery failed", error)
+        if (pending.current === attempt && latest.current.active)
+          setFailedKey(attemptKey)
+        console.error("[ContextWindow] configuration apply failed", error)
       })
       .finally(() => {
         if (pending.current !== attempt) return
@@ -205,8 +213,14 @@ export function useContextWindowSync(params: ContextWindowSyncParams) {
     signature,
     attemptKey,
     revision,
+    failedKey,
+    deferredKey,
     blocked,
     connectionId,
   ])
-  return blocked
+  const failed =
+    blocked &&
+    (failedKey === attemptKey ||
+      (deferredKey === attemptKey && !params.connection.replacementPending))
+  return { blocked, failed, retry }
 }

@@ -1,5 +1,5 @@
 "use client"
-import { useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { Pencil } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
@@ -13,6 +13,9 @@ import {
 import type { ForkTarget } from "@/lib/api"
 
 export interface EditablePrompt {
+  resolve?: () => Promise<
+    Pick<EditablePrompt, "target" | "turnId" | "originalText">
+  >
   target: ForkTarget
   turnId: string
   originalText: string
@@ -34,6 +37,13 @@ export function EditSentMessage({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const lock = useRef(false)
+  const current = useRef({ prompt, disabled, submit })
+  useLayoutEffect(() => {
+    current.current = { prompt, disabled, submit }
+    return () => {
+      current.current = { prompt: undefined, disabled: true, submit }
+    }
+  }, [prompt, disabled, submit])
   const send = async () => {
     if (
       !prompt ||
@@ -46,12 +56,22 @@ export function EditSentMessage({
     setBusy(true)
     setError("")
     try {
+      const saved = prompt.resolve ? await prompt.resolve() : prompt
+      const latest = current.current
       if (
-        await submit({
-          ...prompt.target,
+        latest.disabled ||
+        latest.prompt?.turnId !== prompt.turnId ||
+        latest.prompt.target.sessionId !== prompt.target.sessionId
+      ) {
+        setError(t("busy"))
+        return
+      }
+      if (
+        await latest.submit({
+          ...saved.target,
           edit: {
-            turnId: prompt.turnId,
-            originalText: prompt.originalText,
+            turnId: saved.turnId,
+            originalText: saved.originalText,
             text,
           },
         })
