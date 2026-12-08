@@ -50,7 +50,9 @@ impl UpdateCheck {
         if self.installer.is_some() {
             return (
                 IconName::CircleCheck,
-                "更新包已下载并校验，可打开安装向导。".into(),
+                crate::native_language::label("SystemSettings", &["updateDownloadedHint"])
+                    .unwrap_or("更新包已下载并校验，可立即安装。")
+                    .into(),
                 false,
             );
         }
@@ -160,7 +162,6 @@ impl UpdateCheck {
     }
 
     fn action(&self, m: &Metrics, cx: &Context<Self>) -> AnyElement {
-        let hover=cx.theme().primary.opacity(0.90);
         if self.checking() {
             return m
                 .button(
@@ -179,13 +180,16 @@ impl UpdateCheck {
                 .into_any_element();
         }
         if self.installer.is_some() {
+            let label = crate::native_language::label("SystemSettings", &["installDownloadedUpdate"])
+                .unwrap_or("已就绪，立即更新");
+            let primary = cx.theme().primary;
             return m
-                .button("install-update", "打开安装向导", true)
-                .hover(move|s|s.bg(hover))
-                .bg(cx.theme().primary)
+                .button("install-update", label, true)
+                .hover(move |s| s.bg(primary.opacity(0.8)))
+                .bg(primary)
                 .text_color(cx.theme().primary_foreground)
                 .flex_row_reverse()
-                .child(Icon::from(IconName::ArrowUp).size(m.dp(16.)))
+                .child(Icon::from(IconName::CircleArrowUp).size(m.dp(16.)))
                 .on_click(cx.listener(|s, _, _, cx| {
                     if let Some(installer) = &s.installer {
                         cx.open_with_system(&installer.path);

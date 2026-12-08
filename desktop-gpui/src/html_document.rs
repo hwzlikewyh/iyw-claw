@@ -124,7 +124,7 @@ impl HtmlDocument {
         let generation = self.generation;
         let owner = cx.weak_entity();
         let ready = self.track_ready(cx);
-        let builder = environment::prepare(builder(source, entry), cx).with_on_page_load_handler(
+        let builder = environment::prepare(builder(source, entry, cx.background_executor().clone()), cx).with_on_page_load_handler(
             move |event, url| {
                 if matches!(event, wry::PageLoadEvent::Finished)
                     && (url.starts_with("iywhtml://localhost/")
@@ -170,7 +170,7 @@ impl HtmlDocument {
     }
 }
 
-fn builder(source: Arc<Source>, entry: &str) -> wry::WebViewBuilder<'static> {
+fn builder(source: Arc<Source>, entry: &str, executor: BackgroundExecutor) -> wry::WebViewBuilder<'static> {
     let url = Source::url(entry);
     let allowed = url.replace("iywhtml://localhost", "http://iywhtml.localhost");
     let navigation = url.clone();
@@ -179,12 +179,12 @@ fn builder(source: Arc<Source>, entry: &str) -> wry::WebViewBuilder<'static> {
         .with_devtools(false)
         .with_asynchronous_custom_protocol("iywhtml".into(), move |_, request, respond| {
             let source = source.clone();
-            std::thread::spawn(move || {
+            executor.spawn(async move {
                 let result = (request.method() == wry::http::Method::GET)
                     .then(|| source.resource(&request.uri().to_string()))
                     .transpose();
                 respond.respond(response(result.ok().flatten()));
-            });
+            }).detach();
         })
         .with_navigation_handler(move |url| {
             let base = url.split('#').next().unwrap_or("");

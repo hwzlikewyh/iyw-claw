@@ -64,7 +64,8 @@ impl Turn {
     pub(super) fn update(&mut self, records: &[Rc<Record>], cx: &mut App) {
         let group = Projection::group(records);
         let last = records.iter().flat_map(|r| &r.blocks).last();
-        self.has_result = group.pictures.iter().any(|(_, picture)| picture.has_content())
+        self.has_result = records.iter().any(|r| !r.artifact_ids.is_empty())
+            || group.pictures.iter().any(|(_, picture)| picture.has_content())
             || matches!(last, Some(super::source::Block::Text(_)));
         if self.body_id.is_empty()
             || self.content != group.content

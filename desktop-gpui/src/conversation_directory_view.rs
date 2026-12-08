@@ -1,6 +1,10 @@
 use super::*;
 use crate::dialog_controls::Metrics;
-enum Row {
+const TREE_INDENT: f32 = 1.25;
+const TREE_PADDING: f32 = 0.5;
+const TREE_ICON: f32 = 1.;
+
+pub(super) enum Row {
     File(Rc<PathBuf>, usize, usize),
     Notice(String, usize),
 }
@@ -25,9 +29,14 @@ impl Directory {
         rows.push(Row::Notice(notice.to_owned(), depth));
     }
 
-    fn tree(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn rebuild_rows(&mut self) {
         let mut rows = Vec::new();
         self.rows(Path::new(&self.project.path), 0, &mut rows);
+        self.visible_rows = Rc::new(rows);
+    }
+
+    fn tree(&self, cx: &Context<Self>) -> impl IntoElement {
+        let rows = self.visible_rows.clone();
         let owner = cx.weak_entity();
         uniform_list("workspace-files-tree", rows.len(), move |range, _, cx| {
             range
@@ -42,7 +51,7 @@ impl Directory {
                     }),
                     (Row::Notice(label, depth), _) => div()
                         .h_6()
-                        .pl(px(8. + *depth as f32 * 16.))
+                        .pl(rems(TREE_PADDING + (*depth as f32 + 2.) * TREE_INDENT))
                         .text_xs()
                         .truncate()
                         .child(label.clone())
@@ -81,7 +90,7 @@ impl Directory {
             .items_center()
             .justify_start()
             .gap_1()
-            .pl(px(8. + depth as f32 * 25.))
+            .pl(rems(TREE_PADDING + depth as f32 * TREE_INDENT))
             .pr_2()
             .rounded(px(4.))
             .text_xs()
@@ -90,7 +99,7 @@ impl Directory {
             .children((0..depth).map(|level| {
                 div()
                     .absolute()
-                    .left(px(16. + level as f32 * 25.))
+                    .left(rems(TREE_PADDING + TREE_ICON / 2. + level as f32 * TREE_INDENT))
                     .top_0()
                     .bottom_0()
                     .border_l_1()
@@ -98,7 +107,7 @@ impl Directory {
             }))
             .child(if item.directory {
                 Icon::from(IconName::ChevronRight)
-                    .size(px(16.))
+                    .size(rems(TREE_ICON))
                     .flex_shrink_0()
                     .text_color(c.muted_fg)
                     .transform(Transformation::rotate(percentage(if expanded {
@@ -108,11 +117,11 @@ impl Directory {
                     })))
                     .into_any_element()
             } else {
-                div().size(px(16.)).flex_shrink_0().into_any_element()
+                div().size(rems(TREE_ICON)).flex_shrink_0().into_any_element()
             })
             .child(
                 Icon::from(glyph)
-                    .size(px(16.))
+                    .size(rems(TREE_ICON))
                     .flex_shrink_0()
                     .text_color(if item.directory {
                         rgb(0x3b82f6).into()
@@ -120,7 +129,7 @@ impl Directory {
                         c.muted_fg
                     }),
             )
-            .child(div().min_w_0().truncate().child(item.label.clone()))
+            .child(div().min_w_0().line_height(rems(1.25)).truncate().child(item.label.clone()))
             .on_click(cx.listener(move |d, _, w, cx| d.select(&item, w, cx)))
             .context_menu(move |menu, _, _| {
                 let path = path.clone();
@@ -132,13 +141,17 @@ impl Directory {
     }
     fn preview_body(&self, cx: &App) -> Div {
         match &self.preview {
-            Preview::Notice(text) => v_flex()
+            Preview::Notice(_) | Preview::Loading => v_flex()
                 .size_full()
                 .items_center()
                 .justify_center()
                 .text_sm()
                 .text_color(Colors::get(cx).muted_fg)
-                .child(text.clone()),
+                .child(if let Preview::Notice(message) = &self.preview {
+                    SharedString::from(message.clone())
+                } else {
+                    "正在加载预览…".into()
+                }),
             Preview::Text(view) => div().size_full().child(view.clone()),
             Preview::Rich(web) => div().size_full().child(web.clone()),
             #[cfg(target_os = "windows")]

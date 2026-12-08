@@ -86,12 +86,6 @@ impl Timeline {
         }
         let Some(delay) = SETTLE.checked_sub(start.elapsed()) else {
             self.finished_live.set(None);
-            let mut state = self.disclosure.borrow_mut();
-            state.get_or_insert_with(|| Disclosure {
-                fold: Fold::new(true),
-                choice: None,
-                default_open: true,
-            });
             return false;
         };
         if !self.timer_armed.replace(true) {
@@ -103,9 +97,9 @@ impl Timeline {
         }
         true
     }
-    fn sample(&self, w: &mut Window, cx: &App) -> bool {
+    fn sample(&self, settling: bool, w: &mut Window, cx: &App) -> bool {
         let prefs = Display::process(cx);
-        let default_open = prefs.mode == ProcessMode::Full
+        let default_open = settling || prefs.mode == ProcessMode::Full
             || !prefs.collapse_completed_turn
             || (prefs.auto_open_errors && self.failed);
         let mut state = self.disclosure.borrow_mut();
@@ -186,17 +180,15 @@ impl Turn {
             .read(cx)
             .clone();
         let settling = timeline.settling((host.reading, &focus), w, cx);
-        let visible = has_process && (settling || timeline.sample(w, cx));
+        let visible = has_process && timeline.sample(settling, w, cx);
         let label = self.outcome.label(self.duration);
-        let status = if settling {
-            div()
-        } else if has_process {
+        let status = if has_process {
             timeline.trigger(label, cx)
         } else {
             div().text_xs().text_color(c.muted_fg).child(label)
         };
         let mut items = v_flex().w_full().min_w_0().child(status.mb_2());
-        items = items.child(self.timeline_body((visible, settling), &host, (w, cx)));
+        items = items.child(self.timeline_body(visible, &host, (w, cx)));
         v_flex()
             .track_focus(&focus)
             .w_full()
@@ -207,7 +199,7 @@ impl Turn {
     }
     fn timeline_body(
         &self,
-        (visible, settling): (bool, bool),
+        visible: bool,
         host: &PictureHost,
         (w, cx): (&mut Window, &mut App),
     ) -> Div {
@@ -229,9 +221,6 @@ impl Turn {
                         w,
                         cx,
                     ));
-                }
-                Entry::Process(_, view) if settling => {
-                    items = items.child(view.clone());
                 }
                 Entry::Process(_, view) if visible => {
                     let state = self.timeline.disclosure.borrow();

@@ -6,19 +6,16 @@ pub(super) fn details(
     (w, cx): (&mut Window, &mut App),
 ) -> Div {
     let mut lines = Vec::new();
-    if let Some(value) = cmd {
-        let command = value.as_str().map(str::to_owned).or_else(|| {
+    let command = cmd.and_then(|value| {
+        value.as_str().map(str::to_owned).or_else(|| {
             value.as_array().map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
                     .join(" ")
             })
-        });
-        if let Some(command) = command {
-            lines.push(command);
-        }
-    }
+        })
+    });
     for keys in [
         &["explanation"][..],
         &["mode_id", "modeId", "target_mode", "targetMode"],
@@ -64,7 +61,7 @@ pub(super) fn details(
     }
     let files = diff::changes(tool, input);
     let structured = !lines.is_empty() || !files.is_empty() || cmd.is_some();
-    let mut body = v_flex().gap_3().text_xs().line_height(px(20.));
+    let mut body = v_flex().min_w_0().gap_2().text_xs().line_height(px(20.));
     if !files.is_empty() {
         use std::hash::{Hash, Hasher};
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -75,6 +72,14 @@ pub(super) fn details(
             w,
             cx,
         ));
+    }
+    if let Some(command) = command {
+        let colors = Colors::get(cx);
+        body = body.child(
+            div().id("permission-command").w_full().min_w_0().overflow_x_scroll()
+                .rounded(px(6.)).bg(colors.muted).px_3().py_2()
+                .font_family("Consolas").child(command),
+        );
     }
     for s in lines {
         body = body.child(div().child(text(s)));

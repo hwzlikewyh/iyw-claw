@@ -18,6 +18,7 @@ use std::{
 };
 
 enum Preview {
+    Loading,
     Notice(String),
     Text(Entity<crate::native_text_preview::TextPreview>),
     Rich(Entity<WebView>),
@@ -31,6 +32,7 @@ struct Directory {
     project: Project,
     directories: HashMap<PathBuf, Nodes>,
     expanded: HashSet<PathBuf>,
+    visible_rows: Rc<Vec<view::Row>>,
     selected: Option<PathBuf>,
     preview: Preview,
     request: u64,
@@ -46,6 +48,7 @@ impl Workspace {
             project,
             directories: Default::default(),
             expanded: Default::default(),
+            visible_rows: Default::default(),
             selected: None,
             preview: Preview::Notice("选择文件以预览".into()),
             request: 0,
@@ -61,7 +64,10 @@ impl Workspace {
             w,
             cx,
         );
-        view.update(cx, |d, cx| d.load_directory(root, cx));
+        view.update(cx, |d, cx| {
+            d.load_directory(root, cx);
+            d.rebuild_rows();
+        });
     }
 }
 
@@ -83,6 +89,7 @@ impl Directory {
                 .await;
             let _ = view.update(cx, |d, cx| {
                 d.directories.insert(path, result.into());
+                d.rebuild_rows();
                 cx.notify();
             });
         })
@@ -95,9 +102,14 @@ impl Directory {
                 self.expanded.insert(item.path.clone());
                 self.load_directory(item.path.clone(), cx);
             }
+            self.rebuild_rows();
         } else {
+            if self.selected.as_ref() == Some(&item.path)
+                && !matches!(self.preview, Preview::Notice(_)) {
+                return;
+            }
             self.selected = Some(item.path.clone());
-            self.preview = Preview::Notice("正在加载预览…".into());
+            self.preview = Preview::Loading;
             self.request += 1;
             let root = Path::new(&self.project.path);
             if let Ok(path) = item.path.strip_prefix(root) {

@@ -58,7 +58,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let idle = settled && !self.pending && !self.busy && !self.streaming;
-        if !older && data["history_stale"] == true && attempt == 0 && !self.history.is_empty() {
+        let stale = data["history_stale"] == true;
+        if !older && stale && attempt == 0 && (!self.history.is_empty() || !self.tail.is_empty()) {
             self.read_history((false, 1), cx);
             return;
         }
@@ -75,7 +76,7 @@ impl Workspace {
         self.history.update(data, older, cx);
         if !older
             && idle
-            && data["history_stale"] != true
+            && (!stale || self.tail.has_final_text(cx))
             && data["in_flight_user_turn_id"].is_null()
         {
             if !self.tail.is_empty() {

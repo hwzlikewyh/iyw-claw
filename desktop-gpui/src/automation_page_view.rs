@@ -175,9 +175,17 @@ impl Automations {
             })
     }
     fn detail_view(&self, cx: &Context<Self>) -> Div {
-        let back = self
-            .button("back-automations", "← 返回定时任务", cx)
-            .on_click(cx.listener(|s, _, w, cx| s.change_screen(Screen::Tasks, w, cx)));
+        let colors = Colors::get(cx);
+        let back = h_flex().child(
+            self.button("back-automations", "返回定时任务", cx)
+                .flex_row_reverse()
+                .gap_1()
+                .px_2()
+                .ml_neg_2()
+                .text_color(colors.muted_fg)
+                .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::ArrowLeft).size(px(14.)))
+                .on_click(cx.listener(|s, _, w, cx| s.change_screen(Screen::Tasks, w, cx))),
+        );
         let Some(task) = self.selected_task() else {
             return v_flex().child(back).child(text("任务已被删除，请刷新列表"));
         };

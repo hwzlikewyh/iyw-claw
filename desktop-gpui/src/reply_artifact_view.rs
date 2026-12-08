@@ -11,11 +11,7 @@ impl Workspace {
             .items
             .iter()
             .filter(|a| {
-                if ids.is_empty() {
-                    a.message_id.as_ref().is_some_and(|m| messages.contains(m))
-                } else {
-                    ids.contains(&a.id)
-                }
+                ids.contains(&a.id) || a.message_id.as_ref().is_some_and(|m| messages.contains(m))
             })
             .collect();
         if items.is_empty() {

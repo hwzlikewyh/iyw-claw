@@ -260,26 +260,18 @@ pub(super) fn collect_stats(
 fn collect_embedded_runtimes(
     sessions: &[AppAgentSessionInfo],
 ) -> Vec<AppEmbeddedRuntimeInfo> {
-    #[cfg(not(feature = "tauri-runtime"))]
-    let _ = sessions;
-    #[cfg(feature = "tauri-runtime")]
-    {
-        let count = sessions
-            .iter()
-            .filter(|session| {
-                session.agent_type == crate::models::agent::AgentType::Codex
-                    && session.launcher_pid.is_none()
-            })
-            .count();
-        if count > 0 {
-            return vec![AppEmbeddedRuntimeInfo {
-                agent_type: crate::models::agent::AgentType::Codex,
-                session_count: count,
-                main_process_id: std::process::id(),
-            }];
-        }
+    let count = sessions.iter().filter(|session| {
+        crate::internal_xinghe_worker::is_desktop_agent(session.agent_type)
+            && session.launcher_pid.is_none()
+    }).count();
+    if count == 0 {
+        return Vec::new();
     }
-    Vec::new()
+    vec![AppEmbeddedRuntimeInfo {
+        agent_type: crate::models::agent::AgentType::Codex,
+        session_count: count,
+        main_process_id: std::process::id(),
+    }]
 }
 
 pub async fn end_agent_runtime_session_core(

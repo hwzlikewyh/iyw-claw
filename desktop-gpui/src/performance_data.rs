@@ -165,6 +165,15 @@ impl Stats {
                     g.sessions.push(i);
                     continue;
                 }
+                // 较早的服务可能只返回会话，没有运行时与宿主 PID 的关联。
+                let id = format!("unmeasured-{}", s.agent_type);
+                groups.entry(id.clone()).or_insert_with(|| Group {
+                    id,
+                    name: agent_name(&s.agent_type).into(),
+                    agent: true,
+                    ..Default::default()
+                }).sessions.push(i);
+                continue;
             }
             groups.insert(
                 id.clone(),

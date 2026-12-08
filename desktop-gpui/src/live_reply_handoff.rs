@@ -1,6 +1,10 @@
 use super::*;
 
 impl LiveReply {
+    pub(crate) fn has_final_text(&self, cx: &App) -> bool {
+        matches!(self.parts.last(), Some((_, Part::Text(text))) if !text.read(cx).body.source().trim().is_empty())
+    }
+
     pub(crate) fn waiting_for_archive(&self, page: &Value, cx: &App) -> bool {
         let Some((_, Part::Text(final_text))) = self.parts.last() else {
             return false;

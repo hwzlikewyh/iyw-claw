@@ -144,7 +144,7 @@ impl Workspace {
         &self,
         host: &crate::message_image::PictureHost,
         w: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> Div {
         let mut live = v_flex().gap_3();
         let agent = self
@@ -178,7 +178,12 @@ impl Workspace {
                     ));
             }
         }
-        live.child(self.tail.render((self.streaming, host), w, cx))
+        let live = live.child(self.tail.render((self.streaming, host), w, cx));
+        if let Some(message) = self.tail.message_id() {
+            live.child(self.reply_artifact_cards((Vec::new(), vec![message.to_owned()]), cx))
+        } else {
+            live
+        }
     }
 }
 

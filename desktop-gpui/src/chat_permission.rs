@@ -67,7 +67,7 @@ impl Workspace {
         } else {
             pick(&tool, &["title", "tool_name", "toolName", "name"]).unwrap_or(kind)
         };
-        let mut body = v_flex().min_w_0().px_4().pb_4().gap_3().child(
+        let mut body = v_flex().min_w_0().px_4().pb_3().gap_2().child(
             div()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
@@ -90,14 +90,14 @@ impl Workspace {
                     .text_xs()
                     .text_color(c.muted_fg)
                     .child(glyph("folder", 14.))
-                    .child(text(format!("工作目录：{cwd}"))),
+                    .child(div().min_w_0().child(text(format!("工作目录：{cwd}")))),
             );
         }
         v_flex()
             .id("permission")
             .role(Role::Group)
             .aria_label("需要你的授权")
-            .mx_4()
+            .w_full()
             .mb_3()
             .rounded(px(10.))
             .border_1()
@@ -122,8 +122,8 @@ impl Workspace {
     }
     fn permission_buttons(&self, v: &Value, w: &Window, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
-        let mut left = h_flex().flex_wrap().gap_2();
-        let mut right = h_flex().flex_wrap().gap_2();
+        let mut left = h_flex().min_w_0().max_w_full().flex_wrap().gap_2();
+        let mut right = h_flex().min_w_0().max_w_full().flex_wrap().justify_end().gap_2();
         let mut opts: Vec<_> = v["options"].as_array().into_iter().flatten().collect();
         let primary = opts
             .iter()
@@ -188,7 +188,8 @@ impl Workspace {
         }
         v_flex()
             .flex_shrink_0()
-            .p_4()
+            .px_4()
+            .py_2()
             .border_t_1()
             .border_color(c.border.opacity(0.6))
             .gap_3()
@@ -235,8 +236,9 @@ fn header(kind: &str, queued: u64, c: Colors) -> Div {
         );
     h_flex()
         .flex_shrink_0()
-        .p_4()
-        .items_start()
+        .px_4()
+        .py_3()
+        .items_center()
         .gap_3()
         .child(icon)
         .child(info)

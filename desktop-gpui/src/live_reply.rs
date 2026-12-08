@@ -52,6 +52,9 @@ impl LiveReply {
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
     }
+    pub(crate) fn message_id(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
 
     pub(crate) fn append_text(&mut self, message: &str, text: &str, cx: &mut App) -> bool {
         if self.message.as_deref() != Some(message) {

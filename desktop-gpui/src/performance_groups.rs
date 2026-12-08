@@ -52,7 +52,11 @@ impl Performance {
         let open = self.expanded.contains(&g.id);
         let id = g.id.clone();
         let count = g.embedded.map_or_else(
-            || format!("{} 个进程", g.processes.len()),
+            || if g.processes.is_empty() {
+                format!("{} 个会话 · 暂无进程采样", g.sessions.len())
+            } else {
+                format!("{} 个进程", g.processes.len())
+            },
             |i| format!("{} 个会话", stats.embedded_runtimes[i].session_count),
         );
         let label =
@@ -79,6 +83,8 @@ impl Performance {
                 );
         let values = if g.embedded.is_some() {
             std::array::from_fn(|_| "主进程内".into())
+        } else if g.processes.is_empty() {
+            std::array::from_fn(|_| "—".into())
         } else {
             [
                 bytes(g.private),
@@ -100,11 +106,16 @@ impl Performance {
             }));
         let mut block = v_flex().border_t_1().border_color(c.border).child(button);
         if open {
-            if g.embedded.is_some() {
-                block = block.child(div().px_4().py_3().text_xs().child(text(format!(
-                    "资源归属：iyw-claw · PID {} · 会话占用无法单独计量",
-                    g.root
-                ))));
+            if g.processes.is_empty() {
+                if let Some(host) = stats.processes.iter().find(|p| {
+                    if g.embedded.is_some() { p.pid == g.root } else { p.is_main_process }
+                }) {
+                    let label = if g.embedded.is_some() { "共享宿主总量" } else { "后端进程总量（参考）" };
+                    block = block.child(columns(
+                        div().text_xs().child(text(format!("{label} · PID {}", host.pid))),
+                        [bytes(host.private_memory_bytes), bytes(Some(host.memory_bytes)), format!("{:.1}%", host.cpu_usage)],
+                    ).py_2());
+                }
             }
             for i in &g.sessions {
                 block = block.child(self.session(&stats.agent_sessions[*i], cx));

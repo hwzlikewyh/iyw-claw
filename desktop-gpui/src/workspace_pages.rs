@@ -4,6 +4,10 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use gpui_webview::WebView;
 
+#[path = "market_warmup.rs"]
+mod warmup;
+pub(super) use warmup::MarketWarmup;
+
 pub(crate) enum Page {
     Native(AnyView),
     Opening(String),
@@ -90,6 +94,9 @@ impl Workspace {
                     colors
                         .nav(("tool", index), label, (glyph, rail, false))
                         .tab_stop(rail == self.home.collapsed)
+                        .when(path == "/native-market" && !active && cfg!(windows), |button| {
+                            button.on_hover(cx.listener(|s, over, w, cx| s.market_hover(*over, w, cx)))
+                        })
                         .when(active, |s| {
                             s.bg(colors.primary.opacity(0.08)).when(!rail, |s| {
                                 s.child(
@@ -153,7 +160,9 @@ impl Workspace {
         self.page_view = Some((title.into(), Page::Opening(path.into())));
         let path = path.to_owned();
         let title = title.to_owned();
-        crate::web_mount::mount(builder, window, cx, move |result, _, cx| {
+        let warm = (path == "/native-market").then(|| self.market_warmup.take()).flatten();
+        let activation = pending.clone();
+        let ready = move |result: Result<WebView, String>, _: &mut Window, cx: &mut App| {
             if pending.upgrade().is_none() {
                 return;
             }
@@ -171,7 +180,24 @@ impl Workspace {
                 }
                 cx.notify();
             });
-        });
+        };
+        if let Some(warm) = warm {
+            window.spawn(cx, async move |cx| {
+                let view = warm.recv().await.ok().and_then(Result::ok);
+                let _ = cx.update(|w, cx| {
+                    if activation.upgrade().is_none() { return; }
+                    if let Some(mut view) = view {
+                        if view.raw().load_url(&url).is_ok() {
+                            view.show();
+                            return ready(Ok(view), w, cx);
+                        }
+                    }
+                    crate::web_mount::mount(builder, w, cx, ready);
+                });
+            }).detach();
+        } else {
+            crate::web_mount::mount(builder, window, cx, ready);
+        }
         cx.notify();
     }
 

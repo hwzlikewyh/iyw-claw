@@ -146,7 +146,12 @@ impl Workspace {
         }
         let mut rows = v_flex().min_w_0();
         if let Some(v) = &self.cards.permission.value {
-            rows = rows.child(self.permission_card(v, w, cx));
+            rows = rows.child(
+                h_flex().w_full().justify_center().child(
+                    div().w_full().max_w(rems(56.)).px_4()
+                        .child(self.permission_card(v, w, cx)),
+                ),
+            );
         }
         if let Some(v) = &self.cards.channel.value {
             rows = rows.child(self.channel_card(v, cx));

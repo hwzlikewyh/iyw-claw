@@ -1,6 +1,7 @@
 "use client"
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import type { MarketViewAction } from "./market/market-view-action"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import { onTransportChange } from "@/lib/transport"
@@ -8,8 +9,6 @@ import {
   CapabilityMarketShell,
   type CapabilityMarketSection,
 } from "@/components/skills/market/capability-market-shell"
-import { ConnectorMarketView } from "@/components/skills/market/connector-market-view"
-import { SkillMarketView } from "@/components/skills/market/view"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { cn } from "@/lib/utils"
 import { CapabilityCatalogView } from "./market/capability-catalog-view"
@@ -23,6 +22,18 @@ import {
 import { useTranslations } from "next-intl"
 
 type MarketProps = { initialSection?: CapabilityMarketSection }
+
+const loadingSection = () => (
+  <div aria-busy="true" className="mt-5 h-36 rounded-lg bg-muted motion-safe:animate-pulse" />
+)
+const ConnectorMarketView = dynamic(
+  () => import("./market/connector-market-view").then((m) => m.ConnectorMarketView),
+  { loading: loadingSection }
+)
+const SkillMarketView = dynamic(
+  () => import("./market/view").then((m) => m.SkillMarketView),
+  { loading: loadingSection }
+)
 
 export function SkillMarketPage({ initialSection = "all" }: MarketProps = {}) {
   const { profile, status } = useIywAccount()
