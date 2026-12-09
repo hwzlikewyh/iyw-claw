@@ -71,6 +71,7 @@ export const REQUEST_ERROR_PATTERNS = [
     "sessionUnavailable",
     [
       /session_(?:not_found|expired)|thread_not_found/i,
+      /resource not found\s*:\s*\{\s*"sessionId"/i,
       /(?:session|thread|conversation).{0,40}(?:not found|does not exist|expired|unavailable)|会话.{0,15}(?:不存在|已过期|无法恢复)/i,
     ],
   ],

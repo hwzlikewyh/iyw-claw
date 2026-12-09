@@ -76,7 +76,18 @@ impl FileDescriptor {
 }
 
 pub(super) fn snapshot(
+    source: impl std::io::Read,
+) -> Result<(std::fs::File, String, u64), GatewayError> {
+    snapshot_with_limit(source, Some(MAX_FILE_BYTES))
+}
+
+pub(crate) fn snapshot_image(source: std::fs::File) -> Result<(std::fs::File, String, u64), GatewayError> {
+    snapshot_with_limit(source, None)
+}
+
+fn snapshot_with_limit(
     mut source: impl std::io::Read,
+    limit: Option<u64>,
 ) -> Result<(std::fs::File, String, u64), GatewayError> {
     use sha2::{Digest, Sha256};
     use std::io::{Seek, Write};
@@ -90,7 +101,7 @@ pub(super) fn snapshot(
             break;
         }
         size += n as u64;
-        if size > MAX_FILE_BYTES {
+        if limit.is_some_and(|max| size > max) {
             return Err(GatewayError::input("File exceeds 100 MiB"));
         }
         hash.update(&buffer[..n]);

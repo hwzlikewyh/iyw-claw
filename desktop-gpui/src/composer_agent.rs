@@ -4,9 +4,7 @@ use gpui_kit::{base::Button, component::h_flex, prelude::FluentBuilder, *};
 impl Workspace {
     pub(crate) fn agent_picker(&self, cx: &Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
-        let ordered = self.agents.iter().filter(|a| a.agent_type == "codex")
-            .chain(self.agents.iter().filter(|a| a.agent_type != "codex"));
-        let list = ordered.enumerate().map(|(index, agent)| {
+        let list = self.agents.iter().enumerate().map(|(index, agent)| {
             let id = agent.agent_type.clone();
             let selected = self.agent == id;
             Button::new(("agent", index))

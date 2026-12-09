@@ -129,10 +129,15 @@ impl Workspace {
                         s.controls.save(&scope, selected, &key);
                     }
                     Err(error) => {
+                        if crate::request_error::connection_error(&error).is_some() {
+                            s.controls.queued_model = queued;
+                            s.recover_setting(connection, (selected, key, value), cx);
+                            return;
+                        }
                         eprintln!("会话设置未确认，conversation={:?}, setting={key}：{error}",scope.1);
                         s.controls.error=Some(if key=="model" {
                             "模型切换失败，运行时未确认所选模型。请重新选择后发送。".into()
-                        }else{format!("设置未应用：{error}")});
+                        }else{crate::request_error::setting_error(&error)});
                     }
                 }
                 if let Some(next)=queued{s.set_selector("model".into(),next,cx);}

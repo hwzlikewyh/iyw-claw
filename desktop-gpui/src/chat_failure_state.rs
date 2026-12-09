@@ -3,6 +3,7 @@ use serde_json::Value;
 
 impl ChatFailure {
     pub fn begin(&mut self, value: &crate::composer_content::PromptDraft, message_id: &str) {
+        self.disconnected = false;
         self.retry_allowed = false;
         self.terminal_received = false;
         self.last_prompt = Some(value.clone());
@@ -20,6 +21,7 @@ impl ChatFailure {
         self.expanded = false;
     }
     pub fn show(&mut self, raw: &str) {
+        self.disconnected = crate::request_error::connection_error(raw).is_some();
         let error = crate::request_error::RequestError::read(raw);
         self.refresh_balance=crate::fusion_error::text(raw)==Some("insufficient_points");
         let title = error.title;

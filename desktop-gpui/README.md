@@ -1,6 +1,6 @@
 # 原助理 GPUI 工作台
 
-独立开发分支 `feat/gpui-desktop` 使用 GPUI Kit 0.11.0。默认入口打开真实工作台，连接同一版 Rust server-runtime。原生部分包括侧栏、欢迎输入、聊天历史、基础文件预览和部分 Dialog。能力市场、定时任务、知识库、完整设置和复杂文件查看器按需加载同版 Web 页面。工作台使用独立的数据目录，界面退出时后台服务继续运行。
+独立开发分支 `feat/gpui-desktop` 使用 GPUI Kit 0.13.0。默认入口打开真实工作台，连接同一版 Rust server-runtime。原生部分包括侧栏、欢迎输入、聊天历史、基础文件预览和部分 Dialog。能力市场、定时任务、知识库、完整设置和复杂文件查看器按需加载同版 Web 页面。工作台使用独立的数据目录，界面退出时后台服务继续运行。
 
 [原生账户验收](../docs/gpui-migration/account-parity.md)包含启动门禁、二维码、原生滑块、资料回显与帧间隔测量。从左下角账户菜单打开原生会话管理器，也可在项目行菜单打开该项目及其工作树的会话。长会话滚动、管理器和筛选的[逐页验收记录](../docs/gpui-migration/screen-parity.md)随分支更新。
 
@@ -10,7 +10,7 @@ Windows x64 需要兼容的图形驱动，打开网页面板时需要 WebView2 R
 
 ```powershell
 pnpm run build
-cargo build --release --locked --manifest-path desktop-gpui/Cargo.toml --target-dir desktop-gpui/target/workspace
+cargo +1.100.1 build --release --locked --manifest-path desktop-gpui/Cargo.toml --target-dir desktop-gpui/target/workspace
 .\desktop-gpui\start-workspace.ps1 -ServerPath 'X:\path\to\iyw-claw-server.exe'
 ```
 
@@ -24,14 +24,14 @@ cargo build --release --locked --manifest-path desktop-gpui/Cargo.toml --target-
 
 ## 对比两种 GPUI 后端的回放构建
 
-此部分供内部评估使用。用户统一通过“原助理 GPUI 工作台”启动。当前选用 gpui-pre 0.3.14，已有同机多轮回放的私有内存较低，CPU 差距尚未形成稳定优势。后续按兼容性、显示保真、帧间隔、CPU 和内存重新评估，并更新统一入口。
+此部分供内部评估使用。用户统一通过“原助理 GPUI 工作台”启动。当前选用 gpui-pre 0.3.16。后续按兼容性、显示保真、帧间隔、CPU 和内存重新评估，并更新统一入口。
 
-在此工作树根目录执行，使用独立的 Cargo manifest 和 lockfile。默认后端为 gpui-pre 0.3.14，Fast 对照版使用 gpui-fast 0.1.19。两种构建的输出文件同名，需要对照时先复制第一份。
+在此工作树根目录执行，使用独立的 Cargo manifest 和 lockfile。本次构建使用 Rust 1.100.1，默认后端为 gpui-pre 0.3.16，Fast 对照版使用 gpui-fast 0.1.22。两种构建的输出文件同名，需要对照时先复制第一份。
 
 ```powershell
-cargo build --release --locked --manifest-path desktop-gpui/Cargo.toml
+cargo +1.100.1 build --release --locked --manifest-path desktop-gpui/Cargo.toml
 Copy-Item desktop-gpui/target/release/iyw-gpui-desktop.exe desktop-gpui/target/iyw-gpui-desktop-default.exe
-cargo build --release --locked --features gpui-fast --manifest-path desktop-gpui/Cargo.toml
+cargo +1.100.1 build --release --locked --features gpui-fast --manifest-path desktop-gpui/Cargo.toml
 ```
 
 ## 在低配机上采样

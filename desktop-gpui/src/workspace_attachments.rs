@@ -31,6 +31,14 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.attach_files((paths, Default::default()), w, cx);
+    }
+    pub(crate) fn attach_files(
+        &mut self,
+        (paths, clipboard_images): (Vec<PathBuf>, attachment::ClipboardImages),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.uploading || self.pending || self.busy {
             return;
         }
@@ -66,6 +74,7 @@ impl Workspace {
             let results = cx
                 .background_executor()
                 .spawn(async move {
+                    let _temporary_files = clipboard_images;
                     paths
                         .into_iter()
                         .map(|path| attachment::prepare(&api, path, &context))

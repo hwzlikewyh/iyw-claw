@@ -5,6 +5,7 @@ impl Render for General {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = v_flex()
             .gap_5()
+            .child(self.question_settings.clone())
             .child(self.basic(cx))
             .child(self.browser(cx))
             .child(self.delegation_view(cx));

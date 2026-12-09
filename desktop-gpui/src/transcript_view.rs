@@ -93,12 +93,13 @@ impl Turn {
     }
 
     pub(super) fn pending(raw: &serde_json::Value, cx: &mut App) -> Self {
+        Self::pending_record(Record::read(raw, 0, &serde_json::Value::Null), cx)
+    }
+
+    pub(super) fn pending_record(record: Record, cx: &mut App) -> Self {
         let mut turn = Self::default();
         turn.enter.begin();
-        turn.update(
-            &[Rc::new(Record::read(raw, 0, &serde_json::Value::Null))],
-            cx,
-        );
+        turn.update(&[Rc::new(record)], cx);
         turn
     }
 
@@ -111,14 +112,14 @@ impl Turn {
         let mut start = 0;
         for (index, (end, picture)) in self.pictures.iter().enumerate() {
             if *end > start {
-                body = body.child(self.markdown(start..*end, window, cx));
+                body = body.child(self.markdown(start..*end, &host, window, cx));
             }
             let key = SharedString::from(format!("{}:image:{index}", self.body_id));
             body = body.child(picture_tile(key, (picture, &host, self.role()), window, cx));
             start = *end;
         }
         if start < self.content.len() {
-            body = body.child(self.markdown(start..self.content.len(), window, cx));
+            body = body.child(self.markdown(start..self.content.len(), &host, window, cx));
         }
         body
     }
@@ -126,20 +127,21 @@ impl Turn {
     fn markdown(
         &self,
         range: std::ops::Range<usize>,
+        host: &PictureHost,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let key = SharedString::from(format!("{}:text:{}", self.body_id, range.start));
         let source = &self.content[range];
         if self.role() == "user" {
-            if let Some(view) = crate::history_references::view(source, key.clone(), window, cx) {
+            if let Some(view) = crate::history_references::view(source, (key.clone(), host.workspace.clone()), window, cx) {
                 return view;
             }
         }
         let body = window.use_keyed_state(key, cx, |_, cx| {
             TextViewState::markdown(source.trim_start_matches('\n'), cx)
         });
-        let text = TextView::new(&body).selectable(true);
+        let text = crate::message_links::attach(TextView::new(&body).selectable(true), host.workspace.clone());
         if self.role() == "assistant" {
             text.style(crate::live_markdown::response_style()).into_any_element()
         } else {

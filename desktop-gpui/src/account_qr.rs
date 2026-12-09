@@ -2,6 +2,7 @@ use super::*;
 use std::time::Duration;
 impl Login {
     pub(super) fn load_qr(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.loading_qr { return; }
         self.clear_resources(cx);
         self.generation += 1;
         let generation = self.generation;

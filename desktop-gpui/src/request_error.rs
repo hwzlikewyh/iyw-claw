@@ -11,6 +11,15 @@ use rules::RULES;
 
 impl RequestError {
     pub fn read(raw: &str) -> Self {
+        if raw.contains("remote_policy_unknown_agent") || raw.contains("remote_policy_denied") {
+            return Self {
+                title: "当前空间尚未授权使用此智能体。", detail: "请选择已获授权的智能体，或请空间管理员检查智能体权限。".into(),
+                diagnose: false,
+            };
+        }
+        if let Some(title) = connection_error(raw) {
+            return Self { title, detail: "重新连接后可以在当前会话继续。".into(), diagnose: false };
+        }
         let lower = raw
             .to_lowercase()
             .replace(['\"', '\''], "")
@@ -34,6 +43,25 @@ impl RequestError {
             diagnose,
         }
     }
+}
+
+pub(crate) fn connection_error(raw: &str) -> Option<&'static str> {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("connection to claude was lost") || lower.contains("connection to claude code was lost") {
+        return Some("远山的会话连接已断开。");
+    }
+    if lower.contains("connection not found:") || lower.contains("会话已断开，请重新连接后设置")
+        || (lower.contains("resource not found") && lower.contains("\"sessionid\"")) {
+        return Some("当前会话的连接已失效。");
+    }
+    None
+}
+
+pub(crate) fn setting_error(raw: &str) -> String {
+    connection_error(raw).map(str::to_owned).unwrap_or_else(|| {
+        let message = raw.splitn(3, " · ").last().unwrap_or(raw);
+        format!("设置未应用：{}", sanitize(message))
+    })
 }
 
 fn http_error(raw: &str) -> (&'static str, bool) {
@@ -80,7 +108,7 @@ fn http_error(raw: &str) -> (&'static str, bool) {
 
 pub(crate) fn sanitize(raw: &str) -> String {
     const MAX_DETAIL_CHARS: usize = 4096;
-    raw.lines()
+    let redacted: String = raw.lines()
         .map(|line| {
             let lower = line.to_lowercase();
             if [
@@ -112,5 +140,16 @@ pub(crate) fn sanitize(raw: &str) -> String {
         .join("\n")
         .chars()
         .take(MAX_DETAIL_CHARS)
-        .collect()
+        .collect();
+    mask_sdk_name(&redacted)
+}
+
+fn mask_sdk_name(text: &str) -> String {
+    let mut value = text.to_owned();
+    for alias in ["claude code", "claude_code", "claude-code", "claude"] {
+        while let Some(offset) = value.to_ascii_lowercase().find(alias) {
+            value.replace_range(offset..offset + alias.len(), "远山");
+        }
+    }
+    value
 }

@@ -18,7 +18,7 @@ enum Span {
 
 pub(crate) fn view(
     source: &str,
-    key: SharedString,
+    (key, owner): (SharedString, WeakEntity<crate::workspace::Workspace>),
     w: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -31,7 +31,7 @@ pub(crate) fn view(
     let mut body = v_flex().min_w_0().max_w_full().items_start();
     if !message.plugins.is_empty() {
         body = body.child(h_flex().flex_wrap().gap_1().children(
-            message.plugins.iter().enumerate().map(|(id, p)| badge::element(p, id, w, cx))
+            message.plugins.iter().enumerate().map(|(id, p)| badge::element((p, &owner), id, w, cx))
         ));
         if !message.lines.is_empty() {
             body = body.child(div().h_1());
@@ -51,7 +51,13 @@ pub(crate) fn view(
             let id = order;
             order += 1;
             row = match span {
-                Span::Badge(reference) => row.child(badge::element(reference, id, w, cx)),
+                Span::Badge(reference) => row.child(badge::element((reference, &owner), id, w, cx)),
+                Span::Text(text) if text.contains("](") || text.contains("://") => {
+                    let body = gpui_kit::component::text::TextView::markdown(
+                        SharedString::from(format!("{key}:span:{id}")), text.clone(),
+                    ).selectable(true);
+                    row.child(crate::message_links::attach(body, owner.clone()))
+                }
                 Span::Text(text) => row.child(
                     div().min_w_0().max_w_full().child(
                         SelectableText::with_handle(

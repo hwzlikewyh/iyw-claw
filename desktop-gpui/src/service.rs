@@ -55,6 +55,9 @@ pub struct Agent {
     pub name: String,
     pub agent_type: String,
     pub enabled: bool,
+    pub available: bool,
+    #[serde(default)]
+    pub sort_order: i32,
 }
 
 pub struct Catalog {
@@ -247,7 +250,8 @@ impl Service {
         let agents = self.read_async(executor, "acp_list_agents", json!({}));
         let projects = projects.await?;
         let mut agents: Vec<Agent> = agents.await?;
-        agents.retain(|agent| agent.enabled);
+        agents.retain(|agent| agent.enabled && agent.available);
+        agents.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then(a.name.cmp(&b.name)));
         Ok(Catalog { projects, agents })
     }
 

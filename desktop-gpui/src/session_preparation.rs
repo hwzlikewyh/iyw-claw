@@ -86,16 +86,15 @@ impl Workspace {
         self.preparation = Some(Preparation::start(request, api, cx));
     }
 
-    pub(crate) fn take_preparation(&mut self, cx: &App) -> Option<Task<Option<Lease>>> {
+    pub(crate) fn take_preparation(&mut self, cx: &App) -> Option<Preparation> {
         let request = self.preparation_request(cx);
         let prepared = self.preparation.take()?;
         if request.as_ref() != Some(&prepared.request)
             || prepared.created.elapsed() >= LIFETIME
-            || !prepared.ready.load(Ordering::Acquire)
         {
             return None;
         }
-        Some(prepared.task)
+        Some(prepared)
     }
 
     fn preparation_request(&self, cx: &App) -> Option<Value> {
@@ -129,6 +128,10 @@ impl Workspace {
 }
 
 impl Preparation {
+    pub(crate) fn ready_task(self) -> Option<Task<Option<Lease>>> {
+        self.ready.load(Ordering::Acquire).then_some(self.task)
+    }
+
     fn start(request: Value, api: Service, cx: &mut Context<Workspace>) -> Self {
         let executor = cx.background_executor().clone();
         let ready = Arc::new(AtomicBool::new(false));

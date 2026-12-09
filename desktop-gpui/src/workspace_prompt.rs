@@ -101,6 +101,7 @@ impl Workspace {
         // 完成事件已交付时，只释放本次附件；迟到回执不能恢复草稿或覆盖下一轮。
         if self.failure.terminal_received {
             self.retain_attachment_payloads(cx);
+            self.refresh_archived_reply(cx);
             return;
         }
         self.busy = false;

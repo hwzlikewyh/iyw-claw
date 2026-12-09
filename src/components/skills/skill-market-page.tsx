@@ -21,7 +21,12 @@ import {
 } from "@/components/ui/dialog"
 import { useTranslations } from "next-intl"
 
-type MarketProps = { initialSection?: CapabilityMarketSection }
+type MarketProps = {
+  initialSection?: CapabilityMarketSection
+  initialAction?: MarketViewAction["kind"]
+  connectorTarget?: string | null
+  connectorProvider?: string | null
+}
 
 const loadingSection = () => (
   <div aria-busy="true" className="mt-5 h-36 rounded-lg bg-muted motion-safe:animate-pulse" />
@@ -35,7 +40,7 @@ const SkillMarketView = dynamic(
   { loading: loadingSection }
 )
 
-export function SkillMarketPage({ initialSection = "all" }: MarketProps = {}) {
+export function SkillMarketPage(props: MarketProps = {}) {
   const { profile, status } = useIywAccount()
   const [transportRevision, setTransportRevision] = useState(0)
   useEffect(
@@ -44,7 +49,7 @@ export function SkillMarketPage({ initialSection = "all" }: MarketProps = {}) {
   )
   return (
     <SkillMarketContent
-      initialSection={initialSection}
+      {...props}
       key={JSON.stringify([
         profile?.user_id,
         profile?.org_code,
@@ -56,7 +61,7 @@ export function SkillMarketPage({ initialSection = "all" }: MarketProps = {}) {
   )
 }
 
-function SkillMarketContent({ initialSection = "all" }: MarketProps) {
+function SkillMarketContent({ initialSection = "all", initialAction, connectorTarget, connectorProvider }: MarketProps) {
   const t = useTranslations("CapabilityMarket")
   const {
     skillMarketTarget,
@@ -70,11 +75,11 @@ function SkillMarketContent({ initialSection = "all" }: MarketProps) {
     useState<CapabilityMarketSection>(initialSection)
   const [chooseAction, setChooseAction] = useState<
     MarketViewAction["kind"] | null
-  >(null)
-  const sequence = useRef(0)
+  >(initialSection === "all" ? initialAction ?? null : null)
+  const sequence = useRef(1)
   const [actions, setActions] = useState<
     Partial<Record<CapabilityMarketSection, MarketViewAction>>
-  >({})
+  >(() => initialAction && initialSection !== "all" ? { [initialSection]: { id: 1, kind: initialAction } } : {})
   const [visited, setVisited] = useState<Set<CapabilityMarketSection>>(
     () => new Set([initialSection])
   )
@@ -185,7 +190,7 @@ function SkillMarketContent({ initialSection = "all" }: MarketProps) {
         )}
         {visited.has("connectors") ? (
           <div className={cn(section !== "connectors" && "hidden")}>
-            <ConnectorMarketView action={actions.connectors} />
+            <ConnectorMarketView action={actions.connectors} target={connectorTarget} provider={connectorProvider} />
           </div>
         ) : null}
         {visited.has("plugins") ? (

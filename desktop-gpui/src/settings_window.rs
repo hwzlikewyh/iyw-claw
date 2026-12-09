@@ -40,6 +40,7 @@ impl Workspace {
     }
 
     fn close_settings_window(&mut self, cx: &mut App) {
+        self.opening_settings.take();
         if let Some(settings) = self.settings_window.take() {
             settings.close(cx);
         }
@@ -94,16 +95,38 @@ impl Workspace {
                 (size(px(WIDTH), px(HEIGHT)), size(px(720.), px(540.))),
                 cx,
             );
-            let window = gpui_kit::open_window(options, cx, |w, cx| {
+            if workspace.update(cx, |s, _| {
+                if let Some((_, target)) = &mut s.opening_settings {
+                    *target = section.key;
+                    return true;
+                }
+                false
+            }) { return; }
+            let marker = cx.new(|_| ());
+            let pending = marker.downgrade();
+            workspace.update(cx, |s, _| s.opening_settings = Some((marker, section.key)));
+            crate::window_geometry::open(options, cx, move |w, cx| {
                 w.set_window_title(crate::native_language::label("SettingsShell",&["title"]).unwrap_or("设置"));
                 cx.new(|cx| Settings::new((owner,main), api, section, w, cx))
-            });
-            workspace.update(cx, |s, cx| match window {
+            }, move |window, cx| {
+            if pending.upgrade().is_none() {
+                if let Ok((win, _)) = window { let _ = win.update(cx, |_, w, _| w.remove_window()); }
+                return;
+            }
+            workspace.update(cx, |s, cx| {
+            let target = s.opening_settings.take().map(|(_, key)| key);
+            match window {
                 Ok((window, page)) => {
                     s.settings_window = Some(SettingsWindow {
                         window,
                         page: page.downgrade(),
                     });
+                    if let Some(key) = target.filter(|key| *key != section.key) {
+                        let page = page.clone();
+                        cx.defer(move |cx| { let _ = window.update(cx, |_, w, cx| {
+                            page.update(cx, |s, cx| s.activate(Section::from_key(key), w, cx));
+                        }); });
+                    }
                     cx.observe_release(&page, move |s, _, cx| {
                         if s.settings_window
                             .as_ref()
@@ -119,6 +142,7 @@ impl Workspace {
                     s.status = format!("打开设置窗口失败：{error}");
                     cx.notify();
                 }
+            }});
             });
         });
     }

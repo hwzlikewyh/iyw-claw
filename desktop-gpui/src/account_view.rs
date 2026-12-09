@@ -121,14 +121,14 @@ impl Login {
                     ),
             )
             .child(frame)
-            .child(
+            .when(self.error.is_empty() && !self.loading_qr, |view| view.child(
                 h_flex()
                     .gap(px(8.))
                     .text_xs()
                     .text_color(self.colors.muted_fg)
                     .child(div().size(px(6.)).rounded_full().bg(self.colors.primary))
                     .child(text("等待扫码与确认")),
-            )
+            ))
             .when(!self.error.is_empty(), |s| s.child(self.inline_error()))
             .child(
                 Metrics(1.)

@@ -3,16 +3,57 @@ param(
     [string]$ServerPath,
     [string]$DesktopPath,
     [string]$StaticPath,
+    [switch]$Installed,
     [ValidateRange(200, 900)][Nullable[double]]$SidebarWidth,
     [switch]$BackendOnly,
     [string]$FallbackServerPath
 )
 $ErrorActionPreference = 'Stop'
+trap {
+    if (!$Installed) { throw $_ }
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, '原助理 GPUI')
+    exit 1
+}
 $repo = Split-Path -Parent $PSScriptRoot
-$privateDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'iyw-claw-gpui-workspace'
+$profileName = if ($Installed) { 'iyw-claw-gpui-release' } else { 'iyw-claw-gpui-workspace' }
+$privateDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) $profileName
 [void][IO.Directory]::CreateDirectory($privateDir)
 $statePath = Join-Path $privateDir 'service.clixml'
 . (Join-Path $PSScriptRoot 'workspace-secret.ps1')
+
+function Get-ProductPaths {
+    if (!$Installed) {
+        $data = Join-Path $privateDir 'data'
+        return @{ Data=$data; Assets=$data; Logs=(Join-Path $data 'logs'); Agents=(Join-Path $data 'agents') }
+    }
+    $profileRoot = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.iyw-claw'
+    $installRoot = $env:IYW_CLAW_INSTALL_ROOT
+    if (!$installRoot) {
+        foreach ($hive in 'HKCU:', 'HKLM:') {
+            foreach ($key in 'Software\iywclaw\iyw-claw','Software\WOW6432Node\iywclaw\iyw-claw') {
+                $candidate = Get-ItemPropertyValue -LiteralPath "$hive\$key" -Name InstallRoot -ErrorAction SilentlyContinue
+                if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Container)) {
+                    $installRoot = $candidate
+                    if ((Split-Path -Leaf $candidate) -eq 'app' -and (Test-Path -LiteralPath (Join-Path $candidate 'iyw-claw.exe'))) {
+                        $installRoot = Split-Path -Parent $candidate
+                    }
+                    break
+                }
+            }
+            if ($installRoot) { break }
+        }
+    }
+    $root = if ($installRoot) { $installRoot } else { $profileRoot }
+    $data = if ($env:IYW_CLAW_DATA_DIR) { $env:IYW_CLAW_DATA_DIR } else { Join-Path $root 'data' }
+    # 只有旧试用版有会话时继续使用该库，避免升级后丢失入口。
+    $legacy = Join-Path $privateDir 'data'
+    if (!$env:IYW_CLAW_DATA_DIR -and !(Test-Path (Join-Path $data 'iyw-claw.db')) -and (Test-Path (Join-Path $legacy 'iyw-claw.db'))) {
+        return @{ Data=$legacy; Assets=$legacy; Logs=(Join-Path $legacy 'logs'); Agents=(Join-Path $legacy 'agents') }
+    }
+    $assets = if ($env:IYW_CLAW_HOME) { $env:IYW_CLAW_HOME } elseif ($installRoot -and $data -eq (Join-Path $installRoot 'data')) { $data } else { $profileRoot }
+    return @{ Data=$data; Assets=$assets; Logs=(Join-Path $root 'logs'); Agents=$root }
+}
 
 function Resolve-WorkspacePath($explicit, $candidates, $parameter) {
     if ($explicit) { return (Resolve-Path -LiteralPath $explicit).Path }
@@ -20,6 +61,17 @@ function Resolve-WorkspacePath($explicit, $candidates, $parameter) {
         if ($candidate -and (Test-Path -LiteralPath $candidate)) { return (Resolve-Path -LiteralPath $candidate).Path }
     }
     throw "Could not locate the workspace resource. Supply -$parameter explicitly."
+}
+
+$productPaths = Get-ProductPaths
+if ($Installed -and [IO.Path]::GetFullPath($productPaths.Data) -ne [IO.Path]::GetFullPath((Join-Path $privateDir 'data'))) {
+    # 独立试用库的连接不能复用于正式库。同一路径重启后继续复用已验证的后台。
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($productPaths.Data).ToUpperInvariant())
+        $key = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','')
+        $statePath = Join-Path $privateDir ("service-" + $key + ".clixml")
+    } finally { $hash.Dispose() }
 }
 
 function Get-RunningServerPath {
@@ -98,9 +150,16 @@ function New-Service($previous) {
     }
     $env:IYW_CLAW_HOST = '127.0.0.1'
     $env:IYW_GPUI_BROWSER_HOST = '1'
+    # 本机原生桌面提供电脑操作面板，工具开关和逐窗口授权仍由后端管理。
+    if ([string]::IsNullOrWhiteSpace($env:IYW_CLAW_COMPUTER_USE)) {
+        $env:IYW_CLAW_COMPUTER_USE = '1'
+    }
     $env:IYW_CLAW_PORT = [string]$port
-    $env:IYW_CLAW_DATA_DIR = Join-Path $privateDir 'data'
-    $env:IYW_CLAW_HOME = $env:IYW_CLAW_DATA_DIR
+    $paths = $productPaths
+    $env:IYW_CLAW_DATA_DIR = $paths.Data
+    $env:IYW_CLAW_HOME = $paths.Assets
+    if (!$env:IYW_CLAW_LOG_DIR) { $env:IYW_CLAW_LOG_DIR = $paths.Logs }
+    if (!$env:IYW_CLAW_AGENT_STORAGE_DIR) { $env:IYW_CLAW_AGENT_STORAGE_DIR = $paths.Agents }
     $env:IYW_CLAW_STATIC_DIR = $web
     # 体验工作台与正式客户端使用相同网关；保留调用方显式配置。
     if ([string]::IsNullOrWhiteSpace($env:IYW_CLAW_FUSION_API_BASE_URL)) {
@@ -124,7 +183,8 @@ function New-Service($previous) {
     return $record
 }
 
-$gate = [Threading.Mutex]::new($false,'Local\iyw-gpui-workspace-launch')
+$mutexName = if ($Installed) { 'Local\iyw-gpui-release-launch' } else { 'Local\iyw-gpui-workspace-launch' }
+$gate = [Threading.Mutex]::new($false, $mutexName)
 $locked = $false
 try {
     try { $locked = $gate.WaitOne(90000) } catch [Threading.AbandonedMutexException] { $locked=$true }
@@ -142,6 +202,10 @@ try {
         Start-Sleep -Milliseconds 350
     }
     if (!$BackendOnly) {
+        if ($Installed -and !$env:WEBVIEW2_USER_DATA_FOLDER) {
+            $browserProfile = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.iyw-claw\browser\profiles\webview'
+            $env:WEBVIEW2_USER_DATA_FOLDER = [IO.Directory]::CreateDirectory($browserProfile).FullName
+        }
         if ($null -ne $SidebarWidth) { $env:IYW_GPUI_SIDEBAR_WIDTH = [string]$SidebarWidth }
         $env:IYW_GPUI_SERVICE_PORT = [string]$record.Port
         $env:IYW_GPUI_SERVICE_TOKEN = [Net.NetworkCredential]::new('', $record.Token).Password

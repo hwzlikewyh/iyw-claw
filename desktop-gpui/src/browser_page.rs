@@ -39,14 +39,19 @@ impl Browser {
             if let Err(e) = web.read(cx).raw().load_url(&url) {
                 self.error = Some(e.to_string());
             }
-        } else if self.pending.insert(id.clone()) {
+        } else if let Some(next) = self.pending.get_mut(&id) {
+            *next = Some(url);
+        } else {
+            self.pending.insert(id.clone(), None);
             self.mount_page(id, url, w, cx);
         }
         cx.notify();
     }
-    fn mount_page(&self, id: String, url: String, w: &mut Window, cx: &mut Context<Self>) {
+    fn mount_page(&mut self, id: String, url: String, w: &mut Window, cx: &mut Context<Self>) {
         let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         else {
+            self.pending.remove(&id);
+            self.error = Some("无法定位浏览器用户目录".into());
             return;
         };
         let profile = PathBuf::from(home).join(".iyw-claw/browser/profiles/webview");
@@ -75,12 +80,17 @@ impl Browser {
             cx,
             move |result, _, cx| {
                 let _ = owner.update(cx, |b, cx| {
-                    b.pending.remove(&id);
+                    let next = b.pending.remove(&id).flatten();
                     if !b.state.tabs.iter().any(|t| t.id == id) {
                         return;
                     }
                     match result {
                         Ok(mut page) => {
+                            if let Some(next) = next {
+                                if let Err(error) = page.raw().load_url(&next) {
+                                    b.error = Some(error.to_string());
+                                }
+                            }
                             if !b.visible || b.state.active.as_ref() != Some(&id) {
                                 crate::web_mount::memory_target(&page, false);
                             }

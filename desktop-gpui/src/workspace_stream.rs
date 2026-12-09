@@ -5,6 +5,7 @@ use crate::service::Service;
 const FALLBACK_POLL: Duration = Duration::from_millis(150);
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
+const SILENT_STREAM_REFRESH: Duration = Duration::from_secs(8);
 
 impl Workspace {
     pub fn observe(&mut self, id: i32, binding: String, cx: &mut Context<Self>) {
@@ -28,6 +29,7 @@ impl Workspace {
             };
             let mut stream = subscribe(events.replay_from(), cx).await;
             let mut reconnect_at = std::time::Instant::now();
+            let mut last_sync = std::time::Instant::now();
             let mut settling: Option<std::time::Instant> = None;
             loop {
                 events.begin_batch();
@@ -60,7 +62,14 @@ impl Workspace {
                         refresh = true;
                     }
                 }
-                if !events.completed.is_empty() {
+                let turn_ended = !events.completed.is_empty();
+                if stream.is_some() && !changed && last_sync.elapsed() >= SILENT_STREAM_REFRESH {
+                    refresh = true;
+                }
+                if changed || refresh {
+                    last_sync = std::time::Instant::now();
+                }
+                if turn_ended {
                     let completed = std::mem::take(&mut events.completed);
                     let _ = view.update(cx, |this, cx| {
                         if this.active(id) && this.connection.as_deref() == Some(binding.as_str()) {
@@ -80,6 +89,13 @@ impl Workspace {
                     if terminal {
                         break;
                     }
+                }
+                if turn_ended && active {
+                    let _ = view.update(cx, |s, cx| {
+                        if s.active(id) && s.connection.as_deref() == Some(&binding) {
+                            s.refresh_archived_reply(cx);
+                        }
+                    });
                 }
                 if active && (changed || refresh) {
                     settling = None;

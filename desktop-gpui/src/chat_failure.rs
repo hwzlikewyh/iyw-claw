@@ -12,6 +12,7 @@ mod state;
 #[derive(Default)]
 pub(crate) struct ChatFailure {
     title: String,
+    pub(crate) disconnected: bool,
     pub(crate) needs_diagnosis: bool,
     pub(crate) refresh_balance: bool,
     pub(crate) retry: crate::request_retry::Retry,
@@ -219,25 +220,41 @@ impl Workspace {
             return div();
         }
         let c = Colors::get(cx);
+        let amber = Hsla::from(rgb(if c.dark { 0xfcd34d } else { 0xb45309 }));
         v_flex()
             .w_full()
             .min_w_0()
-            .px_4()
+            .mb_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(Hsla::from(rgb(0xf59e0b)).opacity(0.30))
+            .bg(c.background.blend(Hsla::from(rgb(0xf59e0b)).opacity(0.10)))
+            .px_3()
             .py_2()
             .gap_1()
             .text_xs()
-            .text_color(c.muted_fg)
+            .text_color(amber)
             .child(
-                div()
+                h_flex().gap_2()
                     .id("retry-countdown")
                     .role(Role::Status)
+                    .child(crate::sidebar_controls::icon(include_bytes!("../assets/account/AlertCircle.svg"),16.))
                     .child(retry.label()),
             )
             .when(!retry.reason.is_empty(), |v| {
                 v.child(text(retry.reason.clone()))
             })
             .when(retry.diagnose, |v| {
-                v.child(self.diagnostics_view("retry-diagnosis", cx))
+                v.child(Button::new("toggle-retry-diagnosis")
+                    .accessibility_label("诊断详情")
+                    .flex().items_center().justify_start().gap_1().mt_2().pt_2().border_t_1()
+                    .border_color(amber.opacity(0.15)).cursor_pointer()
+                    .child(if retry.expanded { "▾ 诊断详情" } else { "▸ 诊断详情" })
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.failure.retry.expanded = !s.failure.retry.expanded;
+                        cx.notify();
+                    })))
+                    .when(retry.expanded, |v| v.child(self.diagnostics_view("retry-diagnosis", cx)))
             })
     }
     fn diagnostics_view(&self, id: &'static str, cx: &Context<Self>) -> Div {

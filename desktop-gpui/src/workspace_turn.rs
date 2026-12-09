@@ -58,8 +58,15 @@ impl Workspace {
         if self.api.is_none() {
             return;
         }
+        if self.selected.is_none() && !self.agents.iter().any(|agent| agent.agent_type == self.agent) {
+            self.status = "请在智能体设置中启用可用的智能体。".into();
+            self.reload(cx);
+            cx.notify();
+            return;
+        }
         let preparation = self.take_preparation(cx);
-        let message_id = self.history.begin_prompt(&draft, cx);
+        let stale_binding = self.connection.clone().filter(|_| self.failure.disconnected);
+        let message_id = self.history.begin_prompt(&draft, &self.attachments, cx);
         self.failure.begin(&draft, &message_id);
         self.watch.take();
         self.tail.clear();
@@ -73,15 +80,16 @@ impl Workspace {
         }
         self.status.clear();
         cx.notify();
-        self.connect_prompt((draft, message_id, preparation), window, cx);
+        self.connect_prompt((draft, message_id, preparation, stale_binding), window, cx);
     }
 
     fn connect_prompt(
         &self,
-        (draft, message_id, preparation): (
+        (draft, message_id, preparation, stale_binding): (
             PromptDraft,
             String,
-            Option<Task<Option<crate::session_preparation::Lease>>>,
+            Option<crate::session_preparation::Preparation>,
+            Option<String>,
         ),
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -97,6 +105,7 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| self.agent.clone(), |s| s.agent_type.clone());
         let request = crate::service_start::StartRequest {
+            stale_binding,
             project,
             session,
             agent,
@@ -110,15 +119,15 @@ impl Workspace {
             selection: self.connect_selection(cx),
         };
         cx.spawn_in(window, async move |view, cx| {
-            let prepared = if let Some(task) = preparation {
-                task.await
-            } else {
-                None
-            };
-            let result = cx
-                .background_executor()
-                .spawn(async move { api.start_conversation(request, prepared) })
-                .await;
+            let result = async {
+                let account = api.clone();
+                cx.background_executor().spawn(async move { account.require_account() }).await?;
+                let prepared = match preparation.and_then(|p| p.ready_task()) {
+                    Some(task) => task.await,
+                    None => None,
+                };
+                cx.background_executor().spawn(async move { api.start_conversation(request, prepared) }).await
+            }.await;
             let _ = view.update_in(cx, |this, window, cx| {
                 this.finish_connect((result, draft, message_id), window, cx);
             });

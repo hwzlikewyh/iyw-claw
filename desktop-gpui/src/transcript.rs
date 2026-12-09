@@ -17,6 +17,7 @@ pub struct History {
     pub(crate) navigation: crate::message_nav::Navigation,
     pub(super) layout: ListState,
     records: Vec<Rc<Record>>,
+    pub(super) confirmed_empty: bool,
     rows: Vec<(String, Turn)>,
     first: usize,
     in_flight_user: Option<String>,
@@ -33,6 +34,7 @@ impl Default for History {
         Self {
             navigation: Default::default(),
             records: Vec::new(),
+            confirmed_empty: false,
             rows: Vec::new(),
             first: 0,
             in_flight_user: None,
@@ -121,6 +123,11 @@ impl History {
     }
 
     pub fn update(&mut self, data: &Value, older: bool, cx: &mut App) {
+        if !older {
+            self.confirmed_empty = data["history_stale"] != true
+                && data["history_total_turns"].as_u64() == Some(0)
+                && data["turns"].as_array().is_some_and(Vec::is_empty);
+        }
         let old: Vec<_> = self.rows.iter().map(|(key, _)| key.clone()).collect();
         let scroll = self.layout.logical_scroll_top();
         let anchor = older

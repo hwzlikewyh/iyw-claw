@@ -184,6 +184,7 @@ impl Settings {
                 let runtime = owner
                     .runtime_settings
                     .get_or_insert_with(|| cx.new(|_| RuntimeEnvironment::new(api)));
+                runtime.update(cx, |state, cx| state.check(cx));
                 self.pane = Some(runtime.clone().into());
             });
         } else if section.key == "performance" {

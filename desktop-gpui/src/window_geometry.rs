@@ -35,3 +35,16 @@ pub(crate) fn options(
         ..gpui_kit::component::TitleBar::window_options()
     }
 }
+/// 在 GPUI 完成异步开窗后，在应用线程处理窗口和视图。
+pub(crate) fn open<V: gpui_kit::Render>(
+    options: gpui_kit::WindowOptions,
+    cx: &mut gpui_kit::App,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::Entity<V> + 'static,
+    ready: impl FnOnce(Result<(gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>), String>, &mut gpui_kit::App) + 'static,
+) {
+    let task = gpui_kit::open_window(options, cx, build);
+    cx.spawn(async move |cx| {
+        let result = task.await.map_err(|error| format!("{error:#}"));
+        cx.update(|cx| ready(result, cx));
+    }).detach();
+}

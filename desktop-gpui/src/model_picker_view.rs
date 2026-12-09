@@ -13,6 +13,7 @@ impl ModelPicker {
                     range
                         .map(|i| match &rows[i] {
                             groups::Row::Header(label) => div()
+                                .when(i > 0, |row| row.border_t_1().border_color(Colors::get(cx).border))
                                 .h(rems(2.))
                                 .px_2()
                                 .pt_2()
@@ -21,7 +22,14 @@ impl ModelPicker {
                                 .text_color(Colors::get(cx).muted_fg)
                                 .child(label.clone())
                                 .into_any_element(),
-                            groups::Row::Model(model) => s.row(model, (i, active == Some(i)), cx).into_any_element(),
+                            groups::Row::Model(model) => {
+                                let boundary = i > 0 && matches!(&rows[i - 1], groups::Row::Model(prev)
+                                    if prev.display_group != model.display_group);
+                                div().relative().child(s.row(model, (i, active == Some(i)), cx))
+                                    .when(boundary, |row| row.child(div().absolute().left_0().right_0().top_0()
+                                        .h(px(1.)).bg(Colors::get(cx).border)))
+                                    .into_any_element()
+                            }
                         })
                         .collect()
                 })

@@ -6,6 +6,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 pub(crate) type Payloads = HashMap<String, Arc<Value>>;
 const PREFIX: &str = "attachment:";
+const CLIPBOARD_PREFIX: &str = "iyw-gpui-clipboard-";
 #[path="attachment_file.rs"] mod file;
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Attachment {
@@ -16,6 +17,34 @@ pub(crate) struct Attachment {
     pub image: bool,
     #[serde(default)]
     pub directory: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct ClipboardImages(Vec<PathBuf>);
+
+impl ClipboardImages {
+    pub(crate) fn save(&mut self, image: &gpui_kit::Image) -> Result<PathBuf, String> {
+        use std::io::Write;
+        if image.bytes.is_empty() {
+            return Err("剪贴板图片为空".into());
+        }
+        let path = std::env::temp_dir().join(format!(
+            "{CLIPBOARD_PREFIX}{}.{}", uuid::Uuid::new_v4(), image.format.extension()
+        ));
+        let error = |e| format!("暂存剪贴板图片失败：{e}");
+        let mut file = std::fs::File::create_new(&path).map_err(error)?;
+        self.0.push(path.clone());
+        file.write_all(&image.bytes).map_err(error)?;
+        Ok(path)
+    }
+}
+
+impl Drop for ClipboardImages {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 impl Attachment {
     pub fn read(token: &InlineToken) -> Option<Self> {
@@ -75,14 +104,19 @@ pub(crate) fn prepare(
         .ok_or("文件名无效")?
         .to_string_lossy()
         .into_owned();
+    let stored_image_path = image.then(|| prepared["localPath"].as_str()
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)).flatten();
+    let attachment_path = stored_image_path.as_ref().map_or_else(
+        || original.clone(), |path| path.to_string_lossy().into_owned());
     let attachment = Attachment {
         id: uuid::Uuid::new_v4().to_string(),
         name,
-        source: original.clone(),
+        source: attachment_path.clone(),
         directory: false,
         image,
         path: if image {
-            original
+            attachment_path
         } else {
             prepared["path"].as_str().ok_or("附件返回路径缺失")?.into()
         },

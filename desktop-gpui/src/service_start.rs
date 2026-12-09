@@ -6,6 +6,7 @@ use crate::{
 };
 
 pub(crate) struct StartRequest {
+    pub stale_binding: Option<String>,
     pub project: Option<Project>,
     pub session: Option<Conversation>,
     pub agent: String,
@@ -22,6 +23,7 @@ impl Service {
         prepared: Option<Lease>,
     ) -> Result<(Result<String, String>, Conversation, Project), String> {
         let StartRequest {
+            stale_binding,
             project,
             session,
             agent,
@@ -30,7 +32,6 @@ impl Service {
             selection,
             draft_directory,
         } = request;
-        self.require_account()?;
         if let Some(skill) = skill {
             self.prepare_scenario(&skill, &agent, project.as_ref().map(|p| p.path.as_str()))?;
         }
@@ -46,8 +47,10 @@ impl Service {
         let permission = plugins.iter().try_for_each(|plugin| {
             plugin.prepare(self, (item.id, &item.agent_type, &project.path))
         });
-        let binding =
-            permission.and_then(|_| self.connect((&project, &item, reusable), &selection));
+        let binding = permission.and_then(|_| match stale_binding {
+            Some(binding) => self.resume_binding((&project, &item), &binding, &selection),
+            None => self.connect((&project, &item, reusable), &selection),
+        });
         drop(prepared);
         Ok((binding, item, project))
     }

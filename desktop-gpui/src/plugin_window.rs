@@ -69,10 +69,10 @@ fn create(
     let owner = source.read(cx).owner.clone();
     let request = input.request.clone();
     let parent = source.clone();
-    match gpui_kit::open_window(options, cx, move |w, cx| {
+    crate::window_geometry::open(options, cx, move |w, cx| {
         w.set_window_title(&input.label);
         cx.new(|cx| PluginWindow::new((parent, input), w, cx))
-    }) {
+    }, move |result, cx| match result {
         Ok((window, _)) => {
             let _ = owner.update(cx, |s, _| s.plugin_windows.push((request, window)));
             eprintln!("插件独立窗口已创建，等待页面就绪");
@@ -85,7 +85,7 @@ fn create(
                 cx,
             );
         }
-    }
+    });
 }
 
 pub(super) fn cancel(owner: &WeakEntity<Workspace>, request: &str, cx: &mut App) {

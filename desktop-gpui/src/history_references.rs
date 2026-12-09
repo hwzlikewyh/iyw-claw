@@ -15,6 +15,7 @@ struct Reference {
     range: Range<usize>,
     kind: &'static str,
     slug: Option<String>,
+    target: Option<String>,
     label: String,
 }
 
@@ -27,7 +28,9 @@ pub(crate) fn draft_text(content: &InputContent) -> String {
         if let Some(plugin) = Plugin::read(token) {
             output.push_str(&plugin.instruction());
         } else if let Some(file) = Attachment::read(token) {
-            output.push_str(&file.prompt());
+            if !file.image {
+                output.push_str(&file.prompt());
+            }
         } else if let Some(skill) = crate::composer_sources::LocalSkill::read(token) {
             output.push('$');
             output.push_str(&skill.id);
@@ -89,6 +92,7 @@ fn match_reference(source: &str, start: usize) -> Option<Reference> {
             let fence = code.bytes().take_while(|b| *b == b'`').count();
             let (label, used) = prompt_name(code, fence)?;
             return Some(Reference {
+                target: Some(label.clone()),
                 slug: None,
                 range: 0..prefix.len() + used,
                 kind: if idx == 0 { "file" } else { "folder" },
@@ -119,6 +123,7 @@ fn match_reference(source: &str, start: usize) -> Option<Reference> {
             return None;
         }
         return Some(Reference {
+            target: None,
             range: 0..size,
             slug: None,
             kind: if matches!(&rest[1..size], "goal" | "loop") { "task" } else { "skill" },
@@ -137,7 +142,7 @@ fn bare_file(source: &str, start: usize) -> Option<Reference> {
     let id = crate::fusion_file::id(candidate)?;
     if rest[candidate.len()..].chars().next().is_some_and(|c|
         c.is_ascii_alphanumeric() || "_/%?#=-".contains(c)) { return None; }
-    Some(Reference { range: 0..candidate.len(), kind: "file", slug: None,
+    Some(Reference { range: 0..candidate.len(), kind: "file", slug: None, target: None,
         label: format!("attachment.{}", id.rsplit('.').next()?) })
 }
 
@@ -179,6 +184,7 @@ fn plugin_reference(source: &str) -> Option<Reference> {
     }
     Some(Reference {
         range: 0..used,
+        target: None,
         slug: Some(slug.to_owned()),
         kind: "plugin",
         label: label.into(),

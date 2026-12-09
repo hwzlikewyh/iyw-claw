@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(crate) struct Retry {
+    pub expanded: bool,
     pub active: bool,
     pub attempt: Option<u64>,
     pub max: Option<u64>,

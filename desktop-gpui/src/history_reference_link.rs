@@ -46,6 +46,7 @@ pub(super) fn read(source: &str) -> Option<Reference> {
     let (kind, label, slug) = reference(uri, label)?;
     Some(Reference {
         range: 0..end,
+        target: (uri.to_ascii_lowercase().starts_with("file:") || uri.starts_with("iyw-claw://workspace-file/")).then(|| uri.to_owned()),
         kind,
         label,
         slug,
@@ -79,6 +80,7 @@ fn reference(uri: &str, label: String) -> Option<(&'static str, String, Option<S
         return None;
     }
     match kind.to_ascii_lowercase().as_str() {
+        "workspace-file" => Some(("file", label, None)),
         "agent" if valid_agent(id) => Some((
             "agent",
             label.strip_prefix('@').unwrap_or(&label).to_owned(),

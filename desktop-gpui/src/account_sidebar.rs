@@ -68,6 +68,10 @@ impl Workspace {
             || prior.logged_in != profile.logged_in
         {
             self.controls.reset_account();
+            if self.page_view.as_ref().is_some_and(|(title, _)| matches!(title.as_str(), "能力市场" | "市场详情与管理")) {
+                self.page_request.take();
+                self.page_view.take();
+            }
         }
         let account = &mut self.home.account;
         account.revision += 1;

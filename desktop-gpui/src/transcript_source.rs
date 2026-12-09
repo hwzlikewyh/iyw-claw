@@ -2,6 +2,7 @@ use crate::{message_image::Picture, process_data::Step};
 use serde_json::Value;
 use std::sync::Arc;
 use std::{collections::HashMap, rc::Rc};
+use std::path::PathBuf;
 
 #[derive(PartialEq)]
 pub(super) enum Block {
@@ -90,6 +91,11 @@ impl Block {
         let index_key = |kind| format!("{kind}:{source}:{index}");
         match value("type") {
             "text" if !value("text").trim().is_empty() => Some(Self::Text(value("text").into())),
+            "gpui_pending_image" => Some(Self::Image(crate::message_image::Picture::attachment(
+                PathBuf::from(value("local_path")),
+                value("name").to_owned(),
+                value("mime_type").to_owned(),
+            ))),
             "image" | "image_generation" => Some(Self::Image(Picture::read(block))),
             "resource_link" if !value("uri").is_empty() => Some(Self::Resource(
                 crate::history_references::resources::Resource {

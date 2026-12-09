@@ -40,7 +40,7 @@ impl Workspace {
         if let Err(message) = result {
             self.status = message;
         }
-        self.load_history(false, cx);
+        self.refresh_archived_reply(cx);
         cx.notify();
         false
     }
@@ -125,7 +125,9 @@ impl Workspace {
                 )
             })
         });
-        if !running && (changed || (!queued && !self.busy)) {
+        if !running && changed {
+            self.refresh_archived_reply(cx);
+        } else if !running && !queued && !self.busy {
             self.load_history(false, cx);
         }
         cx.notify();

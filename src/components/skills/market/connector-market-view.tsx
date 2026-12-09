@@ -18,6 +18,7 @@ import { ConnectorInstallDialog } from "./connector-install-dialog"
 import { ConnectorInstalledList } from "./connector-installed-list"
 import type { McpMarketplaceItem } from "@/lib/types"
 import { useConnectorMarket } from "./use-connector-market"
+import { mcpGetMarketplaceServerDetail } from "@/lib/api"
 import { useConnectorInstallTasks } from "./use-connector-install-tasks"
 import { ConnectorInstallTasks } from "./connector-install-tasks"
 import { connectorTaskActive } from "@/lib/connector-install-tasks"
@@ -26,7 +27,8 @@ import { useMarketPageFocus } from "./use-market-page-focus"
 import { ConnectorPublisherView } from "./connector-publisher-view"
 import { onTransportChange } from "@/lib/transport"
 
-export function ConnectorMarketView({ action }: { action?: MarketViewAction }) {
+type MarketProps = { action?: MarketViewAction; target?: string | null; provider?: string | null }
+export function ConnectorMarketView(props: MarketProps) {
   const { profile, status } = useIywAccount()
   const [transportRevision, setTransportRevision] = useState(0)
   useEffect(
@@ -40,10 +42,10 @@ export function ConnectorMarketView({ action }: { action?: MarketViewAction }) {
     profile?.workspace_pending,
     transportRevision,
   ])
-  return <ConnectorMarketContent key={scope} action={action} />
+  return <ConnectorMarketContent key={scope} {...props} />
 }
 
-function ConnectorMarketContent({ action }: { action?: MarketViewAction }) {
+function ConnectorMarketContent({ action, target, provider }: MarketProps) {
   const t = useTranslations("ConnectorMarket")
   const c = useTranslations("CapabilityMarket.catalog")
   const {
@@ -66,6 +68,14 @@ function ConnectorMarketContent({ action }: { action?: MarketViewAction }) {
     reload,
   } = useConnectorMarket(t("unavailable"))
   const [active, setActive] = useState<McpMarketplaceItem | null>(null)
+  useEffect(() => {
+    if (!target || !provider) return
+    let current = true
+    void mcpGetMarketplaceServerDetail({ providerId: provider, serverId: target })
+      .then(item => { if (current) setActive(item) })
+      .catch(() => { if (current) toast.error(t("unavailable")) })
+    return () => { current = false }
+  }, [target, provider, t])
   const [section, setSection] = useState("market")
   const publisherCanLeave = useRef<() => boolean>(() => true)
   const registerPublisherLeave = useCallback((canLeave: () => boolean) => {

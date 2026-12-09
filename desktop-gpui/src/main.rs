@@ -62,6 +62,7 @@ mod live_reply;
 mod message_entrance;
 mod message_image;
 mod message_list;
+mod message_links;
 mod message_nav;
 mod model_picker;
 mod model_picker_format;
@@ -100,6 +101,7 @@ mod service;
 mod service_start;
 mod session_manager;
 mod session_preparation;
+mod session_recovery;
 mod session_usage;
 mod session_usage_view;
 mod shell;
@@ -136,6 +138,8 @@ mod turn_completion;
 mod update_dialog;
 mod web_mount;
 mod window_geometry;
+#[cfg(windows)]
+mod workspace_instance;
 mod working_mark;
 mod workspace;
 mod workspace_attachments;
@@ -168,7 +172,17 @@ fn main() {
     let argument = std::env::args_os().nth(1);
     let replay = argument.as_deref() == Some(std::ffi::OsStr::new("--replay"));
     let initial = argument.filter(|_| !replay).map(PathBuf::from);
+    #[cfg(windows)]
+    let workspace_instance = if !replay && initial.is_none() {
+        match workspace_instance::WorkspaceInstance::acquire() {
+            Ok(Some(instance)) => Some(instance),
+            Ok(None) => return,
+            Err(error) => { desktop_brand::startup_error(&error.to_string()); return; }
+        }
+    } else { None };
     app.with_assets(WorkspaceAssets).run(move |cx| {
+        #[cfg(windows)]
+        if let Some(instance) = workspace_instance { cx.set_global(instance); }
         gpui_kit::init(cx);
         #[cfg(windows)]
         cx.set_app_identity(desktop_brand::identifier(), desktop_brand::name());
@@ -222,9 +236,8 @@ fn main() {
             }
         })
         .detach();
-        let mut tray_workspace=None;
-        let result = if !replay && initial.is_none() {
-            gpui_kit::open_window(
+        if !replay && initial.is_none() {
+            window_geometry::open(
                 window_geometry::options(
                     None,
                     (size(px(1260.), px(860.)), size(px(400.), px(600.))),
@@ -234,14 +247,16 @@ fn main() {
                 |window, cx| {
                     #[cfg(target_os="windows")]
                     window.set_window_title(&format!("{} · 原生工作台",desktop_brand::name()));
+                    #[cfg(windows)]
+                    workspace_instance::WorkspaceInstance::window_ready(window, cx);
                     #[cfg(not(target_os="windows"))]
                     window.set_window_title("原助理 · 原生工作台");
                     cx.new(|cx| workspace::Workspace::new(window, cx))
                 },
-            )
-            .map(|(window, view)| {tray_workspace=Some(view.downgrade());window})
+                |result, cx| window_started(result.map(|(w, view)| (w, Some(view.downgrade()))), cx),
+            );
         } else {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            window_geometry::open(WindowOptions::default(), cx, move |window, cx| {
                 window.set_window_title("原助理 · GPUI");
                 cx.new(|cx| {
                     let mut shell = shell::Shell::open(window, cx);
@@ -253,14 +268,17 @@ fn main() {
                     }
                     shell
                 })
-            })
-            .map(|(window, _)| window)
-        };
+            }, |result, cx| window_started(result.map(|(w, _)| (w, None)), cx));
+        }
+    });
+}
+
+fn window_started(result: Result<(AnyWindowHandle, Option<WeakEntity<workspace::Workspace>>), String>, cx: &mut App) {
         match result {
-            Ok(_window) =>
+            Ok((_window, _workspace)) =>
             {
                 #[cfg(target_os = "windows")]
-                if let Err(error) = tray::install((_window,tray_workspace), cx) {
+                if let Err(error) = tray::install((_window,_workspace), cx) {
                     eprintln!("系统托盘创建失败：{error}");
                 }
             }
@@ -269,5 +287,4 @@ fn main() {
                 cx.quit();
             }
         }
-    });
 }

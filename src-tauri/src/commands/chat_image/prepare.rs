@@ -142,16 +142,20 @@ pub(crate) fn prepare_chat_image_core<'a>(
         let name = display_name(&request);
         monitor.require_current().await?;
         tracing::info!(target: "chat.image", "started chat image preparation");
-        let prepared = monitor
-            .run_until_revoked(encode_chat_image_path(request.path.clone(), name))
-            .await??;
+        let remote = monitor.run_until_revoked(super::large::prepare(conn, &request.path, &name)).await??;
+        let (prepared, original_url) = match remote {
+            Some((image, url)) => (image, Some(url)),
+            None => (monitor.run_until_revoked(encode_chat_image_path(request.path.clone(), name)).await??, None),
+        };
         monitor.require_current().await?;
         let staged = stage_prepared_image(&request, &prepared).await?;
         if let Err(error) = monitor.require_current().await {
             remove_staged_image(&staged.path).await;
             return Err(error);
         }
-        let upload = match monitor
+        let upload = if let Some(url) = original_url {
+            chat_image_upload::ImageUploadOutcome::Uploaded(url)
+        } else { match monitor
             .run_until_revoked(Box::pin(upload_prepared_image(conn, &prepared, &request)))
             .await
             .and_then(|result| result)
@@ -162,7 +166,7 @@ pub(crate) fn prepare_chat_image_core<'a>(
                 remove_staged_image(&staged.path).await;
                 return Err(error);
             }
-        };
+        }};
         if let Err(error) = monitor.require_current().await {
             remove_staged_image(&staged.path).await;
             return Err(error);

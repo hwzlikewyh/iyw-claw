@@ -14,6 +14,8 @@ struct ArtifactPreview {
     text_task: Option<Task<()>>,
     modal: WeakEntity<NativeDialog>,
     content: Option<Entity<WebView>>,
+    #[cfg(windows)]
+    clip_stamp: crate::webview_corners::ClipStamp,
     error: Option<String>,
 }
 
@@ -38,6 +40,8 @@ pub fn open(
         text_task: None,
         modal: modal.clone(),
         content: None,
+        #[cfg(windows)]
+        clip_stamp: Default::default(),
         error: None,
     });
     let body = preview.clone();
@@ -119,7 +123,15 @@ impl Render for ArtifactPreview {
         let height = (f32::from(w.viewport_size().height) - VIEWPORT_MARGIN).clamp(1., MAX_HEIGHT);
         let surface = v_flex().relative().h(px(height)).w_full().overflow_hidden();
         if let Some(content) = &self.content {
-            return surface.child(content.clone());
+            let surface = surface.child(content.clone());
+            #[cfg(windows)]
+            let surface = {
+                use crate::webview_corners::{clip, Corners};
+                let scale = self.modal.upgrade().map_or(1., |m| m.read(cx).scale.get());
+                surface.child(clip(content.clone(), Corners::All(crate::motion::ARTIFACT_RADIUS * scale),
+                    (self.clip_stamp.clone(), None)))
+            };
+            return surface;
         }
         if self.is_text() {
             return surface.child(self.text_body(cx));

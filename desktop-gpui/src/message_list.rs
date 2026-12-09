@@ -110,7 +110,16 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(list)
+            .child(list);
+        if self.history.confirmed_empty && self.history.is_empty() && self.tail.is_empty()
+            && !self.pending && !self.busy && !self.streaming && !self.cards.waiting() {
+            let label = crate::native_language::label("Folder", &["chat", "messageList", "emptyConversation"])
+                .unwrap_or("当前会话暂无消息。");
+            area = area.child(div().absolute().left_0().right_0().top(rems(3.)).px_4()
+                .text_center().text_sm().text_color(crate::appearance::Colors::get(cx).muted_fg)
+                .child(label));
+        }
+        area = area
             .child(self.message_navigation(w, cx))
             .child(self.conversation_tool_chips(cx));
         if self.reading_history && !self.streaming {

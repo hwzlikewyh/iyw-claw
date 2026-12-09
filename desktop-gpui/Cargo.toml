@@ -12,10 +12,10 @@ gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
 [dependencies]
 async-channel = "2"
 qrcode = { version = "=0.14.1", default-features = false }
-gpui-kit = "=0.11.0"
-gpui-webview = "=0.11.0"
+gpui-kit = "=0.13.0"
+gpui-webview = "=0.13.0"
 markdown = "=1.0.0"
-wry = { package = "lb-wry", version = "0.53.3" }
+wry = "0.57.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"

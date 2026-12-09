@@ -10,12 +10,56 @@ pub(crate) struct PromptDraft {
     pub blocks: Vec<serde_json::Value>,
 }
 impl PromptDraft {
-    pub(crate) fn pending_display_blocks(&self) -> Vec<serde_json::Value> {
-        if self.content.tokens().is_empty() {
-            return vec![serde_json::json!({"type":"text","text":self.display})];
+    pub(crate) fn pending_display_blocks(
+        &self,
+        attachments: &crate::attachment::Payloads,
+    ) -> Vec<serde_json::Value> {
+        let mut blocks = Vec::new();
+        let mut text = String::new();
+        let mut cursor = 0;
+        for span in self.content.tokens() {
+            let range = span.range();
+            text.push_str(&self.content.text()[cursor..range.start]);
+            let token = span.token();
+            if let Some(selection) = crate::knowledge_data::Selection::read(token) {
+                let _ = selection;
+            } else if let Some(file) = crate::attachment::Attachment::read(token) {
+                if file.image {
+                    flush_pending_text(&mut blocks, &mut text);
+                    if let Some(image) = attachments.get(&file.id) {
+                        blocks.push(serde_json::json!({
+                            "type":"gpui_pending_image",
+                            "name":file.name,
+                            "mime_type":image["mime_type"],
+                            "local_path":image["local_path"],
+                            "uri":image["uri"]
+                        }));
+                    } else {
+                        text.push_str(token.text());
+                    }
+                } else {
+                    text.push_str(token.text());
+                }
+            } else if let Some(skill) = crate::composer_sources::LocalSkill::read(token) {
+                text.push_str(token.label());
+                let _ = skill;
+            } else if let Some(plugin) = crate::composer_plugin::Plugin::read(token) {
+                text.push_str(token.label());
+                let _ = plugin;
+            } else if crate::scenario_content::Skill::from_token(token)
+                .is_some_and(|skill| !skill.hidden) {
+                text.push_str(token.label());
+            } else if crate::scenario_content::Skill::from_token(token).is_none() {
+                text.push_str(token.text());
+            }
+            cursor = range.end;
         }
-        let text = crate::history_references::draft_text(&self.content);
-        vec![serde_json::json!({"type":"text","text":text})]
+        text.push_str(&self.content.text()[cursor..]);
+        flush_pending_text(&mut blocks, &mut text);
+        if blocks.is_empty() {
+            blocks.push(serde_json::json!({"type":"text","text":self.display}));
+        }
+        blocks
     }
     pub(crate) fn prepared_blocks(
         &self,
@@ -142,5 +186,10 @@ impl PromptDraft {
     fn both(&mut self, text: &str) {
         self.display.push_str(text);
         self.text_block(text);
+    }
+}
+fn flush_pending_text(blocks: &mut Vec<serde_json::Value>, text: &mut String) {
+    if !text.is_empty() {
+        blocks.push(serde_json::json!({"type":"text","text":std::mem::take(text)}));
     }
 }

@@ -3,6 +3,7 @@ use crate::{
     message_image::{picture_tile, Picture, PictureHost},
     process_data::Step,
     process_surface::{ProcessSurface, Stage},
+    workspace::Workspace,
 };
 use gpui_kit::{component::v_flex, *};
 use serde_json::Value;
@@ -17,11 +18,12 @@ enum Part {
 #[derive(Default)]
 struct LiveText {
     body: LiveMarkdown,
+    owner: Option<WeakEntity<Workspace>>,
     animate: bool,
 }
 impl Render for LiveText {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.body.render(self.animate, window, cx)
+        self.body.render_chat(self.animate, self.owner.as_ref(), window, cx)
     }
 }
 
@@ -231,9 +233,10 @@ impl LiveReply {
             content = match part {
                 Part::Process(process) => content.child(process.clone()),
                 Part::Text(text) => {
-                    if text.read(cx).animate != animate {
+                    if text.read(cx).animate != animate || text.read(cx).owner.as_ref() != Some(&host.workspace) {
                         text.update(cx, |s, cx| {
                             s.animate = animate;
+                            s.owner = Some(host.workspace.clone());
                             cx.notify();
                         });
                     }

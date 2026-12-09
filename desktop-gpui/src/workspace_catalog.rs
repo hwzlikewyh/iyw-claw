@@ -20,12 +20,10 @@ impl Workspace {
     fn catalog(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
         self.projects = catalog.projects;
         self.agents = catalog.agents;
-        if self.agent.is_empty() {
+        if self.selected.is_none() && !self.agents.iter().any(|agent| agent.agent_type == self.agent) {
             self.agent = self
                 .agents
-                .iter()
-                .find(|a| a.agent_type == "codex")
-                .or(self.agents.first())
+                .first()
                 .map(|a| a.agent_type.clone())
                 .unwrap_or_default();
         }

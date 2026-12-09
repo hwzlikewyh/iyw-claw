@@ -134,6 +134,9 @@ impl NativeDialog {
     pub fn is_login_gate(&self) -> bool {
         matches!(self.layout, DialogLayout::LoginGate) && !self.is_closing()
     }
+    pub(crate) fn is_account_dialog(&self) -> bool {
+        matches!(self.layout, DialogLayout::LoginGate | DialogLayout::Account) && !self.is_closing()
+    }
     pub fn is_closing(&self) -> bool {
         self.leaving.is_some()
     }
@@ -211,6 +214,7 @@ impl Render for NativeDialog {
             | DialogLayout::SessionDetails
             | DialogLayout::ProjectReference => 10.,
             DialogLayout::ConversationTools => crate::motion::CONVERSATION_TOOLS_RADIUS,
+            DialogLayout::Artifact => crate::motion::ARTIFACT_RADIUS,
             DialogLayout::MemoryCorrection | DialogLayout::LibraryForm | DialogLayout::LibraryUpload | DialogLayout::LibraryPoints => 10.,
             DialogLayout::FileFullscreen => 0.,
             DialogLayout::Image => 8.,

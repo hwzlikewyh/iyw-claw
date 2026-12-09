@@ -51,6 +51,11 @@ pub(crate) struct Picture {
 }
 
 impl Picture {
+    pub(crate) fn attachment(path: std::path::PathBuf, name: String, mime: String) -> Arc<Self> {
+        Arc::new(Self { source: Source::Attachment(path), name, mime,
+            caption: String::new(), generated: false, pending: false })
+    }
+
     pub(crate) fn has_content(&self) -> bool {
         !self.pending && !matches!(self.source, Source::Missing)
     }
@@ -166,8 +171,7 @@ pub(crate) fn preview_attachment(
     let id = file.id.clone();
     let mime = workspace.read(cx).attachments.get(&id)
         .and_then(|p| p["mime_type"].as_str()).unwrap_or_default().to_owned();
-    let source = Arc::new(Picture { source: Source::Attachment(path.into()), name: file.name.clone(),
-        caption: String::new(), generated: false, pending: false, mime });
+    let source = Picture::attachment(path.into(), file.name.clone(), mime);
     let host = PictureHost { reading: false, api: workspace.read(cx).api.clone(),
         workspace: owner.clone(), gallery: Default::default() };
     let renderer = cx.svg_renderer().clone();

@@ -8,13 +8,16 @@ use gpui_kit::*;
 use std::time::Duration;
 
 const SHIMMER_PERIOD: Duration = Duration::from_millis(1800);
-const WELCOME_HINT: &str = "今天帮你做些什么？@ 引用对话文件，/ 调用技能与指令";
+const WELCOME_HINT: &str = "今天帮你做些什么？@ 引用对话文件，# 引用技能，/ 调用指令";
+#[path = "composer_skill_suggestions.rs"]
+mod suggestions;
 const CHAT_HINT: &str = "发送消息...";
 // Small 与 Medium 字号相同，较小的内部留白允许外围精确补足各缩放档的 12px/8px。
 const NATIVE_INPUT_PADDING_X: f32 = 8.;
 const NATIVE_INPUT_PADDING_Y: f32 = 2.;
 
 struct ComposerField {
+    suggestions: suggestions::Suggestions,
     native_hint: Option<&'static str>,
     input: Entity<TextareaState>,
     owner: WeakEntity<Workspace>,
@@ -44,13 +47,16 @@ impl Workspace {
         };
         let input = self.draft.clone();
         let owner = cx.weak_entity();
+        let scope = crate::composer_source_menu::Scope::of(self);
+        let api = self.api.clone().filter(|_| self.home.account.profile.logged_in);
         let field = window.use_keyed_state("native-composer-field", cx, |window, cx| {
             let event_owner = owner.clone();
             cx.subscribe_in(
                 &input,
                 window,
-                move |_, input, event: &InputEvent, w, cx| match event {
-                    InputEvent::Change => cx.notify(),
+                move |field: &mut ComposerField, input, event: &InputEvent, w, cx| match event {
+                    InputEvent::Change | InputEvent::Focus => field.update_suggestions(w, cx),
+                    InputEvent::Blur => { field.suggestions.query = None; cx.notify(); }
                     InputEvent::PressEnter {
                         secondary: false,
                         shift: false,
@@ -66,6 +72,7 @@ impl Workspace {
             cx.observe_window_visibility(window, |_, _, _, cx| cx.notify())
                 .detach();
             ComposerField {
+                suggestions: suggestions::Suggestions::new(scope.clone(), None),
                 input,
                 owner,
                 hint,
@@ -75,8 +82,22 @@ impl Workspace {
             }
         });
         let current = field.read(cx);
-        if (current.hint, current.welcome, current.active) != (hint, welcome, active) {
+        if (current.hint, current.welcome, current.active) != (hint, welcome, active)
+            || current.suggestions.scope != scope || current.suggestions.api.is_some() != api.is_some() {
             field.update(cx, |field, cx| {
+                if field.suggestions.scope != scope || field.suggestions.api.is_some() != api.is_some() {
+                    let same_inventory = field.suggestions.scope.agent == scope.agent
+                        && field.suggestions.scope.path == scope.path
+                        && field.suggestions.api.is_some() == api.is_some()
+                        && !field.suggestions.loading && !field.suggestions.file_loading;
+                    if same_inventory {
+                        field.suggestions.scope = scope;
+                        field.suggestions.query = None;
+                    } else {
+                        field.suggestions = suggestions::Suggestions::new(scope, api);
+                        field.fetch_skills(cx);
+                    }
+                }
                 field.hint = hint;
                 field.welcome = welcome;
                 field.active = active;
@@ -155,23 +176,27 @@ impl Render for ComposerField {
                 Textarea::new(&self.input)
                     .with_size(gpui_kit::component::Size::Small)
                     .on_paste(move |item, w, cx| {
-                        let files: Vec<_> = item
-                            .entries()
-                            .iter()
-                            .filter_map(|entry| {
-                                if let ClipboardEntry::ExternalPaths(paths) = entry {
-                                    Some(paths.paths())
-                                } else {
-                                    None
-                                }
-                            })
-                            .flatten()
-                            .cloned()
-                            .collect();
+                        let mut files = Vec::new();
+                        let mut clipboard_images = crate::attachment::ClipboardImages::default();
+                        let mut clipboard_error = None;
+                        for entry in item.entries() {
+                            match entry {
+                                ClipboardEntry::ExternalPaths(paths) => files.extend(paths.paths().iter().cloned()),
+                                ClipboardEntry::Image(image) => match clipboard_images.save(image) {
+                                    Ok(path) => files.push(path),
+                                    Err(error) => clipboard_error = Some(error),
+                                },
+                                ClipboardEntry::String(_) => {}
+                            }
+                        }
                         if files.is_empty() {
+                            if let Some(error) = clipboard_error {
+                                let _ = owner.update(cx, |s, cx| { s.status = error; cx.notify(); });
+                                return true;
+                            }
                             return false;
                         }
-                        let _ = owner.update(cx, |s, cx| s.attach_paths(files, w, cx));
+                        let _ = owner.update(cx, |s, cx| s.attach_files((files, clipboard_images), w, cx));
                         true
                     })
                     .token(move |token, w, cx| {
@@ -215,6 +240,17 @@ impl Render for ComposerField {
             };
             input = input.child(label);
         }
-        input
+        use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
+        input.capture_action(cx.listener(|s, _: &Escape, w, cx| s.skill_key("escape", w, cx)))
+            .capture_action(cx.listener(|s, _: &MoveUp, w, cx| s.skill_key("up", w, cx)))
+            .capture_action(cx.listener(|s, _: &MoveDown, w, cx| s.skill_key("down", w, cx)))
+            .capture_action(cx.listener(|s, _: &IndentInline, w, cx| s.skill_key("tab", w, cx)))
+            .capture_action(cx.listener(|s, action: &Enter, w, cx| {
+                if !action.shift && !action.secondary { s.skill_key("enter", w, cx) } else { cx.propagate(); }
+            }))
+            .capture_action(cx.listener(|s, action: &crate::workspace_settings::shortcuts::Dispatch, w, cx| {
+                if action.id == "send_message" { s.skill_key("enter", w, cx) } else { cx.propagate(); }
+            }))
+            .children(self.suggestion_menu(window, cx))
     }
 }

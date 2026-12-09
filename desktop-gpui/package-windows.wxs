@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="原助理 GPUI 工作台" Language="2052" Codepage="936"
+           Version="$(var.Version)" Manufacturer="厦门市虹约产品设计有限公司"
+           UpgradeCode="CC3201A0-33EA-47B9-A082-54D61B787A7A">
+    <Package InstallerVersion="500" SummaryCodepage="936" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装较新版本的原助理 GPUI 工作台。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="AppIcon.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="IYW GPUI Workspace">
+          <Directory Id="WebRoot" Name="out" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder" />
+    </Directory>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Host" Guid="*" Win64="yes"><File Id="HostExe" Source="$(var.Host)" KeyPath="yes" /></Component>
+      <Component Id="Service" Guid="*" Win64="yes"><File Source="$(var.Service)" KeyPath="yes" /></Component>
+      <Component Id="Helper" Guid="*" Win64="yes"><File Source="$(var.Helper)" KeyPath="yes" /></Component>
+      <Component Id="Secrets" Guid="*" Win64="yes"><File Source="$(var.ScriptDir)\workspace-secret.ps1" KeyPath="yes" /></Component>
+      <Component Id="Launcher" Guid="13B7548C-7B53-4C62-9849-E1D18E8CC4C0" Win64="yes">
+        <File Id="StartScript" Source="$(var.ScriptDir)\start-workspace.ps1" />
+        <RegistryValue Root="HKCU" Key="Software\IyW\GPUI Workspace"
+                       Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        <Shortcut Id="MenuLink" Directory="ProgramMenuFolder" Name="原助理 GPUI" Icon="AppIcon.ico"
+                  Target="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" WorkingDirectory="INSTALLDIR"
+                  Arguments="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File &quot;[#StartScript]&quot; -Installed" />
+        <Shortcut Id="DesktopLink" Directory="DesktopFolder" Name="原助理 GPUI" Icon="AppIcon.ico"
+                  Target="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" WorkingDirectory="INSTALLDIR"
+                  Arguments="-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File &quot;[#StartScript]&quot; -Installed" />
+      </Component>
+      <Component Id="License" Guid="*" Win64="yes"><File Source="$(var.Repo)\LICENSE" KeyPath="yes" /></Component>
+      <Component Id="Notices" Guid="*" Win64="yes"><File Source="$(var.Repo)\THIRD_PARTY_NOTICES.md" KeyPath="yes" /></Component>
+    </DirectoryRef>
+    <Feature Id="Workspace" Title="原助理 GPUI 工作台" Level="1">
+      <ComponentRef Id="Host" /><ComponentRef Id="Service" /><ComponentRef Id="Helper" />
+      <ComponentRef Id="Launcher" /><ComponentRef Id="Secrets" /><ComponentRef Id="License" /><ComponentRef Id="Notices" />
+      <ComponentGroupRef Id="StaticWeb" />
+    </Feature>
+  </Product>
+</Wix>

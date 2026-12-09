@@ -3,14 +3,19 @@ use gpui_kit::*;
 use serde_json::{json, Value};
 
 impl History {
-    pub(crate) fn begin_prompt(&mut self, draft: &crate::composer_content::PromptDraft, cx: &mut App) -> String {
+    pub(crate) fn begin_prompt(
+        &mut self,
+        draft: &crate::composer_content::PromptDraft,
+        attachments: &crate::attachment::Payloads,
+        cx: &mut App,
+    ) -> String {
         let id = format!("optimistic-{}", uuid::Uuid::new_v4());
+        let blocks = draft.pending_display_blocks(attachments);
+        let raw = json!({"role":"user","blocks":blocks});
+        let record = super::Record::read(&raw, 0, &Value::Null);
         self.pending = Some((
             id.clone(),
-            Turn::pending(
-                &json!({"role":"user","blocks":draft.pending_display_blocks()}),
-                cx,
-            ),
+            Turn::pending_record(record, cx),
         ));
         self.tail_changed();
         id

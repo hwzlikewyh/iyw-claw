@@ -209,6 +209,7 @@ impl Turn {
                 Entry::Text(range) => {
                     items = items.child(div().w_full().pb(px(10.)).child(self.markdown(
                         range.clone(),
+                        &host,
                         w,
                         cx,
                     )))

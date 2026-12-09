@@ -6,7 +6,7 @@ use gpui_kit::{
     *,
 };
 
-pub(super) fn element(reference: &Reference, id: usize, w: &Window, cx: &App) -> AnyElement {
+pub(super) fn element((reference, owner): (&Reference, &WeakEntity<crate::workspace::Workspace>), id: usize, w: &Window, cx: &App) -> AnyElement {
     let label = crate::plugin_presentation::label(reference.slug.as_deref().filter(|_| reference.kind == "plugin"), &reference.label, cx).to_owned();
     let colors = Colors::get(cx);
     let is_plugin = reference.kind == "plugin";
@@ -50,6 +50,12 @@ pub(super) fn element(reference: &Reference, id: usize, w: &Window, cx: &App) ->
             .text_size(rem * (0.875 * 0.82))
             .text_color(colors.foreground.opacity(0.8))
     };
+    if let Some(target) = reference.target.clone() {
+        let owner = owner.clone();
+        chip = chip.role(Role::Link).cursor_pointer().on_click(move |_, w, cx| {
+            let _ = owner.update(cx, |s, cx| s.open_message_link(&target, w, cx));
+        });
+    }
     let glyph = if reference.kind == "agent" {
         reference.slug.as_deref().and_then(crate::agent_glyph::image)
             .map(|image| img(image).size(icon_size).into_any_element())

@@ -163,6 +163,9 @@ impl LiveMarkdown {
     }
 
     pub fn render(&self, animate: bool, window: &mut Window, cx: &App) -> Div {
+        self.render_chat(animate, None, window, cx)
+    }
+    pub(crate) fn render_chat(&self, animate: bool, owner: Option<&WeakEntity<crate::workspace::Workspace>>, window: &mut Window, cx: &App) -> Div {
         let mut document = v_flex().min_w_0().gap(rems(0.75));
         let enabled = animate && window.is_visible() && !cx.reduce_motion();
         let now = Instant::now();
@@ -172,6 +175,7 @@ impl LiveMarkdown {
                 .style(response_style())
                 .motion(stream_motion(enabled, block.stagger))
                 .selectable(true);
+            let view = if let Some(owner) = owner { crate::message_links::attach(view, owner.clone()) } else { view };
             moving |= enabled && block
                     .extended
                     .is_some_and(|time| now.duration_since(time) < APPEND_FADE + APPEND_SPAN);

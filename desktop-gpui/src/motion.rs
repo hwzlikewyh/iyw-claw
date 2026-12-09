@@ -27,6 +27,7 @@ pub(crate) const DIALOG_TIME: Duration = Duration::from_millis(100);
 pub(crate) const FORM_ENTRANCE: gpui_kit::component::dialog::DialogEntrance =
     gpui_kit::component::dialog::DialogEntrance::FadeSlide;
 pub(crate) const CONVERSATION_TOOLS_RADIUS: f32 = 10.;
+pub(crate) const ARTIFACT_RADIUS: f32 = 26.;
 #[derive(Clone, Copy)]
 pub enum DialogLayout {
     Standard,

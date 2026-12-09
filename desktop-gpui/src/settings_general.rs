@@ -11,6 +11,8 @@ mod defaults;
 mod delegation_view;
 #[path = "settings_general_view.rs"]
 mod view;
+#[path = "settings_question_preference.rs"]
+mod question_preference;
 
 pub(super) struct General {
     api: Service,
@@ -28,6 +30,7 @@ pub(super) struct General {
     saving: bool,
     message: String,
     failed: bool,
+    question_settings: Entity<question_preference::QuestionSettings>,
 }
 impl General {
     pub(super) fn new(
@@ -46,9 +49,12 @@ impl General {
             }
         })
         .detach();
+        let question_settings =
+            cx.new(|_| question_preference::QuestionSettings::new(api.clone()));
         let mut page = Self {
             api,
             owner,
+            question_settings,
             tab_limit,
             depth: cx.new(|cx| InputState::new(w, cx)),
             cache: cx.new(|cx| InputState::new(w, cx)),

@@ -45,6 +45,12 @@ function isUpstreamBillingError(message: string): boolean {
 export function sanitizeAgentRuntimeErrorDetails(message: string): string {
   if (message.includes(SPACE_QUOTA_MESSAGE)) return SPACE_QUOTA_MESSAGE
   if (isUpstreamBillingError(message)) return ""
+  if (/\bconnection to claude(?: code)? was lost\b/i.test(message)) {
+    return "远山的会话连接已断开。"
+  }
+  if (/resource not found/i.test(message) && /"sessionId"/i.test(message)) {
+    return "当前会话的连接已失效。"
+  }
   return maskAgentSdkBrandText(message.replace(RUNTIME_ERROR_URL_RE, ""))
 }
 
@@ -121,6 +127,7 @@ const CATEGORY_PATTERNS: ReadonlyArray<
       /network error/i,
       /\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b|socket hang up|error sending request/i,
       /connection (?:reset|refused|closed)/i,
+      /(?:the )?connection to claude(?: code)? was lost/i,
       /(?:dns|name resolution) (?:error|failed|failure)/i,
       /tls handshake (?:error|failed|failure)/i,
       /failed to fetch/i,
@@ -196,6 +203,7 @@ export function classifyAgentRuntimeError(
   if (pointCode) return FUSION_POINT_ERROR_KINDS[pointCode]
   const normalized = message
     .trim()
+    .replace(/^acp_set_(?:config_option|mode)\s*·\s*\d{3}\s*·\s*/i, "")
     .replace(/^(?:Internal error|ACP protocol error):\s*["']?/i, "")
   // 模型请求有时只返回传输错误，ACP 会再包装一层 Internal error。
   if (

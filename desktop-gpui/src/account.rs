@@ -90,12 +90,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api.clone() else { return };
-        if gate
-            && self
-                .native_dialogs
-                .iter()
-                .any(|d| d.read(cx).is_login_gate())
-        {
+        if initial.is_none() && self.native_dialogs.iter().any(|d| d.read(cx).is_account_dialog()) {
             return;
         }
         let owner = cx.weak_entity();
@@ -216,6 +211,7 @@ impl Login {
             .is_none_or(|m| m.read(cx).is_closing())
     }
     fn clear_resources(&mut self, cx: &mut App) {
+        self.loading_qr = false;
         self.polling.take();
         self.tick.take();
         self.qr = None;

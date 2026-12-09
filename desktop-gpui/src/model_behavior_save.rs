@@ -42,7 +42,7 @@ impl Workspace {
                     Ok(api.set_selector(&conn, (&key, &value)))
                 }
             },
-            move |s, result, _| {
+            move |s, result, cx| {
                 if s.controls.epoch != epoch {
                     return;
                 }
@@ -50,10 +50,15 @@ impl Workspace {
                 if s.connection.as_deref() != Some(&connection) || s.selector_scope() != scope {
                     return;
                 }
+                if result.as_ref().map_or_else(|e| Some(e), |r| r.as_ref().err())
+                    .is_some_and(|e| crate::request_error::connection_error(e).is_some()) {
+                    s.recover_setting(connection, (selected, key, value), cx);
+                    return;
+                }
                 let result = match result {
                     Ok(applied) => applied,
                     Err(error) => {
-                        s.controls.error = Some(format!("模型切换失败：{error}"));
+                        s.controls.error = Some(crate::request_error::setting_error(&error));
                         return;
                     }
                 };
@@ -80,7 +85,7 @@ impl Workspace {
                     }
                 }
                 if let Err(error) = result {
-                    s.controls.error = Some(format!("设置未应用：{error}"));
+                    s.controls.error = Some(crate::request_error::setting_error(&error));
                 }
             },
         );

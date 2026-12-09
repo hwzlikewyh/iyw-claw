@@ -9,6 +9,11 @@ impl Workspace {
         self.read_history((older, 0), cx);
     }
 
+    pub(crate) fn refresh_archived_reply(&mut self, cx: &mut Context<Self>) {
+        // 完成事件可能先于持久化。直接读取最新正文，避免再次命中仍标为执行中的缓存。
+        self.read_history((false, 1), cx);
+    }
+
     fn read_history(&mut self, (older, attempt): (bool, usize), cx: &mut Context<Self>) {
         let Some(id) = self.selected.as_ref().map(|s| s.id) else {
             return;
@@ -59,11 +64,14 @@ impl Workspace {
     ) {
         let idle = settled && !self.pending && !self.busy && !self.streaming;
         let stale = data["history_stale"] == true;
-        if !older && stale && attempt == 0 && (!self.history.is_empty() || !self.tail.is_empty()) {
+        let empty_page = data["turns"].as_array().is_some_and(Vec::is_empty);
+        if !older && stale && attempt == 0 && (empty_page || !self.history.is_empty() || !self.tail.is_empty()) {
             self.read_history((false, 1), cx);
             return;
         }
-        if !older && idle && self.tail.waiting_for_archive(data, cx) {
+        // 请求已返回时，首轮正文仍可能尚未写入归档。保留乐观消息和实时步骤。
+        let has_live_row = self.history.pending_row().is_some() || !self.tail.is_empty();
+        if !older && idle && ((empty_page && has_live_row) || self.tail.waiting_for_archive(data, cx)) {
             self.retry_archive(attempt, cx);
             return;
         }
@@ -91,6 +99,9 @@ impl Workspace {
             self.read_history((false, 1), cx);
         }
         self.before = self.history.first();
+        if !older && idle && !stale && !data["in_flight_user_turn_id"].is_null() {
+            self.retry_archive(attempt, cx);
+        }
         if self.status == "正在打开会话…" {
             self.status.clear();
         }
@@ -108,7 +119,6 @@ impl Workspace {
             let _ = owner.update(cx, |s, cx| {
                 if s.epoch == epoch
                     && s.latest_request == request
-                    && !s.tail.is_empty()
                     && !s.pending
                     && !s.busy
                     && !s.streaming

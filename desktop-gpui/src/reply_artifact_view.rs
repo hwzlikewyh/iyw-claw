@@ -1,6 +1,13 @@
 use super::*;
 use gpui_kit::{assets::IconName, base::Button};
 impl Workspace {
+    pub(crate) fn open_registered_file(&mut self, path: &std::path::Path, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(item) = self.reply_artifacts.items.iter().find(|item| {
+            self.active(item.conversation_id) && std::path::Path::new(&item.path) == path
+        }).cloned() else { return false; };
+        self.open_reply_artifact(item, w, cx);
+        true
+    }
     pub(crate) fn reply_artifact_cards(
         &self,
         (ids, messages): (Vec<i64>, Vec<String>),

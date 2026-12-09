@@ -101,7 +101,8 @@ function PageButtons(props: MarketPaginationProps & { pages: number }) {
       >
         {t("previous")}
       </Button>
-      {props.total != null && props.total > 0 && <NumberedPages {...props} />}
+      {(props.total != null && props.total > 0 || props.total == null && (props.page > 0 || props.hasMore)) &&
+        <MarketPageButtons {...props} />}
       <Button
         size="sm"
         variant="ghost"
@@ -116,7 +117,7 @@ function PageButtons(props: MarketPaginationProps & { pages: number }) {
   )
 }
 
-function NumberedPages(props: MarketPaginationProps & { pages: number }) {
+export function MarketPageButtons(props: MarketPaginationProps & { pages: number }) {
   const t = useTranslations("MarketPagination")
   return marketPageNumbers(props.page, Math.max(props.page, props.pages)).map(
     (page) =>

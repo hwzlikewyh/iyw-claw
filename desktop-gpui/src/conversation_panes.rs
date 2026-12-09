@@ -149,15 +149,27 @@ impl Workspace {
             let Some(owner)=source.upgrade() else{return};
             let ready={let s=owner.read(cx);s.tabs.order.contains(&id)&&!s.busy&&!s.pending&&!s.delivery.submitting(id)};
             if !ready{return;}
-            match gpui_kit::open_window(options,cx,move |win,cx| {
+            let parent = w.window_handle();
+            crate::window_geometry::open(options,cx,move |win,cx| {
                 win.set_window_title(&title);
                 cx.new(|cx| {let mut s=Workspace::new_view(true,win,cx);s.panes.detached=true;
-                    s.api=api;s.home.account.profile=account;s.tabs.order.clear();s.receive(t,Default::default(),win,cx);s})
-            }){
-                Ok((_,child))=>{let failure=owner.update(cx,|s,cx|{let f=s.take_tab_failure(id);s.close_moved_tab(id,w,cx);f});
-                    child.update(cx,|s,cx|{s.failure=failure;cx.notify();});},
+                    s.api=api;s.home.account.profile=account;s.tabs.order.clear();s})
+            },move |result,cx| match result {
+                Ok((new_window,child))=>{
+                    let moved = parent.update(cx, |_, w, cx| owner.update(cx, |s,cx| {
+                        if !s.tabs.order.contains(&id) || s.busy || s.pending || s.delivery.submitting(id) { return None; }
+                        let data = s.transfer(id, cx)?;
+                        let failure = s.take_tab_failure(id);
+                        s.close_moved_tab(id,w,cx);
+                        Some((data,failure))
+                    })).ok().flatten();
+                    let _ = new_window.update(cx, |_, w, cx| match moved {
+                        Some((data,failure)) => child.update(cx, |s,cx| s.receive(data,failure,w,cx)),
+                        None => w.remove_window(),
+                    });
+                },
                 Err(e)=>owner.update(cx,|s,cx|{s.status=e.to_string();cx.notify();}),
-            }
+            });
         });
     }
 }

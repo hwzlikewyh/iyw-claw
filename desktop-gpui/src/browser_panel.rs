@@ -41,7 +41,9 @@ pub(crate) struct Browser {
     find: Option<Entity<InputState>>,
     state: Snapshot,
     pages: HashMap<String, Entity<WebView>>,
-    pending: std::collections::HashSet<String>,
+    pending: HashMap<String, Option<String>>,
+    initialized: bool,
+    link_url: Option<String>,
     commands: async_channel::Sender<Value>,
     events: async_channel::Sender<Notice>,
     visible: bool,
@@ -49,6 +51,28 @@ pub(crate) struct Browser {
     disconnected: bool,
 }
 impl Workspace {
+    pub(crate) fn open_browser_url(&mut self, url: String, w: &mut Window, cx: &mut Context<Self>) {
+        if crate::display_preferences::Display::browser_hidden(cx) {
+            self.status = "请在常规设置中启用内置浏览器。".into();
+            cx.notify();
+            return;
+        }
+        if self.browser.is_none() { self.toggle_browser(w, cx); }
+        if let Some(browser) = &self.browser {
+            browser.update(cx, |b, cx| {
+                b.set_open(true, w, cx);
+                if b.state.active.is_some() {
+                    b.navigate(url, w, cx);
+                } else {
+                    if b.initialized && b.link_url.is_none() {
+                        b.send(json!({"action":"create"}));
+                    }
+                    b.link_url = Some(url);
+                }
+            });
+            cx.notify();
+        }
+    }
     pub(crate) fn set_browser_visibility(
         &mut self,
         visible: bool,
@@ -124,6 +148,8 @@ impl Browser {
             state: Default::default(),
             pages: HashMap::new(),
             pending: Default::default(),
+            initialized: false,
+            link_url: None,
             commands: sender,
             events,
             visible: true,
@@ -203,6 +229,7 @@ impl Browser {
                 self.disconnected = true;
             }
             Notice::Snapshot(mut next) => {
+                self.initialized = true;
                 // 页面事件按宿主产生的顺序发送。较早请求的回执不能倒退正在显示的地址或标题。
                 for tab in &mut next.tabs {
                     if let Some(local) = self.state.tabs.iter().find(|t| t.id == tab.id) {
@@ -222,6 +249,9 @@ impl Browser {
                     }
                 }
                 self.state = next;
+                if self.state.active.is_some() {
+                    if let Some(url) = self.link_url.take() { self.navigate(url, w, cx); }
+                }
                 if current != self.current().map(|t| (t.id.clone(), t.url.clone())) {
                     self.sync_address(w, cx);
                     self.show_active(self.visible, cx);

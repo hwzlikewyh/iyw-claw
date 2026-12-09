@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import type { MarketPaginationProps } from "./market-pagination"
 import { marketPageCount } from "@/lib/market-pagination"
+import { MarketPageButtons } from "./market-pagination"
 
 export function MarketQuickPages(props: MarketPaginationProps) {
   const t = useTranslations("MarketPagination")
@@ -37,6 +38,11 @@ export function MarketQuickPages(props: MarketPaginationProps) {
       >
         <ChevronLeft className="size-4" />
       </Button>
+      {(props.total != null && props.total > 0 || props.total == null && (props.page > 0 || props.hasMore)) &&
+        <MarketPageButtons
+          {...props}
+          pages={pages ?? props.page + (props.hasMore ? 1 : 0)}
+        />}
       <Button
         size="icon-sm"
         variant="ghost"
