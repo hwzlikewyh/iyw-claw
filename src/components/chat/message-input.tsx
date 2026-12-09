@@ -392,6 +392,7 @@ interface MessageInputProps {
   availableCommands?: AvailableCommandInfo[] | null
   promptCapabilities: PromptCapabilitiesInfo
   attachmentTabId?: string | null
+  imageSessionId?: string
   stageAttachmentsInWorkingDir?: boolean
   draftStorageKey?: string | null
   onEphemeralDraftChange?: (hasEphemeralDraft: boolean) => void
@@ -914,6 +915,7 @@ export function MessageInput({
   availableCommands,
   promptCapabilities,
   attachmentTabId,
+  imageSessionId,
   stageAttachmentsInWorkingDir = false,
   draftStorageKey,
   onEphemeralDraftChange,
@@ -984,7 +986,7 @@ export function MessageInput({
   )
   const chatImageStorage = useMemo<ChatImageStorageOptions>(
     () => ({
-      sessionId: attachmentTabId ?? null,
+      sessionId: imageSessionId ?? attachmentTabId ?? null,
       chatDir: stageAttachmentsInWorkingDir ? (defaultPath ?? null) : null,
       resourceContext: {
         agentType: agentType ?? null,
@@ -994,6 +996,7 @@ export function MessageInput({
     }),
     [
       attachmentTabId,
+      imageSessionId,
       defaultPath,
       stageAttachmentsInWorkingDir,
       agentType,

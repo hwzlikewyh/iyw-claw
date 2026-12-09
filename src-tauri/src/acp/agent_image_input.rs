@@ -14,7 +14,8 @@ const CONVERSATION_ATTACHMENTS_DIR: &str = "conversation-attachments";
 const ATTACHMENTS_DIR: &str = "attachments";
 
 pub(crate) mod access;
-use access::belongs_to_scope;
+pub(crate) mod references;
+use access::{belongs_to_scope, is_managed_chat_dir};
 
 #[derive(Debug, Clone)]
 pub(crate) struct CodexImageScope {
@@ -61,6 +62,11 @@ pub(crate) async fn prepare_codex_image_inputs(
         else {
             continue;
         };
+        if local_path.as_deref().unwrap_or_default().trim().is_empty() && !data.is_empty() {
+            *local_path = Some(references::stage_inline(&scope, data, mime_type).await?);
+            *uri = None;
+            continue;
+        }
         let inspected = inspect_image(&scope, mime_type, local_path.as_deref()).await?;
         // 原生图片输入只使用通过当前会话归属校验的文件字节。
         *data = STANDARD.encode(&inspected.bytes);
@@ -239,16 +245,6 @@ fn valid_date(value: &str) -> bool {
 
 fn valid_uuid(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok()
-}
-
-fn is_managed_chat_dir(data_dir: &Path, path: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(data_dir.join(CHAT_SESSIONS_DIR)) else {
-        return false;
-    };
-    let Ok(parts) = normal_components(relative) else {
-        return false;
-    };
-    matches!(parts.as_slice(), [date, id] if valid_date(date) && valid_uuid(id))
 }
 
 fn inspect_mime(bytes: &[u8]) -> Result<&'static str, AcpError> {

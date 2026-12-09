@@ -628,7 +628,7 @@ impl ConnectionManager {
             .ok_or_else(|| AcpError::protocol("Agent platform data directory is not initialized"))
     }
 
-    pub(super) async fn codex_image_scope(
+    pub(super) async fn image_scope(
         state: &Arc<tokio::sync::RwLock<SessionState>>,
         conversation_id: Option<i32>,
     ) -> CodexImageScope {
@@ -653,7 +653,7 @@ impl ConnectionManager {
         if agent_type != AgentType::Codex || !has_prompt_images(&blocks) {
             return Ok(blocks);
         }
-        let scope = Self::codex_image_scope(state, conversation_id).await;
+        let scope = Self::image_scope(state, conversation_id).await;
         prepare_codex_image_inputs(self.agent_image_data_dir()?, scope, blocks).await
     }
 
@@ -669,8 +669,24 @@ impl ConnectionManager {
         if agent_type != AgentType::Codex || !has_prompt_images(blocks) {
             return Ok(());
         }
-        let scope = Self::codex_image_scope(state, None).await;
+        let scope = Self::image_scope(state, None).await;
         validate_codex_image_inputs(self.agent_image_data_dir()?, scope, blocks).await
+    }
+
+    pub(super) async fn image_tool_context(
+        &self,
+        state: &Arc<tokio::sync::RwLock<SessionState>>,
+        conversation_id: Option<i32>,
+        blocks: &[PromptInputBlock],
+    ) -> Option<Arc<str>> {
+        if !has_prompt_images(blocks) || state.read().await.agent_type == AgentType::Codex {
+            return None;
+        }
+        let scope = Self::image_scope(state, conversation_id).await;
+        let data_dir = self.agent_image_data_dir().ok();
+        super::agent_image_input::references::for_images(data_dir, scope, blocks)
+            .await
+            .map(Arc::from)
     }
 
     pub(crate) async fn begin_agent_activation(
@@ -1934,11 +1950,12 @@ impl ConnectionManager {
         let blocks = self
             .prepare_agent_image_inputs(agent_type, &state, None, blocks)
             .await?;
+        let image_refs = self.image_tool_context(&state, None, &blocks).await;
         self.send_prompt_inner(
             conn_id,
             blocks,
             Vec::new(),
-            None,
+            image_refs,
             None,
             upload_monitor.as_ref(),
             None,
@@ -2497,8 +2514,18 @@ impl ConnectionManager {
         // for a prompt that never reached the agent, so without this the
         // lifecycle subscriber's PendingReview write also never fires and the
         // row would be stuck until a follow-up `send_prompt_linked` re-flipped it.
+        // 仅视觉分析的代理会移除原生图片，所以仍从用户提交的原始块提取工具引用。
+        let reference_blocks = if image_context.is_some() {
+            &blocks
+        } else {
+            prepared_agent_blocks.as_ref().unwrap_or(&blocks)
+        };
+        let image_refs = self
+            .image_tool_context(&state_arc, conversation_id, reference_blocks)
+            .await;
         let agent_blocks = prepared_agent_blocks.unwrap_or(blocks);
-        let private_context = combine_prompt_context(image_context, knowledge_context);
+        let private_context =
+            combine_prompt_context(combine_prompt_context(image_context, image_refs), knowledge_context);
         if let Some(monitor) = upload_monitor.as_ref() {
             monitor
                 .require_current()

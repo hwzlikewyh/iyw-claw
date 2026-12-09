@@ -302,6 +302,7 @@ impl ConnectionManager {
         } else {
             blocks
         };
+        let user_context = self.image_tool_context(&state, None, &blocks).await;
         let codex_image_validation = if agent_type == crate::models::AgentType::Codex
             && blocks
                 .iter()
@@ -309,7 +310,7 @@ impl ConnectionManager {
         {
             Some((
                 self.agent_image_data_dir()?.to_path_buf(),
-                Self::codex_image_scope(&state, None).await,
+                Self::image_scope(&state, None).await,
             ))
         } else {
             None
@@ -320,6 +321,7 @@ impl ConnectionManager {
             .send(crate::acp::connection::ConnectionCommand::NativeSteer {
                 message_id,
                 blocks,
+                user_context,
                 codex_image_validation,
                 expected_turn_generation,
                 reply,

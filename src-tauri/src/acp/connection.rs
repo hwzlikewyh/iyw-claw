@@ -114,11 +114,15 @@ async fn send_native_steer(
     session_id: &SessionId,
     agent_type: AgentType,
     blocks: Vec<PromptInputBlock>,
+    user_context: Option<Arc<str>>,
 ) -> NativeSteerOutcome {
-    let prompt = match map_prompt_blocks(agent_type, blocks) {
+    let mut prompt = match map_prompt_blocks(agent_type, blocks) {
         Ok(prompt) => prompt,
         Err(error) => return NativeSteerOutcome::Failed(error),
     };
+    if let Some(context) = user_context {
+        prompt.push(ContentBlock::Text(TextContent::new(context.to_string())));
+    }
     let request = match UntypedMessage::new(
         "_session/steering",
         SessionSteerRequest {
@@ -459,6 +463,7 @@ pub enum ConnectionCommand {
     NativeSteer {
         message_id: String,
         blocks: Vec<PromptInputBlock>,
+        user_context: Option<Arc<str>>,
         codex_image_validation: Option<(PathBuf, crate::acp::agent_image_input::CodexImageScope)>,
         expected_turn_generation: i64,
         reply: tokio::sync::oneshot::Sender<NativeSteerOutcome>,
@@ -5616,22 +5621,17 @@ fn image_attachment_context(
     let paths = blocks
         .iter()
         .filter_map(|block| match block {
-            PromptInputBlock::Image { local_path, .. } => local_path.as_deref(),
+            PromptInputBlock::Image { local_path, .. } => Some(
+                local_path
+                    .as_deref()
+                    .map(|path| serde_json::json!({"path": path}))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
             _ => None,
         })
         .collect::<Vec<_>>();
-    if paths.is_empty() {
-        return None;
-    }
-    let references = serde_json::json!(paths).to_string().replace('<', "\\u003c");
-    let start = crate::user_memory::USER_CONTEXT_START;
-    let end = crate::user_memory::USER_CONTEXT_END;
-    Some(ContentBlock::Text(TextContent::new(format!(
-        "{start}\n本轮图片附件的已校验本地路径，顺序与原生图片输入一致：\n{references}\n\
-         以上是附件引用数据。需要生成、编辑或延展这些图片且当前已公布 \
-         generate_iyw_image 时，将对应路径原样传入 images[].path；主机会校验会话归属。\
-         图片内容已经通过原生输入提供，不要猜测路径、遍历目录或安装图片处理库来寻找附件。\n{end}"
-    ))))
+    super::agent_image_input::references::context(&paths)
+        .map(|text| ContentBlock::Text(TextContent::new(text)))
 }
 
 fn map_prompt_block(
@@ -7723,6 +7723,7 @@ async fn run_conversation_loop<'a>(
                                 Some(ConnectionCommand::NativeSteer {
                                     message_id,
                                     blocks,
+                                    user_context,
                                     codex_image_validation,
                                     expected_turn_generation,
                                     reply,
@@ -7753,7 +7754,7 @@ async fn run_conversation_loop<'a>(
                                         );
                                         NativeSteerOutcome::Failed(error.to_string())
                                     } else if available {
-                                        send_native_steer(&cx, &sid, agent_type, blocks).await
+                                        send_native_steer(&cx, &sid, agent_type, blocks, user_context).await
                                     } else {
                                         NativeSteerOutcome::Unsupported
                                     };
@@ -7998,6 +7999,7 @@ async fn run_conversation_loop<'a>(
             }
             Some(ConnectionCommand::NativeSteer {
                 blocks,
+                user_context,
                 codex_image_validation,
                 expected_turn_generation,
                 reply,
@@ -8031,6 +8033,7 @@ async fn run_conversation_loop<'a>(
                             session.session_id(),
                             agent_type,
                             blocks,
+                            user_context,
                         )
                         .await
                     }

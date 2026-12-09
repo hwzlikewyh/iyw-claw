@@ -3511,6 +3511,12 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const canShowDetailErrorActions =
     hasPersistedConversation && dbConversationId != null && !!folder
+  const imageSessionId =
+    dbConversationId != null
+      ? `conversation-${dbConversationId}`
+      : conn.connectionId
+        ? `connection-${conn.connectionId}`
+        : undefined
   const handleReloadDetail = useCallback(() => {
     if (dbConversationId == null) return
     // Clear the ACP load failure so canAutoConnect re-enables and the next
@@ -3808,6 +3814,7 @@ const ConversationTabView = memo(function ConversationTabView({
       agentType={selectedAgent}
       availableCommands={connectionCommands}
       attachmentTabId={tabId}
+      imageSessionId={imageSessionId}
       stageAttachmentsInWorkingDir={ownTab?.isChat === true}
       draftStorageKey={draftStorageKey}
       onEphemeralDraftChange={setHasEphemeralDraft}
@@ -3892,6 +3899,7 @@ const ConversationTabView = memo(function ConversationTabView({
               agentType={selectedAgent}
               availableCommands={connectionCommands}
               attachmentTabId={tabId}
+              imageSessionId={imageSessionId}
               stageAttachmentsInWorkingDir={ownTab?.isChat === true}
               draftStorageKey={draftStorageKey}
               onEphemeralDraftChange={setHasEphemeralDraft}
