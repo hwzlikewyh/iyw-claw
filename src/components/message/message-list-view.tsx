@@ -107,6 +107,13 @@ import { ConversationProgressButton } from "./conversation-progress-button"
 import { PendingReplyIndicator as PendingTypingIndicator } from "./pending-reply-indicator"
 import { useConversationDisplayPreferences } from "@/contexts/conversation-display-context"
 import type { ForkTarget } from "@/lib/api"
+import type { ReplyAnchor, SideQuestionEntry } from "@/lib/side-question"
+import {
+  bindReplySource,
+  placeVerifications,
+  replyFingerprint,
+} from "@/lib/reply-verification"
+import { ReplyVerifications } from "./reply-verifications"
 import { promptText, resolveEditHistory } from "./edit-history-target"
 import type { ConversationDisplayMode } from "@/lib/conversation-display-preferences"
 import {
@@ -116,7 +123,11 @@ import {
 
 import { UiActionsProvider } from "@/components/intelligent-ui/actions"
 
+const replyTextKeys = new WeakMap<ResolvedMessageGroup, string>()
+const noChecks: SideQuestionEntry[] = []
+
 interface MessageListViewProps {
+  verificationEntries?: SideQuestionEntry[]
   onUiAsk?: (text: string) => void | Promise<void>
   activityContextKey?: string
   conversationId: number
@@ -515,6 +526,7 @@ const UserMessageCopyButton = memo(function UserMessageCopyButton({
 
 const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   group,
+  checkAnchor,
   completion = group.completion,
   durationMs,
   liveMessage,
@@ -541,6 +553,7 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   editAction,
 }: {
   group: ResolvedMessageGroup
+  checkAnchor?: ReplyAnchor
   completion?: TurnCompletion | null
   durationMs?: number | null
   liveMessage?: import("@/contexts/acp-connections-context").LiveMessage | null
@@ -566,6 +579,13 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   actions?: ReactNode
   editAction?: ReactNode
 }) {
+  const sourceRef = useCallback(
+    (element: HTMLDivElement | null) =>
+      element && checkAnchor
+        ? bindReplySource(element, checkAnchor)
+        : undefined,
+    [checkAnchor]
+  )
   if (group.role === "system") {
     return <CollapsibleSystemMessage group={group} />
   }
@@ -600,7 +620,7 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
               <ContentPartsRenderer
                 parts={group.parts}
                 role={group.role}
-                conversationId={conversationId}
+                conversationId={artifactConversationId ?? conversationId}
                 entranceKey={`${conversationId}:${group.id}`}
                 animationEnabled={animationEnabled}
               />
@@ -608,20 +628,22 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
           </div>
         ) : (
           <MessageContent className="overflow-visible">
-            <AssistantTurnContent
-              agentType={agentType}
-              parts={group.parts}
-              conversationId={conversationId}
-              entranceKey={`${conversationId}:${group.id}`}
-              animationEnabled={animationEnabled}
-              isResponseComplete={isResponseComplete}
-              completion={completion}
-              displayMode={conversationDisplayMode}
-              collapseCompletedTurn={collapseCompletedTurn}
-              autoOpenErrors={autoOpenErrors}
-              durationMs={durationMs ?? group.duration_ms}
-              isLatest={isLatest}
-            />
+            <div ref={sourceRef}>
+              <AssistantTurnContent
+                agentType={agentType}
+                parts={group.parts}
+                conversationId={conversationId}
+                entranceKey={`${conversationId}:${group.id}`}
+                animationEnabled={animationEnabled}
+                isResponseComplete={isResponseComplete}
+                completion={completion}
+                displayMode={conversationDisplayMode}
+                collapseCompletedTurn={collapseCompletedTurn}
+                autoOpenErrors={autoOpenErrors}
+                durationMs={durationMs ?? group.duration_ms}
+                isLatest={isLatest}
+              />
+            </div>
           </MessageContent>
         )}
         {group.role === "user" && group.resources.length > 0 ? (
@@ -718,6 +740,7 @@ const AutoScrollOnSend = memo(function AutoScrollOnSend({
 })
 
 export function MessageListView({
+  verificationEntries,
   onUiAsk,
   activityContextKey,
   conversationId,
@@ -1070,6 +1093,49 @@ export function MessageListView({
     editT,
   ])
 
+  const checkEnabled = !!verificationEntries
+  const checkAnchors = useMemo(
+    () =>
+      checkEnabled
+        ? threadItems.map((item): ReplyAnchor | undefined => {
+            if (
+              item.kind !== "turn" ||
+              item.phase !== "persisted" ||
+              item.group.role !== "assistant"
+            )
+              return
+            const group = item.group
+            let fingerprint = replyTextKeys.get(group)
+            if (!fingerprint) {
+              fingerprint = replyFingerprint(extractTextFromParts(group.parts))
+              replyTextKeys.set(group, fingerprint)
+            }
+            const user =
+              item.previousUserIndex === null
+                ? undefined
+                : threadItems[item.previousUserIndex]
+            const start = Date.parse(
+              user?.kind === "turn" ? user.group.timestamp : group.timestamp
+            )
+            const end = Date.parse(group.completed_at ?? group.timestamp)
+            if (!Number.isFinite(start) || !Number.isFinite(end)) return
+            return {
+              messageId: group.id,
+              nativeId: group.forkTarget?.messageId,
+              promptId: user?.kind === "turn" ? user.group.id : undefined,
+              start,
+              end: Math.max(start, end),
+              fingerprint,
+            }
+          })
+        : [],
+    [checkEnabled, threadItems]
+  )
+  const checks = useMemo(
+    () => placeVerifications(checkAnchors, verificationEntries ?? noChecks),
+    [checkAnchors, verificationEntries]
+  )
+
   const renderThreadItem = useCallback(
     (item: ThreadRenderItem, index: number) => {
       switch (item.kind) {
@@ -1089,6 +1155,7 @@ export function MessageListView({
               >
                 <HistoricalMessageGroup
                   group={item.group}
+                  checkAnchor={checkAnchors[index]}
                   completion={
                     item.group.completion ??
                     (item.key === lastAssistantItem?.key &&
@@ -1152,6 +1219,9 @@ export function MessageListView({
                       : undefined
                   }
                 />
+                {checks.has(index) && (
+                  <ReplyVerifications entries={checks.get(index)!} />
+                )}
               </div>
             </MessageEntrance>
           )
@@ -1196,6 +1266,8 @@ export function MessageListView({
       session?.detail?.summary.status,
       sessionActions,
       editablePrompts,
+      checks,
+      checkAnchors,
       editMessage,
       editDisabled,
     ]

@@ -1,3 +1,4 @@
+import { brandVisible } from "./brand-visibility"
 import { APP_NAME } from "@/lib/brand"
 import { referenceToMarkdown } from "@/components/chat/composer/reference-text"
 import { parseFusionFileReference } from "@/components/chat/composer/reference-uri"
@@ -484,7 +485,7 @@ export interface ForkResult {
   editSendBlocks?: import("./types").PromptInputBlock[]
   forkedSessionId: string
   originalSessionId: string
-  siblingConversationId: number
+  siblingConversationId?: number
 }
 
 export interface ForkTarget {
@@ -1915,6 +1916,13 @@ export async function getFolderConversation(
   })
 }
 
+export function getConversationVerifications(conversationId: number) {
+  return getTransport().call<import("./side-question").SideQuestionEntry[]>(
+    "get_conversation_verifications",
+    { conversationId }
+  )
+}
+
 export async function getConversationContextPrimer(
   conversationId: number
 ): Promise<ConversationContextPrimer> {
@@ -2401,6 +2409,7 @@ export async function openSettingsWindow(
   section?: SettingsSection,
   options?: OpenSettingsDialogOptions
 ): Promise<void> {
+  if (!brandVisible("settings")) return
   const normalizedSection = normalizeSettingsSection(section)
   if (!isDesktop() && requestSettingsDialog(normalizedSection, options)) return
 

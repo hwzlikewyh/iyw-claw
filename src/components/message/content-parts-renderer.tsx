@@ -29,6 +29,7 @@ import { AssistantUiText } from "@/components/intelligent-ui/scope"
 import { ImagePreviewDialog } from "@/components/ui/image-preview-dialog"
 import { toErrorMessage } from "@/lib/app-error"
 import { downloadImage } from "@/lib/image-download"
+import { useChatImagePreview } from "./use-chat-image-preview"
 import {
   Tool,
   ToolHeader,
@@ -2709,7 +2710,13 @@ export const ContentPartsRenderer = memo(function ContentPartsRenderer({
     }
 
     if (part.type === "user-image") {
-      return <InlineUserImage key={`uimg-${keyId}`} image={part.image} />
+      return (
+        <InlineUserImage
+          key={`uimg-${keyId}`}
+          image={part.image}
+          conversationId={conversationId}
+        />
+      )
     }
 
     return null
@@ -2724,12 +2731,24 @@ export const ContentPartsRenderer = memo(function ContentPartsRenderer({
 
 function InlineUserImage({
   image,
+  conversationId,
 }: {
   image: Extract<AdaptedContentPart, { type: "user-image" }>["image"]
+  conversationId?: number
 }) {
   const t = useTranslations("Folder.chat.messageList")
   const [open, setOpen] = useState(false)
-  const source = image.uri || `data:${image.mime_type};base64,${image.data}`
+  const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null)
+  const source = image.data
+    ? `data:${image.mime_type};base64,${image.data}`
+    : image.uri || ""
+  const recoverThumbnail = failedThumbnail === source
+  const fallback = (recoverThumbnail && image.uri) || source
+  const preview = useChatImagePreview(
+    image.uri,
+    conversationId,
+    open || recoverThumbnail
+  )
   const imageLabel = t("imageAttachmentLabel", { name: image.name })
   const handleDownload = async () => {
     try {
@@ -2754,7 +2773,8 @@ function InlineUserImage({
           aria-label={imageLabel}
         >
           <Image
-            src={source}
+            src={(recoverThumbnail && preview.src) || fallback}
+            onError={() => setFailedThumbnail(source)}
             alt={imageLabel}
             width={96}
             height={96}
@@ -2773,7 +2793,8 @@ function InlineUserImage({
         </button>
       </span>
       <ImagePreviewDialog
-        src={source}
+        src={preview.loading ? "" : preview.src || fallback}
+        loading={preview.loading}
         alt={imageLabel}
         open={open}
         onOpenChange={setOpen}

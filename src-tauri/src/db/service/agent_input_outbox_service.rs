@@ -228,7 +228,7 @@ pub async fn list_visible(
         .await?;
     let sessions = super::agent_prompt_receipt_service::visible_sessions(conn, conversation_id).await?;
     rows.into_iter()
-        .filter(|row| super::agent_prompt_receipt_service::belongs_to_sessions(&row.payload_json, &sessions))
+        .filter(|row| sessions.includes(row))
         .map(parse_model).collect()
 }
 

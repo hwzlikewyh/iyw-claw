@@ -1,3 +1,4 @@
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import type { ReactNode } from "react"
 import { MessageCircleQuestionMark } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -22,6 +23,7 @@ export function ConversationTaskToolbar({
   permissionHistory?: ReactNode
   onSideQuestion?: (question: string) => boolean
 }) {
+  const visible = useBrandVisibility()
   const characters = Array.from(title ?? "")
   const displayTitle =
     characters.length > MAX_TITLE_LENGTH
@@ -40,8 +42,8 @@ export function ConversationTaskToolbar({
       )}
       <div className="conversation-task-toolbar-slot">{task}</div>
       <div className="conversation-toolbar-actions flex shrink-0 items-center gap-1">
-        {onSideQuestion && <SideQuestionButton onAsk={onSideQuestion} />}
-        {permissionHistory}
+        {visible("side-question") && onSideQuestion && <SideQuestionButton onAsk={onSideQuestion} />}
+        {visible("permission-history") && permissionHistory}
         <ConversationShareButton />
       </div>
     </div>

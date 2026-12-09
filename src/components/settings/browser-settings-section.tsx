@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { Globe2 } from "lucide-react"
 import { useState } from "react"
 import { useTranslations } from "next-intl"
@@ -55,6 +56,7 @@ export function BrowserSettingsSection({
   const visible = useBrowserVisibility()
   const [saving, setSaving] = useState(false)
 
+  if (!useBrandVisibility()("browser")) return null
   const saveVisibility = async (next: boolean) => {
     setSaving(true)
     try {

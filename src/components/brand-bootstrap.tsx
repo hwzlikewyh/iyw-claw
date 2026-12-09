@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore, type ReactNode } from "react"
 import { Loader2 } from "lucide-react"
+import { syncBrandVisibility } from "@/lib/brand-visibility"
 import { APP_LOGO, APP_NAME } from "@/lib/brand"
 
 const subscribe = () => () => undefined
@@ -9,6 +10,7 @@ const clientReady = () => true
 const serverReady = () => false
 
 export function BrandBootstrap({ children }: { children: ReactNode }) {
+  useEffect(syncBrandVisibility, [])
   const ready = useSyncExternalStore(subscribe, clientReady, serverReady)
   useEffect(() => {
     const update = () => {

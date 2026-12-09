@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import {
   memo,
   useCallback,
@@ -210,6 +211,7 @@ const FolderHeader = memo(function FolderHeader({
   // Own the translations here rather than receiving `t` as a prop: next-intl
   // returns a fresh `t` on every parent render, so passing it down would defeat
   // this component's memo and re-render every header on each status event.
+  const showFeature = useBrandVisibility()
   const t = useTranslations("Folder.sidebar")
   // Only flag a stale default once the live list is known; before fresh,
   // `availableAgents` is the localStorage seed and may legitimately omit a
@@ -361,7 +363,7 @@ const FolderHeader = memo(function FolderHeader({
             >
               <MoreHorizontal className="h-[0.875rem] w-[0.875rem]" />
             </button>
-            <button
+            {showFeature("conversations.new") && (<button
               type="button"
               onClick={(e) => {
                 e.stopPropagation()
@@ -386,15 +388,15 @@ const FolderHeader = memo(function FolderHeader({
               )}
             >
               <SquarePen className="h-[0.875rem] w-[0.875rem]" />
-            </button>
+            </button>)}
           </div>
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ContextMenuItem onSelect={() => onNewConversation(folderId)}>
+        {showFeature("conversations.new") && (<ContextMenuItem onSelect={() => onNewConversation(folderId)}>
           <SquarePen className="h-4 w-4" />
           {t("newConversation")}
-        </ContextMenuItem>
+        </ContextMenuItem>)}
         <ContextMenuItem
           disabled={importing}
           onSelect={() => onImport(folderId)}
@@ -414,9 +416,9 @@ const FolderHeader = memo(function FolderHeader({
             >
               {systemExplorerLabel}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={() => onOpenInTerminal(folderId)}>
+            {showFeature("terminal") && (<ContextMenuItem onSelect={() => onOpenInTerminal(folderId)}>
               {tFileTree("openInTerminal")}
-            </ContextMenuItem>
+            </ContextMenuItem>)}
           </ContextMenuSubContent>
         </ContextMenuSub>
         <ContextMenuSeparator />
@@ -572,6 +574,7 @@ export function SidebarConversationList({
   const tFileTree = useTranslations("Folder.fileTreeTab")
   const { resolvedTheme } = useTheme()
   const { themeColor: appThemeColor } = useThemeColor()
+  const visible = useBrandVisibility()
   const { createTerminalInDirectory } = useTerminalContext()
   useZoomLevel()
   const folders = useAppWorkspaceStore((s) => s.folders)
@@ -1854,7 +1857,7 @@ export function SidebarConversationList({
           // context callback, so the memo holds.
           onNewChat={row.section === "chats" ? openChatModeTab : undefined}
           onOpenFolder={
-            row.section === "folders" ? handleOpenFolderAction : undefined
+            visible("projects.add") && row.section === "folders" ? handleOpenFolderAction : undefined
           }
           // Every section header carries a top gap: it separates "Folders" from
           // the "Pinned" section above it, and — now that a fixed New chat /
@@ -1951,7 +1954,7 @@ export function SidebarConversationList({
         onDelete={handleDelete}
         onStatusChange={handleStatusChange}
         onTogglePin={handleTogglePin}
-        onAddToAutomation={handleAddToAutomation}
+        onAddToAutomation={visible("automations") ? handleAddToAutomation : undefined}
         depth={row.depth}
         hasChildren={conv.child_count > 0}
         expanded={conversationExpanded.has(conv.id)}
@@ -1991,7 +1994,7 @@ export function SidebarConversationList({
             {t("error", { message: error })}
           </p>
         </div>
-      ) : showEmptyWorkspaceActions ? (
+      ) : showEmptyWorkspaceActions && visible("projects.add") ? (
         <div className="flex-1 px-3 py-3">
           <div className="rounded-2xl border border-dashed border-sidebar-border/80 bg-sidebar-accent/35 p-3">
             <div className="mb-2 flex items-center gap-2 text-[0.75rem] font-semibold text-sidebar-foreground/85">
@@ -2102,15 +2105,15 @@ export function SidebarConversationList({
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <ContextMenuItem onSelect={handleNewConversation}>
+            {visible("conversations.new") && (<ContextMenuItem onSelect={handleNewConversation}>
               <SquarePen className="h-4 w-4" />
               {t("newConversation")}
-            </ContextMenuItem>
+            </ContextMenuItem>)}
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={handleOpenFolderAction}>
+            {visible("projects.add") && (<ContextMenuItem onSelect={handleOpenFolderAction}>
               <FolderOpenDot className="h-4 w-4" />
               {tFolderDropdown("openFolder")}
-            </ContextMenuItem>
+            </ContextMenuItem>)}
           </ContextMenuContent>
         </ContextMenu>
       )}

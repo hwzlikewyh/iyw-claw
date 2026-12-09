@@ -1,7 +1,9 @@
 "use client"
 
+import { brandVisible, useBrandVisibility } from "@/lib/brand-visibility"
 import {
   createContext,
+  useEffect,
   useCallback,
   useContext,
   useMemo,
@@ -78,7 +80,12 @@ export function useWorkbenchRoute() {
 }
 
 export function WorkbenchRouteProvider({ children }: { children: ReactNode }) {
-  const [routeId, setRouteId] = useState<WorkbenchRouteId>("conversations")
+  const visible = useBrandVisibility()
+  const [selectedRoute, setRouteId] = useState<WorkbenchRouteId>("conversations")
+  const routeId = visible(selectedRoute) ? selectedRoute : "conversations"
+  useEffect(() => {
+    if (routeId !== selectedRoute) setRouteId("conversations")
+  }, [selectedRoute, routeId])
   const [skillMarketTarget, setSkillMarketTarget] =
     useState<SkillMarketNavigationTarget | null>(null)
   const skillMarketRequestIdRef = useRef(0)
@@ -86,6 +93,7 @@ export function WorkbenchRouteProvider({ children }: { children: ReactNode }) {
     useState(false)
   const [pluginMarketRequested, setPluginMarketRequested] = useState(false)
   const openPluginMarket = useCallback(() => {
+    if (!brandVisible("skills")) return
     setPluginMarketRequested(true)
     setConnectorMarketRequested(false)
     setSkillMarketTarget(null)
@@ -96,6 +104,7 @@ export function WorkbenchRouteProvider({ children }: { children: ReactNode }) {
     []
   )
   const openConnectorMarket = useCallback(() => {
+    if (!brandVisible("skills") || !brandVisible("settings.connectors")) return
     setConnectorMarketRequested(true)
     setPluginMarketRequested(false)
     setSkillMarketTarget(null)
@@ -106,12 +115,12 @@ export function WorkbenchRouteProvider({ children }: { children: ReactNode }) {
     []
   )
 
-  const setRoute = useCallback((id: WorkbenchRouteId) => setRouteId(id), [])
+  const setRoute = useCallback((id: WorkbenchRouteId) => { if (brandVisible(id)) setRouteId(id) }, [])
   const openConversations = useCallback(() => setRouteId("conversations"), [])
   const openSkillMarket = useCallback(
     (skillId: string, packageType: "skill" | "expert" | "plugin" = "skill") => {
       const normalized = skillId.trim()
-      if (!normalized) return
+      if (!normalized || !brandVisible("skills")) return
       setPluginMarketRequested(false)
       setConnectorMarketRequested(false)
       skillMarketRequestIdRef.current += 1

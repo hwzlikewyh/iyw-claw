@@ -30,15 +30,19 @@ export async function requestConversationHistory(
     return requestConversationHistoryPage(transport, request)
   const [detail, inputs] = await Promise.all([
     requestConversationHistoryPage(transport, request),
-    requestAgentInputs(transport, request.conversationId),
+    requestAgentInputs(transport, request),
   ])
   return mergeAgentInputHistory(detail, inputs)
 }
 
 function requestAgentInputs(
   transport: Transport,
-  conversationId: number
+  { conversationId, forceRefresh }: HistoryRequest
 ): Promise<AgentInputItem[]> {
+  const load = () =>
+    transport.call<AgentInputItem[]>("list_agent_inputs", { conversationId })
+  // 编辑重发沿用数据库会话 ID。强制刷新必须同时重新读取分叉后的输入回执。
+  if (forceRefresh) return load()
   let batch = inputBatches.get(transport)
   if (!batch) {
     batch = new Map()
@@ -47,9 +51,7 @@ function requestAgentInputs(
   const key = JSON.stringify([consumptionEpoch(), conversationId])
   const existing = batch.get(key)
   if (existing) return existing
-  const pending = transport.call<AgentInputItem[]>("list_agent_inputs", {
-    conversationId,
-  })
+  const pending = load()
   batch.set(key, pending)
   const clear = () => {
     if (batch.get(key) === pending) batch.delete(key)

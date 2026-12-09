@@ -21,7 +21,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
         format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
     let data = serde_json::json!({
         "brandId": super::id(), "displayName": super::name(),
-        "urlScheme": super::scheme(), "logoUrl": logo,
+        "policy": super::policy::current(), "urlScheme": super::scheme(), "logoUrl": logo,
     });
     let script = format!(
         "Object.defineProperty(window,'__IYW_BRAND__',{{value:{data},writable:false,configurable:false}});"

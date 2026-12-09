@@ -14,6 +14,7 @@ import { useAutomationsView } from "@/contexts/automations-view-context"
 import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { SidebarNavButton, SidebarRailButton } from "./sidebar-nav-button"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { cn } from "@/lib/utils"
 
 export function SidebarWorkbench({ compact = false }: { compact?: boolean }) {
@@ -31,6 +32,9 @@ export function SidebarWorkbench({ compact = false }: { compact?: boolean }) {
     { id: "resources", label: t("resources"), icon: LibraryBig },
     { id: "library", label: t("library"), icon: BookOpenText },
   ] as const
+  const visible = useBrandVisibility()
+  const allowed = entries.filter(entry => visible(entry.id))
+  if (!allowed.length) return null
   const openRoute = (id: (typeof entries)[number]["id"]) => {
     setRoute(id)
     if (mobile) toggle()
@@ -67,7 +71,7 @@ export function SidebarWorkbench({ compact = false }: { compact?: boolean }) {
           compact ? "flex flex-col items-center gap-1.5" : "space-y-0.5"
         )}
       >
-        {entries.map((entry) =>
+        {allowed.map((entry) =>
           compact ? (
             <SidebarRailButton
               key={entry.id}

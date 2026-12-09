@@ -5,7 +5,7 @@ use sea_orm::{
 };
 
 use super::conversation_session_segment_service::{
-    MODE_CONTINUATION, MODE_ROOT, STATUS_ACTIVE, STATUS_CLOSED, STATUS_PENDING,
+    MODE_CONTINUATION, MODE_FULL_FORK, MODE_ROOT, STATUS_ACTIVE, STATUS_CLOSED, STATUS_PENDING,
 };
 use crate::db::entities::{conversation, conversation_session_segment as segment};
 use crate::db::error::DbError;
@@ -30,6 +30,30 @@ pub async fn persist<C: ConnectionTrait>(
         Some(active) => switch_active(conn, active, expected_external_id, external_id).await?,
     }
     Ok(true)
+}
+
+/// 原生分叉已经复制了编辑点之前的记录。与会话指针和原对话副本在同一事务内提交。
+pub async fn persist_fork<C: ConnectionTrait>(
+    conn: &C,
+    conversation_id: i32,
+    (source, fork): (&str, &str),
+) -> Result<(), DbError> {
+    if !persist(conn, conversation_id, Some(source), fork).await? {
+        return Err(DbError::Validation(
+            "fork source conversation changed".into(),
+        ));
+    }
+    let updated = segment::Entity::update_many()
+        .col_expr(
+            segment::Column::HistoryMode,
+            sea_orm::sea_query::Expr::value(MODE_FULL_FORK),
+        )
+        .filter(segment::Column::ConversationId.eq(conversation_id))
+        .filter(segment::Column::Status.eq(STATUS_ACTIVE))
+        .filter(segment::Column::ExternalId.eq(fork))
+        .exec(conn)
+        .await?;
+    require_one(updated.rows_affected, "fork history segment")
 }
 
 pub async fn replace_alias<C: ConnectionTrait>(

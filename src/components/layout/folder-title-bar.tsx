@@ -19,6 +19,7 @@ import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useRightPanelToggle } from "@/hooks/use-right-panel-toggle"
 import { useTerminalContext } from "@/contexts/terminal-context"
 import { useProjectActions } from "./use-new-project"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useSearchDialog } from "@/contexts/search-dialog-context"
 import { useIsMac } from "@/hooks/use-is-mac"
 import { useShortcutSettings } from "@/hooks/use-shortcut-settings"
@@ -66,6 +67,7 @@ export function FolderTitleBar() {
     state: browserState,
     toggleBrowser,
   } = useBrowser()
+  const visible = useBrandVisibility()
   const searchLabel = tTitleBar("withShortcut", {
     label: tTitleBar("search"),
     shortcut: formatShortcutLabel(shortcuts.toggle_search, isMac),
@@ -83,7 +85,7 @@ export function FolderTitleBar() {
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (matchShortcutEvent(e, shortcuts.toggle_search)) {
+      if (visible("search") && matchShortcutEvent(e, shortcuts.toggle_search)) {
         e.preventDefault()
         setSearchOpen((prev) => !prev)
         return
@@ -93,7 +95,7 @@ export function FolderTitleBar() {
         toggle()
         return
       }
-      if (matchShortcutEvent(e, shortcuts.toggle_aux_panel)) {
+      if (visible("aux-panel") && matchShortcutEvent(e, shortcuts.toggle_aux_panel)) {
         e.preventDefault()
         toggleAuxPanel()
         return
@@ -121,6 +123,7 @@ export function FolderTitleBar() {
     newConversation,
     setSearchOpen,
     shortcuts,
+    visible,
     toggle,
     toggleAuxPanel,
   ])
@@ -162,7 +165,7 @@ export function FolderTitleBar() {
             <div className="flex items-center gap-1">
               <AccountWorkspaceSwitch mobile />
               <TitleBarUpdateControl mobile />
-              <Button
+              {visible("aux-panel") && (<Button
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
@@ -172,7 +175,7 @@ export function FolderTitleBar() {
                 aria-pressed={auxPanelOpen}
               >
                 <PanelRight className="h-4 w-4" />
-              </Button>
+              </Button>)}
               {browserVisible &&
               isLocalDesktop() &&
               browserState?.capability.supported ? (
@@ -184,7 +187,7 @@ export function FolderTitleBar() {
                   mobile
                 />
               ) : null}
-              <Button
+              {visible("search") && <Button
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
@@ -193,32 +196,32 @@ export function FolderTitleBar() {
                 aria-label={searchLabel}
               >
                 <Search className="h-4 w-4" />
-              </Button>
-              <DropdownMenu>
+              </Button>}
+              {(visible("terminal") || visible("settings")) && <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="icon" className="h-8 w-8">
                     <EllipsisVertical className="h-4 w-4" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem
+                  {visible("terminal") && (<DropdownMenuItem
                     onClick={() => toggleTerminal()}
                     disabled={!activeFolder}
                   >
                     <SquareTerminal className="h-3.5 w-3.5" />
                     {tTitleBar("toggleTerminal")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleOpenSettings}>
+                  </DropdownMenuItem>)}
+                  {visible("settings") && <DropdownMenuItem onClick={handleOpenSettings}>
                     <Settings className="h-3.5 w-3.5" />
                     {tTitleBar("openSettings")}
-                  </DropdownMenuItem>
+                  </DropdownMenuItem>}
                 </DropdownMenuContent>
-              </DropdownMenu>
+              </DropdownMenu>}
             </div>
           ) : (
             <div className="flex items-center gap-2">
               <AccountWorkspaceSwitch />
-              <Button
+              {visible("aux-panel") && (<Button
                 variant="ghost"
                 size="icon"
                 className={`h-6 w-6 hover:text-foreground/80 ${auxPanelOpen ? "bg-accent" : ""}`}
@@ -228,7 +231,7 @@ export function FolderTitleBar() {
                 aria-pressed={auxPanelOpen}
               >
                 <PanelRight className="h-3.5 w-3.5" />
-              </Button>
+              </Button>)}
               <TitleBarUpdateControl />
               {browserVisible &&
               isLocalDesktop() &&
@@ -240,7 +243,7 @@ export function FolderTitleBar() {
                   onClick={() => void toggleBrowser()}
                 />
               ) : null}
-              <Button
+              {visible("search") && <Button
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6 hover:text-foreground/80"
@@ -249,13 +252,13 @@ export function FolderTitleBar() {
                 aria-label={searchLabel}
               >
                 <Search className="h-3.5 w-3.5" />
-              </Button>
+              </Button>}
               <NetworkStatusBar />
             </div>
           )
         }
       />
-      <SearchCommandDialog open={searchOpen} onOpenChange={setSearchOpen} />
+      <SearchCommandDialog open={visible("search") && searchOpen} onOpenChange={setSearchOpen} />
     </>
   )
 }

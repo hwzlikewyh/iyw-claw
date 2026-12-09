@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import {
   Fragment,
   memo,
@@ -333,6 +334,7 @@ const FolderPicker = memo(function FolderPicker({
   pending,
   onAddProject,
 }: FolderPickerProps) {
+  const visible = useBrandVisibility()
   const t = useTranslations("SidebarDesign")
   const [open, setOpen] = useState(false)
 
@@ -389,7 +391,7 @@ const FolderPicker = memo(function FolderPicker({
             <div className="sticky bottom-0 bg-popover">
               <CommandSeparator />
               <CommandGroup forceMount>
-                <CommandItem
+                {visible("projects.add") && (<CommandItem
                   value="__add_project__"
                   forceMount
                   disabled={pending}
@@ -400,7 +402,7 @@ const FolderPicker = memo(function FolderPicker({
                 >
                   <FolderPlus className="h-4 w-4" />
                   <span>{t("addProject")}</span>
-                </CommandItem>
+                </CommandItem>)}
                 <CommandItem
                   value="__chat_mode__ no folder chat mode"
                   forceMount

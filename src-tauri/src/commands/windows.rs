@@ -1170,18 +1170,19 @@ fn build_tray_menu(
     let update_item = tray_menu_icons::menu_item(app, TRAY_MENU_ID_UPDATE, labels.check_update)?;
     let quit_item = tray_menu_icons::menu_item(app, TRAY_MENU_ID_QUIT, labels.quit)?;
 
-    MenuBuilder::new(app)
-        .items(&[
-            &open_item,
-            &new_item,
-            &recent_menu,
-            &separator_two,
-            &settings_item,
-            &update_item,
-            &separator_three,
-            &quit_item,
-        ])
-        .build()
+    let mut menu = MenuBuilder::new(app).item(&open_item);
+    if crate::brand::policy::visible("conversations.new") {
+        menu = menu.item(&new_item);
+    }
+    if crate::brand::policy::visible("tray.recent") {
+        menu = menu.item(&recent_menu);
+    }
+    let settings = crate::brand::policy::visible("settings");
+    let updates = crate::brand::policy::visible("updates");
+    if settings || updates { menu = menu.item(&separator_two); }
+    if settings { menu = menu.item(&settings_item); }
+    if updates { menu = menu.item(&update_item); }
+    menu.items(&[&separator_three, &quit_item]).build()
 }
 
 /// Install the system tray icon and its right-click menu. Left-click

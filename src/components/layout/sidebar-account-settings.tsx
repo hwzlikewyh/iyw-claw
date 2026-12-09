@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { Loader2, Settings } from "lucide-react"
 import { useTranslations } from "next-intl"
 import {
@@ -27,6 +28,7 @@ export function SidebarAccountSettings({
   compact?: boolean
 }) {
   const t = useTranslations("SidebarAccount")
+  const visible = useBrandVisibility()
   const account = useSidebarAccount()
   return (
     <>
@@ -88,7 +90,7 @@ export function SidebarAccountSettings({
           </PopoverContent>
         </Popover>
         <NativeShareButton />
-        <Button
+        {visible("settings") && (<Button
           variant="ghost"
           size="icon"
           className="size-7 shrink-0 rounded-md text-muted-foreground"
@@ -97,7 +99,7 @@ export function SidebarAccountSettings({
           onClick={() => void account.settings()}
         >
           <Settings className="size-3.5" />
-        </Button>
+        </Button>)}
       </div>
       <SidebarAccountDialogs account={account} />
     </>

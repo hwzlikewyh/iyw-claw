@@ -493,6 +493,7 @@ pub fn build_router(
             "/get_folder_conversation",
             post(handlers::conversations::get_folder_conversation),
         )
+        .route("/get_conversation_verifications", post(handlers::conversations::get_conversation_verifications))
         .route(
             "/get_conversation_context_primer",
             post(handlers::conversations::get_conversation_context_primer),

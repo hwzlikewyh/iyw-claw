@@ -307,3 +307,16 @@ pub async fn relaunch_app(
     });
     Ok(())
 }
+
+// 只传递屏幕上最后显示的整数百分比，新旧向导均可接受环境变量。
+static DISPLAY_PERCENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[tauri::command]
+pub fn report_update_display(percent: u8) {
+    DISPLAY_PERCENT.store(percent.min(99), std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(windows)]
+pub fn update_display_percent() -> u8 {
+    DISPLAY_PERCENT.load(std::sync::atomic::Ordering::Relaxed)
+}
