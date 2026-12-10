@@ -14,6 +14,7 @@ use crate::parsers::{
 };
 
 mod command_descriptions;
+mod history_lines;
 mod paginated_messages;
 mod timing;
 mod usage;
@@ -966,8 +967,7 @@ impl CodexParser {
         path: &PathBuf,
         conversation_id: &str,
     ) -> Result<ConversationDetail, ParseError> {
-        let file = fs::File::open(path)?;
-        let reader = BufReader::new(file);
+        let lines = history_lines::read(&self.base_dir, path)?;
 
         let mut messages = Vec::new();
         let mut cwd: Option<String> = None;
@@ -1062,11 +1062,8 @@ impl CodexParser {
         let mut paginated_messages = PaginatedMessages::default();
         let mut compactions = super::compaction::CodexCompactions::default();
 
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
+        for line in lines {
+            let line = line?;
             if line.trim().is_empty() {
                 continue;
             }
