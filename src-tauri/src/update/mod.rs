@@ -43,6 +43,7 @@ pub mod offer;
 pub mod preferences;
 pub mod promotion;
 pub mod release;
+pub mod release_history;
 pub mod runtime;
 pub mod scheduler;
 #[cfg(feature = "tauri-runtime")]

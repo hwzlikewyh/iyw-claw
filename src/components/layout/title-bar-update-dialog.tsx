@@ -35,7 +35,10 @@ import {
 } from "@/components/ui/dialog"
 import { openUrl } from "@/lib/platform"
 import { usesTauriUpdater, type AppUpdateState } from "@/lib/updater"
-import { DesktopUpdateProgress, useDesktopUpdateProgress } from "./desktop-update-progress"
+import {
+  DesktopUpdateProgress,
+  useDesktopUpdateProgress,
+} from "./desktop-update-progress"
 import { cn } from "@/lib/utils"
 
 const LATEST_RELEASE_URL =
@@ -267,12 +270,22 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
     : getVisibleUpdate(update.state, dialog.details)
   const desktop = usesTauriUpdater()
   const value = useDesktopUpdateProgress(update.state, desktop)
-  if (desktop && ["downloading", "verifying", "installing", "ready_to_restart"].includes(update.state.status)) {
-    return <DesktopUpdateProgress value={value} restart={<UpdateAction update={update} dialog={dialog} />} />
+  if (
+    desktop &&
+    ["downloading", "verifying", "installing", "ready_to_restart"].includes(
+      update.state.status
+    )
+  ) {
+    return (
+      <DesktopUpdateProgress
+        value={value}
+        restart={<UpdateAction update={update} dialog={dialog} />}
+      />
+    )
   }
   return (
     <DialogContent className="max-w-lg rounded-lg">
-      <DialogHeader>
+      <DialogHeader className="shrink-0">
         <DialogTitle className="flex items-center gap-2">
           <ArrowUpCircle
             aria-hidden="true"
@@ -282,8 +295,8 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
         </DialogTitle>
         <DialogDescription>{t("updateDescription")}</DialogDescription>
       </DialogHeader>
-      <div className="space-y-4 border-y py-4">
-        <div className="flex items-center justify-between gap-4 text-sm">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden border-y py-4">
+        <div className="flex shrink-0 items-center justify-between gap-4 text-sm">
           <span className="text-muted-foreground">{t("currentVersion")}</span>
           <span className="font-mono">
             {dialog.details.currentVersion
@@ -299,7 +312,7 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
           details={dialog.details}
         />
       </div>
-      <div className="flex flex-col items-end gap-3">
+      <div className="mt-4 flex shrink-0 flex-col items-end gap-3 border-t pt-4 [&_button]:w-full [&_button]:min-w-36 [&_button]:justify-center sm:[&_button]:w-auto">
         <UpdateTaskActions update={update} />
         {update.state.status !== "waiting_for_tasks" && (
           <UpdateAction update={update} dialog={dialog} />

@@ -1686,6 +1686,7 @@ mod tauri_app {
                 app_update_commands::app_update_state,
                 app_update_commands::report_app_update_safety,
                 app_update_commands::check_app_update,
+                app_update_commands::get_app_release_history,
                 app_update_commands::get_app_update_preferences,
                 app_update_commands::update_app_update_preferences,
                 app_update_commands::skip_app_update,

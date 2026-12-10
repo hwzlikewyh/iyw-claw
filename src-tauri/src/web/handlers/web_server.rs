@@ -186,6 +186,20 @@ pub async fn check_app_update() -> Result<Json<AppUpdateCheckResult>, AppCommand
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppReleaseHistoryParams {
+    pub channel: String,
+}
+
+pub async fn get_app_release_history(
+    Json(params): Json<AppReleaseHistoryParams>,
+) -> Result<Json<crate::update::release_history::ReleaseHistory>, AppCommandError> {
+    crate::update::release_history::fetch(&params.channel, crate::brand::id())
+        .await
+        .map(Json)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerUpdateStatus {
