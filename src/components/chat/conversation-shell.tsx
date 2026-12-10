@@ -111,6 +111,7 @@ interface ConversationShellProps {
   usageStats?: SessionStats | null
   availableCommands?: AvailableCommandInfo[] | null
   attachmentTabId?: string | null
+  imageSessionId?: string
   stageAttachmentsInWorkingDir?: boolean
   draftStorageKey?: string | null
   onEphemeralDraftChange?: (hasEphemeralDraft: boolean) => void
@@ -252,6 +253,7 @@ function ConversationShellContent({
   usageStats,
   availableCommands,
   attachmentTabId,
+  imageSessionId,
   stageAttachmentsInWorkingDir,
   draftStorageKey,
   onEphemeralDraftChange,
@@ -426,6 +428,7 @@ function ConversationShellContent({
                 agentType={agentType}
                 availableCommands={availableCommands}
                 attachmentTabId={attachmentTabId}
+                imageSessionId={imageSessionId}
                 stageAttachmentsInWorkingDir={stageAttachmentsInWorkingDir}
                 draftStorageKey={draftStorageKey}
                 onEphemeralDraftChange={onEphemeralDraftChange}

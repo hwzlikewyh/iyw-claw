@@ -1163,29 +1163,41 @@ const ConversationTabView = memo(function ConversationTabView({
     !conn.agentInputs.some((item) =>
       ["waiting", "dispatching", "fallback_queued"].includes(item.status)
     )
-  const onSessionForked = useCallback(
-    (result: ForkResult) => {
-      sessionIdRef.current = result.forkedSessionId
+  const appliedForkSession = useRef<string | null>(null)
+  const switchToFork = useCallback(
+    (sessionId: string) => {
+      if (appliedForkSession.current === sessionId) return
+      appliedForkSession.current = sessionId
+      sessionIdRef.current = sessionId
       syncCancelRef.current?.()
       syncCancelRef.current = null
       messageScrollPositionRef.current = null
       removeConversation(effectiveConversationId)
       setDbConversationId(effectiveConversationId, dbConversationId)
-      setExternalId(effectiveConversationId, result.forkedSessionId)
-      refetchDetail(effectiveConversationId)
-      pinTab(tabId)
-      refreshConversations()
+      setExternalId(effectiveConversationId, sessionId)
     },
     [
       effectiveConversationId,
       dbConversationId,
-      pinTab,
-      refetchDetail,
-      refreshConversations,
       removeConversation,
       setDbConversationId,
       setExternalId,
+    ]
+  )
+  const onSessionForked = useCallback(
+    (result: ForkResult) => {
+      switchToFork(result.forkedSessionId)
+      refetchDetail(effectiveConversationId, { preserveLive: true })
+      pinTab(tabId)
+      refreshConversations()
+    },
+    [
+      switchToFork,
+      refetchDetail,
+      effectiveConversationId,
+      pinTab,
       tabId,
+      refreshConversations,
     ]
   )
   const {
@@ -1201,6 +1213,20 @@ const ConversationTabView = memo(function ConversationTabView({
     getQueueLength: mqGetQueueLength,
     onForked: onSessionForked,
   })
+  // session_started 先于新分支的用户回显和回复，操作完成时可能两者都已到达。
+  useAcpEvent(
+    useCallback(
+      (event: EventEnvelope) => {
+        if (
+          forkPendingRef.current &&
+          event.type === "session_started" &&
+          event.connection_id === conn.connectionId
+        )
+          switchToFork(event.session_id)
+      },
+      [conn.connectionId, forkPendingRef, switchToFork]
+    )
+  )
   // Present "connecting" to the composer while the session or selectors are
   // still settling. The composer remains usable and the send handler queues
   // submissions until this tab's connection is fully attached.
@@ -3526,6 +3552,12 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const canShowDetailErrorActions =
     hasPersistedConversation && dbConversationId != null && !!folder
+  const imageSessionId =
+    dbConversationId != null
+      ? `conversation-${dbConversationId}`
+      : conn.connectionId
+        ? `connection-${conn.connectionId}`
+        : undefined
   const handleReloadDetail = useCallback(() => {
     if (dbConversationId == null) return
     // Clear the ACP load failure so canAutoConnect re-enables and the next
@@ -3823,6 +3855,7 @@ const ConversationTabView = memo(function ConversationTabView({
       agentType={selectedAgent}
       availableCommands={connectionCommands}
       attachmentTabId={tabId}
+      imageSessionId={imageSessionId}
       stageAttachmentsInWorkingDir={ownTab?.isChat === true}
       draftStorageKey={draftStorageKey}
       onEphemeralDraftChange={setHasEphemeralDraft}
@@ -3907,6 +3940,7 @@ const ConversationTabView = memo(function ConversationTabView({
               agentType={selectedAgent}
               availableCommands={connectionCommands}
               attachmentTabId={tabId}
+              imageSessionId={imageSessionId}
               stageAttachmentsInWorkingDir={ownTab?.isChat === true}
               draftStorageKey={draftStorageKey}
               onEphemeralDraftChange={setHasEphemeralDraft}

@@ -52,6 +52,7 @@ interface ChatInputProps {
   usageStats?: SessionStats | null
   availableCommands?: AvailableCommandInfo[] | null
   attachmentTabId?: string | null
+  imageSessionId?: string
   stageAttachmentsInWorkingDir?: boolean
   draftStorageKey?: string | null
   onEphemeralDraftChange?: (hasEphemeralDraft: boolean) => void
@@ -118,6 +119,7 @@ export const ChatInput = memo(function ChatInput({
   usageStats,
   availableCommands,
   attachmentTabId,
+  imageSessionId,
   stageAttachmentsInWorkingDir,
   draftStorageKey,
   onEphemeralDraftChange,
@@ -212,6 +214,7 @@ export const ChatInput = memo(function ChatInput({
         agentType={agentType}
         availableCommands={availableCommands}
         attachmentTabId={attachmentTabId}
+        imageSessionId={imageSessionId}
         stageAttachmentsInWorkingDir={stageAttachmentsInWorkingDir}
         draftStorageKey={draftStorageKey}
         onEphemeralDraftChange={onEphemeralDraftChange}
