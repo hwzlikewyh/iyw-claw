@@ -63,7 +63,7 @@ impl Workspace {
                             .min_w_0()
                             .child(row)
                             .child(turn.completion_notice(workspace, cx.weak_entity(), cx))
-                            .child(workspace.reply_artifact_cards(turn.artifact_references(),cx))
+                            .child(workspace.reply_artifact_cards(turn.artifact_references(), cx))
                             .child(turn.footer(workspace, target, w, cx))
                             .into_any_element()
                     } else {
@@ -111,13 +111,31 @@ impl Workspace {
             .min_h_0()
             .min_w_0()
             .child(list);
-        if self.history.confirmed_empty && self.history.is_empty() && self.tail.is_empty()
-            && !self.pending && !self.busy && !self.streaming && !self.cards.waiting() {
-            let label = crate::native_language::label("Folder", &["chat", "messageList", "emptyConversation"])
-                .unwrap_or("当前会话暂无消息。");
-            area = area.child(div().absolute().left_0().right_0().top(rems(3.)).px_4()
-                .text_center().text_sm().text_color(crate::appearance::Colors::get(cx).muted_fg)
-                .child(label));
+        if self.history.confirmed_empty
+            && self.history.is_empty()
+            && self.tail.is_empty()
+            && !self.pending
+            && !self.busy
+            && !self.streaming
+            && !self.cards.waiting()
+        {
+            let label = crate::native_language::label(
+                "Folder",
+                &["chat", "messageList", "emptyConversation"],
+            )
+            .unwrap_or("当前会话暂无消息。");
+            area = area.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(rems(3.))
+                    .px_4()
+                    .text_center()
+                    .text_sm()
+                    .text_color(crate::appearance::Colors::get(cx).muted_fg)
+                    .child(label),
+            );
         }
         area = area
             .child(self.message_navigation(w, cx))
@@ -179,17 +197,23 @@ impl Workspace {
         }
         if !self.streaming && !self.pending && !self.busy && self.tail.is_empty() {
             if let Some(outcome) = self.history.unrendered_outcome() {
-                live = live.child(crate::working_mark::identity(agent, cx))
-                    .child(crate::turn_completion::notice(
+                live = live.child(crate::working_mark::identity(agent, cx)).child(
+                    crate::turn_completion::notice(
                         outcome,
                         Some((host.workspace.clone(), self.epoch, self.cards.waiting())),
                         cx,
-                    ));
+                    ),
+                );
             }
         }
         let live = live.child(self.tail.render((self.streaming, host), w, cx));
         if let Some(message) = self.tail.message_id() {
-            live.child(self.reply_artifact_cards((Vec::new(), vec![message.to_owned()]), cx))
+            live.child(
+                self.reply_artifact_cards(
+                    &crate::reply_artifacts::Registration::message(message),
+                    cx,
+                ),
+            )
         } else {
             live
         }

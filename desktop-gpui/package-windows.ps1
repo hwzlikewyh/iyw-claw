@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$DesktopPath,
     [Parameter(Mandatory)][string]$ServerPath,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$WixDirectory = (Join-Path $env:LOCALAPPDATA 'tauri/WixTools314')
+    [string]$WixDirectory = (Join-Path $env:LOCALAPPDATA 'tauri/WixTools314'),
+    [switch]$SetupExe
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -42,6 +43,18 @@ try {
         ForEach-Object { Write-Warning $_ }
     Copy-Item -LiteralPath $msi -Destination (Join-Path $destination $filename) -ErrorAction Stop
     Get-FileHash -LiteralPath (Join-Path $destination $filename)
+    if ($SetupExe) {
+        $bundleSource = Join-Path $PSScriptRoot 'package-windows-bundle.wxs'
+        $extension = Join-Path $WixDirectory 'WixBalExtension.dll'
+        $object = Join-Path $stage 'setup.wixobj'
+        $setup = Join-Path $stage "iyw-gpui-workspace-${version}-windows-x64-setup.exe"
+        & (Join-Path $WixDirectory 'candle.exe') -nologo -ext $extension "-dVersion=$version" "-dInstaller=$msi" "-dIcon=$repo/src-tauri/icons/icon.ico" -out $object $bundleSource
+        if ($LASTEXITCODE) { throw 'WiX bootstrapper compilation failed' }
+        & (Join-Path $WixDirectory 'light.exe') -nologo -spdb -ext $extension -out $setup $object
+        if ($LASTEXITCODE) { throw 'WiX bootstrapper linking failed' }
+        Copy-Item -LiteralPath $setup -Destination $destination -ErrorAction Stop
+        Get-FileHash -LiteralPath (Join-Path $destination (Split-Path -Leaf $setup))
+    }
 } finally {
     if ((Split-Path -Parent $stage).TrimEnd('\') -eq ([IO.Path]::GetTempPath()).TrimEnd('\') -and
         (Split-Path -Leaf $stage) -match '^[0-9a-f]{32}$') {

@@ -26,16 +26,19 @@ pub(crate) struct Turn {
     stats: footer::Stats,
     outcome: crate::turn_completion::Outcome,
     has_result: bool,
-    pub(super) first_response_ms:Option<i64>,
+    registration: crate::reply_artifacts::Registration,
+    pub(super) first_response_ms: Option<i64>,
 }
 
 impl Turn {
     pub(crate) fn share_ids(&self) -> Vec<String> {
-        self.records.iter().map(|record| record.key.clone()).collect()
+        self.records
+            .iter()
+            .map(|record| record.key.clone())
+            .collect()
     }
-    pub(crate) fn artifact_references(&self)->(Vec<i64>,Vec<String>){
-        (self.records.iter().flat_map(|r|r.artifact_ids.iter().copied()).collect(),
-         self.records.iter().map(|r|r.key.clone()).collect())
+    pub(crate) fn artifact_references(&self) -> &crate::reply_artifacts::Registration {
+        &self.registration
     }
     pub(super) fn set_outcome(&mut self, outcome: crate::turn_completion::Outcome) -> bool {
         let next = outcome.presentation(self.has_result);
@@ -64,8 +67,16 @@ impl Turn {
     pub(super) fn update(&mut self, records: &[Rc<Record>], cx: &mut App) {
         let group = Projection::group(records);
         let last = records.iter().flat_map(|r| &r.blocks).last();
-        self.has_result = records.iter().any(|r| !r.artifact_ids.is_empty())
-            || group.pictures.iter().any(|(_, picture)| picture.has_content())
+        self.registration = crate::reply_artifacts::Registration::from_records(
+            records
+                .iter()
+                .map(|r| (r.key.as_str(), r.artifacts.as_slice())),
+        );
+        self.has_result = self.registration.has_references()
+            || group
+                .pictures
+                .iter()
+                .any(|(_, picture)| picture.has_content())
             || matches!(last, Some(super::source::Block::Text(_)));
         if self.body_id.is_empty()
             || self.content != group.content
@@ -134,16 +145,25 @@ impl Turn {
         let key = SharedString::from(format!("{}:text:{}", self.body_id, range.start));
         let source = &self.content[range];
         if self.role() == "user" {
-            if let Some(view) = crate::history_references::view(source, (key.clone(), host.workspace.clone()), window, cx) {
+            if let Some(view) = crate::history_references::view(
+                source,
+                (key.clone(), host.workspace.clone()),
+                window,
+                cx,
+            ) {
                 return view;
             }
         }
         let body = window.use_keyed_state(key, cx, |_, cx| {
             TextViewState::markdown(source.trim_start_matches('\n'), cx)
         });
-        let text = crate::message_links::attach(TextView::new(&body).selectable(true), host.workspace.clone());
+        let text = crate::message_links::attach(
+            TextView::new(&body).selectable(true),
+            host.workspace.clone(),
+        );
         if self.role() == "assistant" {
-            text.style(crate::live_markdown::response_style()).into_any_element()
+            text.style(crate::live_markdown::response_style())
+                .into_any_element()
         } else {
             text.into_any_element()
         }
@@ -188,21 +208,52 @@ impl Turn {
 
     fn user(&self, (agent, host): (&str, &PictureHost), w: &mut Window, cx: &mut App) -> Div {
         let actions = w.use_keyed_state(
-            SharedString::from(format!("user-actions:{}", self.body_id)), cx,
-            |_, _| crate::user_message_actions::Actions::new(
-                (self.copied_text(), self.pictures.iter().map(|(_, p)| p.name.clone()).collect()),
-                (agent.to_owned(), host.clone()),
-            ),
+            SharedString::from(format!("user-actions:{}", self.body_id)),
+            cx,
+            |_, _| {
+                crate::user_message_actions::Actions::new(
+                    (
+                        self.copied_text(),
+                        self.pictures.iter().map(|(_, p)| p.name.clone()).collect(),
+                    ),
+                    (agent.to_owned(), host.clone()),
+                )
+            },
         );
-        v_flex().w_full().items_end().gap(px(6.)).child(
-            gpui_kit::component::h_flex().group("user-message")
-                .max_w(relative(0.88)).min_w_0().items_end().gap_1()
-                .child(actions)
-                .when(!self.content.is_empty() || !self.pictures.is_empty(), |row|
-                    row.child(v_flex().min_w_0().px_4().py_3().rounded(px(10.))
-                        .bg(cx.theme().secondary).child(self.body(host, w, cx)))),
-        ).when(!self.resources.is_empty(), |body|
-            body.child(crate::history_references::resources::view(&self.resources, w, cx)))
+        v_flex()
+            .w_full()
+            .items_end()
+            .gap(px(6.))
+            .child(
+                gpui_kit::component::h_flex()
+                    .group("user-message")
+                    .max_w(relative(0.88))
+                    .min_w_0()
+                    .items_end()
+                    .gap_1()
+                    .child(actions)
+                    .when(
+                        !self.content.is_empty() || !self.pictures.is_empty(),
+                        |row| {
+                            row.child(
+                                v_flex()
+                                    .min_w_0()
+                                    .px_4()
+                                    .py_3()
+                                    .rounded(px(10.))
+                                    .bg(cx.theme().secondary)
+                                    .child(self.body(host, w, cx)),
+                            )
+                        },
+                    ),
+            )
+            .when(!self.resources.is_empty(), |body| {
+                body.child(crate::history_references::resources::view(
+                    &self.resources,
+                    w,
+                    cx,
+                ))
+            })
     }
 
     fn system(&self, host: &PictureHost, window: &mut Window, cx: &mut App) -> Div {
@@ -261,9 +312,9 @@ impl Turn {
             })
     }
 }
+#[path = "transcript_completion.rs"]
+mod completion;
 #[path = "turn_footer.rs"]
 mod footer;
 #[path = "transcript_timeline.rs"]
 mod timeline;
-#[path = "transcript_completion.rs"]
-mod completion;

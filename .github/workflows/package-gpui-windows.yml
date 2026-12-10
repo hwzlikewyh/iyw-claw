@@ -1,0 +1,138 @@
+name: GPUI Windows Installer
+run-name: GPUI x64 setup from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/gpui-desktop]
+    paths:
+      - .github/workflows/package-gpui-windows.yml
+      - desktop-gpui/package-windows*.wxs
+      - desktop-gpui/package-windows.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/frontend-cache
+      - run: pnpm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-web
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  binaries:
+    name: Compile ${{ matrix.component }}
+    runs-on: windows-2022
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: desktop
+            workspace: desktop-gpui
+            toolchain: 1.100.1
+          - component: backend
+            workspace: src-tauri
+            toolchain: 1.99.1
+    env:
+      CARGO_HOME: C:\c
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
+      RUST_MIN_STACK: "33554432"
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.workspace }} -> target
+          shared-key: gpui-windows-x64-${{ matrix.component }}
+          cache-workspace-crates: false
+      - if: matrix.component == 'desktop'
+        working-directory: desktop-gpui
+        run: cargo build --locked --release --bin iyw-gpui-desktop
+      - if: matrix.component == 'backend'
+        working-directory: src-tauri
+        run: cargo --config 'profile.release.package.iyw-claw.codegen-units=128' build --locked --release --no-default-features --features server-runtime,computer-helper --bin iyw-claw-server --bin iyw-computer-helper -j 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-${{ matrix.component }}
+          path: ${{ matrix.workspace }}/target/release/iyw-*.exe
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+          compression-level: 0
+
+  installer:
+    needs: [frontend, binaries]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: gpui-web
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: gpui-desktop
+          path: package-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: gpui-backend
+          path: package-input
+      - name: Build self-contained Windows installer
+        shell: pwsh
+        run: |
+          $wix = Join-Path $env:WIX 'bin'
+          ./desktop-gpui/package-windows.ps1 -SetupExe -WixDirectory $wix -DesktopPath package-input/iyw-gpui-desktop.exe -ServerPath package-input/iyw-claw-server.exe -OutputDirectory dist
+      - name: Install and verify the packaged files
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/*-setup.exe
+          $log = Join-Path $env:RUNNER_TEMP 'gpui-setup.log'
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList @('/install','/quiet','/norestart','/log',$log) -Wait -PassThru
+          if ($process.ExitCode -notin 0,3010) { Get-Content $log -Tail 50; throw "Setup failed ($($process.ExitCode))" }
+          $root = Join-Path $env:ProgramFiles 'IYW GPUI Workspace'
+          foreach ($file in 'iyw-gpui-desktop.exe','iyw-claw-server.exe','iyw-computer-helper.exe') {
+            if ((Get-FileHash (Join-Path $root $file)).Hash -ne (Get-FileHash (Join-Path 'package-input' $file)).Hash) { throw "Installed binary mismatch: $file" }
+          }
+          foreach ($file in 'start-workspace.ps1','workspace-secret.ps1','out/workspace.html','out/workspace/panel.html','out/native-market.html') {
+            if ((Get-Item (Join-Path $root $file)).Length -eq 0) { throw "Empty installed file: $file" }
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ((& (Join-Path $root 'iyw-claw-server.exe') --version) -ne $version) { throw 'Installed server version mismatch' }
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($setup.Name)" | Set-Content "$($setup.FullName).sha256" -Encoding ascii
+          "Version $version, source $env:GITHUB_SHA, SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-windows-x64-setup-${{ github.sha }}
+          path: |
+            dist/*-setup.exe
+            dist/*-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+          compression-level: 0

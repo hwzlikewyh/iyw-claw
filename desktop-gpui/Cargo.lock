@@ -4091,6 +4091,7 @@ dependencies = [
  "base64 0.22.1",
  "gpui-kit",
  "gpui-webview",
+ "ignore",
  "image",
  "markdown",
  "minisign-verify",

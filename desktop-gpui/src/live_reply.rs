@@ -23,7 +23,8 @@ struct LiveText {
 }
 impl Render for LiveText {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.body.render_chat(self.animate, self.owner.as_ref(), window, cx)
+        self.body
+            .render_chat(self.animate, self.owner.as_ref(), window, cx)
     }
 }
 
@@ -44,12 +45,16 @@ impl LiveReply {
         self.started_at = None;
     }
     pub(crate) fn acknowledge_archive(&mut self) {
-        if let Some(id) = self.message.take() { self.archived = Some(id); }
+        if let Some(id) = self.message.take() {
+            self.archived = Some(id);
+        }
         self.parts.clear();
         self.started_at = None;
     }
     pub(crate) fn is_archived(&self, snapshot: &Value) -> bool {
-        self.archived.as_deref().is_some_and(|id| snapshot["live_message"]["id"] == id)
+        self.archived
+            .as_deref()
+            .is_some_and(|id| snapshot["live_message"]["id"] == id)
     }
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
@@ -204,11 +209,17 @@ impl LiveReply {
             Some(Part::Text(body)) => body,
             _ => cx.new(|_| LiveText::default()),
         };
-        body.update(cx, |state, cx| {
-            state.body.replace(source.to_owned(), reveal, cx);
-            state.animate = reveal;
-            cx.notify();
-        });
+        let state = body.read(cx);
+        let changed = state.body.source() != source;
+        if changed || state.animate != reveal {
+            body.update(cx, |state, cx| {
+                if changed {
+                    state.body.replace(source.to_owned(), reveal, cx);
+                }
+                state.animate = reveal;
+                cx.notify();
+            });
+        }
         self.parts.push((key, Part::Text(body)));
     }
 
@@ -233,7 +244,9 @@ impl LiveReply {
             content = match part {
                 Part::Process(process) => content.child(process.clone()),
                 Part::Text(text) => {
-                    if text.read(cx).animate != animate || text.read(cx).owner.as_ref() != Some(&host.workspace) {
+                    if text.read(cx).animate != animate
+                        || text.read(cx).owner.as_ref() != Some(&host.workspace)
+                    {
                         text.update(cx, |s, cx| {
                             s.animate = animate;
                             s.owner = Some(host.workspace.clone());
@@ -242,18 +255,16 @@ impl LiveReply {
                     }
                     content.child(div().w_full().pb(px(10.)).child(text.clone()))
                 }
-                Part::Picture(key, image) => content.child(div().w_full().pb(px(10.)).child(picture_tile(
-                    key.clone(),
-                    (image, &host, "assistant"),
-                    w,
-                    cx,
-                ))),
+                Part::Picture(key, image) => content.child(div().w_full().pb(px(10.)).child(
+                    picture_tile(key.clone(), (image, &host, "assistant"), w, cx),
+                )),
             };
         }
         self.entrance.row(content, w, cx)
     }
 }
 
+#[path = "live_reply_channel.rs"]
+mod channel;
 #[path = "live_reply_handoff.rs"]
 mod handoff;
-#[path = "live_reply_channel.rs"] mod channel;

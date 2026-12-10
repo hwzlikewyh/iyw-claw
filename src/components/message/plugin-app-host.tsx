@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl"
 import type { PluginAppResourceMeta } from "@/lib/api"
 import {
   buildPluginAppProxyDocument,
+  PLUGIN_FAILURE_DETAIL_LIMIT,
   type PluginAppLaunch,
 } from "@/lib/plugin-app-bridge"
 import type { PluginPanelUpdate } from "@/lib/plugin-panel"
@@ -26,8 +27,6 @@ export type PluginAppHostProps = {
   onFailure?: () => void
 }
 
-const FAILURE_DETAIL_LIMIT = 1200
-
 export function PluginAppHost(props: PluginAppHostProps) {
   const iframe = useRef<HTMLIFrameElement>(null)
   const download = usePluginAppDownload()
@@ -40,14 +39,21 @@ export function PluginAppHost(props: PluginAppHostProps) {
   const [detail, setDetail] = useState<string | null>(null)
   useEffect(() => {
     setDetail(null)
+    const receiveFailure = (event: MessageEvent) => {
+      const source = iframe.current?.contentWindow
+      if (!source || event.source !== source || event.origin !== "null") return
+      const message = event.data
+      if (
+        message?.type === "iyw-plugin-app-failure-detail" &&
+        message.instanceId === props.launch.instanceId &&
+        typeof message.detail === "string"
+      ) {
+        setDetail(message.detail.slice(0, PLUGIN_FAILURE_DETAIL_LIMIT).trim() || null)
+      }
+    }
+    window.addEventListener("message", receiveFailure)
+    return () => window.removeEventListener("message", receiveFailure)
   }, [props.launch.instanceId])
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      const value = readFailure(iframe.current?.contentWindow)
-      if (value) setDetail(value)
-    }, 500)
-    return () => window.clearInterval(timer)
-  }, [])
   const refresh = useCallback(() => {
     setDetail(null)
     props.onFailure?.()
@@ -104,21 +110,6 @@ export function PluginAppHost(props: PluginAppHostProps) {
   )
 }
 
-// 面板运行在 sandbox 内，异常不会冒泡到宿主；代理文档把失败原因转发到本窗口消息里。
-function readFailure(scope: Window | null | undefined): string | null {
-  if (!scope) return null
-  try {
-    const report = (
-      scope as Window & {
-        __iywPluginAppFailure?: () => string | null | undefined
-      }
-    ).__iywPluginAppFailure?.()
-    const message = report?.trim()
-    return message ? message.slice(0, FAILURE_DETAIL_LIMIT) : null
-  } catch {
-    return null
-  }
-}
 function OversizedApp() {
   return (
     <div className="border px-3 py-2 text-xs text-muted-foreground">

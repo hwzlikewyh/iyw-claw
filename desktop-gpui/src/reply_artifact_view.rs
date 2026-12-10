@@ -1,16 +1,29 @@
 use super::*;
 use gpui_kit::{assets::IconName, base::Button};
 impl Workspace {
-    pub(crate) fn open_registered_file(&mut self, path: &std::path::Path, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(item) = self.reply_artifacts.items.iter().find(|item| {
-            self.active(item.conversation_id) && std::path::Path::new(&item.path) == path
-        }).cloned() else { return false; };
+    pub(crate) fn open_registered_file(
+        &mut self,
+        path: &std::path::Path,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(item) = self
+            .reply_artifacts
+            .items
+            .iter()
+            .find(|item| {
+                self.active(item.conversation_id) && std::path::Path::new(&item.path) == path
+            })
+            .cloned()
+        else {
+            return false;
+        };
         self.open_reply_artifact(item, w, cx);
         true
     }
     pub(crate) fn reply_artifact_cards(
         &self,
-        (ids, messages): (Vec<i64>, Vec<String>),
+        registration: &Registration,
         cx: &Context<Self>,
     ) -> Div {
         let items: Vec<_> = self
@@ -18,7 +31,11 @@ impl Workspace {
             .items
             .iter()
             .filter(|a| {
-                ids.contains(&a.id) || a.message_id.as_ref().is_some_and(|m| messages.contains(m))
+                self.active(a.conversation_id)
+                    && registration.matches(
+                        a,
+                        self.project.as_ref().map(|p| std::path::Path::new(&p.path)),
+                    )
             })
             .collect();
         if items.is_empty() {
@@ -29,6 +46,17 @@ impl Workspace {
         for item in &items {
             cards = cards.child(self.reply_artifact_tile(item, cx));
         }
+        let all = items.iter().map(|item| (*item).clone()).collect::<Vec<_>>();
+        let more = (items.len() > 4).then(|| {
+            Button::new(("reply-artifact-all", items[0].id as usize))
+                .accessibility_label("查看全部本轮成果")
+                .text_xs()
+                .px_2()
+                .child("查看全部")
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    s.open_reply_artifact_collection(all.clone(), w, cx)
+                }))
+        });
         v_flex()
             .w_full()
             .min_w_0()
@@ -36,7 +64,7 @@ impl Workspace {
             .pt_3()
             .border_t_1()
             .border_color(c.border.opacity(0.6))
-            .child(artifact_header(items.len(), c))
+            .child(artifact_header(items.len(), c, more))
             .child(
                 div()
                     .id(("reply-artifacts", items[0].id as usize))
@@ -123,7 +151,7 @@ pub(super) fn artifact_color(kind: &str) -> Rgba {
     })
 }
 
-fn artifact_header(count: usize, c: Colors) -> Div {
+fn artifact_header(count: usize, c: Colors, more: Option<Button>) -> Div {
     h_flex()
         .gap_2()
         .mb(px(6.))
@@ -146,6 +174,7 @@ fn artifact_header(count: usize, c: Colors) -> Div {
                 .text_color(c.muted_fg)
                 .child(text(format!("{} 项", count))),
         )
+        .children(more)
 }
 
 fn artifact_description(item: &Artifact, (kind, status): (&str, &str), c: Colors) -> Div {

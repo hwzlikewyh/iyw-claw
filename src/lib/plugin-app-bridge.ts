@@ -27,6 +27,7 @@ type PluginAppResponse = {
 // 32 MB 模型经过 base64 编码后仍需完整传到应用，保持明确的传输上限。
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 const MAX_RESOURCE_BYTES = 8 * 1024 * 1024
+export const PLUGIN_FAILURE_DETAIL_LIMIT = 1200
 const METHODS = new Set([
   "initialize",
   "ui/initialize",
@@ -263,10 +264,17 @@ function valid(value){
   }catch{return false}
 }
 function forward(value){if(port&&frame&&valid(value))frame.contentWindow?.postMessage(value,"*")}
-function sanitize(error){try{return String(error?.message||error||"Unknown error").slice(0,1200)}catch{return "Unknown error"}}
+function sanitize(error){try{return String(error?.message||error||"Unknown error").slice(0,${PLUGIN_FAILURE_DETAIL_LIMIT})}catch{return "Unknown error"}}
 let failure=null;
-function report(error){if(!failure)failure=sanitize(error)}
-Object.defineProperty(window,"__iywPluginAppFailure",{value:()=>failure,configurable:false,enumerable:false,writable:false});
+let instanceId=null;
+function sendFailure(){
+  if(instanceId&&failure)window.parent.postMessage({type:"iyw-plugin-app-failure-detail",instanceId,detail:failure},"*");
+}
+function report(error){
+  if(failure)return;
+  failure=sanitize(error);
+  sendFailure();
+}
 window.addEventListener("error",event=>report(event.error||event.message),true);
 window.addEventListener("unhandledrejection",event=>report(event.reason),true);
 function loadFrame(html,meta){
@@ -291,12 +299,18 @@ function loadFrame(html,meta){
   frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="'+policy+'">'+html;
   document.body.style.margin="0";
   document.body.appendChild(frame);
-  window.addEventListener("message",event=>{if(event.data?.__iywPluginAppFailure)report(event.data.__iywPluginAppFailure);else if(event.source===frame.contentWindow&&port&&valid(event.data))port.postMessage(event.data)});
+  window.addEventListener("message",event=>{
+    if(event.source!==frame.contentWindow)return;
+    if(event.data?.__iywPluginAppFailure)report(event.data.__iywPluginAppFailure);
+    else if(port&&valid(event.data))port.postMessage(event.data);
+  });
 }
 window.addEventListener("message",event=>{
   if(event.source!==window.parent||event.data?.type!=="iyw-plugin-app-init"||frame)return;
   port=event.ports[0]||null;
   if(!port)return;
+  instanceId=event.data.instanceId;
+  sendFailure();
   port.onmessage=event=>{
     const value=event.data;
     if(value?.method==="ui/notifications/sandbox-resource-ready")loadFrame(value.params?.html,value.params);

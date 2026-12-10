@@ -24,7 +24,7 @@ impl Choice {
             conversation: None,
         }
     }
-    pub(super) fn attachment(&self) -> Attachment {
+    pub(crate) fn attachment(&self) -> Attachment {
         let path = self.path.to_string_lossy().into_owned();
         Attachment {
             id: uuid::Uuid::new_v4().to_string(),
@@ -78,7 +78,7 @@ enum Page {
     Paged { items: Vec<Artifact>, total: usize },
     Legacy(Vec<Artifact>),
 }
-fn artifact_page(api: &Service, folder: i32, page: usize) -> Result<(usize, Vec<Choice>), String> {
+pub(crate) fn artifact_page(api: &Service, folder: Option<i32>, page: usize) -> Result<(usize, Vec<Choice>), String> {
     const PAGE_SIZE: usize = 100;
     let result: Page = api.call(
         "list_task_artifacts",
@@ -122,7 +122,7 @@ impl Picker {
                 let api = service.clone();
                 match cx
                     .background_executor()
-                    .spawn(async move { artifact_page(&api, folder, page) })
+                    .spawn(async move { artifact_page(&api, Some(folder), page) })
                     .await
                 {
                     Ok((pages, mut items)) => {
