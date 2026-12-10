@@ -23,6 +23,7 @@ import process from "node:process"
 import { windowsLayout, verifyWindowsStaging } from "./windows-staging.mjs"
 import { discoverSigntool, signFiles } from "./sign-windows.mjs"
 import { win7WebviewConfig } from "./build-desktop-windows.mjs"
+import { gpuiWindowsResources } from "./gpui-windows-resources.mjs"
 
 const TOOL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 const ROOT = resolve(process.env.IYW_CLAW_BUILD_ROOT ?? TOOL_ROOT)
@@ -124,6 +125,10 @@ function preflightToken() {
 function prepareBundleConfig() {
   const config = join(tmpdir(), `iyw-staged-bundle-${process.pid}.json`)
   const bundle = { createUpdaterArtifacts: false }
+  if (process.env.IYW_CLAW_GPUI_PACKAGE === "1") {
+    const product = JSON.parse(readFileSync(join(ROOT, "src-tauri/tauri.conf.json"), "utf8"))
+    bundle.resources = { ...product.bundle.resources, ...gpuiWindowsResources() }
+  }
   const webview = win7WebviewConfig(TARGET)
   if (webview) Object.assign(bundle, webview.bundle)
   writeFileSync(config, JSON.stringify({ bundle }) + "\n", "utf8")
@@ -333,6 +338,14 @@ function main() {
   restoreStaging(includesFrontend)
   preflightToken()
   signEnvironmentHelper()
+  if (process.env.IYW_CLAW_GPUI_PACKAGE === "1") {
+    for (const name of ["iyw-gpui-desktop.exe", "iyw-claw-server.exe", "iyw-computer-helper.exe"]) {
+      execFileSync(process.execPath, [
+        join(TOOL_ROOT, "src-tauri/scripts/sign-staged-windows.mjs"),
+        join(ROOT, "src-tauri/binaries/gpui", name),
+      ], { cwd: ROOT, stdio: "inherit", windowsHide: true })
+    }
+  }
   // 分享身份在主程序签名前写入；最终只交付主 EXE 和签名身份包。
   execFileSync(
     process.execPath,

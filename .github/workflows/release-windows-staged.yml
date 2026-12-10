@@ -2,6 +2,10 @@ name: Build and Sign Windows Release
 on:
   workflow_call:
     inputs:
+      gpui_package:
+        description: Package the same-run GPUI workspace
+        type: boolean
+        default: false
       parallel_worker:
         default: false
         type: boolean
@@ -33,6 +37,7 @@ on:
         default: ""
         type: string
 env:
+  IYW_CLAW_GPUI_PACKAGE: ${{ inputs.gpui_package && '1' || '' }}
   TAURI_TARGET_TRIPLE: ${{ inputs.target }}
   SOURCE_REF: ${{ inputs.source_ref }}
   RELEASE_ID: ${{ inputs.release_id }}
@@ -153,6 +158,26 @@ jobs:
           run-id: ${{ inputs.frontend_run_id || github.run_id }}
       - name: Stage sidecars
         run: pnpm tauri:prepare-sidecars --target $env:TAURI_TARGET_TRIPLE
+      - uses: actions/download-artifact@v4
+        if: inputs.gpui_package
+        with:
+          name: gpui-desktop
+          path: src-tauri/binaries/gpui
+      - uses: actions/download-artifact@v4
+        if: inputs.gpui_package
+        with:
+          name: gpui-backend
+          path: src-tauri/binaries/gpui
+      - name: Prepare GPUI launch scripts for Windows PowerShell
+        if: inputs.gpui_package
+        shell: pwsh
+        run: |
+          foreach ($name in 'start-workspace.ps1','workspace-secret.ps1') {
+            $script = [IO.File]::ReadAllText((Join-Path 'desktop-gpui' $name))
+            [IO.File]::WriteAllText((Join-Path 'src-tauri/binaries/gpui' $name), $script, [Text.UTF8Encoding]::new($true))
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ((& ./src-tauri/binaries/gpui/iyw-claw-server.exe --version) -ne $version -or $LASTEXITCODE) { throw 'GPUI server version mismatch' }
       - name: Stage verified WebView2 Runtime
         if: contains(inputs.target, '-win7-')
         run: |

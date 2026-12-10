@@ -3,6 +3,7 @@ import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFi
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
+import { gpuiWindowsResources } from "./gpui-windows-resources.mjs"
 
 const TARGET = "x86_64-pc-windows-msvc"
 const MAX_FILES = 100000
@@ -43,7 +44,8 @@ export async function stagePayload({ root, output, version, sourceCommit, webvie
   for (const bin of config.bundle.externalBin) {
     collect(join(root, "src-tauri", `${bin}-${TARGET}.exe`), `app/${basename(bin)}.exe`, entries)
   }
-  for (const [source, destination] of Object.entries(config.bundle.resources)) {
+  const resources = { ...config.bundle.resources, ...gpuiWindowsResources() }
+  for (const [source, destination] of Object.entries(resources)) {
     collect(resolve(root, "src-tauri", source), `app/${safePayloadPath(destination.replace(/\/$/, ""))}`, entries)
   }
   collect(webview, "app/installer/webview2-setup.exe", entries)

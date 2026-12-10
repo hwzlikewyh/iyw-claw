@@ -7,8 +7,7 @@ on:
     branches: [feat/gpui-desktop]
     paths:
       - .github/workflows/package-gpui-windows.yml
-      - desktop-gpui/package-windows*.wxs
-      - desktop-gpui/package-windows.ps1
+      - package.json
 
 permissions:
   contents: read
@@ -16,8 +15,12 @@ permissions:
 jobs:
   frontend:
     runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - id: metadata
+        run: node -e "require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + require('./package.json').version + '\n')"
       - uses: pnpm/action-setup@v4
         with:
           run_install: false
@@ -85,54 +88,59 @@ jobs:
           overwrite: true
           compression-level: 0
 
-  installer:
+  candidate:
     needs: [frontend, binaries]
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-candidate.yml
+    with:
+      version: ${{ needs.frontend.outputs.version }}
+      source_ref: ${{ github.sha }}
+      frontend_artifact: gpui-web
+      gpui_package: true
+      windows_only: true
+    secrets: inherit
+
+  package:
+    needs: [frontend, candidate]
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: gpui-web
-          path: out
-      - uses: actions/download-artifact@v4
-        with:
-          name: gpui-desktop
-          path: package-input
-      - uses: actions/download-artifact@v4
-        with:
-          name: gpui-backend
-          path: package-input
-      - name: Build self-contained Windows installer
+          name: windows-installer-verification-x86_64-pc-windows-msvc
+          path: signed
+      - name: Verify and collect the unified wizard and GPUI payload
         shell: pwsh
+        env:
+          VERSION: ${{ needs.frontend.outputs.version }}
+          PUBLISHER: ${{ vars.WINDOWS_SIGN_THUMBPRINT }}
         run: |
-          $wix = Join-Path $env:WIX 'bin'
-          ./desktop-gpui/package-windows.ps1 -SetupExe -WixDirectory $wix -DesktopPath package-input/iyw-gpui-desktop.exe -ServerPath package-input/iyw-claw-server.exe -OutputDirectory dist
-      - name: Install and verify the packaged files
-        shell: pwsh
-        run: |
-          $setup = Get-Item dist/*-setup.exe
-          $log = Join-Path $env:RUNNER_TEMP 'gpui-setup.log'
-          $process = Start-Process -FilePath $setup.FullName -ArgumentList @('/install','/quiet','/norestart','/log',$log) -Wait -PassThru
-          if ($process.ExitCode -notin 0,3010) { Get-Content $log -Tail 50; throw "Setup failed ($($process.ExitCode))" }
-          $root = Join-Path $env:ProgramFiles 'IYW GPUI Workspace'
-          foreach ($file in 'iyw-gpui-desktop.exe','iyw-claw-server.exe','iyw-computer-helper.exe') {
-            if ((Get-FileHash (Join-Path $root $file)).Hash -ne (Get-FileHash (Join-Path 'package-input' $file)).Hash) { throw "Installed binary mismatch: $file" }
+          $direct = 'signed/target/x86_64-pc-windows-msvc/release/bundle/direct'
+          $name = "iyw-claw_${env:VERSION}_x64"
+          $wizard = Get-Item -LiteralPath "$direct/$name-bootstrapper.exe"
+          $payload = Get-Item -LiteralPath "$direct/$name-app-payload.zip"
+          $signature = Get-AuthenticodeSignature -LiteralPath $wizard.FullName
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:PUBLISHER -or !$signature.TimeStamperCertificate) { throw 'Unified wizard signature mismatch' }
+          $archive = [IO.Compression.ZipFile]::OpenRead($payload.FullName)
+          try {
+            $reader = [IO.StreamReader]::new($archive.GetEntry('payload-manifest.json').Open())
+            try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($manifest.sourceCommit -ne $env:GITHUB_SHA -or $manifest.version -ne $env:VERSION) { throw 'GPUI package source mismatch' }
+            foreach ($file in 'iyw-claw.exe','iyw-gpui-desktop.exe','iyw-claw-server.exe','iyw-computer-helper.exe','start-workspace.ps1','workspace-secret.ps1','out/workspace.html','out/workspace/panel.html','out/native-market.html') {
+              $entry = $archive.GetEntry("app/$file")
+              if (!$entry -or $entry.Length -lt 1 -or $entry.FullName -notin $manifest.files.path) { throw "Missing GPUI package file: $file" }
+            }
+          } finally { $archive.Dispose() }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          foreach ($file in $wizard,$payload) {
+            Copy-Item -LiteralPath $file.FullName -Destination dist
+            Copy-Item -LiteralPath ($file.FullName + '.sig') -Destination dist
           }
-          foreach ($file in 'start-workspace.ps1','workspace-secret.ps1','out/workspace.html','out/workspace/panel.html','out/native-market.html') {
-            if ((Get-Item (Join-Path $root $file)).Length -eq 0) { throw "Empty installed file: $file" }
-          }
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ((& (Join-Path $root 'iyw-claw-server.exe') --version) -ne $version) { throw 'Installed server version mismatch' }
-          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($setup.Name)" | Set-Content "$($setup.FullName).sha256" -Encoding ascii
-          "Version $version, source $env:GITHUB_SHA, SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
-          name: gpui-windows-x64-setup-${{ github.sha }}
-          path: |
-            dist/*-setup.exe
-            dist/*-setup.exe.sha256
+          name: gpui-windows-x64-${{ github.sha }}
+          path: dist/
           if-no-files-found: error
-          retention-days: 14
-          overwrite: true
           compression-level: 0
+          retention-days: 14

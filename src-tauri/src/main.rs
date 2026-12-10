@@ -42,5 +42,30 @@ fn main() {
 
     // 桌面程序保持当前用户权限启动。需要创建 Windows sandbox 账户时，
     // 由 sandbox setup 流程按需请求权限，不让每次打开应用都触发 UAC。
+    #[cfg(windows)]
+    if option_env!("IYW_CLAW_GPUI_PACKAGE") == Some("1") {
+        if let Err(error) = launch_gpui_workspace() {
+            iyw_claw_lib::logging::emergency::write_event("gpui_launch", "error", "startup", Some(error.to_string()));
+            std::process::exit(1);
+        }
+        return;
+    }
     iyw_claw_lib::run()
+}
+
+#[cfg(windows)]
+fn launch_gpui_workspace() -> std::io::Result<()> {
+    use std::{io, os::windows::process::CommandExt, path::PathBuf, process::Command};
+    let executable = std::env::current_exe()?;
+    let app = executable.parent().ok_or_else(|| io::Error::other("Missing app directory"))?;
+    let install_root = app.parent().ok_or_else(|| io::Error::other("Missing install root"))?;
+    let system_root = std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("Missing SystemRoot"))?;
+    let powershell = PathBuf::from(system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    Command::new(powershell)
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(app.join("start-workspace.ps1")).arg("-Installed")
+        .env("IYW_CLAW_INSTALL_ROOT", install_root)
+        .current_dir(app).creation_flags(CREATE_NO_WINDOW).spawn()?;
+    Ok(())
 }
