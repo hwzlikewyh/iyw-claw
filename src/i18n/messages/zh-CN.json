@@ -636,6 +636,7 @@
     "inputWaiting": "等待接续",
     "inputSubmitting": "正在提交",
     "inputPrioritized": "优先发送 · 等待回合交接",
+    "inputAccepted": "本地已接收 · 等待 Agent 接续",
     "inputQueued": "已排队 · 下一轮接续",
     "inputDelivered": "已送达",
     "inputFailed": "发送未成功 · 内容已保留",

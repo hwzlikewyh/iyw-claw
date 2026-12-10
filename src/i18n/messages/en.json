@@ -636,6 +636,7 @@
     "inputWaiting": "Waiting to continue",
     "inputSubmitting": "Submitting",
     "inputPrioritized": "Prioritized for the next turn",
+    "inputAccepted": "Accepted locally · waiting for the agent to continue",
     "inputQueued": "Queued for the next turn",
     "inputDelivered": "Delivered",
     "inputFailed": "Send failed · Content preserved",

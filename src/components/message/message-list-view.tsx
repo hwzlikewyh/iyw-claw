@@ -17,7 +17,11 @@ import {
   selectTimelineTurns,
   useConversationRuntimeActions,
   useConversationRuntimeStore,
+  type ConversationTimelineTurn,
 } from "@/stores/conversation-runtime-store"
+import { useAgentInputDelivery } from "@/components/chat/agent-input-delivery-context"
+import { buildOptimisticUserTurnFromDraft } from "@/lib/prompt-draft"
+import type { QueuedMessage } from "@/hooks/use-message-queue"
 import { ContentPartsRenderer } from "./content-parts-renderer"
 import { createMessageGroupCache } from "@/lib/message-group-cache"
 import { ShareMessageSelection } from "@/components/share/share-message-selection"
@@ -76,8 +80,11 @@ import {
 import { Button } from "@/components/ui/button"
 import { useTranslations } from "next-intl"
 import type {
+  AgentInputItem,
   AgentType,
   ConnectionStatus,
+  MessageTurn,
+  PromptDraft,
   SessionConfigOptionInfo,
   SessionStats,
 } from "@/lib/types"
@@ -125,6 +132,82 @@ import { UiActionsProvider } from "@/components/intelligent-ui/actions"
 
 const replyTextKeys = new WeakMap<ResolvedMessageGroup, string>()
 const noChecks: SideQuestionEntry[] = []
+const noQueuedMessages: QueuedMessage[] = []
+const noAgentInputs: AgentInputItem[] = []
+
+function pendingInputTimelineTurn(turn: MessageTurn): ConversationTimelineTurn {
+  return {
+    key: `pending-input-${turn.id}`,
+    turn,
+    phase: "optimistic",
+    pendingInput: true,
+  }
+}
+
+function turnFromQueuedMessage(
+  item: QueuedMessage,
+  attachedResourcesFallback: string
+): MessageTurn {
+  const id = item.delivery === "prompt" ? `optimistic-${item.id}` : item.id
+  const turn = buildOptimisticUserTurnFromDraft(
+    item.draft,
+    attachedResourcesFallback,
+    id
+  )
+  turn.timestamp = new Date(item.queuedAt).toISOString()
+  return turn
+}
+
+function turnFromAgentInput(
+  item: AgentInputItem,
+  attachedResourcesFallback: string
+): MessageTurn {
+  const draft: PromptDraft = {
+    blocks: item.payload.blocks,
+    displayText: item.payload.display_text,
+  }
+  const turn = buildOptimisticUserTurnFromDraft(
+    draft,
+    attachedResourcesFallback,
+    item.id
+  )
+  turn.timestamp = item.created_at
+  return turn
+}
+
+function appendPendingInputTurns(
+  timeline: ConversationTimelineTurn[],
+  localQueue: QueuedMessage[],
+  agentInputs: AgentInputItem[],
+  attachedResourcesFallback: string
+): ConversationTimelineTurn[] {
+  if (localQueue.length === 0 && agentInputs.length === 0) return timeline
+  const seenIds = new Set(timeline.map((entry) => entry.turn.id))
+  const pending: ConversationTimelineTurn[] = []
+  for (const item of agentInputs) {
+    if (item.status === "failed") continue
+    if (seenIds.has(item.id)) continue
+    seenIds.add(item.id)
+    pending.push(
+      pendingInputTimelineTurn(
+        turnFromAgentInput(item, attachedResourcesFallback)
+      )
+    )
+  }
+  for (const item of localQueue) {
+    if (item.blocked) continue
+    const turn = turnFromQueuedMessage(item, attachedResourcesFallback)
+    if (seenIds.has(turn.id)) continue
+    seenIds.add(turn.id)
+    pending.push(pendingInputTimelineTurn(turn))
+  }
+  pending.sort(
+    (left, right) =>
+      (Date.parse(left.turn.timestamp) || 0) -
+      (Date.parse(right.turn.timestamp) || 0)
+  )
+  return [...timeline, ...pending]
+}
 
 interface MessageListViewProps {
   verificationEntries?: SideQuestionEntry[]
@@ -802,8 +885,24 @@ export function MessageListView({
   const liveMessage = session?.liveMessage ?? null
   const historyStart = session?.detail?.history_start
   const { loadEarlierHistory, refetchDetail } = useConversationRuntimeActions()
-  const timelineTurns = useConversationRuntimeStore((s) =>
+  const runtimeTimelineTurns = useConversationRuntimeStore((s) =>
     selectTimelineTurns(s, conversationId)
+  )
+  const inputDelivery = useAgentInputDelivery()
+  const timelineTurns = useMemo(
+    () =>
+      appendPendingInputTurns(
+        runtimeTimelineTurns,
+        inputDelivery?.localQueue ?? noQueuedMessages,
+        inputDelivery?.pending ?? noAgentInputs,
+        sharedT("attachedResources")
+      ),
+    [
+      runtimeTimelineTurns,
+      inputDelivery?.localQueue,
+      inputDelivery?.pending,
+      sharedT,
+    ]
   )
 
   const { setSessionStats } = useSessionStats()
@@ -993,9 +1092,11 @@ export function MessageListView({
       }
     }
 
-    const lastPhase = timelineTurns[timelineTurns.length - 1]?.phase ?? null
+    const lastTimelineTurn = timelineTurns[timelineTurns.length - 1]
+    const lastPhase = lastTimelineTurn?.phase ?? null
     if (
       lastPhase === "optimistic" &&
+      !lastTimelineTurn?.pendingInput &&
       (connStatus === "prompting" || sessionSyncState === "awaiting_persist")
     ) {
       const sourceId =

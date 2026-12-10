@@ -93,6 +93,7 @@ export interface ConversationTimelineTurn {
   key: string
   turn: MessageTurn
   phase: ConversationTimelinePhase
+  pendingInput?: boolean
   // Tool call IDs whose results are still streaming (only set for streaming-phase items).
   // The adapter uses this to keep the tool in "running" state while exposing partial output.
   inProgressToolCallIds?: Set<string>

@@ -1,9 +1,11 @@
 "use client"
 
 import { createContext, useContext, useMemo, type ReactNode } from "react"
+import type { QueuedMessage } from "@/hooks/use-message-queue"
 import type { AgentInputItem, ConnectionStatus } from "@/lib/types"
 
 const EMPTY_INPUTS: AgentInputItem[] = []
+const EMPTY_QUEUE: QueuedMessage[] = []
 const PENDING = new Set(["waiting", "dispatching", "fallback_queued", "failed"])
 
 interface DeliveryActions {
@@ -17,17 +19,20 @@ interface DeliveryActions {
 interface DeliveryState extends DeliveryActions {
   byId: Map<string, AgentInputItem>
   pending: AgentInputItem[]
+  localQueue: QueuedMessage[]
   online: boolean
 }
 const DeliveryContext = createContext<DeliveryState | null>(null)
 
 export function AgentInputDeliveryProvider({
   items = EMPTY_INPUTS,
+  localQueue = EMPTY_QUEUE,
   status,
   children,
   ...actions
 }: DeliveryActions & {
   items?: AgentInputItem[]
+  localQueue?: QueuedMessage[]
   status: ConnectionStatus | null
   children: ReactNode
 }) {
@@ -37,6 +42,7 @@ export function AgentInputDeliveryProvider({
     () => ({
       byId: new Map(items.map((item) => [item.id, item])),
       pending: items.filter((item) => PENDING.has(item.status)),
+      localQueue,
       online: status === "connected" || status === "prompting",
       onDelete,
       onRetry,
@@ -47,6 +53,7 @@ export function AgentInputDeliveryProvider({
     }),
     [
       items,
+      localQueue,
       status,
       onDelete,
       onRetry,
@@ -68,6 +75,8 @@ export function useAgentInputDelivery() {
 }
 
 export function inputDeliveryKey(item: AgentInputItem, online = true) {
+  if (item.status === "waiting" && item.payload.delivery === "queue")
+    return "inputAccepted"
   if (
     !online &&
     ["waiting", "dispatching", "fallback_queued"].includes(item.status)
@@ -75,8 +84,6 @@ export function inputDeliveryKey(item: AgentInputItem, online = true) {
     return "inputSyncing"
   if (item.status === "waiting" && item.force_requested_at)
     return "inputPrioritized"
-  if (item.status === "waiting" && item.payload.delivery === "queue")
-    return "inputQueued"
   const keys = {
     waiting: "inputWaiting",
     dispatching: "inputSubmitting",
