@@ -45,6 +45,7 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       release_id: ${{ steps.draft.outputs.id }}
+      release_tag: ${{ steps.draft.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +54,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           VERSION: ${{ inputs.version }}
+          GPUI_PACKAGE: ${{ inputs.gpui_package }}
           SOURCE: ${{ inputs.source_ref }}
           FRONTEND_RUN: ${{ inputs.frontend_run_id }}
           FRONTEND_ARTIFACT: ${{ inputs.frontend_artifact }}
@@ -70,19 +72,21 @@ jobs:
             }
             if (JSON.parse(fs.readFileSync('package.json')).version !== version) throw new Error('Source version mismatch');
             if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('Use the final version so verified bytes can be promoted unchanged');
-            const tag = `v${version}`;
+            const { releaseTag } = require('./.github/scripts/release/release-context.cjs');
+            const tag = releaseTag(version, process.env.GPUI_PACKAGE === 'true');
             const releases = await github.paginate(github.rest.repos.listReleases, {...context.repo, per_page:100});
             const matches = releases.filter(release => release.tag_name === tag);
             if (matches.length > 1 || matches.some(release => !release.draft || release.target_commitish !== process.env.SOURCE)) throw new Error('Existing candidate has a different source or is published');
             const release = matches[0] || (await github.rest.repos.createRelease({...context.repo,tag_name:tag,target_commitish:process.env.SOURCE,name:`iyw-claw ${tag}`,draft:true,prerelease:true,body:`Signed build candidate from ${process.env.SOURCE}. Not published to Fusion.`})).data;
             core.setOutput('id', String(release.id));
+            core.setOutput('tag', tag);
   desktop:
     if: ${{ !inputs.windows_only }}
     needs: draft
     uses: ./.github/workflows/release-tauri.yml
     with:
       release_id: ${{ needs.draft.outputs.release_id }}
-      release_tag: v${{ inputs.version }}
+      release_tag: ${{ needs.draft.outputs.release_tag }}
       source_ref: ${{ inputs.source_ref }}
       release_body: Signed build candidate
       prerelease: true
@@ -104,7 +108,7 @@ jobs:
       staging_name: ${{ inputs.staging_name }}
       source_ref: ${{ inputs.source_ref }}
       release_id: ${{ needs.draft.outputs.release_id }}
-      release_tag: v${{ inputs.version }}
+      release_tag: ${{ needs.draft.outputs.release_tag }}
       frontend_artifact: ${{ inputs.frontend_artifact }}
       frontend_run_id: ${{ inputs.frontend_run_id }}
     secrets: inherit
@@ -131,6 +135,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft.outputs.release_id }}
-          RELEASE_TAG: v${{ inputs.version }}
+          RELEASE_TAG: ${{ needs.draft.outputs.release_tag }}
         run: |
           node --input-type=module -e 'import {cleanupStaging} from "./.github/scripts/release/github-assets.mjs"; cleanupStaging({repo:process.env.GITHUB_REPOSITORY,releaseId:process.env.RELEASE_ID,tag:process.env.RELEASE_TAG});'

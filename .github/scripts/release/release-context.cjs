@@ -98,6 +98,10 @@ async function assertDraftContext({
   return release
 }
 
+function releaseTag(version, gpuiPackage = false) {
+  return `${gpuiPackage ? "test-" : "v"}${version}`
+}
+
 async function assertBuildContext(input) {
   const actual = execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
@@ -108,7 +112,7 @@ async function assertBuildContext(input) {
       `Build checkout mismatch: expected=${input.sourceRef}, actual=${actual}`
     )
   const { version } = JSON.parse(readFileSync("package.json", "utf8"))
-  if (input.tag !== `v${version}`)
+  if (input.tag !== releaseTag(version, input.gpuiPackage))
     throw new Error(
       `Release version mismatch: ${input.tag}, package=${version}`
     )
@@ -120,6 +124,7 @@ async function assertBuildContext(input) {
 }
 
 module.exports = {
+  releaseTag,
   resolveCommitSha,
   findRelease,
   assertDraftContext,

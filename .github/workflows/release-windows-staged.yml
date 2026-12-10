@@ -87,7 +87,7 @@ jobs:
         with:
           script: |
             const { assertBuildContext } = require('./.release-tools/.github/scripts/release/release-context.cjs');
-            await assertBuildContext({github,repository:context.repo,tag:process.env.RELEASE_TAG,releaseId:process.env.RELEASE_ID,sourceRef:process.env.SOURCE_REF});
+            await assertBuildContext({github,repository:context.repo,tag:process.env.RELEASE_TAG,releaseId:process.env.RELEASE_ID,sourceRef:process.env.SOURCE_REF,gpuiPackage:process.env.IYW_CLAW_GPUI_PACKAGE === '1'});
             if (process.env.FRONTEND_RUN_ID) {
               const run_id = Number(process.env.FRONTEND_RUN_ID);
               if (!Number.isSafeInteger(run_id) || run_id <= 0) throw new Error('Invalid frontend run ID');
@@ -322,7 +322,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:IYW_CLAW_SAFENET_PIN)) { throw 'Signing requires IYW_CLAW_SAFENET_PIN; interactive login is disabled in CI' }
           if (($env:IYW_CLAW_SIGN_THUMBPRINT -replace '[\s:]', '') -notmatch '^[a-fA-F0-9]{40}$') { throw 'Signing requires a valid WINDOWS_SIGN_THUMBPRINT' }
           "IYW_CLAW_STAGING_DIR=$env:RUNNER_TEMP/sign-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:TAURI_TARGET_TRIPLE" >> $env:GITHUB_ENV
-          "RELEASE_VERSION=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_ENV
+          "RELEASE_VERSION=$($env:RELEASE_TAG -replace '^(test-|v)', '')" >> $env:GITHUB_ENV
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}

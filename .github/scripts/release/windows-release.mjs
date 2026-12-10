@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { publishBootstrapper, publishWindowsPayload } from "./windows-payload-release.mjs"
+import releaseContext from "./release-context.cjs"
 import { isWin7Target } from "../../../src-tauri/scripts/build-desktop-windows.mjs"
 import {
   windowsLayout,
@@ -52,9 +53,14 @@ function node(script, args = [], environment = process.env) {
   })
 }
 
-async function prepare() {
-  if (source() !== process.env.SOURCE_REF || `v${version()}` !== context.tag)
+function verifySource() {
+  if (source() !== process.env.SOURCE_REF ||
+      releaseContext.releaseTag(version(), process.env.IYW_CLAW_GPUI_PACKAGE === "1") !== context.tag)
     throw new Error("build source or version mismatch")
+}
+
+async function prepare() {
+  verifySource()
   createWindowsStaging({
     root: ROOT,
     directory: process.env.IYW_CLAW_STAGING_DIR,
@@ -93,8 +99,7 @@ async function download() {
 }
 
 async function finalize() {
-  if (source() !== process.env.SOURCE_REF || `v${version()}` !== context.tag)
-    throw new Error("signing source or version mismatch")
+  verifySource()
   node(join(TOOL_ROOT, "src-tauri/scripts/finalize-staged-windows.mjs"), [], {
     ...process.env,
     IYW_CLAW_BUILD_ROOT: ROOT,

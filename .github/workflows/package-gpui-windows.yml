@@ -1,5 +1,5 @@
 name: GPUI Windows Installer
-run-name: GPUI x64 setup from ${{ github.ref_name }}
+run-name: GPUI Windows x64 test package from ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
