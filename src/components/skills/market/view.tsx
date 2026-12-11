@@ -13,6 +13,7 @@ import { SkillMarketInstallPanel } from "@/components/skills/market/install-pane
 import { SkillMarketList } from "@/components/skills/market/list"
 import { InstalledInventoryView } from "@/components/skills/market/installed-inventory"
 import { SkillMarketToolbar } from "@/components/skills/market/toolbar"
+import { marketItemReferenceTarget } from "./market-conversation-reference"
 import {
   SkillMarketUploadDialog,
   type SkillMarketUploadMode,
@@ -350,6 +351,11 @@ export function SkillMarketView({
       <SkillMarketInstallPanel
         controller={install}
         pendingTarget={pendingTarget}
+        referenceTarget={
+          market.detail.value?.installedVersion
+            ? marketItemReferenceTarget(market.detail.value)
+            : null
+        }
         onOpenConnectors={onOpenConnectors}
         onInstalled={(skillId, version) => {
           market.applyInstalled(skillId, version)

@@ -20,6 +20,7 @@ import type { McpMarketplaceItem } from "@/lib/types"
 import { useConnectorMarket } from "./use-connector-market"
 import { useConnectorInstallTasks } from "./use-connector-install-tasks"
 import { ConnectorInstallTasks } from "./connector-install-tasks"
+import { installedConnectorReferenceTarget } from "./market-conversation-reference"
 import { connectorTaskActive } from "@/lib/connector-install-tasks"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import { useMarketPageFocus } from "./use-market-page-focus"
@@ -220,6 +221,14 @@ function ConnectorMarketContent({ action }: { action?: MarketViewAction }) {
                   version={item.latest_version}
                   icon={item.icon_url}
                   installed={installedIds.has(item.server_id)}
+                  referenceTarget={
+                    installedIds.has(item.server_id)
+                      ? installedConnectorReferenceTarget(
+                          item.server_id,
+                          item.name
+                        )
+                      : null
+                  }
                   onOpen={() => setActive(item)}
                 />
               ))}

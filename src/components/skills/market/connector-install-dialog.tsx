@@ -4,6 +4,10 @@ import { useState } from "react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import {
+  MarketReferenceButton,
+  installedConnectorReferenceTarget,
+} from "./market-conversation-reference"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -97,6 +101,13 @@ function InstallationForm(
           onReconfigure={props.onReconfigure}
           onBegin={props.onBegin}
           showForm={showForm}
+          showReference={
+            props.installed || props.state.task?.phase === "completed"
+          }
+          referenceTarget={installedConnectorReferenceTarget(
+            props.item.server_id,
+            props.item.name
+          )}
         />
       </DialogContent>
     </Dialog>
@@ -154,6 +165,8 @@ function InstallationFooter({
   onReconfigure,
   onBegin,
   showForm,
+  showReference,
+  referenceTarget,
 }: {
   state: InstallState
   onClose: () => void
@@ -161,6 +174,8 @@ function InstallationFooter({
   onReconfigure: () => void
   onBegin: () => void
   showForm: boolean
+  showReference: boolean
+  referenceTarget: ReturnType<typeof installedConnectorReferenceTarget>
 }) {
   const t = useTranslations("ConnectorMarket")
   const auth = (
@@ -171,6 +186,9 @@ function InstallationFooter({
       <Button variant="outline" onClick={onClose}>
         {state.busy ? t("continueInBackground") : t("close")}
       </Button>
+      {showReference ? (
+        <MarketReferenceButton target={referenceTarget} showLabel />
+      ) : null}
       {state.task?.phase === "completed" && !showForm ? (
         <>
           <Button variant="outline" onClick={onReconfigure}>

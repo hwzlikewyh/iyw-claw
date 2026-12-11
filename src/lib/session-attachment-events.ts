@@ -1,4 +1,5 @@
 import type { ReferenceAttrs } from "@/components/chat/composer/types"
+import type { ComposerPluginChoice } from "@/lib/composer-plugins"
 
 export const ATTACH_FILE_TO_SESSION_EVENT = "iyw-claw:attach-file-to-session"
 
@@ -59,6 +60,27 @@ export function emitInsertReferenceToSession(
   return !window.dispatchEvent(
     new CustomEvent<InsertReferenceToSessionDetail>(
       INSERT_REFERENCE_TO_SESSION_EVENT,
+      { detail, cancelable: true }
+    )
+  )
+}
+
+export const INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT =
+  "iyw-claw:insert-plugin-reference-to-session"
+
+export interface InsertPluginReferenceToSessionDetail {
+  tabId: string
+  plugin: ComposerPluginChoice
+  instruction: string
+}
+
+export function emitInsertPluginReferenceToSession(
+  detail: InsertPluginReferenceToSessionDetail
+): boolean {
+  if (typeof window === "undefined") return false
+  return !window.dispatchEvent(
+    new CustomEvent<InsertPluginReferenceToSessionDetail>(
+      INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
       { detail, cancelable: true }
     )
   )

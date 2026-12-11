@@ -21,10 +21,12 @@ import type { useSkillMarketInstall } from "@/hooks/use-skill-market-install"
 import { useAcpAgents } from "@/hooks/use-acp-agents"
 import { installErrorAction } from "@/lib/skill-market"
 import type { AgentType } from "@/lib/types"
+import type { MarketReferenceTarget } from "./market-reference-actions"
 
 export interface SkillMarketInstallPanelProps {
   controller: ReturnType<typeof useSkillMarketInstall>
   pendingTarget: { name: string; version: string } | null
+  referenceTarget?: MarketReferenceTarget | null
   onInstalled: (skillId: string, version: string) => void
   onOpenConnectors: () => void
   onClose: () => void
@@ -46,7 +48,13 @@ export function SkillMarketInstallPanel(props: SkillMarketInstallPanelProps) {
       })
   }, [status, errorCode, plan])
   if (panel.session.status === "idle") return null
-  return <InstallPanelDialog target={props.pendingTarget} panel={panel} />
+  return (
+    <InstallPanelDialog
+      target={props.pendingTarget}
+      referenceTarget={props.referenceTarget}
+      panel={panel}
+    />
+  )
 }
 
 function useInstallPanelState(props: SkillMarketInstallPanelProps) {
@@ -102,9 +110,11 @@ type InstallPanelState = ReturnType<typeof useInstallPanelState>
 
 function InstallPanelDialog({
   target,
+  referenceTarget,
   panel,
 }: {
   target: SkillMarketInstallPanelProps["pendingTarget"]
+  referenceTarget: SkillMarketInstallPanelProps["referenceTarget"]
   panel: InstallPanelState
 }) {
   const canClose = !["resolving", "running"].includes(panel.session.status)
@@ -128,6 +138,7 @@ function InstallPanelDialog({
           onRetry={panel.retry}
           onClose={panel.close}
           onOpenConnectors={panel.openConnectors}
+          referenceTarget={referenceTarget}
         />
       </DialogContent>
     </Dialog>
@@ -160,6 +171,7 @@ function InstallPanelHeader({
 interface InstallPanelBodyProps {
   session: InstallSession
   errorAction: InstallAction
+  referenceTarget: SkillMarketInstallPanelProps["referenceTarget"]
   onStart: (agentTypes: AgentType[]) => void
   onRetry: () => void
   onClose: () => void
@@ -198,6 +210,7 @@ function InstallPanelBody(props: InstallPanelBodyProps) {
     return (
       <InstallSuccess
         includesConnectors={includesConnectors}
+        referenceTarget={props.referenceTarget}
         onClose={props.onClose}
         onOpenConnectors={props.onOpenConnectors}
       />

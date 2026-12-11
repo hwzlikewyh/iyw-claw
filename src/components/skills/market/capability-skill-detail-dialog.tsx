@@ -7,6 +7,7 @@ import { SkillMarketInstallPanel } from "@/components/skills/market/install-pane
 import { SkillMarketDetailDialog } from "@/components/skills/market/detail-dialog"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { notifySkillMarketInstallationsChanged } from "@/lib/skill-market-installation-events"
+import { marketItemReferenceTarget } from "./market-conversation-reference"
 import type { SkillMarketV2Detail, SkillMarketV2Item } from "@/lib/skill-market"
 import {
   EMPTY_FILES,
@@ -85,6 +86,11 @@ export function CapabilitySkillDetailDialog({
       <SkillMarketInstallPanel
         controller={workflow.controller}
         pendingTarget={workflow.target}
+        referenceTarget={
+          data.detail?.installedVersion
+            ? marketItemReferenceTarget(data.detail)
+            : null
+        }
         onInstalled={workflow.installed}
         onOpenConnectors={route.openConnectorMarket}
         onClose={workflow.close}

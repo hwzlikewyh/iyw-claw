@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CapabilityCard, CAPABILITY_GRID_CLASS } from "./capability-card"
 import { SkillCard } from "./skill-card"
+import { installedConnectorReferenceTarget } from "./market-conversation-reference"
 import type {
   CatalogEntry,
   useCapabilityCatalog,
@@ -94,6 +95,11 @@ function CatalogCard({
       version={entry.item.latest_version}
       icon={entry.item.icon_url}
       installed={entry.installed}
+      referenceTarget={
+        entry.installed
+          ? installedConnectorReferenceTarget(entry.item.server_id, entry.name)
+          : null
+      }
       onOpen={() => onConnector(entry)}
     />
   )

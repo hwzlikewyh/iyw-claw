@@ -458,6 +458,8 @@
     "nextPage": "Next",
     "pageNumber": "Page {page}",
     "useInConversation": "Use in current conversation",
+    "referencePrompt": "Use the {name} connector in this conversation.",
+    "referenceDraftFailed": "Could not add this capability to the conversation draft",
     "newConversation": "New conversation",
     "conversationEnabled": "Saved for this conversation. Reconnect an existing session from its connector menu to apply.",
     "conversationMigrated": "Connector moved to conversation management and enabled only here. Reconnect an existing session to apply.",
