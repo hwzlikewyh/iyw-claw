@@ -19,6 +19,8 @@ type ReleaseHistoryState =
   | { status: "error" }
   | { status: "ready"; items: AppReleaseHistoryItem[] }
 
+const MAX_VISIBLE_RELEASES = 5
+
 function useReleaseHistory() {
   const [attempt, setAttempt] = useState(0)
   const [history, setHistory] = useState<ReleaseHistoryState>({
@@ -168,7 +170,7 @@ function ReleaseHistoryFallback({
         ) : null}
       </div>
       {fallbackItem ? (
-        <div className="min-h-0 flex-1 overflow-y-auto border-y">
+        <div className="min-h-0 flex-1 overflow-y-auto border-y [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
           <ReleaseNoteRow
             item={fallbackItem}
             currentVersion={currentVersion}
@@ -222,7 +224,7 @@ function ReleaseHistoryBody({
     <div
       role="region"
       aria-label={t("releaseHistory")}
-      className="min-h-0 flex-1 divide-y overflow-y-auto border-y"
+      className="min-h-0 flex-1 divide-y overflow-y-auto border-y [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
     >
       {history.items.map((item, index) => (
         <ReleaseNoteRow
@@ -248,18 +250,22 @@ export function TitleBarUpdateReleaseDetails({
   const t = useTranslations("SystemSettings")
   const locale = useLocale()
   const { history, retry } = useReleaseHistory()
+  const visibleHistory =
+    history.status === "ready"
+      ? { ...history, items: history.items.slice(0, MAX_VISIBLE_RELEASES) }
+      : history
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 border-t pt-3">
       <div className="flex shrink-0 items-center justify-between gap-3">
         <h3 className="text-sm font-medium">{t("releaseHistory")}</h3>
-        {history.status === "ready" ? (
+        {visibleHistory.status === "ready" ? (
           <span className="text-xs text-muted-foreground">
-            {t("releaseCount", { count: history.items.length })}
+            {t("releaseCount", { count: visibleHistory.items.length })}
           </span>
         ) : null}
       </div>
       <ReleaseHistoryBody
-        history={history}
+        history={visibleHistory}
         retry={retry}
         currentVersion={normalizeVersion(details.currentVersion)}
         availableUpdate={update}

@@ -284,7 +284,7 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
     )
   }
   return (
-    <DialogContent className="max-w-lg rounded-lg">
+    <DialogContent className="flex max-h-[min(85dvh,48rem)] w-[calc(100vw-2rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-lg p-5 sm:p-6">
       <DialogHeader className="shrink-0">
         <DialogTitle className="flex items-center gap-2">
           <ArrowUpCircle
