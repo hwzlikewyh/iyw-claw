@@ -10,6 +10,7 @@ export interface QueuedMessage {
   modeId: string | null
   delivery: "prompt" | "agent_input"
   inputDelivery?: InputDelivery
+  queuedAt: number
   /** A failed host preflight remains editable but is not auto-flushed again
    * until the user edits or reorders it. */
   blocked?: boolean
@@ -87,6 +88,7 @@ export function useMessageQueue(): UseMessageQueueReturn {
           draft,
           modeId,
           delivery: "prompt",
+          queuedAt: Date.now(),
           blocked: options?.blocked,
         },
       ])
@@ -103,7 +105,14 @@ export function useMessageQueue(): UseMessageQueueReturn {
     ) => {
       commit([
         ...queueRef.current,
-        { id, draft, modeId, delivery: "agent_input", inputDelivery },
+        {
+          id,
+          draft,
+          modeId,
+          delivery: "agent_input",
+          inputDelivery,
+          queuedAt: Date.now(),
+        },
       ])
     },
     [commit]
@@ -129,7 +138,13 @@ export function useMessageQueue(): UseMessageQueueReturn {
   const requeueFront = useCallback(
     (draft: PromptDraft, modeId: string | null) => {
       commit([
-        { id: randomUUID(), draft, modeId, delivery: "prompt" },
+        {
+          id: randomUUID(),
+          draft,
+          modeId,
+          delivery: "prompt",
+          queuedAt: Date.now(),
+        },
         ...queueRef.current,
       ])
     },

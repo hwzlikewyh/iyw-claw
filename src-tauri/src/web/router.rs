@@ -1653,6 +1653,10 @@ pub fn build_router(
             post(handlers::web_server::check_app_update),
         )
         .route(
+            "/get_app_release_history",
+            post(handlers::web_server::get_app_release_history),
+        )
+        .route(
             "/app_update_status",
             post(handlers::web_server::app_update_status),
         )

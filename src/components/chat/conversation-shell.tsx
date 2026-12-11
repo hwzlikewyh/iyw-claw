@@ -182,6 +182,7 @@ export function ConversationShell(props: ConversationShellProps) {
     <AgentInputDeliveryProvider
       key={props.activityContextKey ?? props.conversationId}
       items={props.agentInputs}
+      localQueue={props.queue}
       status={props.status}
       onDelete={props.onDeleteAgentInput}
       onRetry={props.onRetryAgentInput}

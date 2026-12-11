@@ -44,6 +44,13 @@ pub async fn check_app_update(
     check_desktop_update_core(&app, &db.conn, state.inner(), CheckReason::Manual).await
 }
 
+#[tauri::command]
+pub async fn get_app_release_history(
+    channel: String,
+) -> Result<crate::update::release_history::ReleaseHistory, AppCommandError> {
+    crate::update::release_history::fetch(&channel, crate::brand::id()).await
+}
+
 pub(crate) async fn check_desktop_update_core(
     app: &tauri::AppHandle,
     conn: &DatabaseConnection,
