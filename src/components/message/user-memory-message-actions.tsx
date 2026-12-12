@@ -40,6 +40,7 @@ import {
 interface UserMemoryMessageActionsProps {
   content: string
   agentType: AgentType
+  rememberOnly?: boolean
 }
 
 const actionClassName =
@@ -275,9 +276,13 @@ function CorrectionDialog({
 export function UserMemoryMessageActions({
   content,
   agentType,
+  rememberOnly = false,
 }: UserMemoryMessageActionsProps) {
   const t = useTranslations("Folder.chat.messageList.userMemory")
   const [correctionOpen, setCorrectionOpen] = useState(false)
+
+  if (rememberOnly)
+    return <RememberButton content={content} agentType={agentType} />
 
   return (
     <>

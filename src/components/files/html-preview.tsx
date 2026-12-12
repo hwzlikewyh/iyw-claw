@@ -39,7 +39,7 @@ export function HtmlPreview({
   const heading = title || path.split("/").pop() || path
 
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
     const root = rootPath ?? ""
     // The tab path IS the absolute file location; its directory anchors
     // relative references, while `root` anchors root-relative ones and
@@ -49,6 +49,7 @@ export function HtmlPreview({
     inlineHtmlResources(content, {
       fileDir,
       folderPath: root,
+      signal: controller.signal,
       // The inliner hands us absolute, lexically in-root paths; convert to a
       // root-relative path and read through the symlink-safe, confined
       // backend command (defense-in-depth over the lexical check).
@@ -61,20 +62,18 @@ export function HtmlPreview({
       },
     })
       .then((html) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setInlined(html)
           setError(null)
         }
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setInlined(null)
           setError(String(err))
         }
       })
-    return () => {
-      cancelled = true
-    }
+    return () => controller.abort()
   }, [content, path, rootPath])
 
   const srcDoc =

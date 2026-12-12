@@ -7,6 +7,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::runtime::RunArgs;
 use crate::chat_channel::error::ChatChannelError;
+use crate::chat_channel::group_replies;
 use crate::chat_channel::types::*;
 
 pub(crate) type WsStream =
@@ -51,11 +52,21 @@ pub(crate) async fn handle_message(
     ) {
         return Ok(provider_ack(&frame));
     }
-    let Some(command) = parse_callback(&frame, args.channel_id) else {
+    let Some(mut command) = parse_callback(&frame, args.channel_id) else {
         return Ok(None);
     };
+    let receive_only = group_replies::receive_only(&args.database, &command).await;
+    if receive_only {
+        command.metadata[group_replies::RECEIVE_ONLY] = true.into();
+    }
     match args.command_tx.try_send(command) {
         Ok(()) => Ok(None),
+        Err(mpsc::error::TrySendError::Full(command) | mpsc::error::TrySendError::Closed(command))
+            if receive_only =>
+        {
+            group_replies::record(&args.database, &command).await;
+            Ok(None)
+        }
         Err(mpsc::error::TrySendError::Full(command)) => {
             tracing::warn!(
                 channel_id = args.channel_id,

@@ -14,6 +14,7 @@ use crate::parsers::{
 };
 
 mod command_descriptions;
+mod history_lines;
 mod paginated_messages;
 mod timing;
 mod usage;
@@ -66,6 +67,18 @@ impl CodexParser {
     pub fn new() -> Self {
         let base_dir = resolve_codex_home_dir().join("sessions");
         Self { base_dir }
+    }
+
+    fn load_conversation_detail(
+        &self,
+        path: &PathBuf,
+        conversation_id: &str,
+    ) -> Result<ConversationDetail, ParseError> {
+        let mut detail = self.parse_conversation_detail(path, conversation_id)?;
+        if let Some(title) = self.load_thread_name_index().get(conversation_id) {
+            detail.summary.title = Some(title.clone());
+        }
+        Ok(detail)
     }
 
     /// Load Codex's append-only session title index. The transcript remains the
@@ -418,7 +431,11 @@ impl AgentParser for CodexParser {
             ));
         }
 
-        // Find the conversation file by walking the directory tree
+        // 已定位过的会话直接复用路径，避免每次打开都遍历整个 sessions 目录。
+        if let Some(path) = billing_sources::cached_path(&self.base_dir, conversation_id) {
+            return self.load_conversation_detail(&path, conversation_id);
+        }
+
         for entry in WalkDir::new(&self.base_dir)
             .into_iter()
             .filter_map(|e| e.ok())
@@ -429,11 +446,8 @@ impl AgentParser for CodexParser {
             }
             let fname = path.file_name().unwrap_or_default().to_string_lossy();
             if fname.contains(conversation_id) {
-                let mut detail = self.parse_conversation_detail(&path, conversation_id)?;
-                if let Some(title) = self.load_thread_name_index().get(conversation_id) {
-                    detail.summary.title = Some(title.clone());
-                }
-                return Ok(detail);
+                billing_sources::remember(&self.base_dir, conversation_id, &path);
+                return self.load_conversation_detail(&path, conversation_id);
             }
         }
 
@@ -765,8 +779,13 @@ fn build_collab_wait_input(status: &serde_json::Map<String, serde_json::Value>) 
 fn parse_codex_subagent_stats(
     session_dir: &std::path::Path,
     agent_id: &str,
+    parent_id: &str,
 ) -> Option<AgentExecutionStats> {
-    if agent_id.len() > 64 || agent_id.contains("..") || agent_id.contains('/') {
+    if agent_id.is_empty()
+        || agent_id.len() > 64
+        || agent_id.contains("..")
+        || agent_id.contains(['/', '\\', ':'])
+    {
         return None;
     }
 
@@ -809,6 +828,7 @@ fn parse_codex_subagent_stats(
     let mut pending_calls: HashMap<String, AgentToolCall> = HashMap::new();
     let mut first_ts: Option<DateTime<Utc>> = None;
     let mut last_ts: Option<DateTime<Utc>> = None;
+    let mut child_usage = usage::ChildUsage::default();
 
     for line in reader.lines().map_while(Result::ok) {
         if line.trim().is_empty() {
@@ -826,6 +846,7 @@ fn parse_codex_subagent_stats(
             last_ts = Some(ts);
         }
 
+        child_usage.observe(&value, (agent_id, parent_id));
         if value.get("type").and_then(|t| t.as_str()) != Some("response_item") {
             continue;
         }
@@ -923,7 +944,7 @@ fn parse_codex_subagent_stats(
         agent_type: None,
         status: None,
         total_duration_ms,
-        total_tokens: None,
+        total_tokens: child_usage.tokens,
         total_tool_use_count: if tool_count > 0 {
             Some(tool_count)
         } else {
@@ -946,8 +967,7 @@ impl CodexParser {
         path: &PathBuf,
         conversation_id: &str,
     ) -> Result<ConversationDetail, ParseError> {
-        let file = fs::File::open(path)?;
-        let reader = BufReader::new(file);
+        let lines = history_lines::read(&self.base_dir, path)?;
 
         let mut messages = Vec::new();
         let mut cwd: Option<String> = None;
@@ -1042,11 +1062,8 @@ impl CodexParser {
         let mut paginated_messages = PaginatedMessages::default();
         let mut compactions = super::compaction::CodexCompactions::default();
 
-        for line in reader.lines() {
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => continue,
-            };
+        for line in lines {
+            let line = line?;
             if line.trim().is_empty() {
                 continue;
             }
@@ -1075,6 +1092,9 @@ impl CodexParser {
                 "compacted" => super::compaction::codex_divider(&value, &mut messages),
                 "session_meta" => {
                     if let Some(payload) = value.get("payload") {
+                        if payload["id"].as_str() == Some(conversation_id) {
+                            usage_tracker.set_thread_boundary(payload);
+                        }
                         cwd = payload
                             .get("cwd")
                             .and_then(|s| s.as_str())
@@ -1189,7 +1209,8 @@ impl CodexParser {
                                 }
 
                                 messages.push(UnifiedMessage {
-                                    id: format!("user-{}", messages.len()),
+                                    id: payload.get("history_item_id").and_then(serde_json::Value::as_str)
+                                        .map(str::to_owned).unwrap_or_else(|| format!("user-{}", messages.len())),
                                     role: MessageRole::User,
                                     content: blocks,
                                     timestamp,
@@ -1452,7 +1473,7 @@ impl CodexParser {
                                     }
 
                                     if !info.is_null() {
-                                        if let Some(usage) = usage_tracker.observe(info) {
+                                        if let Some(usage) = usage_tracker.observe_record(&value, info) {
                                             task_usage_tracker.record(
                                                 &mut messages,
                                                 usage,
@@ -1962,7 +1983,7 @@ impl CodexParser {
                                     let stats = agent_stats_cache
                                         .entry(agent_id.to_string())
                                         .or_insert_with(|| {
-                                            parse_codex_subagent_stats(dir, agent_id)
+                                            parse_codex_subagent_stats(dir, agent_id, conversation_id)
                                         });
                                     if stats.is_some() {
                                         *agent_stats = stats.clone();
@@ -2031,8 +2052,11 @@ impl CodexParser {
         super::structurize_read_tool_output(&mut turns);
         super::resolve_patch_line_numbers(&mut turns, cwd.as_deref());
         let mut session_stats = super::compute_session_stats(&turns);
-        session_stats =
-            merge_codex_total_usage_stats(session_stats, latest_total_usage, latest_total_tokens);
+        if !usage_tracker.has_boundary() {
+            session_stats = merge_codex_total_usage_stats(
+                session_stats, latest_total_usage, latest_total_tokens,
+            );
+        }
         session_stats = merge_codex_context_window_stats(
             session_stats,
             context_window_used_tokens,
@@ -2471,7 +2495,7 @@ fn group_into_turns(messages: Vec<UnifiedMessage>) -> Vec<MessageTurn> {
 
         if matches!(msg.role, MessageRole::User) {
             turns.push(MessageTurn {
-                fork_message_id: None,
+                fork_message_id: (!msg.id.strip_prefix("user-").is_some_and(|index| index.parse::<usize>().is_ok()) && !msg.id.is_empty()).then(|| msg.id.clone()),
                 id: format!("turn-{}", turns.len()),
                 role: TurnRole::User,
                 blocks: msg.content.clone(),

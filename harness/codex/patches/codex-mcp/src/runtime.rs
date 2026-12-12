@@ -4,7 +4,8 @@
 //! environment in which MCP servers execute. Transport startup lives in
 //! [`crate::rmcp_client`] and connection-set behavior lives in
 //! [`crate::connection_manager`]. Registry removal revokes EMA authority before
-//! the thread becomes untracked.
+//! the thread becomes untracked. Client targets resolve against the same runtime
+//! publication whose connections execute the operation.
 
 mod status;
 
@@ -21,6 +22,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use anyhow::Context;
 use arc_swap::ArcSwap;
 use async_channel::Sender;
 use codex_config::types::McpServerDisabledReason;
@@ -50,6 +52,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::McpConfig;
+use crate::McpServerKey;
 use crate::binding::McpBinding;
 use crate::binding::PreparedMcpCall;
 use crate::client_tool_catalog::CodexAppsToolSnapshot;
@@ -73,8 +76,17 @@ use crate::tools::ToolInfo;
 pub enum McpStartupPolicy {
     /// Start configured servers when their task's MCP runtime is published.
     Eager,
-    /// Start servers with cached tool definitions on first use.
-    LazyWhenCached,
+    /// Defer cached stdio servers unless startup requires their live connection.
+    DeferCachedStdio,
+    /// Allow cached tools to satisfy startup for any eligible transport, including required servers.
+    DeferCachedServers,
+}
+
+/// Startup behavior for a host-requested MCP tool call.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum McpToolStartup {
+    Wait,
+    SkipDormantReplCleanup,
 }
 
 /// A host-requested tool result and its identity in the published MCP catalog.
@@ -93,7 +105,7 @@ pub struct McpRuntimeInput {
     pub config: Arc<McpConfig>,
     pub plugins_available: bool,
     pub ready_selected_capability_roots: Vec<SelectedCapabilityRoot>,
-    pub mcp_servers: HashMap<String, EffectiveMcpServer>,
+    pub mcp_servers: HashMap<McpServerKey, EffectiveMcpServer>,
     pub submit_id: String,
     /// Unbounded sources receive abandonment notifications; bounded sources retain request-only behavior.
     pub tx_event: Option<Sender<Event>>,
@@ -105,6 +117,10 @@ pub struct McpRuntimeInput {
     pub client_mcp_extensions: ClientMcpExtensions,
     pub auth: Option<CodexAuth>,
     pub auth_manager: Option<Arc<AuthManager>>,
+    pub runtime_auth: Option<(
+        codex_runtime_agent_instance::RuntimeAuthSlot,
+        codex_features::RuntimeAuthMode,
+    )>,
     pub elicitation_reviewer: Option<ElicitationReviewerHandle>,
     pub elicitation_lifecycle: Option<ElicitationLifecycle>,
 }
@@ -115,6 +131,8 @@ pub struct McpRuntimeInput {
 /// their exact connections and configuration for as long as they are needed.
 pub struct McpRuntime {
     current: ArcSwap<PublishedMcpRuntime>,
+    // This mutex is held only through synchronous publication, never network I/O or call drain.
+    catalog_publication: Mutex<u64>,
     // Old bindings keep leases alive after publication; cancellation alone does not release them.
     superseded_connections: Mutex<Vec<Weak<McpConnectionSet>>>,
     event_stream_cancellation: Mutex<EventStreamCancellation>,
@@ -170,7 +188,7 @@ fn ensure_host_owned_apps_registration(
     if !current
         .config
         .as_ref()
-        .and_then(|config| config.mcp_server_catalog.server(server))
+        .and_then(|config| config.mcp_server_catalog.server_by_name(server))
         .is_some_and(|registration| {
             registration
                 .source()
@@ -183,6 +201,21 @@ fn ensure_host_owned_apps_registration(
 }
 
 impl PublishedMcpRuntime {
+    fn environments_match(
+        &self,
+        selections: &[TurnEnvironmentSelection],
+        ready_environments: &HashMap<String, Arc<Environment>>,
+    ) -> bool {
+        self.config.is_some()
+            && self.environment_selections.as_ref() == selections
+            && self.ready_environments.len() == ready_environments.len()
+            && ready_environments.iter().all(|(id, environment)| {
+                self.ready_environments
+                    .get(id)
+                    .is_some_and(|published| Arc::ptr_eq(published, environment))
+            })
+    }
+
     // Shared by dirty detection and cache-key publication so their auth rules agree.
     fn auth_matches(&self, auth: Option<&CodexAuth>) -> bool {
         match (self.auth.as_ref(), auth) {
@@ -200,7 +233,7 @@ impl PublishedMcpRuntime {
 }
 
 struct CachedMcpBinding {
-    catalog_revisions: HashMap<String, BindingCatalogRevision>,
+    catalog_revisions: HashMap<McpServerKey, BindingCatalogRevision>,
     // Reuse a frozen binding while a model step or caller still needs it.
     binding: Weak<McpBinding>,
 }
@@ -254,6 +287,15 @@ impl McpPublicationGate {
 }
 
 impl McpRuntime {
+    /// Supersede pending fetches as soon as Core requests a configuration change.
+    pub fn invalidate_apps_tool_refresh(&self) {
+        let mut generation = self
+            .catalog_publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *generation = generation.wrapping_add(1);
+    }
+
     /// Creates a runtime with no configured servers.
     ///
     /// This is useful while constructing a thread that must publish a stable
@@ -274,6 +316,7 @@ impl McpRuntime {
                 ready_environments: HashMap::new(),
                 cached_binding: Mutex::new(None),
             }),
+            catalog_publication: Mutex::new(0),
             superseded_connections: Mutex::default(),
             event_stream_cancellation: Mutex::new(EventStreamCancellation {
                 event_server_available: false,
@@ -326,7 +369,7 @@ impl McpRuntime {
         &self,
         thread_id: ThreadId,
         call_id: &str,
-        uri: &str,
+        params: ReadResourceRequestParams,
     ) -> anyhow::Result<ReadResourceResult> {
         let origin = self
             .resource_origins
@@ -334,11 +377,11 @@ impl McpRuntime {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .find(call_id)?;
         let binding = self
-            .current_binding_for_call(crate::CODEX_APPS_MCP_SERVER_NAME)
+            .current_binding_for_call(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
             .await
             .ok_or_else(|| anyhow::anyhow!("codex_apps MCP server is unavailable"))?;
 
-        origin.read(&binding, thread_id, uri).await
+        origin.read(&binding, thread_id, params).await
     }
 
     pub async fn new(input: McpRuntimeInput) -> Self {
@@ -380,6 +423,8 @@ impl McpRuntime {
     }
 
     async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) {
+        // Also cover callers which replace the runtime without Core's dirty-state machinery.
+        self.invalidate_apps_tool_refresh();
         let current = self.current.load_full();
         let retain_ema = current.config.is_some();
         let ema_auth = (input.config.xaa_enabled
@@ -448,7 +493,7 @@ impl McpRuntime {
         let hosted_event_server_retained = connections.contains_server(CODEX_APPS_MCP_SERVER_NAME)
             && config
                 .mcp_server_catalog
-                .server(CODEX_APPS_MCP_SERVER_NAME)
+                .server(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
                 .is_some_and(|registration| {
                     registration
                         .source()
@@ -466,6 +511,10 @@ impl McpRuntime {
             superseded.retain(|connections| connections.strong_count() > 0);
             superseded.push(Arc::downgrade(&current.connections));
         }
+        let publication = self
+            .catalog_publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.current.store(Arc::new(PublishedMcpRuntime {
             connections,
             config: Some(config),
@@ -480,6 +529,7 @@ impl McpRuntime {
             ready_environments,
             cached_binding: Mutex::new(None),
         }));
+        drop(publication);
         let _ = publish.send(true);
         cancellation.event_server_available = hosted_event_server_retained;
         if !hosted_event_server_retained {
@@ -511,29 +561,39 @@ impl McpRuntime {
 
     /// Captures the latest published configuration and live client handles.
     pub async fn current_binding(&self) -> Option<Arc<McpBinding>> {
-        self.current_binding_with_requirements(&[], &HashSet::new())
+        self.current_binding_with_requirements(&[], &[], &HashSet::new())
             .await
     }
 
     /// Captures one runtime, waiting for explicitly required servers and selected plugins.
+    /// Names come from mentions and skill requirements; keys identify exact servers after OAuth recovery.
+    /// Resolve names here so they refer to the same runtime that the binding captures.
     /// Plugin IDs are resolved by the captured connection set, even if a refresh publishes later.
     pub async fn current_binding_with_requirements(
         &self,
-        required_servers: &[String],
+        required_server_names: &[String],
+        required_server_keys: &[McpServerKey],
         required_plugins: &HashSet<String>,
     ) -> Option<Arc<McpBinding>> {
         let current = self.current.load_full();
+        let required_servers = required_server_names
+            .iter()
+            .filter_map(|name| current.connections.resolve_server_name(name))
+            .chain(required_server_keys)
+            .cloned()
+            .collect::<Vec<_>>();
         current.connections.record_startup_readiness(
             "model_binding",
-            required_servers,
+            &required_servers,
             required_plugins,
         );
-        Self::binding_from_published_runtime(current, required_servers, required_plugins).await
+        Self::binding_from_published_runtime(current, &required_servers, required_plugins).await
     }
 
+    #[tracing::instrument(name = "mcp.binding.capture", skip_all, fields(cache_hit))]
     async fn binding_from_published_runtime(
         current: Arc<PublishedMcpRuntime>,
-        required_servers: &[String],
+        required_servers: &[McpServerKey],
         required_plugins: &HashSet<String>,
     ) -> Option<Arc<McpBinding>> {
         let config = Arc::clone(current.config.as_ref()?);
@@ -542,28 +602,33 @@ impl McpRuntime {
             .stable_catalog_revisions(required_servers, required_plugins)
             .await;
         if let Some(catalog_revisions) = &stable_catalog_revisions {
-            let cached = current
-                .cached_binding
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let cached = tracing::info_span!("mcp.binding.cache_lock_wait").in_scope(|| {
+                current
+                    .cached_binding
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            });
             if let Some(cached) = cached.as_ref()
                 && &cached.catalog_revisions == catalog_revisions
                 && let Some(binding) = cached.binding.upgrade()
             {
+                tracing::Span::current().record("cache_hit", true);
                 return Some(binding);
             }
         }
 
+        // A binding built below is a miss even if a concurrent capture wins publication.
+        tracing::Span::current().record("cache_hit", false);
+        // Keep the instrumented catalog fan-out out of its callers' future layouts.
+        // The cache-hit path above does not need this allocation.
         let binding = Arc::new(
-            current
-                .connections
-                .capture_binding_with_metadata(
-                    config,
-                    current.plugins_available,
-                    required_servers,
-                    required_plugins,
-                )
-                .await,
+            Box::pin(current.connections.capture_binding_with_metadata(
+                config,
+                current.plugins_available,
+                required_servers,
+                required_plugins,
+            ))
+            .await,
         );
         if let Some(catalog_revisions) = stable_catalog_revisions
             && current
@@ -593,7 +658,8 @@ impl McpRuntime {
 
     /// Returns whether the published snapshot still belongs to the current credentials.
     pub fn current_auth_matches(&self, auth: Option<&CodexAuth>) -> bool {
-        self.current.load().auth_matches(auth)
+        let current = self.current.load();
+        current.auth_matches(auth) && !current.connections.needs_request_auth_refresh()
     }
 
     pub(crate) fn auth_cache_key_for_server(
@@ -609,7 +675,7 @@ impl McpRuntime {
     }
 
     /// Detects newly saved credentials for servers whose startup failed authentication.
-    pub async fn updated_oauth_credentials_after_auth_failure(&self) -> Vec<String> {
+    pub async fn updated_oauth_credentials_after_auth_failure(&self) -> Vec<McpServerKey> {
         let current = self.current.load_full();
         let Some(config) = current.config.as_ref() else {
             return Vec::new();
@@ -620,19 +686,27 @@ impl McpRuntime {
             .await
     }
 
-    /// Checks the current generation before retrying servers detected outside the refresh gate.
-    pub async fn has_authentication_failed_servers(&self, server_names: &[String]) -> bool {
+    /// Checks for completed startup failures eligible for retry without polling any client.
+    pub fn has_failed_startup_for_retry(&self) -> bool {
         self.current
+            .load()
+            .connections
+            .has_failed_startup_for_retry()
+    }
+
+    /// Checks the current generation before retrying servers detected outside the refresh gate.
+    pub async fn has_authentication_failed_servers(&self, server_names: &[McpServerKey]) -> bool {
+        !self
+            .current
             .load_full()
             .connections
-            .authentication_failed_servers()
+            .authentication_failed_servers(|name| server_names.contains(name))
             .await
-            .into_iter()
-            .any(|server_name| server_names.contains(&server_name))
+            .is_empty()
     }
 
     /// Waits for the selected server without capturing an execution binding.
-    pub async fn wait_for_server_startup(&self, server: &str) {
+    pub async fn wait_for_server_startup(&self, server: &McpServerKey) {
         self.current
             .load_full()
             .connections
@@ -642,16 +716,40 @@ impl McpRuntime {
 
     /// Prepares one advertised tool against this publication's current client and policy.
     /// Its model-visible name stays fixed while execution metadata comes from the live catalog.
-    pub async fn prepare_call(&self, advertised_tool: &ToolInfo) -> Option<PreparedMcpCall> {
+    /// A failed connection returns its startup error even if the cache advertised the tool.
+    pub async fn prepare_call(
+        &self,
+        advertised_tool: &ToolInfo,
+    ) -> anyhow::Result<PreparedMcpCall> {
         let current = self.current.load_full();
+        let config = current
+            .config
+            .as_ref()
+            .ok_or_else(|| advertised_tool.unavailable_to_model_error())?;
         current
             .connections
-            .prepare_call_for_tool(Arc::clone(current.config.as_ref()?), advertised_tool)
+            .prepare_call_for_tool(Arc::clone(config), advertised_tool)
+            .await
+    }
+
+    /// Prepares one host-owned App hook from its client's current catalog, including hidden tools.
+    /// Callable names are normalized for this call without capturing the model's global binding.
+    /// Callers must validate connector identity and current approval policy before dispatch.
+    pub async fn prepare_app_hook_call(&self, tool: &str) -> anyhow::Result<PreparedMcpCall> {
+        let current = self.current.load_full();
+        ensure_host_owned_apps_registration(&current, CODEX_APPS_MCP_SERVER_NAME)?;
+        let config = current
+            .config
+            .as_ref()
+            .context("Apps runtime is unavailable")?;
+        current
+            .connections
+            .prepare_app_hook_call(Arc::clone(config), tool)
             .await
     }
 
     /// Captures the current runtime after its selected server has finished startup.
-    pub async fn current_binding_for_call(&self, server: &str) -> Option<Arc<McpBinding>> {
+    pub async fn current_binding_for_call(&self, server: &McpServerKey) -> Option<Arc<McpBinding>> {
         let current = self.current.load_full();
         current.config.as_ref()?;
         if !current.connections.wait_for_server_startup(server).await {
@@ -680,24 +778,9 @@ impl McpRuntime {
         selections: &[TurnEnvironmentSelection],
         ready_environments: &HashMap<String, Arc<Environment>>,
     ) -> bool {
-        let current = self.current.load();
-        current.config.is_some()
-            && current.environment_selections.as_ref() == selections
-            && current.ready_environments.len() == ready_environments.len()
-            && ready_environments.iter().all(|(id, environment)| {
-                current
-                    .ready_environments
-                    .get(id)
-                    .is_some_and(|published| Arc::ptr_eq(published, environment))
-            })
-    }
-
-    pub fn elicitations_auto_deny(&self) -> bool {
-        self.elicitation_router.auto_deny()
-    }
-
-    pub fn set_elicitations_auto_deny(&self, auto_deny: bool) {
-        self.elicitation_router.set_auto_deny(auto_deny);
+        self.current
+            .load()
+            .environments_match(selections, ready_environments)
     }
 
     pub fn enable_full_access_form_input(&self) {
@@ -723,17 +806,88 @@ impl McpRuntime {
             .await
     }
 
-    /// Refreshes the published Apps client and returns its exact inventory and MCP eligibility.
-    pub async fn refresh_codex_apps_tools(&self) -> anyhow::Result<CodexAppsToolSnapshot> {
-        let current = self.current.load_full();
-        let config = current
-            .config
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("MCP runtime is not configured"))?;
-        current
-            .connections
-            .refresh_codex_apps_client_catalog(config)
-            .await
+    /// Capture before refreshing Core's MCP projection; retry preparation if refresh invalidates it.
+    /// Check again at dispatch so an old binding cannot bypass newer App policy.
+    pub fn capture_app_hook_admission(&self) -> impl Fn() -> anyhow::Result<()> + Send + Sync {
+        let (generation, current) = {
+            let generation = self
+                .catalog_publication
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (*generation, self.current.load_full())
+        };
+        let auth_changes = current.auth_manager.as_ref().map(|manager| {
+            let mut changes = manager.auth_change_state_receiver();
+            if !current.auth_matches(manager.auth_cached().as_ref()) {
+                changes.mark_changed();
+            }
+            changes
+        });
+        move || {
+            let publication = self
+                .catalog_publication
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _auth = auth_changes
+                .as_ref()
+                .map(tokio::sync::watch::Receiver::borrow);
+            anyhow::ensure!(
+                *publication == generation
+                    && Arc::ptr_eq(&self.current.load(), &current)
+                    && auth_changes
+                        .as_ref()
+                        .is_none_or(|changes| matches!(changes.has_changed(), Ok(false))),
+                "App hook policy changed before dispatch"
+            );
+            Ok(())
+        }
+    }
+
+    /// Captures the current Apps client under Core's session permit.
+    /// Await the returned fetch after releasing the permit. A stale result is skipped.
+    pub fn capture_apps_tool_refresh(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Option<CodexAppsToolSnapshot>>> + Send {
+        let (generation, current) = {
+            let generation = self
+                .catalog_publication
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (*generation, self.current.load_full())
+        };
+        let auth_changes = current.auth_manager.as_ref().map(|manager| {
+            let mut changes = manager.auth_change_state_receiver();
+            // Subscribe before reading auth to catch changes during capture.
+            if !current.auth_matches(manager.auth_cached().as_ref()) {
+                changes.mark_changed();
+            }
+            changes
+        });
+        async move {
+            let validate = || {
+                let publication = self
+                    .catalog_publication
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // Hold the watch read guard through publication. Auth writers take cache then watch.
+                let auth = auth_changes.as_ref().map(watch::Receiver::borrow);
+                (*publication == generation
+                    && Arc::ptr_eq(&self.current.load(), &current)
+                    && auth_changes
+                        .as_ref()
+                        .is_none_or(|changes| matches!(changes.has_changed(), Ok(false))))
+                .then_some((publication, auth))
+            };
+            let config = current
+                .config
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("MCP runtime is not configured"))?;
+            let snapshot = current
+                .connections
+                .refresh_codex_apps_client_catalog(config, validate)
+                .await?;
+            Ok(snapshot.filter(|_| validate().is_some()))
+        }
     }
 
     /// Returns tools from this thread’s ready, unshared Apps MCP client.
@@ -754,16 +908,61 @@ impl McpRuntime {
     pub async fn latest_read_resource(
         &self,
         server: &str,
+        environment_id: Option<&str>,
         params: ReadResourceRequestParams,
     ) -> anyhow::Result<ReadResourceResult> {
-        self.latest_connections()
-            .read_resource(server, params)
+        let current = self.current.load_full();
+        let key = current
+            .config
+            .as_ref()
+            .map(|config| {
+                config
+                    .mcp_server_catalog
+                    .resolve_server_key(server, environment_id)
+            })
+            .ok_or_else(|| anyhow::anyhow!("unknown MCP server '{server}'"))?;
+        current.connections.read_resource(&key, params).await
+    }
+
+    pub async fn latest_call_tool_without_attribution(
+        &self,
+        server: &str,
+        environment_id: Option<&str>,
+        tool: &str,
+        arguments: Option<serde_json::Value>,
+        meta: Option<serde_json::Value>,
+    ) -> anyhow::Result<CallToolResult> {
+        let current = self.current.load_full();
+        let server_key = current
+            .config
+            .as_ref()
+            .map(|config| {
+                config
+                    .mcp_server_catalog
+                    .resolve_server_key(server, environment_id)
+            })
+            .ok_or_else(|| anyhow::anyhow!("unknown MCP server '{server}'"))?;
+        current.connections.validate_tool_call(&server_key, tool)?;
+        current
+            .connections
+            .wait_for_server_startup(&server_key)
+            .await;
+        current
+            .connections
+            .call_tool(
+                &server_key,
+                tool,
+                arguments,
+                meta,
+                /*requested_timeout*/ None,
+                /*wait_for_server*/ true,
+            )
             .await
     }
 
     /// Calls a tool for the host, retaining attribution while its catalogs stay unchanged.
-    /// Waiting calls capture a binding after the selected server starts; non-waiting calls
-    /// use the cached binding. Missing or changed catalogs leave the namespace unknown.
+    /// Capture a binding after the selected server starts. Missing or changed catalogs leave
+    /// the namespace unknown.
     #[allow(clippy::too_many_arguments)]
     pub async fn latest_call_tool(
         &self,
@@ -773,14 +972,30 @@ impl McpRuntime {
         arguments: Option<serde_json::Value>,
         meta: Option<serde_json::Value>,
         requested_timeout: Option<Duration>,
-        wait_for_server: bool,
+        startup: McpToolStartup,
     ) -> anyhow::Result<McpToolCallResult> {
         let current = self.current.load_full();
-        current
+        let server_key =
+            current
+                .connections
+                .resolve_tool_call_server(server, tool, environment_id)?;
+        if startup == McpToolStartup::SkipDormantReplCleanup
+            && current.connections.is_dormant_private_stdio(server_key)
+        {
+            return Ok(McpToolCallResult {
+                result: CallToolResult {
+                    content: Vec::new(),
+                    structured_content: None,
+                    is_error: None,
+                    meta: None,
+                },
+                source_tool_namespace: None,
+            });
+        }
+        let attribution = if current
             .connections
-            .validate_tool_call(server, tool, environment_id)?;
-        let attribution = if wait_for_server
-            && current.connections.wait_for_server_startup(server).await
+            .wait_for_server_startup(server_key)
+            .await
             && let Some(revisions) = current
                 .connections
                 .stable_catalog_revisions(
@@ -809,13 +1024,12 @@ impl McpRuntime {
         let result = current
             .connections
             .call_tool(
-                server,
+                server_key,
                 tool,
-                environment_id,
                 arguments,
                 meta,
                 requested_timeout,
-                wait_for_server,
+                /*wait_for_server*/ true,
             )
             .await?;
         // Host calls use live connections, unlike model calls pinned to a binding.
@@ -834,7 +1048,7 @@ impl McpRuntime {
                 == Some(&revisions)
         {
             binding
-                .tool_info(server, tool)
+                .tool_info(server_key, tool)
                 .map(|info| info.callable_namespace.clone())
         } else {
             None
@@ -846,8 +1060,13 @@ impl McpRuntime {
     }
 
     pub async fn latest_wait_for_server_ready(&self, server: &str, timeout: Duration) -> bool {
-        self.latest_connections()
-            .wait_for_server_ready(server, timeout)
+        let current = self.current.load_full();
+        let Some(server_key) = current.connections.resolve_server_name(server) else {
+            return false;
+        };
+        current
+            .connections
+            .wait_for_server_ready(server_key, timeout)
             .await
     }
 
@@ -863,7 +1082,8 @@ impl McpRuntime {
     pub async fn connection_statuses(
         &self,
         config: &McpConfig,
-    ) -> std::collections::HashMap<String, codex_protocol::mcp::McpServerConnectionStatus> {
+    ) -> std::collections::HashMap<McpServerKey, codex_protocol::mcp::McpServerConnectionStatus>
+    {
         let current = self.current.load_full();
         let Some(published_config) = current.config.as_ref() else {
             return HashMap::new();
@@ -995,6 +1215,15 @@ pub fn apply_http_headers_helper(
     config: &codex_config::McpServerConfig,
     local_process_cwd: PathBuf,
 ) -> Result<Arc<dyn HttpClient>, String> {
+    apply_http_headers_helper_at(client, config, local_process_cwd, /*wire_url*/ None)
+}
+
+pub(crate) fn apply_http_headers_helper_at(
+    client: Arc<dyn HttpClient>,
+    config: &codex_config::McpServerConfig,
+    local_process_cwd: PathBuf,
+    wire_url: Option<&str>,
+) -> Result<Arc<dyn HttpClient>, String> {
     if matches!(
         config.disabled_reason,
         Some(
@@ -1006,7 +1235,7 @@ pub fn apply_http_headers_helper(
     }
     let codex_config::McpServerTransportConfig::StreamableHttp {
         url,
-        http_headers_helper: Some(command),
+        http_headers_helper: Some(helper),
         ..
     } = &config.transport
     else {
@@ -1015,7 +1244,7 @@ pub fn apply_http_headers_helper(
     if !config.is_local_environment() {
         return Err("HTTP headers helpers can only run in the local environment".to_string());
     }
-    with_http_headers_helper(client, url, command, local_process_cwd)
+    with_http_headers_helper(client, wire_url.unwrap_or(url), helper, local_process_cwd)
         .map_err(|error| error.to_string())
 }
 
@@ -1064,8 +1293,29 @@ impl McpRuntimeContext {
         self.local_process_cwd.clone()
     }
 
+    pub(crate) fn http_client_factory(&self) -> codex_http_client::HttpClientFactory {
+        self.environment_manager.http_client_factory().clone()
+    }
+
+    pub(crate) fn set_local_http_client(&mut self, client: Arc<dyn HttpClient>) {
+        self.local_http_client = client;
+    }
+
     pub(crate) fn local_http_client(&self) -> Arc<dyn HttpClient> {
         Arc::clone(&self.local_http_client)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn desktop_http_client(
+        &self,
+        id: uuid::Uuid,
+    ) -> std::io::Result<Arc<dyn HttpClient>> {
+        let path =
+            codex_uds::prepare_shared_daemon_socket_directory()?.join(format!("desktop-{id}.sock"));
+        Ok(Arc::new(RouteAwareHttpClient::for_unix_socket(
+            self.environment_manager.http_client_factory().clone(),
+            path,
+        )))
     }
 
     pub(crate) fn resolve_server_environment(

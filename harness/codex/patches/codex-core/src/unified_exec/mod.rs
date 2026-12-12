@@ -13,8 +13,8 @@
 //! Flow at a glance (open process)
 //! 1) Build a small request `{ command, cwd }`.
 //! 2) Orchestrator: approval (bypass/cache/prompt) → select sandbox → run.
-//! 3) Runtime: transform `SandboxTransformRequest` -> `ExecRequest` -> spawn PTY.
-//! 4) If denial, orchestrator retries with `SandboxType::None`.
+//! 3) Prepare the approved sandbox on the execution host, then spawn the PTY.
+//! 4) On sandbox denial, the orchestrator may authorize a retry with different permissions.
 //! 5) Process handle is returned with streaming output + metadata.
 //!
 //! This keeps policy logic and user interaction centralized while the PTY/process
@@ -35,6 +35,7 @@ use rand::Rng;
 use rand::rng;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
@@ -44,6 +45,7 @@ use crate::tools::network_approval::DeferredNetworkApproval;
 use codex_core_plugins::PluginMetricsSidecar;
 
 mod async_watcher;
+mod command_sessions;
 mod errors;
 mod oneshot;
 mod poll_activity;
@@ -59,6 +61,7 @@ pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
     process_manager::set_deterministic_process_ids_for_tests(enabled);
 }
 
+pub(crate) use command_sessions::command_sessions_state;
 pub(crate) use errors::UnifiedExecError;
 pub(crate) use process::UnifiedExecProcess;
 pub(crate) use stdin_approval::TerminalPermissions;
@@ -81,6 +84,7 @@ fn trace_id(id: &str) -> Option<&str> {
     (!id.is_empty() && id.len() <= MAX_TRACE_ID_BYTES).then_some(id)
 }
 
+#[derive(Clone)]
 pub(crate) struct UnifiedExecContext {
     pub session: Arc<Session>,
     pub step_context: Arc<StepContext>,
@@ -157,6 +161,7 @@ impl ProcessStore {
 }
 
 pub(crate) struct UnifiedExecProcessManager {
+    pub(crate) startup_publications: TaskTracker,
     process_store: Mutex<ProcessStore>,
     max_write_stdin_yield_time_ms: u64,
 }
@@ -164,6 +169,7 @@ pub(crate) struct UnifiedExecProcessManager {
 impl UnifiedExecProcessManager {
     pub(crate) fn new(max_write_stdin_yield_time_ms: u64) -> Self {
         Self {
+            startup_publications: TaskTracker::new(),
             process_store: Mutex::new(ProcessStore::default()),
             max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
                 .max(MIN_EMPTY_YIELD_TIME_MS),

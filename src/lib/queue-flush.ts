@@ -46,9 +46,7 @@ export function shouldQueueDirectSend(
   queueLength: number,
   pendingAgentInputCount: number = 0
 ): boolean {
-  return (
-    !fromQueueFlush && (queueLength > 0 || pendingAgentInputCount > 0)
-  )
+  return !fromQueueFlush && (queueLength > 0 || pendingAgentInputCount > 0)
 }
 
 /** Queue a user-originated submit until a matching Agent connection can buffer it. */
@@ -79,24 +77,7 @@ export function forkSendBlockedByQueue(queueLength: number): boolean {
   return queueLength > 0
 }
 
-/**
- * Whether the live connection can accept a send for THIS tab. A connection id
- * is allocated before ACP initialization and session setup finish, but the
- * frontend must not treat that provisional state as a successful send target:
- * doing so can mark a conversation in progress before the prompt loop exists.
- * Queueing during the handshake keeps the UI instant; persisted conversations
- * use the durable backend outbox and new drafts use the local FIFO queue until
- * their conversation row exists.
- *
- * Bare `connStatus === "connected"` is still insufficient. A chat draft that
- * just retargeted into folderless mode (or any tab mid-reconnect) can read a
- * stale "connected" belonging to the PREVIOUS cwd for a render or two before
- * the reconnect lands. Likewise, the status event can arrive before the
- * session/selector events. Both the direct send (handleSend) and queue
- * auto-flush gate on this. Nullish cwds are normalized so `null`/`undefined`
- * compare equal (both mean "no cwd yet").
- */
-export function canConnectionAcceptPrompt(input: {
+interface PromptConnectionTarget {
   connectionId: string | null | undefined
   status: string | null | undefined
   connectedAgentType: string | null | undefined
@@ -104,16 +85,27 @@ export function canConnectionAcceptPrompt(input: {
   connectedWorkingDir: string | null | undefined
   intendedWorkingDir: string | null | undefined
   sessionId: string | null | undefined
-  selectorsReady: boolean
-}): boolean {
+}
+
+/** 本地 ACP session 建立后即可提交，不必等待 selector 枚举完成。 */
+export function canConnectionSendPrompt(
+  input: PromptConnectionTarget
+): boolean {
   return (
     input.connectionId != null &&
     input.status === "connected" &&
     input.connectedAgentType === input.intendedAgentType &&
-    (input.connectedWorkingDir ?? null) === (input.intendedWorkingDir ?? null) &&
-    input.sessionId != null &&
-    input.selectorsReady
+    (input.connectedWorkingDir ?? null) ===
+      (input.intendedWorkingDir ?? null) &&
+    input.sessionId != null
   )
+}
+
+/** 连接设置和配置控件仍需等待 selector 就绪。 */
+export function canConnectionAcceptPrompt(
+  input: PromptConnectionTarget & { selectorsReady: boolean }
+): boolean {
+  return canConnectionSendPrompt(input) && input.selectorsReady
 }
 
 /**

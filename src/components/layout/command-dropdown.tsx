@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { ChevronDown, Play, Plus, Square } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -39,6 +40,9 @@ function setSelectedCommandId(folderId: number, cmdId: number) {
 }
 
 export function CommandDropdown() {
+  return useBrandVisibility()("terminal") ? <TerminalCommands /> : null
+}
+function TerminalCommands() {
   const t = useTranslations("Folder.commandDropdown")
   const { activeFolder: folder } = useActiveFolder()
   const {

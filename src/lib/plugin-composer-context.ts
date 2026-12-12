@@ -8,7 +8,8 @@ import type { PromptDraft } from "./types"
 
 interface PluginComposerContext {
   preparedConversationId?: number
-  selected?: PluginPanelChoice
+  selected?: PluginPanelChoice & { skillIds?: readonly string[] }
+  deferred?: boolean
 }
 
 export const usePluginComposerContext = create<{
@@ -27,13 +28,20 @@ export function preparePluginDraft(tabId: string, conversationId: number) {
 
 export function selectComposerPlugin(
   tabId: string,
-  selected: PluginPanelChoice
+  selected: NonNullable<PluginComposerContext["selected"]>
 ) {
-  update(tabId, { selected })
+  update(tabId, { selected, deferred: false })
+}
+
+export function deferComposerPlugin(
+  tabId: string,
+  selected: NonNullable<PluginComposerContext["selected"]>
+) {
+  update(tabId, { selected, deferred: true })
 }
 
 export function clearComposerPlugin(tabId: string) {
-  update(tabId, { selected: undefined })
+  update(tabId, { selected: undefined, deferred: false })
 }
 
 export function clearPluginComposerContext(tabId?: string) {
@@ -59,12 +67,13 @@ export function pluginDraftVisible(input: {
 
 export function pluginPrompt(
   tabId: string | null | undefined,
-  draft: PromptDraft
+  draft: PromptDraft,
+  prefix?: "$" | "/"
 ): PromptDraft {
   const selected =
     tabId && usePluginComposerContext.getState().entries[tabId]?.selected
   if (!selected) return draft
-  const instruction = pluginPromptInstruction(selected)
+  const instruction = pluginPromptInstruction(selected, prefix)
   const [first, ...remaining] = draft.blocks
   const previous =
     first?.type === "text" ? parsePluginPromptInstruction(first.text) : null

@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/openai/codex.git",
-  "ref": "rust-v0.167.1",
-  "tagObject": "595a35e837a1b6752e60a5de85b89adf415b0ccb",
-  "commit": "0a94398fa60c4fac0e7659e4213a0a36e613dd46",
+  "ref": "rust-v0.174.0",
+  "tagObject": "1aa9d8b4d3737552402b954ea6cd8a83e8307605",
+  "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01",
   "license": "Apache-2.0",
   "components": [
     "codex-rs/app-server",
@@ -12,15 +12,19 @@
   "cargoPatches": [
     {
       "repository": "https://github.com/openai-oss-forks/crossterm",
-      "commit": "ed1cdab335221515706178d68495bba2aed1924f"
+      "commit": "37ca4a27a9424ec5dbe6451f48c339d7b45f8d63"
     },
     {
       "repository": "https://github.com/openai-oss-forks/tokio-tungstenite",
-      "commit": "0e5b2d73aa18dd9f0a50ee9ff199d5aef7594186"
+      "commit": "7a920470d62138955446b64220c7609e46ad770e"
     },
     {
       "repository": "https://github.com/openai-oss-forks/tungstenite-rs",
-      "commit": "4fffad30fe373adbdcffab9545e9e9bf4f2fc19f"
+      "commit": "e19950ef7828cb311e6d51a6bedcebf0192e055c"
+    },
+    {
+      "repository": "https://github.com/transact-rs/sqlx",
+      "commit": "10462fa4414c6c7f1ed1d39bb31678e3b726878c"
     }
   ],
   "localPatches": [

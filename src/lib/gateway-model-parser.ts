@@ -3,6 +3,7 @@ export interface GatewayModel {
   name: string
   description: string | null
   iconUrl?: string | null
+  displayGroup?: string
   priceMultiplier?: number | null
   efforts: string[]
   defaultEffort: string | null
@@ -232,6 +233,9 @@ function parseGatewayModel(value: unknown): GatewayModel | null {
         ? raw.description.trim()
         : null,
     ...(iconUrl ? { iconUrl } : {}),
+    ...(typeof raw.display_group === "string"
+      ? { displayGroup: raw.display_group.trim() }
+      : {}),
     priceMultiplier:
       typeof raw.price_multiplier === "number" &&
       Number.isFinite(raw.price_multiplier) &&

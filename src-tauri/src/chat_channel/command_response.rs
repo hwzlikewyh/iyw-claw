@@ -110,10 +110,14 @@ pub(super) async fn send_dispatch_message(
     db: &DatabaseConnection,
     manager: &ChatChannelManager,
     channel_id: i32,
-    message: DispatchMessage,
+    mut message: DispatchMessage,
     target: ChannelMessageTarget,
     trace_id: Option<&str>,
 ) {
+    match &mut message {
+        DispatchMessage::Rich(body) => body.remove_internal_comments(),
+        DispatchMessage::Interactive(card) => card.remove_internal_comments(),
+    }
     if message.is_silent() {
         return;
     }

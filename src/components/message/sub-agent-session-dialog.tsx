@@ -31,6 +31,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import { useTranslations } from "next-intl"
 
 import { AgentIcon } from "@/components/agent-icon"
+import { PermissionHistory } from "@/components/chat/permission-history"
 import { MessageListView } from "@/components/message/message-list-view"
 import {
   Dialog,
@@ -99,9 +100,8 @@ function useChildConnectionState(
  *  still prompting (so it remains promotable for the completeTurn edge).
  *  If the user closes the dialog during that window and the child later
  *  finishes, no bridge is running to dispatch `completeTurn`, leaving stale
- *  `liveMessage` in runtime state. On reopen, `fetchDetail`'s active-data
- *  guard would skip the refetch and the user would see a stale partial
- *  transcript. We solve this by calling `removeConversation` on the dialog
+ *  `liveMessage` in runtime state. A history read preserves that stale partial
+ *  reply on reopen. We solve this by calling `removeConversation` on the dialog
  *  body's full unmount — the runtime session is owned by this dialog alone,
  *  so dropping it forces the next open to fetch the persisted detail from
  *  scratch.
@@ -379,6 +379,10 @@ function SubAgentSessionBody({
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
           {agentType ? getAgentDisplayName(agentType) : t("unknownAgent")}
         </span>
+        <PermissionHistory
+          conversationId={childConversationId}
+          connectionId={childConnectionId}
+        />
       </div>
       <div className="max-h-[50%] min-h-0 min-w-0 shrink-0 overflow-y-auto overscroll-contain">
         {childPendingPermission && (

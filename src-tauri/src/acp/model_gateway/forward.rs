@@ -8,11 +8,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{stream, StreamExt};
+use tracing::Instrument;
 
 use super::{
     error::GatewayError,
     headers,
-    limits::HEADER_TIMEOUT,
+    retry::CloudRequest,
     rewrite::{self, Output},
     spool::Spool,
     target, Runtime,
@@ -23,15 +24,21 @@ pub(super) async fn handle(
     socket: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
     request: Request,
 ) -> Response {
-    let stop = runtime.shutdown.clone();
-    let result = tokio::select! {
-        _ = stop.cancelled() => Err(GatewayError::unavailable("Local model gateway is stopping")),
-        result = dispatch(runtime, socket.ok(), request) => result,
-    };
-    match result {
-        Ok(response) => response,
-        Err(error) => error.into_response(),
+    let span = super::diagnostics::request_span(&runtime, request.method());
+    async move {
+        tracing::info!(target: "model_gateway", phase = "received", "local model request received");
+        let stop = runtime.shutdown.clone();
+        let result = tokio::select! {
+            _ = stop.cancelled() => Err(GatewayError::unavailable("Local model gateway is stopping")),
+            result = dispatch(runtime, socket.ok(), request) => result,
+        };
+        match result {
+            Ok(response) => response,
+            Err(error) => error.into_response(),
+        }
     }
+    .instrument(span)
+    .await
 }
 
 async fn dispatch(
@@ -98,27 +105,59 @@ async fn forward_http(
     ),
 ) -> Result<Response, GatewayError> {
     let started = Instant::now();
-    let (original_bytes, prepared) =
-        prepare_body(&runtime, (&mut parts.headers, body), (&path, &token)).await?;
-    super::auth::check(&token)?;
+    let scope = super::auth::scope(&token)?;
+    let retry_turn =
+        super::retry_progress::RetryTurn::bind(&runtime.connections, &parts.headers).await;
+    let deadline = tokio::time::Instant::now() + super::limits::PREPARE_TIMEOUT;
+    let body = tokio::time::timeout_at(deadline, Spool::receive(body))
+        .await
+        .map_err(|_| GatewayError::input("Local request body timed out"))??;
+    let original_bytes = body.len();
+    let count_key = if parts.method == Method::POST
+        && path.ends_with("/messages/count_tokens")
+        && rewritable(&parts.headers)
+        && target.query().is_none()
+    {
+        super::token_count::CountKey::from_request(&body, scope, &path)
+    } else {
+        None
+    };
+    if let Some(cached) = count_key
+        .as_ref()
+        .and_then(|key| runtime.token_counts.rejection(key))
+    {
+        scope.check(&token)?;
+        return Ok(cached);
+    }
+    let prepared = tokio::time::timeout_at(
+        deadline,
+        prepare_body(&runtime, (&mut parts.headers, body), (&path, &token, scope)),
+    )
+    .await
+    .map_err(|_| {
+        GatewayError::unavailable("Image preparation exceeded the request time budget")
+    })??;
+    scope.check(&token)?;
     let body = match prepared {
         Output::Request(body) => body,
         Output::Prepared(asset) => return Ok(prepared_response(asset, original_bytes, started)),
     };
     let final_bytes = body.len();
-    let request = runtime
-        .client
-        .request(parts.method, target)
-        .headers(headers::filtered(&parts.headers))
-        .header("token", &token)
-        .header("x-iyw-native-vision", "true")
-        .header("accept-encoding", "identity")
-        .header("content-length", final_bytes)
-        .body(body.into_body()?);
-    let response = tokio::time::timeout(HEADER_TIMEOUT, request.send())
-        .await
-        .map_err(|_| GatewayError::unavailable("Cloud model response headers timed out"))?
-        .map_err(GatewayError::cloud)?;
+    let request = CloudRequest {
+        client: &runtime.client,
+        method: parts.method,
+        target,
+        headers: headers::filtered(&parts.headers),
+        token: &token,
+        scope,
+        content_length: final_bytes,
+        retry_turn,
+    };
+    let response =
+        super::file_fallback::send(&runtime, request, (body.into_upload(), &path)).await?;
+    if let Some(key) = count_key {
+        runtime.token_counts.observe(key, &response);
+    }
     log_forwarded(
         (original_bytes, final_bytes),
         started,
@@ -129,37 +168,33 @@ async fn forward_http(
 
 async fn prepare_body(
     runtime: &Arc<Runtime>,
-    (headers, body): (&mut axum::http::HeaderMap, Body),
-    (path, token): (&str, &str),
-) -> Result<(u64, Output), GatewayError> {
-    let deadline = tokio::time::Instant::now() + super::limits::PREPARE_TIMEOUT;
-    let body = tokio::time::timeout_at(deadline, Spool::receive(body))
-        .await
-        .map_err(|_| GatewayError::input("Local request body timed out"))??;
-    let original_bytes = body.len();
-    let preparing = async {
-        if super::edit::is_multipart(path, headers) {
-            return super::edit::prepare(runtime, body, (headers, token))
-                .await
-                .map(Output::Request);
-        }
-        if path.ends_with("/images/edits") && !rewritable(headers) {
+    (headers, body): (&mut axum::http::HeaderMap, Spool),
+    (path, token, scope): (&str, &str, super::auth::AccountScope),
+) -> Result<Output, GatewayError> {
+    if matches!(path, "/v1/files" | "/anthropic/v1/files") {
+        const MAX_FILE_DESCRIPTOR_BYTES: u64 = 4096;
+        if !rewritable(headers) || body.len() > MAX_FILE_DESCRIPTOR_BYTES {
             return Err(GatewayError::input(
-                "Image edits require uncompressed JSON or multipart",
+                "Files API accepts direct-upload metadata only",
             ));
         }
-        if rewritable(headers) && original_bytes > 0 {
-            rewrite::prepare(runtime, body, (path, token)).await
-        } else {
-            Ok(Output::Request(body))
-        }
-    };
-    let prepared = tokio::time::timeout_at(deadline, preparing)
-        .await
-        .map_err(|_| {
-            GatewayError::unavailable("Image preparation exceeded the request time budget")
-        })??;
-    Ok((original_bytes, prepared))
+        return Ok(Output::Request(body));
+    }
+    if super::edit::is_multipart(path, headers) {
+        return super::edit::prepare(runtime, body, (headers, token, scope))
+            .await
+            .map(Output::Request);
+    }
+    if path.ends_with("/images/edits") && !rewritable(headers) {
+        return Err(GatewayError::input(
+            "Image edits require uncompressed JSON or multipart",
+        ));
+    }
+    if rewritable(headers) && body.len() > 0 {
+        rewrite::prepare(runtime, body, (path, token, scope)).await
+    } else {
+        Ok(Output::Request(body))
+    }
 }
 
 fn prepared_response(
@@ -184,7 +219,7 @@ fn log_forwarded(bytes: (u64, u64), started: Instant, status: u16) {
     }
 }
 
-fn rewritable(headers: &axum::http::HeaderMap) -> bool {
+pub(super) fn rewritable(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get("content-type")
         .and_then(|value| value.to_str().ok())

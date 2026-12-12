@@ -1,5 +1,6 @@
 "use client"
 
+import { brandVisible, useBrandVisibility } from "@/lib/brand-visibility"
 import {
   createContext,
   useCallback,
@@ -66,7 +67,9 @@ export function useTerminalContext() {
 
 export function TerminalProvider({ children }: { children: ReactNode }) {
   const { activeFolder, activeFolderId } = useActiveFolder()
-  const [isOpen, setIsOpen] = useState(false)
+  const allowed = useBrandVisibility()("terminal")
+  const [requestedOpen, setIsOpen] = useState(false)
+  const isOpen = allowed && requestedOpen
   const [height, setHeightState] = useState(DEFAULT_HEIGHT)
   const [tabs, setTabs] = useState<TerminalTab[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
@@ -108,6 +111,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const toggle = useCallback(() => {
+    if (!brandVisible("terminal")) return
     const autoId = randomUUID()
     const nextCounter = tabCounterRef.current + 1
 
@@ -129,14 +133,14 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
     setActiveTabId((prev) => {
       if (prev !== null) return prev
-      if (!folderPath) return null
+      if (!folderPath || !brandVisible("terminal")) return null
       return autoId
     })
   }, [folderPath, currentFolderId])
 
   const createTerminalWithCommand = useCallback(
     async (title: string, command: string) => {
-      if (!folderPath) return null
+      if (!folderPath || !brandVisible("terminal")) return null
 
       setIsOpen(true)
 
@@ -161,7 +165,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
   const createTerminalInDirectory = useCallback(
     async (workingDir: string, title?: string, shell?: string) => {
-      if (!workingDir) return null
+      if (!workingDir || !brandVisible("terminal")) return null
 
       setIsOpen(true)
 

@@ -3,7 +3,13 @@ import type {
   UserImageDisplay,
   UserResourceDisplay,
 } from "@/lib/adapters/ai-elements-adapter"
-import type { PromptDraft, PromptInputBlock } from "@/lib/types"
+import { randomUUID } from "@/lib/utils"
+import type {
+  ContentBlock,
+  MessageTurn,
+  PromptDraft,
+  PromptInputBlock,
+} from "@/lib/types"
 
 function isResourceLinkBlock(
   block: PromptInputBlock
@@ -46,6 +52,39 @@ export function getPromptDraftDisplayText(
 ): string {
   const trimmed = draft.displayText.trim()
   return trimmed || attachedResourcesFallback
+}
+
+export function buildOptimisticUserTurnFromDraft(
+  draft: PromptDraft,
+  attachedResourcesFallback: string,
+  messageId?: string
+): MessageTurn {
+  const blocks: ContentBlock[] = draft.blocks.map((block) => {
+    if (block.type === "image") {
+      return {
+        type: "image",
+        data: block.data,
+        mime_type: block.mime_type,
+        uri: block.uri ?? null,
+      }
+    }
+    if (block.type === "text") return { type: "text", text: block.text }
+    if (block.type === "resource_link") {
+      return { type: "text", text: `[${block.name}](${block.uri})` }
+    }
+    return { type: "text", text: `[${block.uri}](${block.uri})` }
+  })
+  if (blocks.length === 0) {
+    const text = getPromptDraftDisplayText(draft, attachedResourcesFallback)
+    if (text) blocks.push({ type: "text", text })
+  }
+
+  return {
+    id: messageId ?? `optimistic-${randomUUID()}`,
+    role: "user",
+    blocks,
+    timestamp: new Date().toISOString(),
+  }
 }
 
 export function buildUserMessageTextPartsFromDraft(

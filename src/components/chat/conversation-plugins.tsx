@@ -1,5 +1,7 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
+import { ComposerSourceIcon } from "./composer-source-chip"
 import { useState } from "react"
 import { Boxes, Loader2, Search, Settings2 } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -172,6 +174,7 @@ function PluginMenuRow({
     <DropdownMenuItem
       data-plugin-choice
       disabled={busy}
+      title={choice.label}
       textValue={choice.label}
       className="min-h-11"
       onSelect={(event) => {
@@ -179,27 +182,28 @@ function PluginMenuRow({
         onSelect()
       }}
     >
-      <Boxes className="size-4 shrink-0 text-muted-foreground" />
+      <ComposerSourceIcon
+        kind="plugin"
+        label={choice.label}
+        src={choice.iconUrl}
+      />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{choice.label}</span>
         <span className="block truncate text-xs text-muted-foreground">
-          {choice.blocked
-            ? t("manageRequired")
-            : choice.skills.length
-              ? t("skills", { count: choice.skills.length })
-              : t("tools")}
+          {choice.skills.length
+            ? t("skills", { count: choice.skills.length })
+            : t("tools")}
         </span>
       </span>
-      {choice.blocked ? (
-        <Settings2 className="size-3.5 text-muted-foreground" />
-      ) : null}
     </DropdownMenuItem>
   )
 }
 
 function PluginMarketLink() {
+  const visible = useBrandVisibility()
   const t = useTranslations("ComposerPlugins"),
     route = useWorkbenchRoute()
+  if (!visible("skills")) return null
   return (
     <>
       <DropdownMenuSeparator />

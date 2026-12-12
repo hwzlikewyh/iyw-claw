@@ -31,10 +31,65 @@ pub struct SideQuestionRequest {
     pub request_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
+    /// Only selected-passage discussions and explicit verifications are kept by the host.
+    #[serde(default, skip_serializing)]
+    pub note: Option<SideNote>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SideNote {
+    #[serde(default)]
+    pub source: Option<ReplyAnchor>,
+    pub thread: String,
+    pub question: String,
+    pub purpose: NotePurpose,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplyAnchor {
+    message_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_id: Option<String>,
+    fingerprint: String,
+    start: i64,
+    end: i64,
+}
+
+impl ReplyAnchor {
+    fn valid(&self) -> bool {
+        let valid_id = |id: &str| !id.is_empty() && id.len() <= 512;
+        valid_id(&self.message_id)
+            && self.native_id.as_deref().is_none_or(valid_id)
+            && self.prompt_id.as_deref().is_none_or(valid_id)
+            && self.fingerprint.len() == 16
+            && self.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+            && self.start >= 0 && self.end >= self.start
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotePurpose {
+    Discussion,
+    Verification,
 }
 
 impl SideQuestionRequest {
     pub fn validate(&self) -> Result<(), AcpError> {
+        if let Some(note) = &self.note {
+            if self.action != SideAction::Ask
+                || uuid::Uuid::parse_str(&note.thread).is_err()
+                || note.source.as_ref().is_some_and(|source| !matches!(note.purpose, NotePurpose::Verification) || !source.valid())
+                || note.question.trim().is_empty()
+                || note.question.len() > 32_768
+            {
+                return Err(AcpError::protocol("Invalid side discussion"));
+            }
+        }
         if self.session_id.trim().is_empty() || self.session_id.len() > 256 {
             return Err(AcpError::protocol("Invalid side-question session"));
         }

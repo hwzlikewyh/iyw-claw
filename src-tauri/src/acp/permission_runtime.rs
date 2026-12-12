@@ -87,6 +87,11 @@ impl<'a> PermissionRuntime<'a> {
     pub(crate) async fn resolve(&self, request_id: String, option_id: String) {
         let mut queue = self.permissions.lock().await;
         let response = response_context(self.state, &request_id, &option_id).await;
+        let record = super::permission_history::PendingWrite::capture(
+            &*self.state.read().await,
+            &request_id,
+            &option_id,
+        );
         let resolved = queue.resolve(&request_id, option_id);
         if !resolved.answered {
             tracing::warn!(
@@ -99,6 +104,13 @@ impl<'a> PermissionRuntime<'a> {
             return;
         }
         log_resolution(&request_id, &response, resolved.delivery_failed);
+        if !resolved.delivery_failed {
+            if let Some(record) = record {
+                if let Err(error) = record.save().await {
+                    tracing::error!(%error, request_id, "保存权限处理记录失败");
+                }
+            }
+        }
         if let Some(card) = resolved.next {
             let depth = queue.waiting_len() as u32;
             tracing::info!(
@@ -177,11 +189,30 @@ impl<'a> PermissionRuntime<'a> {
         reason: &'static str,
         close: bool,
     ) {
-        let drained = if close {
-            queue.close_and_drain()
+        let (drained, next) = if close {
+            (queue.close_and_drain(), None)
+        } else if matches!(reason, "connection_disconnected" | "stream_disconnected") {
+            (queue.drain(), None)
         } else {
-            queue.drain()
+            let snapshot = self.state.read().await;
+            let keep = snapshot.pending_permission.as_ref().is_some_and(|p| {
+                p.tool_call
+                    .pointer("/_meta/iyw/childThreadId")
+                    .and_then(|v| v.as_str())
+                    .is_some()
+            });
+            queue.drain_main(keep)
         };
+        if let Some(card) = next {
+            self.emit_card(card, queue.waiting_len() as u32).await;
+        }
+        if drained.count > 0 && queue.visible_request_id().is_some() {
+            emit_with_state(
+                self.state,
+                self.emitter,
+                AcpEvent::PermissionQueueDepth { depth: queue.waiting_len() as u32 },
+            ).await;
+        }
         if drained.count == 0 {
             return;
         }

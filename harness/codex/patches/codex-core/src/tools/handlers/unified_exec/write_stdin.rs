@@ -1,5 +1,6 @@
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::ToolCallSource;
+use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
@@ -59,10 +60,7 @@ impl ToolExecutor<ToolInvocation> for WriteStdinHandler {
         true
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(self.handle_call(invocation))
     }
 }
@@ -90,9 +88,14 @@ impl WriteStdinHandler {
             ));
         };
         let args = WriteStdinArgs::parse(&payload)?;
-        let context =
-            UnifiedExecContext::new(session.clone(), step_context, cancellation_token, call_id);
-        let mut response = session
+        let started = std::time::Instant::now();
+        let context = UnifiedExecContext::new(
+            session.clone(),
+            step_context,
+            cancellation_token,
+            call_id.into(),
+        );
+        let result = session
             .services
             .unified_exec_manager
             .write_stdin(
@@ -114,20 +117,9 @@ impl WriteStdinHandler {
                     }),
                 },
             )
-            .await
-            .map_err(|err| {
-                let message = match err {
-                    UnifiedExecError::StdinApproval(ToolError::Rejected(reason)) => {
-                        format!("write_stdin rejected: {reason}")
-                    }
-                    UnifiedExecError::StdinApproval(ToolError::Codex(err)) => {
-                        format!("write_stdin approval failed: {err}")
-                    }
-                    err => format!("write_stdin failed: {err}"),
-                };
-                FunctionCallError::RespondToModel(message)
-            })?;
-
+            .await;
+        let message = match result {
+            Ok(mut response) => {
         if matches!(
             source,
             ToolCallSource::Direct | ToolCallSource::DirectPlaintextMessage
@@ -146,7 +138,21 @@ impl WriteStdinHandler {
                 break;
             }
         }
-        Ok(boxed_tool_output(response))
+                return Ok(boxed_tool_output(response));
+            },
+            Err(UnifiedExecError::Cancelled) => {
+                let secs = started.elapsed().as_secs_f32().max(0.1);
+                return Ok(boxed_tool_output(AbortedToolOutput::user(secs)));
+            }
+            Err(UnifiedExecError::StdinApproval(ToolError::Rejected(reason))) => {
+                format!("write_stdin rejected: {reason}")
+            }
+            Err(UnifiedExecError::StdinApproval(ToolError::Codex(err))) => {
+                format!("write_stdin approval failed: {err}")
+            }
+            Err(err) => format!("write_stdin failed: {err}"),
+        };
+        Err(FunctionCallError::RespondToModel(message))
     }
 }
 

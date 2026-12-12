@@ -30,11 +30,10 @@
 //!       - a cancel — MCP-side (`notifications/cancelled` →
 //!         [`DelegationBroker::cancel_by_external_handle`]), child-side
 //!         ([`DelegationBroker::cancel_by_child_connection`]), parent-side
-//!         ([`DelegationBroker::cancel_by_parent`] /
-//!         [`DelegationBroker::cancel_by_parent_turn`]), or the LLM's own
+//!         ([`DelegationBroker::cancel_by_parent`] on disconnect), or the LLM's own
 //!         [`DelegationBroker::cancel_task_by_id`].
 //!
-//! v1 is explicitly one-shot — no session reuse.
+//! Interrupted tasks can resume in their original child session and keep their task id.
 //!
 //! Result durability: child output is NOT stored in iyw-claw's DB, so the broker
 //! caches the completed text in `completed` (parent-scoped, FIFO-capped). Once
@@ -441,7 +440,7 @@ struct PendingCalls {
 ///   * `cancel_by_child_connection` — a freshly-spawned child connection dying
 ///     before its first prompt is answered. Keyed by `child_connection_id`.
 ///
-/// Parent-side cancels (`cancel_by_parent` / `cancel_by_parent_turn`) are
+/// Parent-side cancels (`cancel_by_parent` / `finish_parent_turn`) are
 /// covered symmetrically by the `inflight` registry: `handle_request` registers
 /// each setup at entry, and `mark_inflight_canceled_for_parent` runs in the SAME
 /// lock acquisition that drains the parked `calls`. A parent cancel landing
@@ -992,7 +991,7 @@ fn canceled_outcome(child_conversation_id: i32, reason: &str) -> DelegationOutco
 /// The duration is captured ONCE here and returned so the slow teardown
 /// (parent-card meta, report) reuses the exact value recorded into the
 /// completed-cache, rather than recomputing `started_at.elapsed()` later — which
-/// would inflate it for the backgrounded `cancel_by_parent_turn` teardown and
+/// would inflate it for background teardown and
 /// disagree with the `get_delegation_status` / `cancel_delegation` cards.
 fn drain_and_record_canceled(
     inner: &mut PendingInner,
@@ -1675,6 +1674,7 @@ const CLAIM_POLL_ATTEMPTS: usize = 200;
 #[derive(Clone)]
 pub struct DelegationBroker {
     spawner: Arc<dyn ConnectionSpawner>,
+    pub(crate) resuming: Arc<StdMutex<HashSet<i32>>>,
     depth_lookup: Arc<dyn ConversationDepthLookup>,
     /// Writer for `meta["iyw-claw.delegation"]` on the parent's active
     /// `delegate_to_agent` ToolCallState. Defaults to a no-op so tests
@@ -1760,6 +1760,7 @@ impl DelegationBroker {
     ) -> Self {
         Self {
             spawner,
+            resuming: Default::default(),
             depth_lookup,
             meta_writer,
             event_emitter,
@@ -2762,7 +2763,11 @@ impl DelegationBroker {
             task_id = tracing::field::Empty,
         )
     )]
-    pub async fn start_delegation(&self, mut req: DelegationRequest) -> DelegationTaskReport {
+    pub async fn start_delegation(&self, req: DelegationRequest) -> DelegationTaskReport {
+        self.start_or_resume(req, None).await
+    }
+
+    pub(crate) async fn start_or_resume(&self, mut req: DelegationRequest, resume: Option<super::types::ResumeChild>) -> DelegationTaskReport {
         if !crate::acp::registry::is_executable_identity(req.agent_type) {
             tracing::warn!(
                 agent_type = %req.agent_type,
@@ -3027,12 +3032,13 @@ impl DelegationBroker {
         }
         let child_connection_id = match self
             .spawner
-            .spawn(
+            .spawn_for_resume(
                 &req.parent_connection_id,
                 req.agent_type,
                 req.working_dir.clone(),
                 preferred_mode_id,
                 preferred_config_values,
+                resume.as_ref().map(|row| row.session_id.as_str()),
             )
             .await
         {
@@ -3078,7 +3084,7 @@ impl DelegationBroker {
         }
 
         // --- Send linked prompt ------------------------------------------------
-        let call_id = uuid::Uuid::new_v4().to_string();
+        let call_id = resume.as_ref().map(|row| row.task_id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         // Now that the child connection and task id exist, fill the span's empty
         // fields so every subsequent log line in this delegation carries the
         // parent→child linkage (see the `delegation_task` span on this fn).
@@ -3110,11 +3116,11 @@ impl DelegationBroker {
             .await
             .reserve(&call_id, &child_connection_id);
 
-        let child_conversation_id = match self
-            .spawner
-            .send_prompt_linked_for_delegation(&child_connection_id, req.task.clone(), link)
-            .await
-        {
+        let submitted = match &resume {
+            Some(row) => self.spawner.continue_child(&child_connection_id, row, &req.task).await,
+            None => self.spawner.send_prompt_linked_for_delegation(&child_connection_id, req.task.clone(), link).await,
+        };
+        let child_conversation_id = match submitted {
             Ok(cid) => cid,
             Err(e) => {
                 // Setup failed before parking — release the reservation (and
@@ -3253,6 +3259,17 @@ impl DelegationBroker {
                 };
             let parent_canceled_at = inner.inflight_canceled_at(inflight_id);
             inner.unreserve(&call_id, &child_connection_id);
+            if resume.is_some() {
+                if let Some(old) = inner.completed.remove(&call_id) {
+                    let owner = old.parent_connection_id;
+                    if let Some(order) = inner.completed_order.get_mut(&owner) {
+                        order.retain(|id| id != &call_id);
+                    }
+                    if let Some(bytes) = inner.completed_bytes.get_mut(&owner) {
+                        *bytes = bytes.saturating_sub(old.text.as_ref().map_or(0, String::len));
+                    }
+                }
+            }
             // For both terminal dispositions we record the completed result
             // INSIDE this lock (atomically with unreserve/deregister) so a
             // concurrent `get_delegation_status` can never observe the task as
@@ -3496,7 +3513,7 @@ impl DelegationBroker {
     /// loop emits `TurnComplete` independently, so a completion CAN beat it. When
     /// the `call_id` is no longer reserved the call was already resolved by
     /// another terminal path, so the buffer is skipped (silent no-op).
-    pub async fn complete_call(&self, call_id: &str, outcome: DelegationOutcome) {
+    pub async fn complete_call(&self, call_id: &str, connection_id: &str, outcome: DelegationOutcome) {
         let outcome = match outcome {
             DelegationOutcome::Ok(ref ok) if ok.text.trim().is_empty() => {
                 tracing::warn!(
@@ -3513,6 +3530,9 @@ impl DelegationBroker {
         };
         let task = {
             let mut inner = self.pending.inner.lock().await;
+            let owner = inner.running.get(call_id).map(|task| &task.child_connection_id)
+                .or_else(|| inner.setups.get(call_id));
+            if owner.map(String::as_str) != Some(connection_id) { return; }
             match inner.running.remove(call_id) {
                 Some(task) => {
                     // Atomic running → completed so a concurrent status query
@@ -3815,30 +3835,19 @@ impl DelegationBroker {
         self.retire_concurrency_root(parent_connection_id);
     }
 
-    /// Cascade-cancel every pending delegation owned by `parent_connection_id`
-    /// for a **turn/prompt cancel** where the parent connection STAYS ALIVE
-    /// (a non-`end_turn` turn end, or a user Cancel between/within prompts).
-    ///
-    /// The fast, turn-scoped part — tombstoning the tool_call tracker and
-    /// removing this parent's parked calls — runs SYNCHRONOUSLY: the caller
-    /// awaits it before the connection loop accepts the next prompt, so it can't
-    /// race a next-turn registration and tombstone/cancel that turn's legitimate
-    /// entries (the safety the `drop_tool_calls_for_parent` invariant relies
-    /// on). Only the slow child teardown (meta/emit + spawner `cancel` /
-    /// `disconnect`, which can block on slow agents) is backgrounded, so the
-    /// user-visible Cancel path stays responsive.
-    ///
-    /// RETAINS the parent's `consumed` tool_call memory (and tombstones the
-    /// cancelled turn's unclaimed `pending` ids into it): dropping it would let
-    /// a host re-emit of an already-handled `tool_call_id` re-register and
-    /// mis-bind the next same-key delegation on this live connection — see
-    /// `drop_tool_calls_for_parent`.
-    pub async fn cancel_by_parent_turn(&self, parent_connection_id: &str) {
-        self.drain_for_parent_cancel(parent_connection_id, true)
-            .await;
-        // Dropping a Tokio JoinHandle detaches the owned worker. Its queued
-        // teardown remains broker-visible until every phase completes.
-        drop(self.spawn_parent_cancel_worker(parent_connection_id));
+    /// A turn can stop while its delegated children continue in their own sessions.
+    /// Retire only the parent's pending tool ids. Connection teardown and explicit
+    /// task cancellation still own the child processes.
+    pub async fn finish_parent_turn(&self, parent_connection_id: &str) {
+        let mut trackers = self.tool_calls.inner.lock().await;
+        let mut pending = self.pending.inner.lock().await;
+        let ids = drop_tool_calls_for_parent_locked(&mut trackers, parent_connection_id, true);
+        for id in ids { pending.clear_late_binding_state(&id); }
+        pending.mark_inflight_canceled_for_parent(parent_connection_id);
+        drop(pending);
+        drop(trackers);
+        self.teardown_notify.notify_waiters();
+        self.result_notify.notify_waiters();
     }
 
     fn spawn_parent_cancel_worker(

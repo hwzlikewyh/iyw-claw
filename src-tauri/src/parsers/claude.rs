@@ -612,6 +612,7 @@ impl ClaudeParser {
         let mut latest_context_tokens = None;
 
         let mut messages = Vec::new();
+        let mut record = AssistantRecord::default();
         let mut compactions = super::compaction::ClaudeCompactions::default();
         let mut cwd: Option<String> = None;
         let mut git_branch: Option<String> = None;
@@ -878,6 +879,7 @@ impl ClaudeParser {
 
                     merge_assistant_message(
                         &mut messages,
+                        (&mut record, &value),
                         UnifiedMessage {
                             id: uuid,
                             role: MessageRole::Assistant,
@@ -1208,6 +1210,9 @@ pub(crate) fn extract_user_content(value: &serde_json::Value) -> Vec<ContentBloc
 }
 
 fn extract_claude_user_image(item: &serde_json::Value) -> Option<ContentBlock> {
+    if let Some(image) = extract_claude_url_image(item) {
+        return Some(image);
+    }
     let source = item.get("source");
     let source_data = source
         .and_then(|s| s.get("data"))
@@ -1249,6 +1254,26 @@ fn extract_claude_user_image(item: &serde_json::Value) -> Option<ContentBlock> {
         data: source_data.to_string(),
         mime_type: mime_type.to_string(),
         uri,
+    })
+}
+
+fn extract_claude_url_image(item: &serde_json::Value) -> Option<ContentBlock> {
+    let source = item.get("source")?;
+    if source.get("data").or_else(|| item.get("data"))
+        .and_then(|value| value.as_str()).is_some_and(|data| !data.trim().is_empty()) {
+        return None;
+    }
+    let uri = source.get("url")?.as_str()?;
+    let url = reqwest::Url::parse(uri).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return None;
+    }
+    let mime = source.get("media_type").and_then(|value| value.as_str())
+        .filter(|mime| mime.starts_with("image/")).unwrap_or("image/*");
+    Some(ContentBlock::Image {
+        data: String::new(),
+        mime_type: mime.to_owned(),
+        uri: Some(uri.to_owned()),
     })
 }
 
@@ -1334,23 +1359,41 @@ pub(crate) fn assistant_message_id(value: &serde_json::Value) -> String {
         .to_string()
 }
 
+#[derive(Default)]
+pub(crate) struct AssistantRecord {
+    uuid: String,
+    start: usize,
+    end: usize,
+}
+
 /// Claude Code can persist several consecutive records for one assistant
 /// message id while it progresses from thinking to text/tool output.
 pub(crate) fn merge_assistant_message(
     messages: &mut Vec<UnifiedMessage>,
+    (record, value): (&mut AssistantRecord, &serde_json::Value),
     incoming: UnifiedMessage,
 ) {
-    if !matches!(incoming.role, MessageRole::Assistant) || incoming.id.is_empty() {
-        messages.push(incoming);
-        return;
-    }
+    let uuid = value.get("uuid").and_then(|id| id.as_str()).unwrap_or_default();
+    let previous = std::mem::take(record);
+    record.uuid = uuid.to_owned();
+    record.end = incoming.content.len();
     let Some(existing) = messages.last_mut().filter(|message| {
-        matches!(message.role, MessageRole::Assistant) && message.id == incoming.id
+        !incoming.id.is_empty() && matches!(message.role, MessageRole::Assistant)
+            && message.id == incoming.id
     }) else {
         messages.push(incoming);
         return;
     };
-    existing.content.extend(incoming.content);
+    // 一条 JSONL 记录的 content 是完整快照。独立记录即使共享
+    // message.id 且正文相同，也可能是两个有意重复的内容块。
+    if !uuid.is_empty() && previous.uuid == uuid && previous.end <= existing.content.len() {
+        record.start = previous.start;
+        existing.content.splice(previous.start..previous.end, incoming.content);
+    } else {
+        record.start = existing.content.len();
+        existing.content.extend(incoming.content);
+    }
+    record.end += record.start;
     existing.completed_at = incoming.completed_at.or(existing.completed_at);
     existing.usage = incoming.usage.or(existing.usage.take());
     existing.duration_ms = incoming.duration_ms.or(existing.duration_ms);
@@ -1659,7 +1702,7 @@ pub(crate) fn group_into_turns(messages: Vec<UnifiedMessage>) -> Vec<MessageTurn
             i += 1;
         } else {
             turns.push(MessageTurn {
-                fork_message_id: None,
+                fork_message_id: (!msg.id.is_empty()).then(|| msg.id.clone()),
                 id: format!("turn-{}", turns.len()),
                 role: TurnRole::User,
                 blocks: msg.content.clone(),

@@ -23,6 +23,7 @@ impl ClaudeTailAccumulator {
         }
         claude::merge_assistant_message(
             &mut self.messages,
+            (&mut self.assistant_record, value),
             UnifiedMessage {
                 id: claude::assistant_message_id(value),
                 role: MessageRole::Assistant,

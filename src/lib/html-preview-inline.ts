@@ -33,6 +33,8 @@ export interface InlineOptions {
   folderPath: string
   /** Reads a file at an absolute path and returns its base64 contents. */
   readFileBase64: Base64Reader
+  /** Closing a preview stops queued resource reads. */
+  signal?: AbortSignal
   /**
    * Aggregate budget (in base64 chars) for inlined resources. A DoS guard
    * against hostile documents that reference huge or heavily-repeated assets —
@@ -346,6 +348,7 @@ function base64ToText(b64: string): string {
 
 interface InlineContext {
   read: Base64Reader
+  signal?: AbortSignal
   folderPath: string
   budget: number
   // base64 chars actually embedded into the output (bounds document size)
@@ -390,13 +393,14 @@ async function acquireBase64(
   absPath: string
 ): Promise<string | null> {
   return ctx.gate.run(async () => {
-    if (ctx.bytesRead >= ctx.budget) return null
+    if (ctx.signal?.aborted || ctx.bytesRead >= ctx.budget) return null
     let b64: string
     try {
       b64 = await ctx.read(absPath)
     } catch {
       return null
     }
+    if (ctx.signal?.aborted) return null
     if (!ctx.readSeen.has(absPath)) {
       ctx.readSeen.add(absPath)
       ctx.bytesRead += b64.length
@@ -567,12 +571,14 @@ export async function inlineHtmlResources(
     fileDir,
     folderPath,
     readFileBase64,
+    signal,
     maxInlineBytes = DEFAULT_MAX_INLINE_BYTES,
     concurrency = defaultConcurrency(),
   }: InlineOptions
 ): Promise<string> {
   const ctx: InlineContext = {
     read: memoizeReader(readFileBase64),
+    signal,
     folderPath,
     budget: maxInlineBytes,
     embedded: 0,
@@ -687,6 +693,7 @@ export async function inlineHtmlResources(
     queueRewrites(bodyTpl.content)
     // Reads are bounded by the shared ReadGate; the jobs themselves all start.
     await Promise.all(jobs.map((job) => job()))
+    signal?.throwIfAborted()
   } else {
     // No explicit <body>: parse the whole document, then split the flattened
     // nodes by the metadata-content rule (mirrors the implicit head/body split)
@@ -694,6 +701,7 @@ export async function inlineHtmlResources(
     const full = parseInert(html)
     queueRewrites(full.content)
     await Promise.all(jobs.map((job) => job()))
+    signal?.throwIfAborted()
     const ownerDoc = full.content.ownerDocument ?? document
     headTpl = ownerDoc.createElement("template")
     bodyTpl = ownerDoc.createElement("template")

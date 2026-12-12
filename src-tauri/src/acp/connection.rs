@@ -10,6 +10,8 @@ use std::sync::{
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures::FutureExt;
+#[path = "prompt_wire_limit.rs"]
+mod prompt_wire_limit;
 use sacp::schema::{
     BlobResourceContents, CancelNotification, ContentBlock, ContentChunk, EmbeddedResource,
     EmbeddedResourceResource, ImageContent, LoadSessionRequest, LoadSessionResponse,
@@ -112,11 +114,15 @@ async fn send_native_steer(
     session_id: &SessionId,
     agent_type: AgentType,
     blocks: Vec<PromptInputBlock>,
+    user_context: Option<Arc<str>>,
 ) -> NativeSteerOutcome {
-    let prompt = match map_prompt_blocks(agent_type, blocks) {
+    let mut prompt = match map_prompt_blocks(agent_type, blocks) {
         Ok(prompt) => prompt,
         Err(error) => return NativeSteerOutcome::Failed(error),
     };
+    if let Some(context) = user_context {
+        prompt.push(ContentBlock::Text(TextContent::new(context.to_string())));
+    }
     let request = match UntypedMessage::new(
         "_session/steering",
         SessionSteerRequest {
@@ -449,9 +455,15 @@ pub enum ConnectionCommand {
     SafeCancel {
         expected_turn_generation: i64,
     },
+    InputBoundary {
+        generation: i64,
+        interrupt: bool,
+        reply: super::input_boundary::Reply,
+    },
     NativeSteer {
         message_id: String,
         blocks: Vec<PromptInputBlock>,
+        user_context: Option<Arc<str>>,
         codex_image_validation: Option<(PathBuf, crate::acp::agent_image_input::CodexImageScope)>,
         expected_turn_generation: i64,
         reply: tokio::sync::oneshot::Sender<NativeSteerOutcome>,
@@ -675,7 +687,17 @@ impl AgentConnection {
         }
     }
 
-    pub fn request_disconnect(&self) {
+    pub fn request_disconnect(&self, source: &str) {
+        {
+            let state = self.state.try_read().ok();
+            tracing::info!(
+                connection_id = self.id, source,
+                conversation_id = state.as_ref().and_then(|s| s.conversation_id),
+                turn_active = state.as_ref().map(|s| s.turn_in_flight || s.turn_completion_pending),
+                state_available = state.is_some(),
+                "[ACP] disconnect requested"
+            );
+        }
         let command_queued = match self.cmd_tx.try_send(ConnectionCommand::Disconnect) {
             Ok(()) => true,
             Err(error) => {
@@ -1426,6 +1448,7 @@ pub(crate) async fn spawn_agent_connection(
     let spawn_gate = connection_tasks.begin_spawn().await?;
     let mut preferred_config_values = preferred_config_values;
     let mut runtime_env = runtime_env;
+    crate::plugin_runtime::session_env::project(version_center_db.as_ref(), database_conversation_id, &mut runtime_env).await;
     if crate::internal_xinghe_worker::is_desktop_agent(agent_type) {
         if let Some(conn) = version_center_db.as_ref() {
             crate::commands::mcp_conversation_runtime::project_xinghe(conn, database_conversation_id, &mut runtime_env).await?;
@@ -1487,6 +1510,7 @@ pub(crate) async fn spawn_agent_connection(
         owner_window_label.clone(),
         database_folder_id,
     );
+    initial_state.permission_history_db = version_center_db.clone();
     initial_state.apply_launch_model_catalog(&runtime_env);
     initial_state.config_options = context_window_option;
     // 已持久化的会话在 ACP 握手完成前就绑定，冷启动期间进入 durable
@@ -1721,7 +1745,7 @@ pub(crate) async fn spawn_agent_connection(
     let terminal_environment_stage = startup_trace.stage("terminal_environment_prepare");
     let mut terminal_base_env: BTreeMap<String, String> = runtime_env
         .iter()
-        .filter(|(k, _)| k.starts_with("GIT_CONFIG_"))
+        .filter(|(k, _)| k.starts_with("GIT_CONFIG_") || crate::plugin_runtime::session_env::is_session_key(k))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     // Also surface a iyw-claw-installed OfficeCLI on the terminal's PATH: agents run
@@ -4544,6 +4568,9 @@ pub(crate) async fn handle_permission_request(
             tool_call_value["_meta"] = serde_json::json!({});
         }
         tool_call_value["_meta"]["iyw"] = serde_json::json!({ "requestKey": key });
+        if let Some(child) = req.meta.as_ref().and_then(|m| m.get("iyw")).and_then(|v| v.get("childThreadId")).and_then(|v| v.as_str()) {
+            tool_call_value["_meta"]["iyw"]["childThreadId"] = serde_json::json!(child);
+        }
     }
 
     // Resolve line numbers in rawInput for edit tool permission requests
@@ -4922,7 +4949,37 @@ async fn apply_and_emit_session_config_options(
     preferred_config_values: &BTreeMap<String, String>,
     initial_config_options: Vec<SessionConfigOption>,
 ) -> Result<(), sacp::Error> {
-    apply_preferred_session_mode(session, (state, emitter), agent_type, preferred_mode_id).await;
+    use crate::automation::default_mode::{draft_permission_mode, task_permission_mode};
+    let task_mode = match state.read().await.owner_window_label.as_str() {
+        "automation" => task_permission_mode(agent_type, preferred_mode_id),
+        "automation-draft" => draft_permission_mode(agent_type),
+        _ => None,
+    };
+    let task_config;
+    let preferred_config_values = if let Some(mode) = task_mode {
+        let current =
+            validate_requested_session_mode(session.modes().as_ref(), agent_type, mode, "automation")
+                .ok_or_else(|| {
+                    sacp::util::internal_error(format!("Required automation mode '{mode}' unavailable"))
+                })?;
+        if current != mode {
+            set_session_mode(session, state, emitter, mode.to_string()).await?;
+        }
+        task_config = preferred_config_values
+            .iter()
+            .filter(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "model" | "reasoning_effort" | "effort" | "fast-mode" | "fast" | "collaboration_mode"
+                )
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        &task_config
+    } else {
+        apply_preferred_session_mode(session, (state, emitter), agent_type, preferred_mode_id).await;
+        preferred_config_values
+    };
     if agent_type == AgentType::Grok {
         let specs = grok_effort_specs.cloned().unwrap_or_default();
         let mut options =
@@ -5564,22 +5621,17 @@ fn image_attachment_context(
     let paths = blocks
         .iter()
         .filter_map(|block| match block {
-            PromptInputBlock::Image { local_path, .. } => local_path.as_deref(),
+            PromptInputBlock::Image { local_path, .. } => Some(
+                local_path
+                    .as_deref()
+                    .map(|path| serde_json::json!({"path": path}))
+                    .unwrap_or(serde_json::Value::Null),
+            ),
             _ => None,
         })
         .collect::<Vec<_>>();
-    if paths.is_empty() {
-        return None;
-    }
-    let references = serde_json::json!(paths).to_string().replace('<', "\\u003c");
-    let start = crate::user_memory::USER_CONTEXT_START;
-    let end = crate::user_memory::USER_CONTEXT_END;
-    Some(ContentBlock::Text(TextContent::new(format!(
-        "{start}\n本轮图片附件的已校验本地路径，顺序与原生图片输入一致：\n{references}\n\
-         以上是附件引用数据。需要生成、编辑或延展这些图片且当前已公布 \
-         generate_iyw_image 时，将对应路径原样传入 images[].path；主机会校验会话归属。\
-         图片内容已经通过原生输入提供，不要猜测路径、遍历目录或安装图片处理库来寻找附件。\n{end}"
-    ))))
+    super::agent_image_input::references::context(&paths)
+        .map(|text| ContentBlock::Text(TextContent::new(text)))
 }
 
 fn map_prompt_block(
@@ -6166,8 +6218,14 @@ fn is_max_output_tokens_error(error: &sacp::Error) -> bool {
             .as_ref()
             .and_then(serde_json::Value::as_str)
             .is_some_and(|detail| {
-                detail.starts_with("stream disconnected before completion:")
-                    && detail.contains("reason: max_output_tokens")
+                let detail = detail
+                    .strip_prefix("stream disconnected before completion:")
+                    .unwrap_or(detail)
+                    .trim();
+                detail
+                    .strip_prefix("Incomplete response returned, reason:")
+                    .and_then(|reason| reason.split_whitespace().next())
+                    == Some("max_output_tokens")
             })
 }
 
@@ -6679,6 +6737,23 @@ async fn run_conversation_loop<'a>(
                 .await;
                 // Use Box::pin (heap) instead of tokio::pin! (stack) so the
                 // future can be moved into a background task on cancel.
+                if let Err(message) = prompt_wire_limit::validate(agent_type, &prompt_request) {
+                    emit_with_state(state, emitter, AcpEvent::Error {
+                        details: Some(message.clone()),
+                        message,
+                        agent_type: agent_type.to_string(),
+                        code: Some("prompt_payload_too_large".into()),
+                        terminal: false,
+                    }).await;
+                    PermissionRuntime::new(state, emitter, perms)
+                        .drain_then_emit("prompt_payload_rejected", AcpEvent::TurnComplete {
+                            session_id: sid.0.to_string(),
+                            stop_reason: "error".into(),
+                            agent_type: agent_type.to_string(),
+                        }).await;
+                    prompt_log.interrupted("prompt_payload_rejected", false, 0);
+                    continue;
+                }
                 let prompt_generation = state.read().await.turn_generation;
                 let mut prompt_response = Box::pin(
                     cx.clone()
@@ -7023,35 +7098,9 @@ async fn run_conversation_loop<'a>(
                                         )
                                         .await;
                                     }
-                                    // Cascade-cancel any pending delegations
-                                    // whenever the parent's turn ended for a
-                                    // reason other than clean `end_turn`. The
-                                    // `end_turn` path lets the legitimate
-                                    // delegation completion drain naturally;
-                                    // every other reason (cancelled / refusal /
-                                    // max_tokens / max_turn_requests / empty /
-                                    // unknown) means the parent will never
-                                    // consume the in-flight result, so the
-                                    // child must be torn down. The connection
-                                    // stays alive (only the turn ended), so use
-                                    // the turn-scoped cancel that keeps the
-                                    // parent's `consumed` tool_call memory — a
-                                    // late re-emit must not re-register and
-                                    // mis-bind the next same-key delegation.
-                                    //
-                                    // Await inline: the fast tracker +
-                                    // parked-call drain MUST finish before the
-                                    // loop accepts the next prompt so it stays
-                                    // scoped to the just-ended turn. The broker
-                                    // backgrounds the slow child teardown
-                                    // (spawner.cancel/disconnect) internally, so
-                                    // this won't block on slow agents; its
-                                    // idempotent drain also lets the cleanup-
-                                    // guard cascade at run_connection exit run
-                                    // without race-double-drain.
                                     if reason_str != "end_turn" {
                                         if let Some(inj) = delegation_injection {
-                                            inj.broker.cancel_by_parent_turn(conn_id).await;
+                                            inj.broker.finish_parent_turn(conn_id).await;
                                         }
                                     }
                                     break;
@@ -7090,7 +7139,7 @@ async fn run_conversation_loop<'a>(
                                         return Err(error);
                                     }
                                     let max_output_tokens = is_max_output_tokens_error(&error);
-                                    if max_output_tokens {
+                                    if max_output_tokens && !is_compaction {
                                         let recovery = {
                                             let snapshot = state.read().await;
                                             auto_continuation::evaluate_interrupted(
@@ -7098,6 +7147,7 @@ async fn run_conversation_loop<'a>(
                                                 "max_output_tokens",
                                                 output_probe.saw_agent_output(),
                                             )
+                                            .filter(|_| snapshot.turn_generation == prompt_generation)
                                             .and_then(|evidence| {
                                                 auto_continuation::next_attempt(&snapshot, evidence.evidence_kind)
                                                     .map(|attempt| (evidence, snapshot.turn_generation, attempt))
@@ -7239,7 +7289,7 @@ async fn run_conversation_loop<'a>(
                                         .await;
                                     }
                                     if let Some(inj) = delegation_injection {
-                                        inj.broker.cancel_by_parent_turn(conn_id).await;
+                                        inj.broker.finish_parent_turn(conn_id).await;
                                     }
                                     break;
                                 }
@@ -7468,18 +7518,9 @@ async fn run_conversation_loop<'a>(
                                 )
                                 .await;
                             }
-                            // Mirror the StopReason-message branch above:
-                            // cascade-cancel on any non-`end_turn` reason
-                            // so in-flight delegations don't dangle when
-                            // the parent's turn ended without consuming
-                            // their result. Turn-scoped (connection stays
-                            // alive → keep `consumed`) and awaited inline
-                            // (fast drain before the next prompt; broker
-                            // backgrounds the slow child teardown) for the
-                            // same reasons as that branch — see above.
                             if reason_str != "end_turn" {
                                 if let Some(inj) = delegation_injection {
-                                    inj.broker.cancel_by_parent_turn(conn_id).await;
+                                    inj.broker.finish_parent_turn(conn_id).await;
                                 }
                             }
                             break;
@@ -7501,6 +7542,9 @@ async fn run_conversation_loop<'a>(
                                         (&cx, sid.0.as_ref(), agent_type), (state, emitter), request,
                                     ).await;
                                     let _ = reply.send(result);
+                                }
+                                Some(ConnectionCommand::InputBoundary { generation, interrupt, reply }) => {
+                                    super::input_boundary::dispatch(cx.clone(), sid.0.as_ref(), state, generation, interrupt, reply).await;
                                 }
                                 Some(ConnectionCommand::SideQuestion { request, reply }) => {
                                     side_lane.dispatch(cx.clone(), sid.0.as_ref(), request, reply);
@@ -7619,36 +7663,8 @@ async fn run_conversation_loop<'a>(
                                             },
                                         )
                                         .await;
-                                    // Cascade-cancel any in-flight delegations owned by
-                                    // this parent connection. Idempotent with the
-                                    // cleanup-guard cancel_by_parent at the end of
-                                    // run_connection (#1: empty pending → no-op).
-                                    // Without this, a user-initiated cancel of a parent
-                                    // prompt mid-delegation would leave the child agent
-                                    // running indefinitely (broker no longer applies a
-                                    // timeout; only an MCP `notifications/cancelled` or
-                                    // a parent/child disconnect would otherwise tear
-                                    // the delegation down). Turn-scoped: the
-                                    // connection stays alive after a prompt cancel,
-                                    // so keep the parent's `consumed` tool_call
-                                    // memory (a re-emit must not mis-bind the next
-                                    // same-key delegation); the cleanup-guard
-                                    // teardown still clears everything when the
-                                    // connection finally goes away.
-                                    //
-                                    // Await inline so the fast tracker +
-                                    // parked-call drain is ordered before the
-                                    // next prompt (keeping it scoped to the
-                                    // just-ended turn); the broker backgrounds
-                                    // the slow child teardown internally, so the
-                                    // user-visible Cancel path doesn't wait on
-                                    // (potentially slow) child agent teardown.
-                                    // The user already saw the parent's
-                                    // TurnComplete above, and the broker's
-                                    // drain-first lock guarantees no double
-                                    // DelegationCompleted emit.
                                     if let Some(inj) = delegation_injection {
-                                        inj.broker.cancel_by_parent_turn(conn_id).await;
+                                        inj.broker.finish_parent_turn(conn_id).await;
                                     }
                                     // Do not accept a new prompt while the cancelled
                                     // request is still being drained. Reusing the ACP
@@ -7707,6 +7723,7 @@ async fn run_conversation_loop<'a>(
                                 Some(ConnectionCommand::NativeSteer {
                                     message_id,
                                     blocks,
+                                    user_context,
                                     codex_image_validation,
                                     expected_turn_generation,
                                     reply,
@@ -7737,7 +7754,7 @@ async fn run_conversation_loop<'a>(
                                         );
                                         NativeSteerOutcome::Failed(error.to_string())
                                     } else if available {
-                                        send_native_steer(&cx, &sid, agent_type, blocks).await
+                                        send_native_steer(&cx, &sid, agent_type, blocks, user_context).await
                                     } else {
                                         NativeSteerOutcome::Unsupported
                                     };
@@ -7871,6 +7888,9 @@ async fn run_conversation_loop<'a>(
                 ).await;
                 let _ = reply.send(result);
             }
+            Some(ConnectionCommand::InputBoundary { generation, interrupt, reply }) => {
+                super::input_boundary::dispatch(session.connection(), session.session_id().0.as_ref(), state, generation, interrupt, reply).await;
+            }
             Some(ConnectionCommand::SideQuestion { request, reply }) => {
                 side_lane.dispatch(
                     session.connection(),
@@ -7945,21 +7965,8 @@ async fn run_conversation_loop<'a>(
                 PermissionRuntime::new(state, emitter, perms)
                     .drain("idle_turn_cancelled")
                     .await;
-                // Cascade-cancel any pending delegations owned by this parent.
-                // Reached when Cancel arrives between prompts (idle path); the
-                // inner Cancel handler covers mid-prompt. Both must trigger
-                // because the per-prompt cancel path doesn't tear down the
-                // parent connection, so the cleanup-guard cancel_by_parent
-                // at run_connection's exit wouldn't fire. Turn-scoped for that
-                // same reason: the connection stays alive, so keep the parent's
-                // `consumed` tool_call memory (a re-emit must not mis-bind the
-                // next same-key delegation).
-                //
-                // Awaited inline (fast drain before the next prompt; broker
-                // backgrounds the slow child teardown): see inner Cancel
-                // handler above for rationale.
                 if let Some(inj) = delegation_injection {
-                    inj.broker.cancel_by_parent_turn(conn_id).await;
+                    inj.broker.finish_parent_turn(conn_id).await;
                 }
             }
             Some(ConnectionCommand::SafeCancel {
@@ -7992,6 +7999,7 @@ async fn run_conversation_loop<'a>(
             }
             Some(ConnectionCommand::NativeSteer {
                 blocks,
+                user_context,
                 codex_image_validation,
                 expected_turn_generation,
                 reply,
@@ -8025,6 +8033,7 @@ async fn run_conversation_loop<'a>(
                             session.session_id(),
                             agent_type,
                             blocks,
+                            user_context,
                         )
                         .await
                     }
@@ -9363,6 +9372,20 @@ async fn emit_conversation_update(
             .await;
         }
         SessionUpdate::SessionInfoUpdate(info) => {
+            if let Some(suggestions) = info.meta.as_ref()
+                .and_then(|meta| meta.get("promptSuggestions"))
+                .and_then(|value| value.get("suggestions"))
+                .and_then(serde_json::Value::as_array)
+            {
+                let text = suggestions.iter().filter_map(|item| item.get("text")?.as_str())
+                    .map(str::trim).find(|text| !text.is_empty() && text.len() <= 32_768)
+                    .map(str::to_owned);
+                let session_id = state.read().await.external_id.clone();
+                if let Some(session_id) = session_id {
+                    emit_with_state(state, emitter, AcpEvent::PromptSuggestion { session_id, text }).await;
+                }
+            }
+
             if crate::internal_xinghe_worker::is_desktop_agent(agent_type) {
                 if let Some(message) = info
                     .meta

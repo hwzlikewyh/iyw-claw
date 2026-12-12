@@ -66,10 +66,7 @@ pub fn blocker(app: &AppHandle) -> Option<&'static str> {
         return Some("window_focused");
     }
     for label in windows.keys() {
-        // 宠物常驻窗口不阻止更新，其他辅助编辑/远程窗口保守等待关闭。
-        if label.starts_with("pet") {
-            continue;
-        }
+        // 辅助编辑/远程窗口保守等待关闭。
         if label != "main" && label != "settings" {
             return Some("auxiliary_window_open");
         }
@@ -89,10 +86,21 @@ pub fn blocker(app: &AppHandle) -> Option<&'static str> {
 }
 
 pub async fn task_blocker(app: &AppHandle) -> Result<Option<&'static str>, String> {
+    task_blocker_with_idle_delay(app, IDLE_DELAY).await
+}
+
+pub(super) async fn task_blocker_with_idle_delay(
+    app: &AppHandle,
+    idle: Duration,
+) -> Result<Option<&'static str>, String> {
     let manager = app.state::<crate::acp::manager::ConnectionManager>();
-    if !manager.is_globally_idle(IDLE_DELAY).await {
+    if !manager.is_globally_idle(idle).await {
         return Ok(Some("agent_operation_active"));
     }
+    non_agent_blocker(app).await
+}
+
+pub(super) async fn non_agent_blocker(app: &AppHandle) -> Result<Option<&'static str>, String> {
     let db = app.state::<crate::db::AppDatabase>();
     if !crate::db::service::automation_service::list_active_runs(&db.conn)
         .await

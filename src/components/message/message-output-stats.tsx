@@ -8,7 +8,6 @@ import { TurnUsageStats } from "./turn-usage-stats"
 import { useLiveTurnUsage } from "./use-live-turn-usage"
 import { resolveTurnDuration } from "@/lib/turn-duration"
 import { useRecentOutputRate } from "@/hooks/use-recent-output-rate"
-import { resolveUsagePoints } from "@/lib/usage-points"
 import { useLiveTurnPoints } from "./use-live-turn-points"
 import {
   firstTokenDuration,
@@ -90,7 +89,12 @@ function useOutputUsage(props: MessageOutputStatsProps) {
   const liveUsage = useLiveTurnUsage({
     conversationId: props.conversationId,
     messageId: props.messageId,
-    enabled: props.isStreaming && Boolean(props.liveMessage),
+    // 等首个模型事件到达再订阅账单，空白占位消息还没有本轮用量。
+    enabled:
+      props.isStreaming &&
+      !!props.liveMessage &&
+      (props.liveMessage.firstActivityAt != null ||
+        props.liveMessage.content.length > 0),
     startedAt: props.liveMessage?.startedAt ?? null,
   })
   const usage = props.isStreaming
@@ -155,16 +159,6 @@ interface OutputStatsViewProps {
   isStreaming: boolean
 }
 
-function hasUsagePoints(usage?: TurnUsage | null): usage is TurnUsage {
-  return (
-    usage != null &&
-    resolveUsagePoints(
-      usage.confirmed_points?.amount,
-      usage.estimated_points
-    ) !== null
-  )
-}
-
 function OutputStatsView({
   rate,
   timings,
@@ -185,7 +179,7 @@ function OutputStatsView({
       </span>
     ),
     ...timingStats,
-    (livePoints != null || hasUsagePoints(usage)) && (
+    (livePoints != null || usage != null) && (
       <TurnUsageStats
         key="usage"
         usage={usage}

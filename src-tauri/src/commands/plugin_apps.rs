@@ -2,6 +2,10 @@
 mod plugin_app_catalog;
 #[path = "plugin_app_context.rs"]
 mod plugin_app_context;
+#[path = "plugin_app_draft.rs"]
+mod plugin_app_draft;
+pub use plugin_app_draft::{draft_core, DraftRequest};
+pub(crate) use plugin_app_draft::workspace as draft_workspace;
 #[path = "plugin_app_messages.rs"]
 mod plugin_app_messages;
 #[path = "plugin_app_open.rs"]
@@ -14,11 +18,17 @@ pub use plugin_app_catalog::{catalog_core, AppChoice, CatalogRequest, LaunchRequ
 #[path = "plugin_app_launch.rs"]
 mod plugin_app_launch;
 pub use plugin_app_launch::launch_core;
+#[path = "plugin_app_studio.rs"]
+mod plugin_app_studio;
+pub use plugin_app_studio::{open_studio_core, OpenStudioRequest, OpenStudioResponse};
 #[path = "plugin_app_sync.rs"]
 mod plugin_app_sync;
 pub use plugin_app_sync::{sync_core, SyncRequest, SyncUpdate};
 
 use crate::app_error::AppCommandError;
+
+pub const PLUGIN_APP_DEFAULT_STARTUP_TIMEOUT_SEC: u64 = 180;
+pub const PLUGIN_APP_MAX_STARTUP_TIMEOUT_SEC: u64 = 600;
 
 #[path = "plugin_app_model_gateway.rs"]
 mod plugin_app_model_gateway;
@@ -79,6 +89,11 @@ pub async fn message_core(
             Ok(result) => Some(result),
             Err(error) => return Ok(plugin_error_response(error)),
         }
+    } else if request.method == "ui/iyw/authorize-message" {
+        if let Err(error) = plugin_app_messages::validate_app_message(&params) {
+            return Ok(plugin_error_response(error));
+        }
+        Some(serde_json::json!({}))
     } else if request.method == "ui/message" {
         if let Err(error) =
             plugin_app_messages::send_app_message(db, manager, &request.instance_id, params).await
@@ -192,4 +207,22 @@ pub async fn plugin_app_launch(
     request: LaunchRequest,
 ) -> Result<PluginAppOpenResponse, AppCommandError> {
     launch_core(&db, (&apps, &router), request).await
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn plugin_app_draft(
+    db: tauri::State<'_, crate::db::AppDatabase>,
+    request: DraftRequest,
+) -> Result<i32, AppCommandError> {
+    draft_core(&db, request).await
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn plugin_openfilm_studio(
+    db: tauri::State<'_, crate::db::AppDatabase>,
+    request: OpenStudioRequest,
+) -> Result<OpenStudioResponse, AppCommandError> {
+    open_studio_core(&db, request).await
 }

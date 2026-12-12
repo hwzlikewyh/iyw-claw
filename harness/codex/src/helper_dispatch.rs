@@ -82,7 +82,7 @@ fn helper_mode(program: Option<&OsStr>, value: Option<&OsStr>) -> Option<HelperM
         return Some(HelperMode::UnixApplyPatch);
     }
     #[cfg(target_os = "linux")]
-    if program_name == Some(codex_sandboxing::landlock::CODEX_LINUX_SANDBOX_ARG0) {
+    if program_name == Some(codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0) {
         return Some(HelperMode::LinuxSandbox);
     }
     match value {

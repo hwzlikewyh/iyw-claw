@@ -7,12 +7,22 @@ import type {
 } from "@/lib/types"
 import type { SkillMarketV2Item } from "@/lib/skill-market"
 import { getSkillMarketSource } from "@/lib/skill-market-source"
+import { isRetiredPluginSlug, readInstalledPlugins } from "@/lib/plugin-panel"
+
+const PLUGIN_DISPLAY_NAMES: Record<string, string> = {
+  "iyw-openfilm": "OpenFilm Studio",
+}
+
+function pluginDisplayName(slug: string, fallback: string) {
+  return PLUGIN_DISPLAY_NAMES[slug] ?? fallback
+}
 
 export interface ComposerPluginChoice {
   id: string
   slug: string
   label: string
   version: string
+  iconUrl?: string | null
   skills: AgentSkillItem[]
   blocked: boolean
 }
@@ -21,13 +31,14 @@ export async function loadComposerPluginInventory(
   transport: Transport,
   context: { agentType: AgentType; workspacePath: string | null }
 ) {
+  const apps = await readInstalledPlugins(transport)
   const [inventory, agent] = await Promise.all([
     transport.call<SkillInventorySnapshot>("skill_inventory_list", {
       workspacePath: context.workspacePath,
     }),
     transport.call<AgentSkillsListResult>("acp_list_agent_skills", context),
   ])
-  return { inventory, agent }
+  return { inventory, agent, apps }
 }
 
 export function inventoryPluginChoices(
@@ -37,14 +48,17 @@ export function inventoryPluginChoices(
   const groups = new Map<string, ComposerPluginChoice>()
   for (const skill of data.inventory.skills) {
     const observation = skill.observations.find(
-      (item) => item.pluginSlug && item.marketSkillId
+      (item) =>
+        item.pluginSlug &&
+        item.marketSkillId &&
+        !isRetiredPluginSlug(item.pluginSlug)
     )
     if (!observation?.pluginSlug || !observation.marketSkillId) continue
     const id = observation.marketSkillId
     const group = groups.get(id) ?? {
       id,
       slug: observation.pluginSlug,
-      label: observation.pluginSlug,
+      label: pluginDisplayName(observation.pluginSlug, observation.pluginSlug),
       version: observation.installedVersion ?? "",
       skills: [],
       blocked: false,
@@ -70,6 +84,18 @@ export function inventoryPluginChoices(
     }
     groups.set(id, group)
   }
+  for (const app of data.apps) {
+    if (isRetiredPluginSlug(app.pluginSlug) || groups.has(app.pluginId))
+      continue
+    groups.set(app.pluginId, {
+      id: app.pluginId,
+      slug: app.pluginSlug,
+      label: pluginDisplayName(app.pluginSlug, app.label),
+      version: app.version,
+      skills: [],
+      blocked: app.state === "unavailable",
+    })
+  }
   return [...groups.values()]
 }
 
@@ -82,30 +108,20 @@ export function enrichPluginChoices(
     if (item.packageType !== "plugin" || !item.installedVersion) continue
     const existing = choices.get(item.id)
     if (existing) {
-      if (existing.slug === item.slug) existing.label = item.displayName
+      if (existing.slug === item.slug) {
+        existing.label = pluginDisplayName(item.slug, item.displayName)
+        existing.iconUrl = item.iconUrl
+      }
       continue
     }
-    const manifest = item.currentVersion.plugin
-    const connectorOnly =
-      item.currentVersion.version === item.installedVersion &&
-      manifest?.components.some((part) => part.type === "connector") &&
-      !manifest.components.some((part) => part.type === "skill")
-    choices.set(item.id, {
-      id: item.id,
-      slug: item.slug,
-      label: item.displayName,
-      version: item.installedVersion,
-      skills: [],
-      blocked: !connectorOnly,
-    })
   }
   return [...choices.values()].sort((left, right) =>
     left.label.localeCompare(right.label)
   )
 }
 
-// 市场仅补充名称及无技能的插件；离线时本地安装库存仍可选用。
-export async function loadComposerPluginCatalog() {
+// 市场只补充显示名称；列表和版本以本地安装库存为准。
+export async function loadInstalledComposerCatalog() {
   const result = await getSkillMarketSource().list({
     view: "installed",
     publisher: "all",
@@ -117,5 +133,11 @@ export async function loadComposerPluginCatalog() {
     cursor: null,
     limit: Number.MAX_SAFE_INTEGER,
   })
-  return result.items.filter((item) => item.packageType === "plugin")
+  return result.items
+}
+
+export async function loadComposerPluginCatalog() {
+  return (await loadInstalledComposerCatalog()).filter(
+    (item) => item.packageType === "plugin"
+  )
 }

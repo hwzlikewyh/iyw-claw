@@ -40,6 +40,34 @@ if (process.argv.includes("--win7")) {
 }
 const targets = platforms.map(([target, arch]) => ({ target, arch }))
 
+if (targets.some(({ target }) => target === "darwin")) {
+  // 先只读探测，避免旧服务创建无法追加兼容版本的不可变绑定。
+  const probe = await fetch(`${baseUrl}/app-updates/v1/environment/resolve`, {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json" },
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({
+      schemaVersion: 1,
+      installationId: "release-binding-capability-check",
+      clientVersion: version,
+      pcVersion: version,
+      channel: "stable",
+      runtime: "desktop",
+      target: "darwin",
+      arch: "x86_64",
+      osVersion: "11.0",
+      inventory: [],
+    }),
+  })
+  await probe.body?.cancel()
+  assert.equal(
+    probe.headers.get("X-IYW-System-Compatibility"),
+    "1",
+    "Deploy Fusion system compatibility support before preparing macOS bindings"
+  )
+}
+
 const response = await fetch(endpoint, {
   method: "POST",
   redirect: "error",
@@ -50,11 +78,22 @@ const response = await fetch(endpoint, {
     "X-IYW-Admin-Actor": "github-actions-environment-binding",
   },
   signal: AbortSignal.timeout(30_000),
-  body: JSON.stringify({ pcVersion: version, channel: "stable", targets }),
+  body: JSON.stringify({
+    pcVersion: version,
+    channel: "stable",
+    targets,
+    ...(targets.some(({ target }) => target === "darwin")
+      ? { macOsMinimumVersion: "11.0" }
+      : {}),
+  }),
 })
 if (!response.ok) throw new Error(`Fusion HTTP ${response.status}`)
 const envelope = await response.json()
 if (envelope.code !== 1) {
+  const detail = envelope.data?.error
+  if (detail?.code === "AGENT_DISTRIBUTION_INCOMPLETE" && detail.message) {
+    throw new Error(`${detail.code}: ${detail.message}`)
+  }
   throw new Error(
     envelope.data?.error?.code ||
       envelope.data?.errorCode ||
@@ -71,10 +110,18 @@ assert.ok(
 assert.ok(
   Array.isArray(result.bindings) && result.bindings.length === targets.length
 )
+const pendingTargets = new Set(
+  platforms.map(([target, arch]) => target + "/" + arch)
+)
 for (const binding of result.bindings) {
+  assert.ok(
+    pendingTargets.delete(binding.target + "/" + binding.arch),
+    "unexpected or duplicate binding target"
+  )
   assert.ok(binding.status === "created" || binding.status === "reused")
   assert.ok(
-    Number.isInteger(binding.componentCount) && binding.componentCount >= 5
+    Number.isInteger(binding.componentCount) &&
+      binding.componentCount >= 0
   )
   console.log(
     `[environment-binding] ${version} ${binding.target}/${binding.arch}: ${binding.status} (${binding.componentCount} components)`

@@ -6,7 +6,7 @@ pub mod conversation;
 pub mod folder;
 pub mod message;
 pub mod model_provider;
-pub mod pet;
+pub(crate) mod plugin_names;
 pub mod quick_message;
 pub mod remote_workspace_connection;
 pub mod system;

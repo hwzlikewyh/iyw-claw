@@ -11,7 +11,12 @@ import {
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 
-import { AppIcon } from "@/components/app-icon"
+import {
+  UpdateTaskActions,
+  UpdateTaskStatus,
+  UpdateRecoveryNotice,
+  hasUpdateTaskStatus,
+} from "@/components/layout/title-bar-update-tasks"
 import { TitleBarUpdateReleaseDetails } from "@/components/layout/title-bar-update-release-details"
 import type { UpdateContextValue } from "@/components/providers/update-provider"
 import {
@@ -29,7 +34,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { openUrl } from "@/lib/platform"
-import type { AppUpdateState } from "@/lib/updater"
+import { usesTauriUpdater, type AppUpdateState } from "@/lib/updater"
+import {
+  DesktopUpdateProgress,
+  useDesktopUpdateProgress,
+} from "./desktop-update-progress"
 import { cn } from "@/lib/utils"
 
 const LATEST_RELEASE_URL =
@@ -58,7 +67,7 @@ function StatusLine({
       aria-live="polite"
       className={cn(
         "flex items-start gap-2 text-sm text-muted-foreground",
-        tone === "success" && "text-emerald-600 dark:text-emerald-400",
+        tone === "success" && "text-primary-text",
         tone === "error" && "text-destructive"
       )}
     >
@@ -74,6 +83,7 @@ function UpdateStatus({ update, dialog }: UpdateDialogProps) {
   const t = useTranslations("SystemSettings")
   const { state } = update
   const lifecycleError = getLifecycleErrorKind(state, dialog.details)
+  if (hasUpdateTaskStatus(update)) return <UpdateTaskStatus update={update} />
   const errorKind = dialog.checkErrorKind ?? lifecycleError
   if (
     dialog.checking ||
@@ -258,17 +268,35 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
   const visibleUpdate = dialog.checkErrorKind
     ? null
     : getVisibleUpdate(update.state, dialog.details)
+  const desktop = usesTauriUpdater()
+  const value = useDesktopUpdateProgress(update.state, desktop)
+  if (
+    desktop &&
+    ["downloading", "verifying", "installing", "ready_to_restart"].includes(
+      update.state.status
+    )
+  ) {
+    return (
+      <DesktopUpdateProgress
+        value={value}
+        restart={<UpdateAction update={update} dialog={dialog} />}
+      />
+    )
+  }
   return (
-    <DialogContent className="max-w-lg rounded-lg">
-      <DialogHeader>
+    <DialogContent className="flex max-h-[min(85dvh,48rem)] w-[calc(100vw-2rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-lg p-5 sm:p-6">
+      <DialogHeader className="shrink-0">
         <DialogTitle className="flex items-center gap-2">
-          <AppIcon className="size-5" />
+          <ArrowUpCircle
+            aria-hidden="true"
+            className="size-5 text-primary-text"
+          />
           {t("versionTitle")}
         </DialogTitle>
         <DialogDescription>{t("updateDescription")}</DialogDescription>
       </DialogHeader>
-      <div className="space-y-4 border-y py-4">
-        <div className="flex items-center justify-between gap-4 text-sm">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden border-y py-4">
+        <div className="flex shrink-0 items-center justify-between gap-4 text-sm">
           <span className="text-muted-foreground">{t("currentVersion")}</span>
           <span className="font-mono">
             {dialog.details.currentVersion
@@ -278,13 +306,17 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
         </div>
         <UpdateStatus update={update} dialog={dialog} />
         <UpdateProgress state={update.state} />
+        <UpdateRecoveryNotice update={update} />
         <TitleBarUpdateReleaseDetails
           update={visibleUpdate}
           details={dialog.details}
         />
       </div>
-      <div className="flex justify-end">
-        <UpdateAction update={update} dialog={dialog} />
+      <div className="mt-4 flex shrink-0 flex-col items-end gap-3 border-t pt-4 [&_button]:w-full [&_button]:min-w-36 [&_button]:justify-center sm:[&_button]:w-auto">
+        <UpdateTaskActions update={update} />
+        {update.state.status !== "waiting_for_tasks" && (
+          <UpdateAction update={update} dialog={dialog} />
+        )}
       </div>
     </DialogContent>
   )

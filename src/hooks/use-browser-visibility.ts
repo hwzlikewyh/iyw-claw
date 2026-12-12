@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useSyncExternalStore } from "react"
 import { browserApi } from "@/lib/browser-api"
 import { getShellTransport, isDesktop } from "@/lib/transport"
@@ -89,5 +90,6 @@ function subscribe(onChange: () => void) {
 }
 
 export function useBrowserVisibility(): boolean {
-  return useSyncExternalStore(subscribe, readBrowserVisibility, () => true)
+  const enabled = useSyncExternalStore(subscribe, readBrowserVisibility, () => true)
+  return useBrandVisibility()("browser") && enabled
 }

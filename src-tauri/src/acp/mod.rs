@@ -4,10 +4,12 @@ mod agent_image_input;
 mod agent_input;
 mod agent_input_capabilities;
 mod agent_input_control;
+mod agent_input_edit;
 mod agent_input_dispatch;
 mod agent_input_lifecycle;
 mod agent_input_native_turn;
 mod agent_input_resume;
+mod input_boundary;
 mod agent_input_worker;
 mod agent_input_worker_dispatch;
 mod agent_input_worker_force;
@@ -80,6 +82,8 @@ pub mod internal_bus;
 mod iyw_gateway_mcp;
 pub mod lifecycle;
 pub mod manager;
+#[cfg(feature = "tauri-runtime")]
+pub(crate) mod update_tasks;
 mod mcp_namespace;
 pub mod memory_turn;
 pub mod model_budget;
@@ -129,6 +133,7 @@ pub mod session_info;
 mod session_recovery;
 pub mod session_state;
 pub mod side_question;
+pub(crate) mod side_transcript;
 pub mod skill_package;
 pub mod skill_routing;
 pub(crate) mod skill_tree_hash;
@@ -140,6 +145,7 @@ pub mod transcript;
 pub mod trusted_agents;
 pub(crate) mod turn_output;
 pub(crate) mod turn_timing;
+pub(crate) mod permission_history;
 pub mod types;
 pub mod version_center;
 #[cfg(windows)]
@@ -156,7 +162,7 @@ pub use session_state::{LiveSessionSnapshot, SessionState};
 // Re-export the inner types of LiveSessionSnapshot for downstream consumers; not all are
 // directly named in Rust today (they ride along through the snapshot struct), so silence
 // dead-import warnings rather than dropping them.
-pub use agent_input::{AgentInputItem, AgentInputPayload, AgentInputStatus, AgentInputStrategy};
+pub use agent_input::{AgentInputChange, AgentInputItem, AgentInputPayload, AgentInputStatus, AgentInputStrategy, InputDelivery};
 #[allow(unused_imports)]
 pub use session_state::{
     LiveContentBlock, LiveMessage, PendingPermissionState, ToolCallOutput, ToolCallState,

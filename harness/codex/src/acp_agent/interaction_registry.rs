@@ -33,7 +33,7 @@ impl InteractionRegistry {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .iter()
-            .filter(|(_, request)| request.session == session)
+            .filter(|(_, request)| request.session == session && request.thread.as_deref().is_none_or(|thread| thread == session))
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {

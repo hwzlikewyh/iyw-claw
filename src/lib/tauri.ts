@@ -168,7 +168,7 @@ export async function acpCancel(connectionId: string): Promise<void> {
 export interface ForkResult {
   forkedSessionId: string
   originalSessionId: string
-  siblingConversationId: number
+  siblingConversationId?: number
 }
 
 export async function acpFork(
@@ -189,8 +189,11 @@ export async function acpRespondPermission(
   })
 }
 
-export async function acpDisconnect(connectionId: string): Promise<void> {
-  return invoke("acp_disconnect", { connectionId })
+export async function acpDisconnect(
+  connectionId: string,
+  source?: import("./api").DisconnectSource
+): Promise<void> {
+  return invoke("acp_disconnect", { connectionId, source })
 }
 
 export async function acpListConnections(): Promise<ConnectionInfo[]> {

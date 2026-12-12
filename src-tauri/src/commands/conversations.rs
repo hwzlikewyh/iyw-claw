@@ -27,6 +27,8 @@ use super::conversation_title::{self, ConversationTitleContext};
 
 mod pages;
 mod search;
+#[path = "conversation_prompt_receipts.rs"]
+mod prompt_receipts;
 pub(crate) use pages::list_conversations_page_core;
 #[cfg(feature = "tauri-runtime")]
 pub use pages::*;
@@ -566,7 +568,7 @@ pub async fn get_folder_conversation_core(
         .map_err(AppCommandError::from)?;
     let segment_specs =
         super::history_read::read(conn, conversation_id, || {
-            conversation_session_segment_service::list_for_conversation(conn, conversation_id)
+            conversation_session_segment_service::visible_history(conn, &summary)
         })
             .await
             .map_err(AppCommandError::from)?
@@ -576,7 +578,6 @@ pub async fn get_folder_conversation_core(
                     (
                         segment.id,
                         external_id,
-                        segment.history_mode == "full_fork",
                         segment.status == conversation_session_segment_service::STATUS_ACTIVE,
                     )
                 })
@@ -678,6 +679,9 @@ pub async fn get_folder_conversation_core(
         };
 
     strip_private_user_context(&mut turns);
+    if summary.agent_type == AgentType::ClaudeCode {
+        prompt_receipts::merge(conn, conversation_id, &mut turns).await?;
+    }
     parsed_title = parsed_title
         .map(|title| crate::user_memory::strip_user_context(&title))
         .filter(|title| !crate::acp::conversation_title_summary::is_private_title_candidate(title));
@@ -728,7 +732,7 @@ pub async fn get_folder_conversation_core(
 
 fn load_segmented_conversation(
     agent_type: AgentType,
-    segments: Vec<(i32, String, bool, bool)>,
+    segments: Vec<(i32, String, bool)>,
 ) -> Result<
     (
         Vec<MessageTurn>,
@@ -745,7 +749,7 @@ fn load_segmented_conversation(
     let mut stats = None;
     let mut title = None;
     let mut watermark = None;
-    for (segment_id, external_id, full_fork, active) in segments {
+    for (segment_id, external_id, active) in segments {
         let detail = match parser.get_conversation(&external_id) {
             Ok(detail) => detail,
             Err(crate::parsers::ParseError::ConversationNotFound(_)) if !active => {
@@ -758,10 +762,6 @@ fn load_segmented_conversation(
             }
             Err(error) => return Err(parse_error_to_app_error(error)),
         };
-        if full_fork {
-            turns.clear();
-            seen.clear();
-        }
         for turn in detail.turns {
             if seen.insert((segment_id, turn.id.clone())) {
                 turns.push(turn);
@@ -822,7 +822,7 @@ fn first_visible_user_title(turns: &[MessageTurn]) -> Option<String> {
 #[derive(PartialEq)]
 enum UserContentSig {
     Text(String),
-    Image { mime_type: String, data: String },
+    Image { mime_type: String, data: String, uri: Option<String> },
 }
 
 fn sig_from_user_message_blocks(
@@ -835,10 +835,11 @@ fn sig_from_user_message_blocks(
                 UserContentSig::Text(text.clone())
             }
             crate::acp::types::UserMessageBlock::Image {
-                data, mime_type, ..
+                data, mime_type, uri,
             } => UserContentSig::Image {
-                mime_type: mime_type.clone(),
+                mime_type: if data.is_empty() && uri.is_some() { String::new() } else { mime_type.clone() },
                 data: data.clone(),
+                uri: data.is_empty().then(|| uri.clone()).flatten(),
             },
         })
         .collect()
@@ -853,10 +854,11 @@ fn sig_from_turn_blocks(blocks: &[ContentBlock]) -> Option<Vec<UserContentSig>> 
         match b {
             ContentBlock::Text { text } => sig.push(UserContentSig::Text(text.clone())),
             ContentBlock::Image {
-                data, mime_type, ..
+                data, mime_type, uri,
             } => sig.push(UserContentSig::Image {
-                mime_type: mime_type.clone(),
+                mime_type: if data.is_empty() && uri.is_some() { String::new() } else { mime_type.clone() },
                 data: data.clone(),
+                uri: data.is_empty().then(|| uri.clone()).flatten(),
             }),
             _ => return None,
         }
@@ -1144,6 +1146,14 @@ pub async fn get_folder_conversation(
             "[conversation-history] detail request failed"
         );
     })
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn get_conversation_verifications(
+    db: tauri::State<'_, AppDatabase>, conversation_id: i32,
+) -> Result<Vec<serde_json::Value>, AppCommandError> {
+    Ok(crate::acp::side_transcript::verifications(&db.conn, conversation_id).await?)
 }
 
 pub struct ContextPrimerSource<'a> {

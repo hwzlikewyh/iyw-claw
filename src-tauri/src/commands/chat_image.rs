@@ -7,6 +7,8 @@ use serde::{Serialize, Deserialize};
 use crate::app_error::AppCommandError;
 
 mod prepare;
+#[cfg(feature = "tauri-runtime")]
+pub(crate) mod preview;
 mod storage;
 mod resource;
 pub(crate) mod formats;

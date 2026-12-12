@@ -45,6 +45,7 @@ import type {
 } from "@/lib/types"
 import { DeleteChannelDialog } from "./delete-channel-dialog"
 import { ArtifactNotificationSettings } from "./artifact-notification-settings"
+import { GroupAutoReplySetting } from "./group-auto-reply-setting"
 
 export function ChannelConnectedList({
   channels,
@@ -52,6 +53,7 @@ export function ChannelConnectedList({
   readiness,
   onReload,
   onEdit,
+  onSaved,
   onQrAuth,
   onViewRuntime,
 }: {
@@ -60,6 +62,7 @@ export function ChannelConnectedList({
   readiness: ChannelReadinessReport[]
   onReload: () => Promise<void>
   onEdit: (channel: ChatChannelInfo) => void
+  onSaved: (channel: ChatChannelInfo) => void
   onQrAuth: (channel: ChatChannelInfo) => void
   onViewRuntime: (channel: ChatChannelInfo) => void
 }) {
@@ -162,6 +165,9 @@ export function ChannelConnectedList({
                     </span>
                   )}
                 </div>
+                {channel.channel_type === "wecom_ai_bot" && (
+                  <GroupAutoReplySetting channel={channel} onSaved={onSaved} />
+                )}
               </div>
               <ArtifactNotificationSettings channelId={channel.id} />
               <div className="flex shrink-0 items-center justify-end gap-1.5">

@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import type { ReactNode } from "react"
 import { FileDiff, FolderOpen, Globe2, SquareTerminal } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -28,7 +29,7 @@ export function AuxPanelHome({
   const isChatMode = useIsActiveChatMode()
   const hasWorkspace = !!activeFolder && !isChatMode
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
       <h1 className="shrink-0 px-5 pt-5 text-base font-semibold">
         {pluginText("newTab")}
       </h1>
@@ -112,6 +113,7 @@ function ChangesHomeAction({ enabled }: { enabled: boolean }) {
 function TerminalHomeAction({ enabled }: { enabled: boolean }) {
   const t = useTranslations("Folder.auxPanel")
   const { isOpen, toggle } = useTerminalContext()
+  if (!useBrandVisibility()("terminal")) return null
   return (
     <HomeAction
       label={t("openTerminal")}

@@ -67,7 +67,7 @@ fn upstream_details(input: &UpstreamFailure<'_>) -> Value {
         .as_str()
         .and_then(identifier)
         .unwrap_or_else(|| "upstream_status_error".into());
-    let message = ["message", "msg", "reason"]
+    let message = ["message", "msg", "reason", "detail"]
         .iter()
         .find_map(|key| error.get(*key).and_then(Value::as_str))
         .map(|value| safe_message(value, input.token));
@@ -117,6 +117,8 @@ fn can_retry(input: &UpstreamFailure<'_>, code: &str, stage: &str) -> bool {
         "invalid_api_key"
             | "insufficient_quota"
             | "insufficient_balance"
+            | "insufficient_points"
+            | "points_quota_exceeded"
             | "permission_denied"
             | "points_balance_unavailable"
             | "points_auth_rejected"
@@ -127,6 +129,7 @@ fn can_retry(input: &UpstreamFailure<'_>, code: &str, stage: &str) -> bool {
     input.source == "fusion"
         && execution_status(input, code) != "unknown"
         && (matches!(input.status, 429 | 503)
+            || (input.status == 404 && input.payload == &json!({"detail": "Not Found"}))
             || matches!(stage, "output_download" | "output_persist")
             || matches!(
                 code,
@@ -138,7 +141,25 @@ fn execution_status(input: &UpstreamFailure<'_>, code: &str) -> &'static str {
     if input.source == "catalog" {
         return "not_started";
     }
-    if input.source != "fusion" || matches!(code, "upstream_failed" | "upstream_wait_canceled") {
+    if input.source == "fusion"
+        && matches!(
+            code,
+            "insufficient_points" | "points_quota_exceeded" | "points_balance_unavailable"
+        )
+    {
+        return "not_started";
+    }
+    if input.source != "fusion"
+        || matches!(
+            code,
+            "upstream_failed"
+                | "upstream_wait_canceled"
+                | "EXECUTION_UNKNOWN"
+                | "cloud_gateway_timeout"
+                | "cloud_gateway_transport"
+                | "local_gateway_unavailable"
+        )
+    {
         return "unknown";
     }
     "failed"
@@ -146,6 +167,9 @@ fn execution_status(input: &UpstreamFailure<'_>, code: &str) -> &'static str {
 
 fn failure_stage(code: &str) -> &'static str {
     match code {
+        "insufficient_points" | "points_quota_exceeded" | "points_balance_unavailable" => {
+            "admission"
+        }
         "upstream_image_download_failed" => "output_download",
         "image_persist_failed" | "image_storage_unavailable" => "output_persist",
         _ => "upstream",

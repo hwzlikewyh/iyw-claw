@@ -52,9 +52,42 @@ impl UsageSnapshot {
 #[derive(Default)]
 pub(super) struct UsageTracker {
     previous: Option<UsageSnapshot>,
+    own_start: Option<u64>,
 }
 
 impl UsageTracker {
+    /// 分叉与子线程的累计计数可能承接父历史。只使用原生元数据明确给出的边界。
+    pub(super) fn set_thread_boundary(&mut self, meta: &Value) {
+        let fork = meta.get("forked_from_id").and_then(Value::as_str);
+        let fork_start = fork.and_then(|parent| {
+            meta["forked_from_ordinal_exclusive"].as_u64().or_else(|| {
+                let base = &meta["history_base"];
+                (base["thread_id"].as_str() == Some(parent))
+                    .then(|| base["end_ordinal_exclusive"].as_u64())
+                    .flatten()
+            })
+        });
+        self.own_start = fork_start.max(meta["subagent_history_start_ordinal"].as_u64());
+    }
+
+    pub(super) fn has_boundary(&self) -> bool {
+        self.own_start.is_some()
+    }
+
+    pub(super) fn observe_record(&mut self, record: &Value, info: &Value) -> Option<TurnUsage> {
+        if let Some(start) = self.own_start {
+            let ordinal = record.get("ordinal").and_then(Value::as_u64)?;
+            if ordinal < start || (self.previous.is_none() && !info["last_token_usage"].is_object())
+            {
+                if let Some(total) = info.get("total_token_usage").and_then(UsageSnapshot::parse) {
+                    self.previous = Some(total);
+                }
+                return None;
+            }
+        }
+        self.observe(info)
+    }
+
     pub(super) fn observe(&mut self, info: &Value) -> Option<TurnUsage> {
         let last = info.get("last_token_usage").and_then(UsageSnapshot::parse);
         let Some(total) = info.get("total_token_usage").and_then(UsageSnapshot::parse) else {
@@ -69,6 +102,44 @@ impl UsageTracker {
             _ => last.unwrap_or(total),
         };
         delta.normalized()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ChildUsage {
+    verified: bool,
+    meter: UsageTracker,
+    pub(super) tokens: Option<u64>,
+}
+
+impl ChildUsage {
+    pub(super) fn observe(&mut self, record: &Value, identity: (&str, &str)) {
+        let (child, parent) = identity;
+        let payload = &record["payload"];
+        if record["type"] == "session_meta" && payload["id"].as_str() == Some(child) {
+            let declared = payload["parent_thread_id"].as_str().or_else(|| {
+                payload
+                    .pointer("/source/subagent/thread_spawn/parent_thread_id")?
+                    .as_str()
+            });
+            self.meter.set_thread_boundary(payload);
+            // 早期 fork 把父记录原样复制进来，缺少分界时无法判定哪些属于子线程。
+            self.verified = declared == Some(parent)
+                && (payload["forked_from_id"].is_null() || self.meter.has_boundary());
+        }
+        if !self.verified || record["type"] != "event_msg" || payload["type"] != "token_count" {
+            return;
+        }
+        if let Some(usage) = self.meter.observe_record(record, &payload["info"]) {
+            let total = self
+                .tokens
+                .unwrap_or(0)
+                .saturating_add(usage.input_tokens)
+                .saturating_add(usage.output_tokens)
+                .saturating_add(usage.cache_read_input_tokens)
+                .saturating_add(usage.cache_creation_input_tokens);
+            self.tokens = Some(total);
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 import { mergeAttributes, Node, type JSONContent } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
+import { fusionFileId } from "@/lib/fusion-file-reference"
 
 import { referenceToMarkdown } from "../reference-text"
 import {
@@ -27,6 +28,7 @@ const ALLOWED_URI_SCHEMES = ["file:", "iyw-claw:"]
 /** Keep a parsed reference URI only if it uses a scheme the composer emits. */
 function parseUri(raw: string | null): string | null {
   if (!raw) return null
+  if (fusionFileId(raw)) return raw
   const lower = raw.toLowerCase()
   return ALLOWED_URI_SCHEMES.some((scheme) => lower.startsWith(scheme))
     ? raw

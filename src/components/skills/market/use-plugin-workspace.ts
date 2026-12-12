@@ -1,37 +1,38 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import { useTranslations } from "next-intl"
 import { useTabStore } from "@/contexts/tab-context"
-import { prepareConnectorConversation } from "@/lib/conversation-connectors"
+import { useState, useSyncExternalStore } from "react"
+import { toErrorMessage } from "@/lib/app-error"
+import {
+  draftPluginContext,
+  onDraftPluginContextChanged,
+  prepareDraftPluginContext,
+} from "@/lib/plugin-draft-context"
 
+// 未发送的草稿只准备插件临时工作区，不创建会话记录。
 export function usePluginWorkspace(tabId: string | null) {
-  const t = useTranslations("PluginPreparation")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const alive = useRef(true)
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
+  const contextId = useSyncExternalStore(
+    onDraftPluginContextChanged,
+    () => (tabId ? (draftPluginContext(tabId)?.id ?? null) : null),
+    () => null
+  )
   const bind = async () => {
-    if (!tabId || busy) return
+    if (!tabId || busy) return null
+    const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
+    if (!tab) return null
+    if (tab.conversationId != null) return tab.conversationId
     setBusy(true)
     setError("")
     try {
-      const prepared = await prepareConnectorConversation(
-        tabId,
-        t("newConversation")
-      )
-      if (alive.current && useTabStore.getState().activeTabId === tabId)
-        prepared.bind()
+      return await prepareDraftPluginContext(tabId)
     } catch (cause) {
-      if (alive.current) setError(String(cause))
+      setError(toErrorMessage(cause))
+      return null
     } finally {
-      if (alive.current) setBusy(false)
+      setBusy(false)
     }
   }
-  return { busy, error, bind }
+  return { busy, error, bind, contextId }
 }

@@ -7,7 +7,6 @@ use codex_prompts::ResolvedModelMessages;
 use codex_prompts::ResolvedMultiAgentMessages;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 
@@ -21,15 +20,18 @@ const DELEGATION_USAGE_HINT: &str = r#"Delegation workflow:
 - Children perform focused checks permitted by the repository; the parent performs necessary final checks once after integration. Do not duplicate full builds or override repository test restrictions.
 - Call `wait_agent` only when progress depends on an unfinished child and no independent work remains. A timeout is not an agent failure.
 "#;
+const HOSTED_MULTI_AGENT_SKILL_GUIDANCE: &str = "Before calling any multi-agent tool, read the full multi-agent skill using its listed package locator. Skip the read only if the full skill text is already in your current context. If the read fails, make note of the blocker.";
 
 pub(super) fn usage_hint_text(step_context: &StepContext) -> Option<MultiAgentRoleInstructions> {
     let turn_context = step_context.turn.as_ref();
-    if turn_context.multi_agent_version != MultiAgentVersion::V2 {
+    if !turn_context.multi_agent_version.uses_v2_runtime() {
         return None;
     }
 
-    let multi_agent_messages =
-        ResolvedModelMessages::from_model(&step_context.settings.model_info).multi_agent();
+    let multi_agent_messages = ResolvedMultiAgentMessages::for_roles(
+        turn_context.multi_agent_version,
+        Some(&step_context.settings.model_info),
+    );
     let snapshot = resolve_usage_hints(
         &turn_context.config.multi_agent_v2,
         multi_agent_messages,
@@ -63,9 +65,14 @@ pub(crate) fn resolve_usage_hints(
         if base.is_empty() {
             return None;
         }
+        if config.disable_native_tools {
+            return Some(MultiAgentRoleInstructions::concurrency_only(
+                config.max_concurrent_threads_per_session,
+            ));
+        }
         Some(MultiAgentRoleInstructions::Composed {
+            version: multi_agent_messages.role_version,
             base: format!("{base}\n\n{DELEGATION_USAGE_HINT}"),
-            marked: message.catalog_override().is_some(),
             omit_update_plan_instructions,
             max_concurrency: config.max_concurrent_threads_per_session,
             wait_agent_enabled: config.wait_agent_enabled,
@@ -88,15 +95,18 @@ pub(crate) fn resolve_usage_hints(
 pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<MultiAgentMode> {
     let turn_context = step_context.turn.as_ref();
     let settings = &step_context.settings;
-    if turn_context.multi_agent_version != MultiAgentVersion::V2 {
+    if !turn_context.multi_agent_version.uses_v2_runtime() {
         return None;
     }
 
-    let multi_agent_messages =
-        ResolvedModelMessages::from_model(&settings.model_info).multi_agent();
-    let hint = turn_context
-        .config
-        .multi_agent_v2
+    let config = &turn_context.config.multi_agent_v2;
+    let model_messages = if config.disable_native_tools {
+        ResolvedModelMessages::bundled()
+    } else {
+        ResolvedModelMessages::from_model(&settings.model_info)
+    };
+    let multi_agent_messages = model_messages.multi_agent();
+    let hint = config
         .multi_agent_mode_hint_text
         .as_deref()
         .or(multi_agent_messages.hint);
@@ -112,9 +122,18 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
                         MultiAgentMode::ExplicitRequestOnly,
                     )
                 };
-            match message {
-                ResolvedMessage::Catalog(text) => MultiAgentMode::Custom(text.to_owned()),
-                ResolvedMessage::Bundled(_) => builtin,
+            if config.disable_native_tools {
+                let policy = message
+                    .text()
+                    .replace("collaboration tools", "multi-agent tools");
+                MultiAgentMode::Custom(format!(
+                    "\n{policy}\n\n{HOSTED_MULTI_AGENT_SKILL_GUIDANCE}\n"
+                ))
+            } else {
+                match message {
+                    ResolvedMessage::Catalog(text) => MultiAgentMode::Custom(text.to_owned()),
+                    ResolvedMessage::Bundled(_) => builtin,
+                }
             }
         }
     };

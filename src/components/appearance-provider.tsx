@@ -1,6 +1,12 @@
 "use client"
 
-import { createContext, useCallback, useEffect, useState } from "react"
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react"
 import {
   THEME_COLORS,
   DEFAULT_THEME_COLOR,
@@ -152,17 +158,17 @@ export function AppearanceProvider({
 }: {
   children: React.ReactNode
 }) {
-  // 初始值从 DOM 读取（appearance-script.ts 在 hydration 前已经写好），
-  // 而不是从 localStorage 读 —— 避免 SSR 与 CSR 不一致导致的双闪烁。
+  // 预水合脚本负责首帧；挂载时也要能从已保存的偏好恢复整棵 DOM 的主题。
   const [themeColor, setThemeColorState] = useState<ThemeColor>(() => {
     if (typeof document === "undefined") return DEFAULT_THEME_COLOR
-    const attr = document.documentElement.getAttribute(
-      "data-theme"
-    ) as ThemeColor | null
-    return attr && (THEME_COLORS as readonly string[]).includes(attr)
-      ? attr
+    const color = readStored(STORAGE_KEY_THEME_COLOR)
+    return color && (THEME_COLORS as readonly string[]).includes(color)
+      ? (color as ThemeColor)
       : DEFAULT_THEME_COLOR
   })
+  useLayoutEffect(() => {
+    document.documentElement.setAttribute("data-theme", themeColor)
+  }, [themeColor])
 
   const [zoomLevel, setZoomLevelState] = useState<ZoomLevel>(() => {
     if (typeof document === "undefined") return DEFAULT_ZOOM_LEVEL
@@ -214,7 +220,6 @@ export function AppearanceProvider({
 
   const setThemeColor = useCallback((color: ThemeColor) => {
     setThemeColorState(color)
-    document.documentElement.setAttribute("data-theme", color)
     persist(STORAGE_KEY_THEME_COLOR, color)
   }, [])
 
@@ -353,7 +358,6 @@ export function AppearanceProvider({
         const color = e.newValue as ThemeColor
         if ((THEME_COLORS as readonly string[]).includes(color)) {
           setThemeColorState(color)
-          document.documentElement.setAttribute("data-theme", color)
         }
       }
       if (e.key === STORAGE_KEY_ZOOM_LEVEL && e.newValue) {

@@ -20,6 +20,7 @@ interface TaskInspection {
 
 type TaskState = ReturnType<typeof useRuntimeTasks>
 interface PresentationState extends TaskState {
+  canManageChildren: boolean
   contextKey?: string
   connectionId: string | null
   conversationId: number | null
@@ -38,8 +39,10 @@ export function ConversationPresentationProvider({
   conversationId = null,
   status,
   awaitingInput,
+  canManageChildren = false,
 }: {
   children: ReactNode
+  canManageChildren?: boolean
   contextKey?: string
   connectionId?: string | null
   conversationId?: number | null
@@ -55,6 +58,7 @@ export function ConversationPresentationProvider({
   const value = useMemo(
     () => ({
       ...state,
+      canManageChildren,
       contextKey,
       connectionId,
       conversationId,
@@ -64,6 +68,7 @@ export function ConversationPresentationProvider({
     }),
     [
       state,
+      canManageChildren,
       contextKey,
       connectionId,
       conversationId,

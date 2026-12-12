@@ -18,6 +18,7 @@ pub(super) enum ImageFormat {
 }
 
 pub(super) struct ImageSlot {
+    pub file: Option<super::file_input::FileInput>,
     pub encoded: Range<u64>,
     pub replace: Range<u64>,
     pub mime: Option<String>,
@@ -52,6 +53,7 @@ pub(super) struct Parser {
     pub offset: u64,
     result: Scan,
     editing: bool,
+    normalize_edits: bool,
     prepare: bool,
 }
 
@@ -60,7 +62,8 @@ pub(super) fn scan(reader: Box<dyn Read + Send>, path: &str) -> Result<Scan, Gat
         input: BufReader::with_capacity(IO_BUFFER_BYTES, reader),
         offset: 0,
         result: Scan::default(),
-        editing: path.ends_with("/images/edits"),
+        editing: path.ends_with("/images/edits") || path.ends_with("/images/generations"),
+        normalize_edits: path.ends_with("/images/edits"),
         prepare: path.ends_with("/images/input/prepare"),
     };
     parser.value(0, "root", true)?;
@@ -68,7 +71,7 @@ pub(super) fn scan(reader: Box<dyn Read + Send>, path: &str) -> Result<Scan, Gat
     if parser.peek()?.is_some() {
         return Err(GatewayError::input("Invalid JSON request"));
     }
-    if parser.editing && !parser.result.has_edit_sources {
+    if path.ends_with("/images/edits") && !parser.result.has_edit_sources {
         return Err(GatewayError::input(
             "Image edits require at least one source image",
         ));
@@ -105,7 +108,7 @@ impl Parser {
         }
         self.whitespace()?;
         match self.peek()? {
-            Some(b'"') => self.string_value(key, active),
+            Some(b'"') => self.string_value(key, active, depth),
             Some(b'{') => self.object(depth, key, active),
             Some(b'[') => self.array(depth, key, active),
             Some(_) => self.scalar(),
@@ -113,10 +116,15 @@ impl Parser {
         }
     }
 
-    fn string_value(&mut self, key: &str, active: bool) -> Result<Value, GatewayError> {
+    fn string_value(&mut self, key: &str, active: bool, depth: usize) -> Result<Value, GatewayError> {
         let value = self.string()?;
+        let scalar_image = self.editing && match key {
+            "images" | "reference_images" => depth == 2,
+            "image" | "image_url" | "mask" => depth == 1,
+            _ => false,
+        };
         if active {
-            if let Some(slot) = super::json_image::string_slot(&value, key, self.editing) {
+            if let Some(slot) = super::json_image::string_slot(&value, key, scalar_image) {
                 self.add_image(slot)?;
             }
         }
@@ -132,7 +140,7 @@ impl Parser {
         }
         loop {
             let item = self.value(depth + 1, key, active)?;
-            if self.editing && depth == 1 && key == "images" {
+            if self.normalize_edits && depth == 1 && matches!(key, "images" | "reference_images") {
                 self.result.record_edit_input(&item, false)?;
             }
             self.whitespace()?;
@@ -187,8 +195,12 @@ impl Parser {
         }
         object.span = start..self.offset;
         self.record_object(&object, (depth, parent, active), first_image)?;
-        let edit_item = self.editing && matches!((depth, parent), (2, "images") | (1, "mask"));
-        if !edit_item && !matches!(parent, "source" | "image_url") {
+        let edit_item = self.editing
+            && matches!(
+                (depth, parent),
+                (2, "images" | "reference_images") | (1, "mask" | "image" | "image_url")
+            );
+        if !edit_item && !matches!(parent, "source" | "image_url" | "input_audio" | "file") {
             object.fields.clear();
         }
         Ok(object)
@@ -210,7 +222,11 @@ impl Parser {
             self.result.operation = object.text("operation").unwrap_or_default().to_owned();
         }
         if active || self.prepare && depth == 0 {
-            let editing = self.editing && matches!(parent, "images" | "mask");
+            let editing = self.editing
+                && matches!(
+                    parent,
+                    "images" | "mask" | "image" | "image_url" | "reference_images"
+                );
             if let Some(slot) =
                 super::json_image::slot(&object, editing, self.prepare && depth == 0)
             {
@@ -258,9 +274,17 @@ impl Parser {
             return Err(GatewayError::input("Invalid JSON object"));
         }
         let child_active = active && super::json_image::container(&key)
-            || depth == 0 && self.editing && matches!(key.as_str(), "images" | "mask");
+            || depth == 0
+                && self.editing
+                && matches!(
+                    key.as_str(),
+                    "images" | "mask" | "image" | "image_url" | "reference_images"
+                );
         let mut value = self.value(depth + 1, &key, child_active)?;
-        if self.editing && depth == 0 && key == "mask" {
+        if self.normalize_edits
+            && depth == 0
+            && matches!(key.as_str(), "mask" | "image" | "image_url")
+        {
             self.result.record_edit_input(&value, true)?;
         }
         value.key_span = Some(field_start..key_end);
@@ -282,6 +306,11 @@ impl Parser {
             "url",
             "image_url",
             "file_id",
+            "file_data",
+            "filename",
+            "file",
+            "input_audio",
+            "format",
             "source",
         ]
         .contains(&key.as_str())

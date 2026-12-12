@@ -164,7 +164,7 @@ fn collect_image_reference(image: &ImageReference, ids: &mut Vec<String>) {
     }
 }
 
-fn valid_image_id(id: &str) -> bool {
+pub(super) fn valid_image_id(id: &str) -> bool {
     let Some(parts) = id.strip_prefix(IMAGE_ID_PREFIX) else {
         return false;
     };

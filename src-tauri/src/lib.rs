@@ -9,6 +9,7 @@ pub use acp::{
 pub use network::proxy::init_proxy_from_db;
 mod app_error;
 pub mod app_state;
+pub mod brand;
 pub mod automation;
 pub mod browser;
 pub mod chat_channel;
@@ -26,6 +27,8 @@ mod desktop_startup_gate;
 pub mod display_assets;
 #[path = "../distribution-platform.rs"]
 mod distribution_platform;
+#[path = "../system-compatibility.rs"]
+mod system_compatibility;
 pub mod git_credential;
 pub mod git_repo;
 pub mod github_mirror;
@@ -38,11 +41,9 @@ pub mod models;
 pub mod native_page;
 mod network;
 pub mod office_watch;
+pub mod office_embedded;
 pub mod parsers;
 pub mod paths;
-pub mod pet_sessions;
-pub mod pet_state_mapper;
-pub mod pets;
 pub mod plugin_runtime;
 #[cfg(feature = "tauri-runtime")]
 pub mod preferences;
@@ -68,6 +69,8 @@ pub mod web;
 mod webview_memory;
 #[cfg(feature = "tauri-runtime")]
 mod webview_permissions;
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+mod webview_recovery;
 pub mod wecom_ai;
 #[cfg(target_os = "windows")]
 mod windows_file_clipboard;
@@ -135,6 +138,26 @@ mod tauri_app {
             "index.html"
         };
         tauri::WebviewUrl::App(path.into())
+    }
+
+    #[cfg(target_os = "windows")]
+    fn set_app_user_model_id() {
+        let app_id = crate::brand::identifier()
+            .encode_utf16()
+            .chain([0])
+            .collect::<Vec<_>>();
+        // SAFETY: app_id is NUL-terminated and remains alive for this call.
+        let result = unsafe {
+            windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr())
+        };
+        if result < 0 {
+            tracing::warn!(
+                target: "iyw_claw_startup",
+                identifier = crate::brand::identifier(),
+                hresult = result,
+                "failed to set Windows AppUserModelID"
+            );
+        }
     }
 
     fn summarize_web_auto_start_error(err: &crate::app_error::AppCommandError) -> String {
@@ -205,6 +228,10 @@ mod tauri_app {
 
     #[cfg_attr(mobile, tauri::mobile_entry_point)]
     pub fn run() {
+        if let Err(error) = crate::brand::initialize() {
+            crate::logging::emergency::write_event("brand_configuration", "error", "startup", Some(error));
+            return;
+        }
         crate::logging::emergency::install_panic_hook();
 
         // Resolve the installed product root before logging so the first
@@ -221,10 +248,16 @@ mod tauri_app {
         let logging_stage = crate::logging::emergency::StartupStage::new("logging-init");
         let _log_guard = crate::logging::init::init_desktop();
         logging_stage.complete();
+
+        #[cfg(target_os = "windows")]
+        set_app_user_model_id();
+
         tracing::info!(
             target: "iyw_claw_startup",
             event = "process_context",
             app_version = env!("CARGO_PKG_VERSION"),
+            brand_id = crate::brand::id(),
+            app_identifier = crate::brand::identifier(),
             pid = std::process::id(),
             os = std::env::consts::OS,
             arch = std::env::consts::ARCH,
@@ -305,12 +338,15 @@ mod tauri_app {
             }
         }));
 
+        let builder = builder.plugin(crate::brand::plugin());
+        #[cfg(target_os = "windows")]
+        let builder = builder.plugin(crate::webview_recovery::plugin());
         let builder = builder.plugin(tauri_plugin_deep_link::init());
         let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
-        let builder = builder.plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--from-autostart"]),
-        ));
+        let autostart = tauri_plugin_autostart::Builder::new().arg("--from-autostart");
+        let autostart = if crate::brand::id() == "iyw" { autostart }
+            else { autostart.app_name(crate::brand::credential_service()) };
+        let builder = builder.plugin(autostart.build());
 
         let build_stage = crate::logging::emergency::StartupStage::new("tauri-build");
         let builder = builder
@@ -349,6 +385,7 @@ mod tauri_app {
             .manage(crate::webview_memory::MainWebviewMemoryController::default())
             .manage(windows::SettingsWindowState::new())
             .manage(windows::conversation_window::ConversationWindowState::default())
+            .manage(windows::plugin_window::PluginWindowState::default())
             .manage(windows::CommitWindowState::new())
             .manage(windows::MergeWindowState::new())
             .manage(web::WebServerState::new())
@@ -393,7 +430,7 @@ mod tauri_app {
 
                 // Unify the data root across every consumer:
                 //   * SQLite database (initialised below)
-                //   * `paths::iyw_claw_uploads_root` / `iyw_claw_pets_root`
+                //   * `paths::iyw_claw_uploads_root`
                 //   * `AppState.data_dir` and every desktop command
                 //     that injects a git credential helper / askpass
                 //     into a subprocess (terminal, ACP, folder ops)
@@ -474,10 +511,10 @@ mod tauri_app {
                 }
 
                 // `IYW_CLAW_HOME` overrides `IYW_CLAW_DATA_DIR` inside
-                // `paths::iyw_claw_uploads_root` / `iyw_claw_pets_root` for
+                // `paths::iyw_claw_uploads_root` for
                 // backwards-compatibility with the legacy `~/.iyw-claw/`
                 // layout. If both are set and point at different roots,
-                // uploads/pets land on `IYW_CLAW_HOME` while the database
+                // uploads land on `IYW_CLAW_HOME` while the database
                 // lands on `IYW_CLAW_DATA_DIR` — a silent split. The
                 // backup story here is "loud warning, no automatic
                 // override": the operator likely meant one of them, but
@@ -487,7 +524,7 @@ mod tauri_app {
                     if home_path != effective_data_dir {
                         tracing::warn!(
                             "[paths][WARN] IYW_CLAW_HOME ({}) and IYW_CLAW_DATA_DIR ({}) point at different roots. \
-                             Uploads/pets follow IYW_CLAW_HOME; the database follows IYW_CLAW_DATA_DIR. \
+                             Uploads follow IYW_CLAW_HOME; the database follows IYW_CLAW_DATA_DIR. \
                              Unset one or align them to avoid split state.",
                             home_path.display(),
                             effective_data_dir.display()
@@ -718,6 +755,8 @@ mod tauri_app {
                         .clone(),
                 );
 
+                // 窗口创建前的同步准备此前没有阶段埋点，耗时波动无法归因。
+                let tray_stage = crate::logging::emergency::StartupStage::new("appearance-and-tray");
                 // Logging phase 2/3: override the default level from the
                 // persisted `logging.level` now that the DB is open, then wire
                 // the emitter so the Logs viewer's live tail (`logs://appended`)
@@ -759,6 +798,7 @@ mod tauri_app {
                 ) {
                     tracing::error!("[Tray] failed to install tray icon: {err}");
                 }
+                tray_stage.complete();
 
                 // Sweep stale ACP binary cache trash (rename-aside fallback
                 // artifacts). Detached OS thread: cannot block startup, panics
@@ -895,7 +935,9 @@ mod tauri_app {
                 // states so commands (Tauri + web) can resolve them by type.
                 // MUST run before the LifecycleSubscriber spawn below so the
                 // broker handle is available to it.
+                let computer_stage = crate::logging::emergency::StartupStage::new("computer-runtime");
                 crate::computer::bootstrap::start_desktop(app.handle(), &app.state::<db::AppDatabase>().conn);
+                computer_stage.complete();
                 let broker_for_lifecycle = {
                     let cm_state = app.state::<ConnectionManager>();
                     let db_conn = app.state::<db::AppDatabase>().conn.clone();
@@ -1041,7 +1083,11 @@ mod tauri_app {
                         ),
                     );
                     match tauri::async_runtime::block_on(
-                        crate::acp::builtin_mcp::BuiltinMcpService::start(listener, db_conn.clone()),
+                        crate::acp::builtin_mcp::BuiltinMcpService::start(
+                            listener,
+                            db_conn.clone(),
+                            cm_state.clone_ref(),
+                        ),
                     ) {
                         Ok(service) => {
                             cm_state.install_builtin_mcp(service.client());
@@ -1222,7 +1268,7 @@ mod tauri_app {
                             "resolved initial main window visibility"
                         );
                         let builder = tauri::WebviewWindowBuilder::new(app, "main", url)
-                            .title("iyw-claw")
+                            .title(crate::brand::name())
                             .inner_size(1260.0, 860.0)
                             .min_inner_size(400.0, 600.0)
                             .visible(!hide_for_autostart);
@@ -1478,6 +1524,7 @@ mod tauri_app {
                 conversations::import_local_conversations,
                 conversations::get_folder_conversation,
                 crate::commands::conversation_share::conversation_share_action,
+                conversations::get_conversation_verifications,
                 conversations::get_conversation_context_primer,
                 conversations::get_conversation_continuation_primer,
                 conversations::list_folders,
@@ -1496,6 +1543,7 @@ mod tauri_app {
                 crate::commands::native_share::native_share_register,
                 chat_attachment_commands::stage_chat_attachment_bytes,
                 chat_image_commands::prepare_chat_image,
+                crate::commands::conversation_file::prepare_conversation_file,
                 conversations::update_conversation_status,
                 conversations::update_conversation_model,
                 conversations::update_conversation_title,
@@ -1598,6 +1646,8 @@ mod tauri_app {
                 windows::conversation_window::ready_conversation_window,
                 windows::conversation_window::commit_conversation_window,
                 windows::conversation_window::finish_conversation_window,
+                windows::plugin_window::open_plugin_panel_window,
+                windows::plugin_window::plugin_panel_window_ready,
                 windows::open_merge_window,
                 windows::open_stash_window,
                 windows::open_push_window,
@@ -1630,9 +1680,13 @@ mod tauri_app {
                 windows::update_appearance_mode,
                 windows::set_tray_locale,
                 windows::refresh_tray_menu_command,
+                crate::brand::policy::refresh_brand_policy,
+                crate::brand::policy::current_brand_policy,
+                app_update_commands::report_update_display,
                 app_update_commands::app_update_state,
                 app_update_commands::report_app_update_safety,
                 app_update_commands::check_app_update,
+                app_update_commands::get_app_release_history,
                 app_update_commands::get_app_update_preferences,
                 app_update_commands::update_app_update_preferences,
                 app_update_commands::skip_app_update,
@@ -1646,6 +1700,7 @@ mod tauri_app {
                 skill_market_commands::skill_market_detail,
                 skill_market_commands::skill_market_list_versions,
                 skill_market_commands::skill_market_publish,
+                skill_market_commands::skill_market_check_publication,
                 skill_market_commands::skill_market_add_version,
                 skill_market_commands::skill_market_update_metadata,
                 skill_market_commands::skill_market_delete,
@@ -1656,6 +1711,8 @@ mod tauri_app {
                 plugin_apps_commands::plugin_app_catalog,
                 plugin_apps_commands::plugin_app_sync,
                 plugin_apps_commands::plugin_app_launch,
+                plugin_apps_commands::plugin_app_draft,
+                plugin_apps_commands::plugin_openfilm_studio,
                 plugin_apps_commands::plugin_app_message,
                 plugin_apps_commands::plugin_app_teardown,
                 scenarios_commands::scenarios_catalog,
@@ -1695,6 +1752,8 @@ mod tauri_app {
                 crate::commands::intelligent_ui::read_intelligent_ui_states,
                 crate::commands::intelligent_ui::save_intelligent_ui_state,
                 system_settings::get_system_proxy_settings,
+                crate::commands::network_diagnostics::desktop::inspect_desktop_network,
+                crate::commands::network_diagnostics::host::inspect_request_host,
                 crate::commands::network_diagnostics::get_network_traffic,
                 crate::commands::network_diagnostics::measure_network_speed,
                 system_settings::update_system_proxy_settings,
@@ -1723,8 +1782,10 @@ mod tauri_app {
                 logging_commands::get_recent_logs,
                 logging_commands::list_log_files,
                 logging_commands::open_logs_dir,
+                crate::commands::frontend_log::report_frontend_event,
                 crate::commands::log_report::get_log_report_context,
                 crate::commands::log_report::submit_log_report,
+                delegation_commands::resume::resume_delegation,
                 delegation_commands::get_delegation_settings,
                 delegation_commands::set_delegation_settings,
                 agent_concurrency_commands::get_agent_concurrency_settings,
@@ -1739,6 +1800,7 @@ mod tauri_app {
                 agent_input_commands::retry_agent_input,
                 agent_input_commands::reorder_agent_inputs,
                 agent_input_commands::force_agent_inputs_through,
+                crate::commands::agent_input_edit::revise_agent_input,
                 agent_input_commands::resume_agent_inputs,
                 question_commands::get_question_settings,
                 question_commands::set_question_settings,
@@ -1817,6 +1879,7 @@ mod tauri_app {
                 crate::commands::runtime_tasks::acp_runtime_task_detail,
                 crate::commands::runtime_tasks::acp_control_runtime_task,
                 acp_commands::acp_fork,
+                acp_commands::list_permission_decisions,
                 acp_commands::acp_side_question,
                 acp_commands::acp_respond_permission,
                 acp_commands::acp_answer_question,
@@ -2008,6 +2071,7 @@ mod tauri_app {
                 file_io::save_text_file,
                 file_io::open_local_path,
                 remote_image_commands::fetch_remote_image,
+                chat_image_commands::preview::read_chat_image_preview,
                 display_asset_commands::read_display_asset,
                 browser_commands::browser_get_state,
                 browser_commands::browser_set_visibility,
@@ -2109,7 +2173,7 @@ mod tauri_app {
                 web::update_web_service_config,
                 web::probe_web_service_port,
             ])
-            .build(tauri::generate_context!());
+            .build(crate::brand::configure(tauri::generate_context!()));
         let app = match app {
             Ok(app) => {
                 build_stage.complete();

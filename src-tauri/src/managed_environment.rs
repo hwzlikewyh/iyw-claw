@@ -10,6 +10,7 @@ mod snapshot;
 mod status;
 mod verification;
 mod verification_cache;
+mod verification_store;
 
 static WRITER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -21,6 +22,9 @@ pub async fn lock_writer() -> tokio::sync::MutexGuard<'static, ()> {
 }
 
 pub fn components_need_repair(report: &ManagedEnvironmentStatusReport) -> bool {
+    if crate::distribution_platform::TARGET == "windows7" {
+        return false;
+    }
     #[cfg(feature = "tauri-runtime")]
     let browser_enabled = crate::preferences::load().full_browser_enabled;
     #[cfg(not(feature = "tauri-runtime"))]
@@ -36,6 +40,9 @@ pub fn components_need_repair(report: &ManagedEnvironmentStatusReport) -> bool {
 }
 
 fn core_components_need_repair(report: &ManagedEnvironmentStatusReport) -> bool {
+    if crate::distribution_platform::TARGET == "windows7" {
+        return false;
+    }
     ["node", "git", "uv"].iter().any(|component_id| {
         report
             .components
@@ -62,6 +69,8 @@ struct Snapshot {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ManagedComponent {
+    #[serde(default)]
+    min_os_version: String,
     component_id: String,
     component_kind: String,
     version: String,
@@ -110,6 +119,7 @@ pub fn component_root(component: &str) -> Option<PathBuf> {
         .iter()
         .find(|item| item.component_id == component)?;
     let path = snapshot::component_path(&root, &component.relative_path)?;
+    crate::system_compatibility::require_macos(&component.min_os_version).ok()?;
     path.is_dir().then_some(path)
 }
 
@@ -128,7 +138,7 @@ pub fn tool_entrypoint(name: &str) -> Option<PathBuf> {
         "node" | "npm" | "npx" => entrypoint("node", name),
         "git" => entrypoint("git", "git"),
         "uv" | "uvx" => entrypoint("uv", name),
-        "officecli" => entrypoint("officecli", "officecli"),
+        "officecli" => crate::office_embedded::agent_entrypoint().ok(),
         "agent-reach" => entrypoint("agent-reach", "agent-reach"),
         "open-computer-use" => entrypoint("open-computer-use", "open-computer-use"),
         "cua-driver" => entrypoint("cua-driver", "cua-driver"),
@@ -137,6 +147,9 @@ pub fn tool_entrypoint(name: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn require_tool_entrypoint(name: &str) -> Result<PathBuf, String> {
+    if name == "officecli" {
+        return crate::office_embedded::agent_entrypoint();
+    }
     let root = location::root();
     let snapshot = snapshot::load(&root)?;
     let component = snapshot

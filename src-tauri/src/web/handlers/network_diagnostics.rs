@@ -7,6 +7,10 @@ use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
 use crate::commands::network_diagnostics::{self, NetworkProbeKind};
 
+pub async fn inspect_request_host() -> Json<serde_json::Value> {
+    Json(network_diagnostics::host::inspect_request_host().await)
+}
+
 pub async fn get_network_traffic(
     Extension(_state): Extension<Arc<AppState>>,
 ) -> Result<Json<network_diagnostics::NetworkTrafficSnapshot>, AppCommandError> {

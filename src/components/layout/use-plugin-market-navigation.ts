@@ -14,7 +14,11 @@ export function usePluginMarketNavigation() {
       packageType?: "skill" | "expert" | "plugin"
     ) => {
       setOpen(false)
-      route.openSkillMarket(slug, packageType)
+      route.openSkillMarket(slug, packageType ?? "plugin")
+    },
+    openPlugin: (slug: string) => {
+      setOpen(false)
+      route.openSkillMarket(slug, "plugin")
     },
   }
 }

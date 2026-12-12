@@ -1,6 +1,11 @@
-import { parseIywClawReferenceUri } from "@/components/chat/composer/reference-uri"
+import {
+  parseFusionFileReference,
+  parseIywClawReferenceUri,
+} from "@/components/chat/composer/reference-uri"
 import type { ReferenceAttrs } from "@/components/chat/composer/types"
+import { findBareFusionFiles } from "@/lib/fusion-file-reference"
 import { INVOCATION_TOKEN_RE } from "@/lib/invocation-token"
+import { findPluginPromptInstructions } from "@/lib/plugin-prompt"
 import {
   tokenizeReferenceLinks,
   unescapeReferenceLabel,
@@ -15,7 +20,7 @@ export type UserMessageSegment =
   | { kind: "text"; text: string }
   | { kind: "reference"; attrs: ReferenceAttrs }
 
-const REFERENCE_SCHEME = /^(?:file:|iyw-claw:)/i
+const REFERENCE_SCHEME = /^(?:file:|iyw-claw:|fusion-file:)/i
 
 function unwrapDestination(destination: string): string {
   const trimmed = destination.trim()
@@ -25,6 +30,21 @@ function unwrapDestination(destination: string): string {
 }
 
 function pushProseSegments(value: string, output: UserMessageSegment[]): void {
+  let cursor = 0
+  for (const match of findBareFusionFiles(value)) {
+    const attrs = parseFusionFileReference(match[0])
+    if (!attrs) continue
+    pushInvocationSegments(value.slice(cursor, match.index), output)
+    output.push({ kind: "reference", attrs })
+    cursor = match.index + match[0].length
+  }
+  pushInvocationSegments(value.slice(cursor), output)
+}
+
+function pushInvocationSegments(
+  value: string,
+  output: UserMessageSegment[]
+): void {
   INVOCATION_TOKEN_RE.lastIndex = 0
   let lastIndex = 0
   let match: RegExpExecArray | null
@@ -39,6 +59,11 @@ function pushProseSegments(value: string, output: UserMessageSegment[]): void {
       `iyw-claw://skill/${encodeURIComponent(slug)}`,
       token
     )
+    if (attrs)
+      attrs.meta = {
+        ...attrs.meta,
+        invocationPrefix: token.startsWith("$") ? "$" : "/",
+      }
     output.push(
       attrs ? { kind: "reference", attrs } : { kind: "text", text: token }
     )
@@ -91,6 +116,25 @@ function pushReferenceSegments(
       output.push({ kind: "text", text: token.raw })
       continue
     }
-    pushProseSegments(token.value, output)
+    pushPluginSegments(token.value, output)
   }
+}
+
+function pushPluginSegments(text: string, output: UserMessageSegment[]): void {
+  let cursor = 0
+  for (const plugin of findPluginPromptInstructions(text)) {
+    pushProseSegments(text.slice(cursor, plugin.start), output)
+    output.push({
+      kind: "reference",
+      attrs: {
+        refType: "skill",
+        id: plugin.pluginSlug,
+        label: plugin.label,
+        uri: null,
+        meta: { composerSource: { kind: "plugin", slug: plugin.pluginSlug } },
+      },
+    })
+    cursor = plugin.end
+  }
+  pushProseSegments(text.slice(cursor), output)
 }

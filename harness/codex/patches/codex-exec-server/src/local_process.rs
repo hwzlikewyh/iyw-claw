@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::process_telemetry::ProcessTelemetry;
 use crate::process_telemetry::ProcessTelemetryEvent;
 use codex_exec_server_protocol::JSONRPCErrorError;
+use codex_exec_server_protocol::ProcessStartErrorData;
 use codex_network_proxy::NetworkPolicyAuditEvent;
 use codex_network_proxy::NetworkPolicyAuditObserver;
 use codex_network_proxy::NetworkProtocol;
@@ -21,6 +22,7 @@ use codex_protocol::exec_output::StreamOutput;
 use codex_protocol::shell_environment;
 use codex_protocol::shell_environment::CODEX_THREAD_ID_ENV_VAR;
 use codex_sandboxing::SandboxType;
+use codex_sandboxing::SpawnOptions;
 use codex_sandboxing::is_likely_sandbox_denied;
 use codex_utils_pty::ExecCommandSession;
 use codex_utils_pty::ProcessSignal as PtyProcessSignal;
@@ -83,6 +85,7 @@ use crate::rpc_server_requests::RpcServerRequestSender;
 use crate::shell_snapshot::CapturePurpose;
 use crate::telemetry::ExecServerTelemetry;
 use crate::telemetry::ProcessMetricGuard;
+use crate::telemetry::record_recovery_retention_expired;
 
 const RETAINED_OUTPUT_BYTES_PER_PROCESS: usize = 1024 * 1024;
 // Each process/read chunk needs four JSON values. Keep retained replay below the
@@ -113,6 +116,7 @@ struct RunningProcess {
     termination_requested: bool,
     sandbox: SandboxType,
     sandbox_denied: bool,
+    // Descendants can still use the proxy after the leader exits while they hold output open.
     network_proxy_handle: Option<NetworkProxyHandle>,
     network_policy_shutdown: Option<CancellationToken>,
 }
@@ -159,6 +163,7 @@ struct Inner {
     notifications: std::sync::RwLock<Option<RpcNotificationSender>>,
     requests: Arc<std::sync::RwLock<Option<RpcServerRequestSender>>>,
     processes: Mutex<HashMap<ProcessId, ProcessEntry>>,
+    rpc_output_retention: Option<Duration>,
     credential_brokers: codex_network_proxy::RemoteCredentialBrokerCache,
     #[cfg(unix)]
     shell_snapshots: crate::shell_snapshot::ShellSnapshotCache,
@@ -197,6 +202,7 @@ impl LocalProcess {
             RpcNotificationSender::new(outgoing_tx),
             ExecServerTelemetry::default(),
             runtime_paths,
+            /*rpc_output_retention*/ None,
         )
     }
 
@@ -204,14 +210,21 @@ impl LocalProcess {
         notifications: RpcNotificationSender,
         telemetry: ExecServerTelemetry,
         runtime_paths: ExecServerRuntimeOptions,
+        output_retention: Duration,
     ) -> Self {
-        Self::with_runtime_paths(notifications, telemetry, Some(runtime_paths))
+        Self::with_runtime_paths(
+            notifications,
+            telemetry,
+            Some(runtime_paths),
+            Some(output_retention),
+        )
     }
 
     fn with_runtime_paths(
         notifications: RpcNotificationSender,
         telemetry: ExecServerTelemetry,
         runtime_paths: Option<ExecServerRuntimeOptions>,
+        rpc_output_retention: Option<Duration>,
     ) -> Self {
         let requests = notifications.request_sender();
         Self {
@@ -219,6 +232,7 @@ impl LocalProcess {
                 notifications: std::sync::RwLock::new(Some(notifications)),
                 requests: Arc::new(std::sync::RwLock::new(Some(requests))),
                 processes: Mutex::new(HashMap::new()),
+                rpc_output_retention,
                 credential_brokers: codex_network_proxy::RemoteCredentialBrokerCache::default(),
                 #[cfg(unix)]
                 shell_snapshots: crate::shell_snapshot::ShellSnapshotCache::default(),
@@ -362,7 +376,7 @@ impl LocalProcess {
                 "shell snapshots are unsupported on this platform".to_string(),
             ));
         }
-        let prepared = prepare_exec_request_with_telemetry(
+        let (prepared, network_proxy_handle) = prepare_exec_request_with_telemetry(
             &params,
             child_env(&params),
             self.runtime_paths.as_ref(),
@@ -381,15 +395,16 @@ impl LocalProcess {
             .prepare(
                 &params,
                 &mut prepared,
+                network_proxy_handle
+                    .as_ref()
+                    .and_then(NetworkProxyHandle::proxy),
                 &self.inner.telemetry,
                 CapturePurpose::Execution,
                 &self.inner.credential_brokers,
             )
             .await?;
-        if prepared.command.is_empty() {
-            return Err(invalid_params("argv must not be empty".to_string()));
-        }
-        let sandbox_type = match prepared.sandbox {
+        let sandbox = prepared.backend();
+        let sandbox_type = match sandbox {
             SandboxType::None => Some(ProcessSandboxType::None),
             SandboxType::MacosSeatbelt => Some(ProcessSandboxType::MacosSeatbelt),
             SandboxType::LinuxSeccomp => Some(ProcessSandboxType::LinuxSeccomp),
@@ -418,24 +433,19 @@ impl LocalProcess {
             .collect::<Vec<_>>();
         #[cfg(not(unix))]
         let inherited_fds = Vec::new();
-        let spawned_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
-            command: &prepared.command,
-            cwd: prepared.cwd.as_path(),
-            env: &prepared.env,
-            arg0: &prepared.arg0,
-            sandbox: prepared.sandbox,
-            windows_sandbox: prepared.windows_sandbox_spawn_request(),
-            tty: params.tty,
-            stdin_open: params.tty || params.pipe_stdin,
-            inherited_fds: codex_utils_pty::ChildFds::Attached(&inherited_fds),
-        })
-        .await;
+        let spawned_result = prepared
+            .spawn(SpawnOptions {
+                tty: params.tty,
+                stdin_open: params.tty || params.pipe_stdin,
+                inherited_fds: codex_utils_pty::ChildFds::Attached(&inherited_fds),
+            })
+            .await;
         #[cfg(unix)]
         drop(snapshot_file);
         let spawned = match spawned_result {
             Ok(spawned) => spawned,
             Err(err) => {
-                telemetry.log(ProcessTelemetryEvent::SpawnFailed, prepared.sandbox);
+                telemetry.log(ProcessTelemetryEvent::SpawnFailed, sandbox);
                 let mut process_map = self.inner.processes.lock().await;
                 if matches!(
                     process_map.get(&process_id),
@@ -443,7 +453,17 @@ impl LocalProcess {
                 ) {
                     process_map.remove(&process_id);
                 }
-                return Err(internal_error(err.to_string()));
+                let io_error = err
+                    .chain()
+                    .find_map(|cause| cause.downcast_ref::<std::io::Error>());
+                let kind = match io_error.map(std::io::Error::kind) {
+                    Some(std::io::ErrorKind::NotFound) => ProcessStartErrorData::SpawnNotFound,
+                    Some(std::io::ErrorKind::PermissionDenied) => {
+                        ProcessStartErrorData::SpawnPermissionDenied
+                    }
+                    _ => ProcessStartErrorData::SpawnFailed,
+                };
+                return Err(kind.attach_to(internal_error(err.to_string())));
             }
         };
         let metrics = self.inner.telemetry.process_started(&process_id);
@@ -487,14 +507,14 @@ impl LocalProcess {
                     closed: false,
                     metrics: Some(metrics),
                     termination_requested: false,
-                    sandbox: prepared.sandbox,
+                    sandbox,
                     sandbox_denied: false,
-                    network_proxy_handle: prepared.network_proxy_handle,
+                    network_proxy_handle,
                     network_policy_shutdown,
                 })),
             );
         }
-        telemetry.log(ProcessTelemetryEvent::Start, prepared.sandbox);
+        telemetry.log(ProcessTelemetryEvent::Start, sandbox);
         tokio::spawn(stream_output(
             process_id.clone(),
             if params.tty {
@@ -544,6 +564,18 @@ impl LocalProcess {
         params: ExecParams,
         telemetry: ProcessTelemetry,
     ) -> Result<ExecResponse, JSONRPCErrorError> {
+        // RPC callers must obtain capture from a proxy started by this executor.
+        // In-process launches can reuse the controller's own managed listener.
+        if params.requests_transparent_tcp()
+            && !params
+                .network_proxy
+                .as_ref()
+                .is_some_and(|launch| launch.proxy.transparent_tcp)
+        {
+            return Err(invalid_params(
+                "transparent TCP requires an executor-local managed proxy".into(),
+            ));
+        }
         self.start_process(params, telemetry)
             .await
             .map(|(response, _, _)| response)
@@ -559,7 +591,7 @@ impl LocalProcess {
         let deadline = tokio::time::Instant::now() + wait;
 
         loop {
-            let (response, output_notify) = {
+            let (response, output_changed) = {
                 let process_map = self.inner.processes.lock().await;
                 let process = process_map.get(&params.process_id).ok_or_else(|| {
                     invalid_request(format!("unknown process id {}", params.process_id))
@@ -599,7 +631,9 @@ impl LocalProcess {
                         failure: None,
                         sandbox_denied: process.sandbox_denied,
                     },
-                    Arc::clone(&process.output_notify),
+                    // The last stream can wake this read just before exit is published.
+                    // Subscribe under the lock so we cannot miss that next notification.
+                    Arc::clone(&process.output_notify).notified_owned(),
                 )
             };
 
@@ -622,7 +656,7 @@ impl LocalProcess {
             if remaining.is_zero() {
                 return Ok(response);
             }
-            let _ = tokio::time::timeout(remaining, output_notify.notified()).await;
+            let _ = tokio::time::timeout(remaining, output_changed).await;
         }
     }
 
@@ -834,7 +868,16 @@ impl ExecBackend for LocalProcess {
                     "shell snapshot prewarming does not support managed networking".to_string(),
                 ));
             }
-            let mut prepared = prepare_exec_request_with_telemetry(
+            if params.sandbox.is_none() && params.argv.is_empty() {
+                crate::process_sandbox::validate_native_cwd(&params.cwd)
+                    .map_err(map_handler_error)?;
+                if let Some(snapshot) = &params.shell_snapshot {
+                    crate::shell_snapshot::validate_scope(&snapshot.scope_id)
+                        .map_err(map_handler_error)?;
+                }
+                return Ok(());
+            }
+            let (mut prepared, _) = prepare_exec_request_with_telemetry(
                 &params,
                 child_env(&params),
                 self.runtime_paths.as_ref(),
@@ -850,6 +893,7 @@ impl ExecBackend for LocalProcess {
                 .prepare(
                     &params,
                     &mut prepared,
+                    /*proxy*/ None,
                     &self.inner.telemetry,
                     CapturePurpose::Prewarm,
                     &self.inner.credential_brokers,
@@ -887,6 +931,10 @@ impl LocalExecProcess {
 }
 
 impl ExecProcess for LocalExecProcess {
+    fn exit_reported(&self) -> bool {
+        self.events.exit_reported()
+    }
+
     fn process_id(&self) -> &ProcessId {
         &self.process_id
     }
@@ -1064,11 +1112,11 @@ fn watch_exit(
     }
     async move {
         let exit_code = exit_rx.await.unwrap_or(-1);
-        let sandboxed = {
+        let wait_for_output = {
             let mut processes = inner.processes.lock().await;
             match processes.get_mut(&process_id) {
                 Some(ProcessEntry::Running(process)) => {
-                    let sandboxed = process.sandbox != SandboxType::None;
+                    process.events.report_exit();
                     if let Some(metrics) = process.metrics.take() {
                         metrics.finish(if process.termination_requested {
                             "terminated"
@@ -1078,13 +1126,16 @@ fn watch_exit(
                             "error"
                         });
                     }
-                    sandboxed
+                    // Subscribe under the lock so the last stream cannot close between
+                    // checking the count and registering for its notification.
+                    (process.sandbox != SandboxType::None && process.open_streams > 0)
+                        .then(|| output_notify.notified())
                 }
-                Some(ProcessEntry::Starting(_)) | None => false,
+                Some(ProcessEntry::Starting(_)) | None => None,
             }
         };
-        if sandboxed {
-            let _ = tokio::time::timeout(Duration::from_millis(20), output_notify.notified()).await;
+        if let Some(wait_for_output) = wait_for_output {
+            let _ = tokio::time::timeout(Duration::from_millis(20), wait_for_output).await;
         }
         let notification = {
             let mut processes = inner.processes.lock().await;
@@ -1167,6 +1218,9 @@ async fn finish_output_stream(process_id: ProcessId, inner: Arc<Inner>) {
 
         if process.open_streams > 0 {
             process.open_streams -= 1;
+            if process.open_streams == 0 && process.sandbox != SandboxType::None {
+                process.output_notify.notify_waiters();
+            }
         }
     }
 
@@ -1210,17 +1264,31 @@ async fn maybe_emit_closed(process_id: ProcessId, inner: Arc<Inner>) {
 
     output_notify.notify_waiters();
     let cleanup_process_id = process_id.clone();
-    let cleanup_inner = Arc::clone(&inner);
+    let cleanup_inner = Arc::downgrade(&inner);
+    let retention = inner
+        .rpc_output_retention
+        .unwrap_or(EXITED_PROCESS_RETENTION);
     tokio::spawn(async move {
-        tokio::time::sleep(EXITED_PROCESS_RETENTION).await;
-        let mut processes = cleanup_inner.processes.lock().await;
-        match processes.entry(cleanup_process_id) {
-            Entry::Occupied(entry) => {
-                if matches!(entry.get(), ProcessEntry::Running(process) if process.closed) {
-                    entry.remove();
-                }
+        tokio::time::sleep(retention).await;
+        let Some(cleanup_inner) = cleanup_inner.upgrade() else {
+            return;
+        };
+        {
+            let mut processes = cleanup_inner.processes.lock().await;
+            let Entry::Occupied(entry) = processes.entry(cleanup_process_id) else {
+                return;
+            };
+            if !matches!(entry.get(), ProcessEntry::Running(process)
+                if process.closed && Arc::ptr_eq(&process.output_notify, &output_notify))
+            {
+                return;
             }
-            Entry::Vacant(_) => {}
+            entry.remove();
+        }
+        if cleanup_inner.rpc_output_retention.is_some()
+            && notification_sender(&cleanup_inner).is_none()
+        {
+            record_recovery_retention_expired("closed_output_timer", retention);
         }
     });
 

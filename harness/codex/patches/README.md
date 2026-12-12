@@ -1,5 +1,14 @@
 # Local Upstream Patches
 
+## 历史图片下载失败后继续对话
+
+星河通过受管模型的 HTTP Responses 接口发送回合时，保留最终输入中旧图片的位置。
+如果 Fusion 返回 HTTP 400，且错误明确指出某个旧图片块下载失败，客户端仅在请求副本中把
+该块换成“视觉内容不可用”的说明，自动重发一次。受管图片的说明附有可供
+`view_image` 回读的资源 ID。相邻文字、工具调用关系、本轮附件及磁盘历史均保留。
+当前模型客户端用有界指纹缓存记住拒绝的位置，重开会话后可再次尝试读取原图。
+只有收到响应流之前的明确参数拒绝才触发恢复。升级内核时须保留在最终输入裁剪之后记录位置的顺序。
+
 ## 2026-11-06 图片请求准备减流与计时
 
 星河对严格匹配进程本地网关的图片资源入口直接使用既有upload，复用网关的init查重、直传和
@@ -78,7 +87,7 @@ the legacy public image service and Fusion. External agents keep their original 
 
 ## Embedded Desktop Integration
 
-The desktop now links the pinned 0.167.1 runtime into its executable. The local
+The desktop now links the pinned 0.174.0 runtime into its executable. The local
 `codex-app-server-client` production sources pass host credentials and runtime
 environment to the in-process server; no process-global credential mutation is
 required. The app-server reapplies tool environment on config reload and closes
@@ -105,14 +114,21 @@ The older worker/helper packaging descriptions below are historical. Normal
 desktop builds prepare only `runtime.json`, then validate the embedded identity
 and static CRT imports in the linked executable.
 
-The 0.167.1 refresh uses commit `0a94398fa60c4fac0e7659e4213a0a36e613dd46`.
+The 0.169.0 refresh uses commit `d32063f96c2dff1dc96af839b3952abb6acfeda4`.
+The three-way migration retains the host identity and environment, in-process
+MCP, managed image flow, usage attribution and Windows process compatibility
+while adopting the updated upstream interfaces. The SQLx root patches match
+the locked upstream workspace graph; V8 is outside the production dependency graph.
+See `docs/xinghe-upgrade-0.169.0.md` for verification and release boundaries.
+
+The historical 0.167.1 refresh used commit `0a94398fa60c4fac0e7659e4213a0a36e613dd46`.
 Three-way production-source migration retains host auth and environment,
 in-process MCP, managed images, command descriptions, billing attribution and
 platform patches. It adopts upstream connection leases, inherited policies and
 serialized network prompts. History retains provenance checks for restored
 usage while adopting the upstream boundary for failed or usage-less responses.
 Both precomputed protocol exports preserve command and compaction descriptions.
-See `docs/xinghe-upgrade-0.167.1.md` for validation and release boundaries.
+See `docs/xinghe-upgrade-0.167.1.md` for its historical validation and release boundaries.
 
 The 0.166.0 refresh uses commit `6ff1e1ca3b30fc8b914720681fcf5fe62e95f856`.
 Three-way production-source migration retains host auth, managed images, command

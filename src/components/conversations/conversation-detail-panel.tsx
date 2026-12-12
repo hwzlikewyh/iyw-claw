@@ -1,14 +1,16 @@
 "use client"
 
+import type { ReplyAnchor } from "@/lib/side-question"
+import { useConversationVerifications } from "@/hooks/use-conversation-verifications"
+import { useNativePromptSuggestion } from "@/hooks/use-native-prompt-suggestion"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { PersistentTaskStrip } from "@/components/chat/persistent-task-strip"
 import { buildVirtualConversationId } from "@/lib/conversation-window-state"
 import type { RuntimeTask } from "@/lib/runtime-tasks"
 import { RuntimeTaskPanel } from "@/components/chat/runtime-task-panel"
 
-import {
-  prepareAcpSession,
-  reservePreparedChatDir,
-} from "@/lib/acp-session-preparation"
+import { scheduleAcpPreparation } from "@/lib/acp-session-preparation"
+import { ensureDraftPluginWorkspace } from "@/lib/plugin-draft-context"
 
 import {
   memo,
@@ -46,6 +48,7 @@ import { useTaskContext } from "@/contexts/task-context"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import { isLocalDesktop } from "@/lib/platform"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
+import { useProjectActions } from "@/components/layout/use-new-project"
 import { cn, copyTextFromMenu, randomUUID } from "@/lib/utils"
 import { useConnectionLifecycle } from "@/hooks/use-connection-lifecycle"
 import { useContextWindowSync } from "@/hooks/use-context-window-sync"
@@ -58,19 +61,23 @@ import { useDocumentVisibility } from "@/hooks/use-document-visibility"
 import { useInactiveConversationHistory } from "@/hooks/use-inactive-conversation-history"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useMessageQueue, type QueuedMessage } from "@/hooks/use-message-queue"
+import {
+  useMessageQueuePreference,
+  type MessageQueueBehavior,
+} from "@/hooks/use-message-queue-preference"
 import { useSortedAvailableAgents } from "@/hooks/use-sorted-available-agents"
 import { MessageListView } from "@/components/message/message-list-view"
 import type { MessageScrollPosition } from "@/components/message/virtualized-message-thread"
 import { ConversationShell } from "@/components/chat/conversation-shell"
 import { SessionForkButton } from "@/components/chat/session-fork-button"
 import { SessionConfigStaleBanner } from "@/components/chat/session-config-stale-banner"
-import { ModelNetworkStatus } from "@/components/chat/model-network-status"
+import { ConversationRequestStatus } from "@/components/chat/conversation-request-status"
 import { BackgroundTasksChip } from "@/components/chat/background-tasks-chip"
 import { FeedbackNotesDisplay } from "@/components/chat/feedback-notes-display"
 import { FeedbackDialog } from "@/components/chat/feedback-dialog"
 import { useFeedbackEnabled } from "@/hooks/use-feedback-enabled"
 import { useSessionFeedback } from "@/hooks/use-session-feedback"
-import { useSessionFork } from "@/hooks/use-session-fork"
+import { EditSendError, useSessionFork } from "@/hooks/use-session-fork"
 import { AgentSelector } from "@/components/chat/agent-selector"
 import { ChatInput } from "@/components/chat/chat-input"
 import { WelcomeHero } from "@/components/chat/welcome-hero"
@@ -78,6 +85,7 @@ import {
   pluginDraftVisible,
   usePluginComposerContext,
 } from "@/lib/plugin-composer-context"
+import { prepareDeferredPluginForSend } from "@/lib/plugin-send-preparation"
 import { WelcomeLayout } from "@/components/chat/welcome-layout"
 import { QuickActions } from "@/components/chat/quick-actions"
 import welcomeComposerStyles from "@/components/chat/welcome-composer.module.css"
@@ -91,13 +99,13 @@ import {
   type ForkTarget,
   acpGetAgentStatus,
   createChatConversation,
-  createChatDir,
   createConversation,
   deleteAgentInput,
   forceAgentInputsThrough,
   getConversationContextPrimer,
   openSettingsWindow,
   queueAgentInput,
+  reviseAgentInput,
   reorderAgentInputs,
   retryAgentInput,
   skillActivationSet,
@@ -110,6 +118,7 @@ import { toErrorMessage } from "@/lib/app-error"
 import {
   flushRetryDelayMs,
   forkSendBlockedByQueue,
+  canConnectionSendPrompt,
   canConnectionAcceptPrompt,
   shouldBlockUnboundSend,
   shouldQueueBeforeConnection,
@@ -117,6 +126,7 @@ import {
   shouldRejectDuplicateCreate,
 } from "@/lib/queue-flush"
 import { isTransientConnectionSendError } from "@/lib/turn-busy"
+import { reportSendEvent } from "@/lib/send-diagnostics"
 import {
   getConversationIdByExternalIdFromStore,
   getRuntimeSession,
@@ -125,10 +135,15 @@ import {
 } from "@/stores/conversation-runtime-store"
 import { useShallow } from "zustand/react/shallow"
 import { useConversationDetail } from "@/hooks/use-conversation-detail"
-import { getPromptDraftDisplayText } from "@/lib/prompt-draft"
 import {
+  buildOptimisticUserTurnFromDraft,
+  getPromptDraftDisplayText,
+} from "@/lib/prompt-draft"
+import {
+  type AgentInputItem,
   type AgentOptionsSnapshot,
   type AgentType,
+  type InputDelivery,
   type ContentBlock,
   type EventEnvelope,
   type MessageTurn,
@@ -163,6 +178,7 @@ import { planSessionConfigSync } from "@/lib/session-config-compat"
 import { compareSessionControlInventory } from "@/lib/session-control-compat"
 import { isInsufficientBalanceError } from "@/lib/agent-runtime-error"
 import type { SessionConfigTranslator } from "@/lib/session-config-localization"
+import { usePluginWindowContext } from "@/hooks/use-plugin-window-context"
 
 function reconcileConversationConfigValues(
   snapshot: AgentOptionsSnapshot,
@@ -387,39 +403,6 @@ interface PendingPromptRecovery {
   requeued: boolean
 }
 
-function buildOptimisticUserTurnFromDraft(
-  draft: PromptDraft,
-  attachedResourcesFallback: string,
-  messageId?: string
-): MessageTurn {
-  const blocks: ContentBlock[] = draft.blocks.map((block) => {
-    if (block.type === "image") {
-      return {
-        type: "image",
-        data: block.data,
-        mime_type: block.mime_type,
-        uri: block.uri ?? null,
-      }
-    }
-    if (block.type === "text") return { type: "text", text: block.text }
-    if (block.type === "resource_link") {
-      return { type: "text", text: `[${block.name}](${block.uri})` }
-    }
-    return { type: "text", text: `[${block.uri}](${block.uri})` }
-  })
-  if (blocks.length === 0) {
-    const text = getPromptDraftDisplayText(draft, attachedResourcesFallback)
-    if (text) blocks.push({ type: "text", text })
-  }
-
-  return {
-    id: messageId ?? `optimistic-${randomUUID()}`,
-    role: "user",
-    blocks,
-    timestamp: new Date().toISOString(),
-  }
-}
-
 /** Build a user `MessageTurn` from a broadcast `user_message` (event or
  *  snapshot `pending_user_message`). Used by cross-client VIEWERS to render the
  *  sender's prompt. The turn `id` is the broadcast `message_id` so the runtime
@@ -451,6 +434,8 @@ function closeTabAfterDraftOpened(tabId: string) {
   const active = state.rawTabs.find((tab) => tab.id === state.activeTabId)
   if (active?.conversationId === null) state.closeTab(tabId)
 }
+
+const QUEUE_SETUP_NOTICE_MS = 30_000
 
 const ConversationTabView = memo(function ConversationTabView({
   tabId,
@@ -727,12 +712,7 @@ const ConversationTabView = memo(function ConversationTabView({
     prepareChatDirPendingRef.current = true
     void (async () => {
       try {
-        const preparedPath = await reservePreparedChatDir(
-          selectedAgentRef.current
-        )
-        const res = preparedPath
-          ? { path: preparedPath }
-          : await createChatDir()
+        const res = { path: await ensureDraftPluginWorkspace(tabId) }
         if (mountedRef.current) {
           setChatDraftWorkingDir(tabId, res.path)
         }
@@ -779,6 +759,7 @@ const ConversationTabView = memo(function ConversationTabView({
     acpLoadError,
   } = useConversationDetail(effectiveConversationId, {
     enabled: isVisible && isDocumentVisible,
+    newlyCreatedId: createdConversationId,
   })
   const pluginPreparedDraft =
     preparedPluginConversationId != null &&
@@ -821,17 +802,9 @@ const ConversationTabView = memo(function ConversationTabView({
   }, [effectiveSessionStats, isActive, setSessionStats])
 
   // Two-source resolution for the session id passed to acp_connect:
-  //   1. detail.summary.external_id — DB value, available for tabs opened
-  //      from the sidebar (effectiveConversationId equals the real cid).
-  //   2. runtimeExternalId — populated by the connSessionId effect
-  //      below when SessionStarted fires. This is the ONLY source for tabs
-  //      that started as a new conversation: their effectiveConversationId
-  //      is locked to a virtual negative id (line 186 useState initializer
-  //      runs once), useConversationDetail skips fetching for virtual ids,
-  //      and detail stays null forever. Without this fallback, every
-  //      reconnect on a new-conversation tab passes sessionId=undefined →
-  //      backend takes session/new → DB.external_id is overwritten on the
-  //      next prompt → original sid orphaned, agent loses prior context.
+  //   1. detail.summary.external_id — available after loading persisted history.
+  //   2. runtimeExternalId — populated when SessionStarted fires, so a new tab
+  //      can reconnect before its persisted identity is available.
   const externalId =
     detail?.summary.external_id ?? runtimeExternalId ?? undefined
   // For persisted conversations opened from the sidebar, wait until the
@@ -926,11 +899,23 @@ const ConversationTabView = memo(function ConversationTabView({
     if (!retryChatDirectory()) handleLifecycleFocus()
   }, [retryChatDirectory, handleLifecycleFocus])
   const { status: connStatus, sessionId: connSessionId } = conn
+  const canResumeOffline = Boolean(
+    dbConversationId &&
+    externalId &&
+    canAutoConnect &&
+    workingDirForConnection?.trim() &&
+    (connStatus === null ||
+      connStatus === "connecting" ||
+      connStatus === "disconnected" ||
+      connStatus === "error")
+  )
   useEffect(() => {
     if (
       !isActive ||
       !isDocumentVisible ||
       !conn.selectorsReady ||
+      conn.status !== "connected" ||
+      runtimeSyncState !== "idle" ||
       conn.isViewer
     )
       return
@@ -943,11 +928,13 @@ const ConversationTabView = memo(function ConversationTabView({
           preferredConfigValues: draftConfigValues,
         }
     if (!target.workingDir && !isChat) return
-    void prepareAcpSession(target)
+    return scheduleAcpPreparation(target)
   }, [
     isActive,
     isDocumentVisible,
     conn.selectorsReady,
+    conn.status,
+    runtimeSyncState,
     conn.isViewer,
     selectedAgent,
     draftConfigValues,
@@ -963,15 +950,59 @@ const ConversationTabView = memo(function ConversationTabView({
   const sideInject =
     pendingSideInject?.scope === sideScope ? pendingSideInject.content : null
   const consumeSideInject = useCallback(() => setPendingSideInject(null), [])
-  const sideEligible =
+  const brandFeatures = useBrandVisibility()
+  const eligibleAgent =
     !conn.isViewer &&
     (selectedAgent === "claude_code" || selectedAgent === "codex")
+  const sideEligible = eligibleAgent && brandFeatures("side-question")
   const sideQuestion = useSideQuestion(
     conn.connectionId,
     connSessionId,
     sideEligible
   )
-  const setSideOpen = sideQuestion.setOpen
+  const verificationEntries = useConversationVerifications(
+    brandFeatures("side-question") ? dbConversationId : null,
+    connSessionId ?? externalId,
+    sideQuestion.entries
+  )
+  useNativePromptSuggestion({
+    connectionId: conn.connectionId,
+    sessionId: connSessionId,
+    enabled: eligibleAgent && brandFeatures("suggest") && isVisible,
+    receive: (text) =>
+      setPendingSideInject((pending) =>
+        pending && !pending.content.suggestion
+          ? pending
+          : {
+              scope: sideScope,
+              content: { text, suggestion: true },
+            }
+      ),
+  })
+  const features = useTranslations("ConversationFeatures")
+  const {
+    ask: askSide,
+    setOpen: setSideOpen,
+    discuss: discussSelection,
+  } = sideQuestion
+  const selectForSide = useCallback(
+    (text: string, verify: boolean, source?: ReplyAnchor) => {
+      if (verify && source) {
+        if (
+          !askSide(features("verifyPrompt", { quote: text }), "verification", {
+            source,
+            quote: text,
+          })
+        )
+          toast.error(
+            features(sideQuestion.running ? "sideBusy" : "checkUnavailable")
+          )
+      } else {
+        discussSelection(text, source)
+      }
+    },
+    [askSide, discussSelection, features, sideQuestion.running]
+  )
   useEffect(() => {
     setPendingSideInject((pending) =>
       pending?.scope === sideScope ? pending : null
@@ -990,6 +1021,8 @@ const ConversationTabView = memo(function ConversationTabView({
   const {
     queue: msgQueue,
     enqueue: mqEnqueue,
+    moveToFront: mqMoveToFront,
+    contains: mqContains,
     enqueueAgentInput: mqEnqueueAgentInput,
     requeueItemFront: mqRequeueItemFront,
     getQueueLength: mqGetQueueLength,
@@ -1001,6 +1034,8 @@ const ConversationTabView = memo(function ConversationTabView({
     startEditing: mqStartEditing,
     cancelEditing: mqCancelEditing,
   } = messageQueue
+  const { behavior: queueBehavior, setBehavior: setQueueBehavior } =
+    useMessageQueuePreference()
 
   const rememberSubmittedDraft = useCallback(
     (draft: PromptDraft, modeId?: string | null) => {
@@ -1021,6 +1056,14 @@ const ConversationTabView = memo(function ConversationTabView({
       const pending = pendingPromptRecoveryRef.current
 
       if (envelope.type === "turn_complete") {
+        // React 可将短回合的 prompting 和 connected 合并为一次渲染。
+        // 结束事件必须释放本地发送门闩，即使状态边沿没有单独渲染。
+        if (
+          getRuntimeSession(effectiveConversationId)?.syncState ===
+          "awaiting_persist"
+        ) {
+          completeTurn(effectiveConversationId)
+        }
         if (pending?.connectionId === envelope.connection_id) {
           pendingPromptRecoveryRef.current = null
         }
@@ -1045,7 +1088,7 @@ const ConversationTabView = memo(function ConversationTabView({
       pending.requeued = true
       mqEnqueue(pending.draft, pending.modeId, { blocked: true })
     },
-    [conn.connectionId, mqEnqueue]
+    [conn.connectionId, mqEnqueue, effectiveConversationId, completeTurn]
   )
 
   useAcpEvent(handlePromptRecoveryEvent)
@@ -1054,6 +1097,54 @@ const ConversationTabView = memo(function ConversationTabView({
   const [outboxFlushPending, setOutboxFlushPending] = useState<string | null>(
     null
   )
+  const [locallyAcceptedInputs, setLocallyAcceptedInputs] = useState<
+    AgentInputItem[]
+  >([])
+  const pendingInputAckIdsRef = useRef(new Set<string>())
+  const settledInputBeforeAckRef = useRef(new Set<string>())
+  const visibleAgentInputs = useMemo(() => {
+    const byId = new Map<string, AgentInputItem>()
+    for (const item of locallyAcceptedInputs) {
+      if (item.conversation_id === dbConversationId) byId.set(item.id, item)
+    }
+    for (const item of conn.agentInputs) {
+      if (item.conversation_id === dbConversationId) byId.set(item.id, item)
+    }
+    return [...byId.values()].sort(
+      (left, right) =>
+        left.sort_index - right.sort_index ||
+        left.created_at.localeCompare(right.created_at) ||
+        left.id.localeCompare(right.id)
+    )
+  }, [conn.agentInputs, dbConversationId, locallyAcceptedInputs])
+  const recordLocalAcceptedInputs = useCallback(
+    (items: AgentInputItem[]) => {
+      setLocallyAcceptedInputs((current) => {
+        const byId = new Map(current.map((item) => [item.id, item]))
+        const connectionInputIds = new Set(
+          conn.agentInputs.map((item) => item.id)
+        )
+        for (const item of items) {
+          if (!byId.has(item.id) && !connectionInputIds.has(item.id)) {
+            byId.set(item.id, item)
+          }
+        }
+        return [...byId.values()]
+      })
+    },
+    [conn.agentInputs]
+  )
+  const syncLocalAcceptedInput = useCallback((item: AgentInputItem) => {
+    setLocallyAcceptedInputs((current) => [
+      ...current.filter((existing) => existing.id !== item.id),
+      item,
+    ])
+  }, [])
+  const forgetAcceptedAgentInput = useCallback((id: string) => {
+    setLocallyAcceptedInputs((current) =>
+      current.filter((item) => item.id !== id)
+    )
+  }, [])
   const connStatusRef = useRef(connStatus)
   useEffect(() => {
     connStatusRef.current = connStatus
@@ -1076,10 +1167,19 @@ const ConversationTabView = memo(function ConversationTabView({
     sessionId: conn.sessionId,
     selectorsReady: conn.selectorsReady,
   })
-  const connectionReadyRef = useRef(connectionReady)
+  const promptConnectionReady = canConnectionSendPrompt({
+    connectionId: conn.connectionId,
+    status: connStatus,
+    connectedAgentType: conn.agentType,
+    intendedAgentType: selectedAgent,
+    connectedWorkingDir: conn.connectedWorkingDir,
+    intendedWorkingDir: workingDirForConnection,
+    sessionId: conn.sessionId,
+  })
+  const promptConnectionReadyRef = useRef(promptConnectionReady)
   useEffect(() => {
-    connectionReadyRef.current = connectionReady
-  }, [connectionReady])
+    promptConnectionReadyRef.current = promptConnectionReady
+  }, [promptConnectionReady])
   const canFork =
     connectionReady &&
     !conn.isViewer &&
@@ -1087,32 +1187,44 @@ const ConversationTabView = memo(function ConversationTabView({
     hasPersistedConversation &&
     conn.supportsFork &&
     !outboxFlushPending &&
-    !conn.agentInputs.some((item) =>
+    !visibleAgentInputs.some((item) =>
       ["waiting", "dispatching", "fallback_queued"].includes(item.status)
     )
-  const onSessionForked = useCallback(
-    (result: ForkResult) => {
-      sessionIdRef.current = result.forkedSessionId
+  const appliedForkSession = useRef<string | null>(null)
+  const switchToFork = useCallback(
+    (sessionId: string) => {
+      if (appliedForkSession.current === sessionId) return
+      appliedForkSession.current = sessionId
+      sessionIdRef.current = sessionId
       syncCancelRef.current?.()
       syncCancelRef.current = null
       messageScrollPositionRef.current = null
       removeConversation(effectiveConversationId)
       setDbConversationId(effectiveConversationId, dbConversationId)
-      setExternalId(effectiveConversationId, result.forkedSessionId)
-      refetchDetail(effectiveConversationId)
-      pinTab(tabId)
-      refreshConversations()
+      setExternalId(effectiveConversationId, sessionId)
     },
     [
       effectiveConversationId,
       dbConversationId,
-      pinTab,
-      refetchDetail,
-      refreshConversations,
       removeConversation,
       setDbConversationId,
       setExternalId,
+    ]
+  )
+  const onSessionForked = useCallback(
+    (result: ForkResult) => {
+      switchToFork(result.forkedSessionId)
+      refetchDetail(effectiveConversationId, { preserveLive: true })
+      pinTab(tabId)
+      refreshConversations()
+    },
+    [
+      switchToFork,
+      refetchDetail,
+      effectiveConversationId,
+      pinTab,
       tabId,
+      refreshConversations,
     ]
   )
   const {
@@ -1128,6 +1240,20 @@ const ConversationTabView = memo(function ConversationTabView({
     getQueueLength: mqGetQueueLength,
     onForked: onSessionForked,
   })
+  // session_started 先于新分支的用户回显和回复，操作完成时可能两者都已到达。
+  useAcpEvent(
+    useCallback(
+      (event: EventEnvelope) => {
+        if (
+          forkPendingRef.current &&
+          event.type === "session_started" &&
+          event.connection_id === conn.connectionId
+        )
+          switchToFork(event.session_id)
+      },
+      [conn.connectionId, forkPendingRef, switchToFork]
+    )
+  )
   // Present "connecting" to the composer while the session or selectors are
   // still settling. The composer remains usable and the send handler queues
   // submissions until this tab's connection is fully attached.
@@ -1165,7 +1291,11 @@ const ConversationTabView = memo(function ConversationTabView({
     },
     [draftConfigValues.model, selectedAgent, tConfig]
   )
-  const contextWindowPending = useContextWindowSync({
+  const {
+    blocked: contextWindowPending,
+    retry: retryContextWindow,
+    failed: contextFailed,
+  } = useContextWindowSync({
     connection: conn,
     desired: connectionConfigOptions.filter((option) =>
       isContextBudgetConfigId(option.id)
@@ -1177,7 +1307,8 @@ const ConversationTabView = memo(function ConversationTabView({
   })
   const composerConnStatus = isSilentModelSwitch
     ? "connected"
-    : connStatus === "connected" && (!connectionReady || contextWindowPending)
+    : connStatus === "connected" &&
+        (!promptConnectionReady || contextWindowPending)
       ? "connecting"
       : connStatus
   const modelRefreshPendingRef = useRef<Promise<unknown> | null>(null)
@@ -1447,6 +1578,18 @@ const ConversationTabView = memo(function ConversationTabView({
     draftConfigValues.model,
     liveModelOption,
   ])
+  // 上下文额度属于启动进程。新模型要求重新绑定额度时，在同一次
+  // 连接替换中提交两项配置，避免先发送 session/set_config_option。
+  const restartForModel = Boolean(
+    requestedModel &&
+    requestedModel === draftConfigValues.model &&
+    liveModelOption &&
+    liveModelOption.kind.current_value !== requestedModel &&
+    conn.modelSwitchCapability === "interactive" &&
+    !conn.isViewer &&
+    !conn.isDelegationChild &&
+    contextWindowPending
+  )
   const configSyncPendingRef = useRef(new Set<string>())
   const handleModelSwitchFailure = useCallback(
     (target: string, error?: unknown) => {
@@ -1519,10 +1662,10 @@ const ConversationTabView = memo(function ConversationTabView({
       draftConfigValues
     )
     for (const { configId, valueId } of commands) {
-      if (contextWindowPending && configId !== "model") continue
       const live = conn.configOptions?.find((option) => option.id === configId)
       const isModel =
         configId === "model" || (live && isModelConfigOption(live))
+      if (contextWindowPending && (!isModel || restartForModel)) continue
       if (isModel && failedModel === valueId) continue
       const sourceConnectionId = conn.connectionId
       const pendingKey = JSON.stringify([sourceConnectionId, configId, valueId])
@@ -1588,6 +1731,7 @@ const ConversationTabView = memo(function ConversationTabView({
     connectionReady,
     clearRequestedModel,
     contextWindowPending,
+    restartForModel,
     draftConfigValues,
     fixedOptions,
     failedModel,
@@ -1650,10 +1794,9 @@ const ConversationTabView = memo(function ConversationTabView({
         }
         return
       }
-      // 目录已更新，交给前面的配置同步请求确认，不把中间选值判为失败。
-      return
+      if (!restartForModel) return
     }
-    if (modelReapplyAttempt) return
+    if (modelReapplyAttempt || conn.replacementPending) return
 
     const sourceConnectionId = conn.connectionId
     setModelReapplyAttempt({
@@ -1687,6 +1830,8 @@ const ConversationTabView = memo(function ConversationTabView({
     selectedAgent,
     modelReapplyAttempt,
     requestedModel,
+    restartForModel,
+    conn.replacementPending,
     draftConfigValues,
     tabId,
   ])
@@ -1790,7 +1935,8 @@ const ConversationTabView = memo(function ConversationTabView({
         )
       ))
   const ensureSelectedModelReady = useCallback(() => {
-    if (contextWindowPending) return false
+    if (contextWindowPending || conn.replacementPending || modelReapplyAttempt)
+      return false
     const target = draftConfigValues.model
     if (
       dbConversationId == null &&
@@ -1804,11 +1950,18 @@ const ConversationTabView = memo(function ConversationTabView({
       return false
     if (!target) return true
     const live = conn.configOptions?.find(isModelConfigOption)
+    // 历史会话的固定模型可能没有可切换的 ACP 选项。
+    if (
+      !live &&
+      dbConversationId != null &&
+      conn.modelSwitchCapability === "none" &&
+      !requestedModel &&
+      !modelReapplyAttempt &&
+      !failedModel
+    )
+      return true
     const unconfirmed =
-      (connectionReady ||
-        conn.selectorsReady ||
-        modelReapplyAttempt !== null ||
-        failedModel === target) &&
+      (connectionReady || conn.selectorsReady || failedModel === target) &&
       live?.kind.current_value !== target
     // 已确认的存活会话不受新目录可用性变化拦截，由请求后端返回实际结果。
     return !unconfirmed
@@ -1817,6 +1970,7 @@ const ConversationTabView = memo(function ConversationTabView({
     conn.configOptions,
     conn.modelSwitchCapability,
     conn.selectorsReady,
+    conn.replacementPending,
     connectionReady,
     contextWindowPending,
     dbConversationId,
@@ -1824,6 +1978,7 @@ const ConversationTabView = memo(function ConversationTabView({
     draftModelUnavailable,
     failedModel,
     modelReapplyAttempt,
+    requestedModel,
     selectedAgent,
   ])
   const selectedModelReady = ensureSelectedModelReady()
@@ -1833,8 +1988,8 @@ const ConversationTabView = memo(function ConversationTabView({
   }, [selectedModelReady])
   useEffect(() => {
     if (
-      !failedModel ||
-      failedModel !== draftConfigValues.model ||
+      (!contextFailed &&
+        (!failedModel || failedModel !== draftConfigValues.model)) ||
       msgQueueLength === 0 ||
       msgQueueHeadBlocked
     )
@@ -1842,6 +1997,7 @@ const ConversationTabView = memo(function ConversationTabView({
     const next = mqDequeue()
     if (next) mqRequeueItemFront({ ...next, blocked: true })
   }, [
+    contextFailed,
     failedModel,
     draftConfigValues.model,
     msgQueueLength,
@@ -1930,7 +2086,14 @@ const ConversationTabView = memo(function ConversationTabView({
     // session.liveMessage, which the connection dispatch's sink wrote
     // synchronously as the final chunk landed (turn_complete flushes the stream
     // queue BEFORE the status change), so it already holds the final message.
-    completeTurn(effectiveConversationId)
+    const runtime = getRuntimeSession(effectiveConversationId)
+    if (
+      runtime &&
+      (runtime.liveMessage ||
+        runtime.optimisticTurns.length ||
+        runtime.syncState !== "idle")
+    )
+      completeTurn(effectiveConversationId)
 
     // Cancel previous metadata sync (handles rapid consecutive turns)
     syncCancelRef.current?.()
@@ -1981,23 +2144,147 @@ const ConversationTabView = memo(function ConversationTabView({
   // which blocks re-entry until that send settles (the turn completes, or it
   // bounces and rolls back to idle to retry the next item). A bounce backoff
   // rate-limits retries against a still-busy backend.
+  const sendQueuedMessage = useCallback(
+    (item: QueuedMessage) => {
+      const restoreRejectedItem = (accepted: boolean | void) => {
+        if (accepted !== false || mqContains(item.id)) return
+        mqRequeueItemFront({ ...item, blocked: true })
+      }
+      try {
+        const result = handleSendRef.current(item.draft, item.modeId, {
+          fromQueueFlush: true,
+          queuedMessage: item,
+        })
+        if (result instanceof Promise) {
+          void result.then(restoreRejectedItem).catch((error: unknown) => {
+            console.error("[ConversationTabView] queued message failed", {
+              messageId: item.id,
+              error,
+            })
+            restoreRejectedItem(false)
+          })
+        } else {
+          restoreRejectedItem(result)
+        }
+      } catch (error) {
+        console.error("[ConversationTabView] queued message failed", {
+          messageId: item.id,
+          error,
+        })
+        restoreRejectedItem(false)
+      }
+    },
+    [mqContains, mqRequeueItemFront]
+  )
+
+  const queueWaitingForSetup =
+    isActive &&
+    msgQueueLength > 0 &&
+    !msgQueueHeadBlocked &&
+    mqEditingItemId == null &&
+    connStatus !== "prompting" &&
+    (!promptConnectionReady || !selectedModelReady)
   useEffect(() => {
-    if (!outboxFlushPending) return
-    const item = conn.agentInputs.find(
-      (candidate) => candidate.id === outboxFlushPending
-    )
-    if (
-      connStatus === "prompting" ||
-      item?.status === "consumed" ||
-      item?.status === "failed" ||
-      item?.status === "deleted"
-    ) {
-      setOutboxFlushPending(null)
-    }
-  }, [conn.agentInputs, connStatus, outboxFlushPending])
+    if (!queueWaitingForSetup) return
+    const timer = setTimeout(() => {
+      reportSendEvent("queue_stalled", dbConversationId ?? undefined)
+      toast.info(tAgentInput("waitingForSetup"))
+    }, QUEUE_SETUP_NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [queueWaitingForSetup, dbConversationId, tAgentInput])
+
+  const handleSendAgentInputNow = useCallback(
+    (id: string) => {
+      const conversationId = dbConvIdRef.current
+      if (!conn.connectionId || conversationId == null || conn.isViewer) return
+      void reviseAgentInput(conn.connectionId, conversationId, id, {
+        action: "send_now",
+      }).catch((error) => {
+        console.error("[agent-input] send now failed", {
+          messageId: id,
+          error,
+        })
+        toast.error(tAgentInput("sendNowFailed"))
+      })
+    },
+    [conn.connectionId, conn.isViewer, tAgentInput]
+  )
+
+  const handleQueueSendNow = useCallback(
+    (id: string) => {
+      if (!mqMoveToFront(id)) return
+      retryContextWindow()
+      if (
+        connStatus !== "prompting" ||
+        conn.isViewer ||
+        !dbConvIdRef.current ||
+        !selectedModelReady
+      )
+        return
+      const item = mqDequeue()
+      if (!item) return
+      if (item.delivery === "agent_input" || item.draft.skillPackage) {
+        mqRequeueItemFront(item)
+        return
+      }
+      const conversationId = dbConvIdRef.current
+      if (conversationId == null) {
+        mqRequeueItemFront(item)
+        return
+      }
+      pendingInputAckIdsRef.current.add(item.id)
+      void queueAgentInput(conversationId, item.id, {
+        blocks: item.draft.blocks,
+        display_text: item.draft.displayText,
+        mode_id: item.modeId,
+        delivery: "interrupt",
+      })
+        .then((accepted) => {
+          if (!settledInputBeforeAckRef.current.delete(item.id)) {
+            recordLocalAcceptedInputs([accepted])
+          }
+        })
+        .catch((error) => {
+          if (settledInputBeforeAckRef.current.delete(item.id)) return
+          mqRequeueItemFront({
+            ...item,
+            delivery: "agent_input",
+            inputDelivery: "interrupt",
+            blocked: true,
+          })
+          console.error("[agent-input] immediate submission failed", {
+            messageId: id,
+            error,
+          })
+          toast.error(tAgentInput("durableQueueFailed"))
+        })
+        .finally(() => {
+          pendingInputAckIdsRef.current.delete(item.id)
+          settledInputBeforeAckRef.current.delete(item.id)
+        })
+    },
+    [
+      connStatus,
+      conn.isViewer,
+      selectedModelReady,
+      recordLocalAcceptedInputs,
+      pendingInputAckIdsRef,
+      settledInputBeforeAckRef,
+      mqDequeue,
+      mqRequeueItemFront,
+      mqMoveToFront,
+      retryContextWindow,
+      tAgentInput,
+    ]
+  )
 
   useEffect(() => {
-    if (!connectionReady || !selectedModelReady) return
+    if (
+      !promptConnectionReady ||
+      !selectedModelReady ||
+      mqEditingItemId != null
+    )
+      return
     if (forkPending) return
     if (runtimeSyncState === "awaiting_persist") return
     if (outboxFlushPending) return
@@ -2008,31 +2295,26 @@ const ConversationTabView = memo(function ConversationTabView({
     const wait = flushRetryDelayMs(Date.now(), lastFlushBounceAtRef.current)
     const timer = setTimeout(() => {
       if (
-        !connectionReadyRef.current ||
+        !promptConnectionReadyRef.current ||
         !selectedModelReadyRef.current ||
         forkPendingRef.current
       )
         return
       const next = autoSendQueueRef.current()
-      if (next) {
-        // Mark this as the queue auto-flush: it sends the dequeued head now and,
-        // on a bounce, returns it to the FRONT (vs a direct send → tail).
-        handleSendRef.current(next.draft, next.modeId, {
-          fromQueueFlush: true,
-          queuedMessage: next,
-        })
-      }
+      if (next) sendQueuedMessage(next)
     }, wait)
     return () => clearTimeout(timer)
   }, [
-    connectionReady,
+    promptConnectionReady,
     selectedModelReady,
     forkPending,
     forkPendingRef,
     runtimeSyncState,
     msgQueueLength,
     msgQueueHeadBlocked,
+    mqEditingItemId,
     outboxFlushPending,
+    sendQueuedMessage,
   ])
 
   // Mirror the connection's liveMessage into the runtime session OUTSIDE React.
@@ -2066,11 +2348,22 @@ const ConversationTabView = memo(function ConversationTabView({
   useEffect(() => {
     const pending = conn.pendingUserMessage
     if (!pending) return
+    forgetAcceptedAgentInput(pending.messageId)
+    if (pendingInputAckIdsRef.current.has(pending.messageId)) {
+      settledInputBeforeAckRef.current.add(pending.messageId)
+    }
     appendViewerUserTurn(
       effectiveConversationId,
       buildUserTurnFromMessageBlocks(pending.messageId, pending.blocks)
     )
-  }, [conn.pendingUserMessage, effectiveConversationId, appendViewerUserTurn])
+  }, [
+    conn.pendingUserMessage,
+    effectiveConversationId,
+    appendViewerUserTurn,
+    forgetAcceptedAgentInput,
+    pendingInputAckIdsRef,
+    settledInputBeforeAckRef,
+  ])
 
   // Cross-client VIEWER (Bug 2): a `user_message` event for THIS connection
   // that arrives while we're attached. The owner added its user turn
@@ -2080,14 +2373,47 @@ const ConversationTabView = memo(function ConversationTabView({
   useAcpEvent(
     useCallback(
       (envelope: EventEnvelope) => {
-        if (envelope.type !== "user_message") return
         if (envelope.connection_id !== conn.connectionId) return
+        if (envelope.type === "agent_input_changed") {
+          const item = envelope.item
+          if (
+            item.status === "deleted" ||
+            (item.status === "consumed" && item.strategy === "deferred_next")
+          ) {
+            forgetAcceptedAgentInput(item.id)
+            if (pendingInputAckIdsRef.current.has(item.id)) {
+              settledInputBeforeAckRef.current.add(item.id)
+            }
+          } else {
+            syncLocalAcceptedInput(item)
+            if (item.status === "consumed") {
+              forgetAcceptedAgentInput(item.id)
+              if (pendingInputAckIdsRef.current.has(item.id)) {
+                settledInputBeforeAckRef.current.add(item.id)
+              }
+            }
+          }
+          return
+        }
+        if (envelope.type !== "user_message") return
+        forgetAcceptedAgentInput(envelope.message_id)
+        if (pendingInputAckIdsRef.current.has(envelope.message_id)) {
+          settledInputBeforeAckRef.current.add(envelope.message_id)
+        }
         appendViewerUserTurn(
           effectiveConversationId,
           buildUserTurnFromMessageBlocks(envelope.message_id, envelope.blocks)
         )
       },
-      [conn.connectionId, effectiveConversationId, appendViewerUserTurn]
+      [
+        conn.connectionId,
+        effectiveConversationId,
+        appendViewerUserTurn,
+        forgetAcceptedAgentInput,
+        pendingInputAckIdsRef,
+        settledInputBeforeAckRef,
+        syncLocalAcceptedInput,
+      ]
     )
   )
 
@@ -2109,8 +2435,8 @@ const ConversationTabView = memo(function ConversationTabView({
       signal: reloadSignal,
       sawLoading: false,
     }
-    refetchDetail(dbConversationId)
-  }, [dbConversationId, reloadSignal, refetchDetail])
+    refetchDetail(effectiveConversationId)
+  }, [dbConversationId, effectiveConversationId, reloadSignal, refetchDetail])
 
   useEffect(() => {
     const pending = pendingReloadState.current
@@ -2154,6 +2480,71 @@ const ConversationTabView = memo(function ConversationTabView({
     }
   }, [effectiveConversationId, removeConversation, setPendingCleanup])
 
+  const enqueueAgentDraft = useCallback(
+    async (
+      draft: PromptDraft,
+      modeId: string | null,
+      delivery: InputDelivery
+    ) => {
+      const id = `agent-input-${randomUUID()}`
+      const conversationId = dbConvIdRef.current
+      if (conversationId == null) {
+        mqEnqueueAgentInput(id, draft, modeId, delivery)
+        return true
+      }
+      pendingInputAckIdsRef.current.add(id)
+      try {
+        const payload = {
+          blocks: draft.blocks,
+          display_text: draft.displayText,
+          mode_id: modeId,
+          delivery,
+        }
+        const accepted =
+          conn.connectionId && connStatus === "prompting"
+            ? await submitAgentInput(
+                conn.connectionId,
+                conversationId,
+                id,
+                payload
+              )
+            : await queueAgentInput(conversationId, id, payload)
+        if (!settledInputBeforeAckRef.current.delete(id)) {
+          recordLocalAcceptedInputs([accepted])
+        }
+      } catch (error) {
+        if (settledInputBeforeAckRef.current.delete(id)) return true
+        mqRequeueItemFront({
+          id,
+          draft,
+          modeId,
+          delivery: "agent_input",
+          inputDelivery: delivery,
+          queuedAt: Date.now(),
+          blocked: true,
+        })
+        console.error("[agent-input] durable submission failed", {
+          conversationId,
+          messageId: id,
+          error,
+        })
+        toast.error(tAgentInput("durableQueueFailed"))
+      } finally {
+        pendingInputAckIdsRef.current.delete(id)
+        settledInputBeforeAckRef.current.delete(id)
+      }
+      return true
+    },
+    [
+      conn.connectionId,
+      connStatus,
+      recordLocalAcceptedInputs,
+      mqEnqueueAgentInput,
+      mqRequeueItemFront,
+      tAgentInput,
+    ]
+  )
+
   const handleSend = useCallback(
     (
       draft: PromptDraft,
@@ -2170,7 +2561,12 @@ const ConversationTabView = memo(function ConversationTabView({
       }
     ) => {
       const fromQueueFlush = opts?.fromQueueFlush ?? false
-      if (forkPendingRef.current) return false
+      if (forkPendingRef.current) {
+        if (fromQueueFlush && opts?.queuedMessage) {
+          mqRequeueItemFront(opts.queuedMessage)
+        }
+        return false
+      }
       // Defense in depth for restored queue items or callers bypassing the composer.
       if (parseSideQuestion(draft.displayText) !== null) {
         if (fromQueueFlush && opts?.queuedMessage) {
@@ -2179,7 +2575,17 @@ const ConversationTabView = memo(function ConversationTabView({
         setSideOpen(true)
         return false
       }
+      if (!fromQueueFlush && canResumeOffline) {
+        mqEnqueue(draft, selectedModeIdArg ?? null)
+        setHasSentMessage(true)
+        reportSendEvent("offline", dbConvIdRef.current ?? undefined)
+        void reconnect().catch((error: unknown) => {
+          toast.error(toErrorMessage(error))
+        })
+        return true
+      }
       if (!ensureSelectedModelReady()) {
+        reportSendEvent("config_wait", dbConvIdRef.current ?? undefined)
         const modelFailed =
           failedModel === draftConfigValues.model || draftModelUnavailable
         if (fromQueueFlush && opts?.queuedMessage) {
@@ -2220,7 +2626,9 @@ const ConversationTabView = memo(function ConversationTabView({
               workingDirForConnection
             )
             if (toastId !== undefined) {
-              toast.success(`技能包 ${packageRef.slug} 已就绪`, { id: toastId })
+              toast.success(`技能包 ${packageRef.slug} 已就绪`, {
+                id: toastId,
+              })
             }
             const continued = handleSendRef.current(
               { ...draft, skillPackage: undefined },
@@ -2261,58 +2669,40 @@ const ConversationTabView = memo(function ConversationTabView({
         )
       ) {
         toast.error(tWelcome("enableAgentFirstPlaceholder"))
-        return
+        return false
       }
-      if (shouldQueueBeforeConnection(connectionReady, fromQueueFlush)) {
-        const conversationId = dbConvIdRef.current
-        if (conversationId != null) {
-          const messageId = `agent-input-${randomUUID()}`
-          mqEnqueueAgentInput(messageId, draft, selectedModeIdArg ?? null)
-          void queueAgentInput(conversationId, messageId, {
-            blocks: draft.blocks,
-            display_text: draft.displayText,
-            mode_id: selectedModeIdArg ?? null,
-          })
-            .then(() => {
-              mqRemove(messageId)
-            })
-            .catch((error) => {
-              console.error("[agent-input] durable recovery queue failed", {
-                conversationId,
-                messageId,
-                error,
-              })
-              saveMessageInputDraft(
-                buildConversationDraftStorageKey(conversationId),
-                draft.displayText
-              )
-              toast.error(tAgentInput("durableQueueFailed"))
-            })
-        } else {
-          mqEnqueue(draft, selectedModeIdArg ?? null)
-        }
+      if (shouldQueueBeforeConnection(promptConnectionReady, fromQueueFlush)) {
+        const pending =
+          dbConvIdRef.current != null
+            ? enqueueAgentDraft(draft, selectedModeIdArg ?? null, "queue")
+            : mqEnqueue(draft, selectedModeIdArg ?? null)
         setHasSentMessage(true)
         void ensureConnected().catch((error) => {
           console.error("[ConversationTabView] restore before send:", error)
         })
+        return pending
+      }
+      if (!promptConnectionReady) {
+        if (fromQueueFlush && opts?.queuedMessage) {
+          mqRequeueItemFront(opts.queuedMessage)
+        }
         return
       }
-      if (!connectionReady) return
       // Preserve FIFO: a direct send issued while the queue is non-empty joins
       // the tail rather than racing ahead of the queued items. Read the
       // queue length synchronously (it reflects a same-tick bounce requeue).
+      const hostHasPending = visibleAgentInputs.some((item) =>
+        ["waiting", "dispatching", "fallback_queued"].includes(item.status)
+      )
       if (
         shouldQueueDirectSend(
           fromQueueFlush,
           mqGetQueueLength(),
-          conn.agentInputs.filter(
-            (item) =>
-              item.status === "waiting" ||
-              item.status === "dispatching" ||
-              item.status === "fallback_queued"
-          ).length
+          Number(hostHasPending)
         )
       ) {
+        if (!mqGetQueueLength() && dbConvIdRef.current != null)
+          return enqueueAgentDraft(draft, selectedModeIdArg ?? null, "queue")
         mqEnqueue(draft, selectedModeIdArg ?? null)
         return
       }
@@ -2327,29 +2717,27 @@ const ConversationTabView = memo(function ConversationTabView({
         }
         setOutboxFlushPending(queuedMessage.id)
         rememberSubmittedDraft(queuedMessage.draft, queuedMessage.modeId)
-        void submitAgentInput(connectionId, conversationId, queuedMessage.id, {
-          blocks: queuedMessage.draft.blocks,
-          display_text: queuedMessage.draft.displayText,
-          mode_id: queuedMessage.modeId,
-        })
-          .then((item) => {
-            if (
-              item.status === "consumed" ||
-              item.status === "failed" ||
-              item.status === "deleted"
-            ) {
-              setOutboxFlushPending(null)
-            }
-          })
+        return submitAgentInput(
+          connectionId,
+          conversationId,
+          queuedMessage.id,
+          {
+            blocks: queuedMessage.draft.blocks,
+            display_text: queuedMessage.draft.displayText,
+            mode_id: queuedMessage.modeId,
+            delivery: queuedMessage.inputDelivery ?? "smart",
+          }
+        )
+          .then(() => true)
           .catch((error) => {
             console.error("[agent-input] queued submission failed", {
               messageId: queuedMessage.id,
               error,
             })
-            setOutboxFlushPending(null)
-            mqRequeueItemFront(queuedMessage)
+            toast.error(tAgentInput("durableQueueFailed"))
+            return false
           })
-        return
+          .finally(() => setOutboxFlushPending(null))
       }
 
       // Single-flight the unbound new-tab create. A second direct submit fired
@@ -2366,7 +2754,10 @@ const ConversationTabView = memo(function ConversationTabView({
           createConversationPendingRef.current
         )
       ) {
-        return
+        if (fromQueueFlush && opts?.queuedMessage) {
+          mqRequeueItemFront(opts.queuedMessage)
+        }
+        return false
       }
 
       const optimisticTurn = buildOptimisticUserTurnFromDraft(
@@ -2374,6 +2765,8 @@ const ConversationTabView = memo(function ConversationTabView({
         sharedT("attachedResources"),
         queuedMessage ? `optimistic-${queuedMessage.id}` : undefined
       )
+      if (selectedAgent === "claude_code")
+        optimisticTurn.model = modelSelectionRef.current.actual
       const needsImageFallback =
         !conn.promptCapabilities.image &&
         draft.blocks.some((block) => block.type === "image")
@@ -2399,14 +2792,14 @@ const ConversationTabView = memo(function ConversationTabView({
         turnBounced = true
         lastFlushBounceAtRef.current = Date.now()
         removeOptimisticTurn(effectiveConversationId, optimisticTurn.id)
-        // FIFO: the auto-flush draft WAS the queue head → return it to the
-        // front; a direct send (queue was empty when it left) → tail.
-        if (fromQueueFlush) {
-          if (queuedMessage) {
-            mqRequeueItemFront(queuedMessage)
-          } else {
-            mqEnqueue(draft, selectedModeIdArg ?? null)
-          }
+        if (dbConvIdRef.current != null && !fromQueueFlush) {
+          void enqueueAgentDraft(
+            draft,
+            selectedModeIdArg ?? null,
+            conn.isViewer ? "queue" : queueBehavior
+          )
+        } else if (queuedMessage) {
+          mqRequeueItemFront(queuedMessage)
         } else {
           mqEnqueue(draft, selectedModeIdArg ?? null)
         }
@@ -2471,23 +2864,34 @@ const ConversationTabView = memo(function ConversationTabView({
         pinTab(tabId)
       }
 
+      const pluginContext = usePluginComposerContext.getState().entries[tabId]
+      const deferredPlugin = pluginContext?.deferred
+        ? pluginContext.selected
+        : undefined
       const persistedId = dbConvIdRef.current
       if (persistedId) {
         // Existing-tab path: row already exists, send immediately with the
         // conversation_id pinned so the backend reuses our row instead of
         // creating a duplicate.
         rememberSubmittedDraft(draft, selectedModeIdArg)
-        const sending = lifecycleSend(draft, selectedModeIdArg, {
-          folderId,
-          conversationId: persistedId,
-          // The backend echoes this as the broadcast UserMessage's message_id,
-          // so viewers' synthesized user turn dedups against our own optimistic
-          // turn by exact id (and never suppresses a different sender's prompt).
-          clientMessageId: optimisticTurn.id,
-          onTurnInProgress,
-          onModeError: onModeRejected,
-          onError: onSendError,
-        })
+        const sending = prepareDeferredPluginForSend(tabId, deferredPlugin)
+          .then(() =>
+            lifecycleSend(draft, selectedModeIdArg, {
+              folderId,
+              conversationId: persistedId,
+              // The backend echoes this as the broadcast UserMessage's message_id,
+              // so viewers' synthesized user turn dedups against our own optimistic
+              // turn by exact id (and never suppresses a different sender's prompt).
+              clientMessageId: optimisticTurn.id,
+              onTurnInProgress,
+              onModeError: onModeRejected,
+              onError: onSendError,
+            })
+          )
+          .catch((error) => {
+            onSendError(error)
+            return false
+          })
         if (needsImageFallback) {
           return sending.then(onImageAnalysisRejected)
         }
@@ -2600,6 +3004,12 @@ const ConversationTabView = memo(function ConversationTabView({
           // Now that the row exists, kick off the actual prompt with the
           // conversation_id pinned so the backend adopts our row instead of
           // creating a duplicate one.
+          try {
+            await prepareDeferredPluginForSend(tabId, deferredPlugin)
+          } catch (error) {
+            onSendError(error)
+            return false
+          }
           rememberSubmittedDraft(draft, selectedModeIdArg)
           const accepted = await lifecycleSend(draft, selectedModeIdArg, {
             folderId: sendFolderId,
@@ -2645,14 +3055,17 @@ const ConversationTabView = memo(function ConversationTabView({
       appendOptimisticTurn,
       removeOptimisticTurn,
       mqEnqueue,
-      mqEnqueueAgentInput,
-      mqRemove,
+      enqueueAgentDraft,
+      queueBehavior,
+      conn.isViewer,
       mqRequeueItemFront,
       mqGetQueueLength,
       bindConversationTab,
       agentsLoaded,
-      connectionReady,
+      promptConnectionReady,
       effectiveConversationId,
+      canResumeOffline,
+      reconnect,
       ensureConnected,
       ensureSelectedModelReady,
       contextWindowPending,
@@ -2682,7 +3095,7 @@ const ConversationTabView = memo(function ConversationTabView({
       usableAgentCount,
       conn.connectionId,
       conn.configOptions,
-      conn.agentInputs,
+      visibleAgentInputs,
       conn.promptCapabilities.image,
       workingDirForConnection,
       persistConfirmedModel,
@@ -2715,38 +3128,20 @@ const ConversationTabView = memo(function ConversationTabView({
     )
   }, [visibleAutoContinuation])
 
-  const enqueueAgentDraft = useCallback(
-    (prepared: PromptDraft, selectedModeIdArg: string | null) => {
-      const messageId = `agent-input-${randomUUID()}`
-      const conversationId = dbConvIdRef.current
-      mqEnqueueAgentInput(messageId, prepared, selectedModeIdArg)
-      if (conversationId == null) return true
-      void queueAgentInput(conversationId, messageId, {
-        blocks: prepared.blocks,
-        display_text: prepared.displayText,
-        mode_id: selectedModeIdArg,
-      })
-        .then(() => mqRemove(messageId))
-        .catch((error) => {
-          console.error("[agent-input] durable submission failed", {
-            messageId,
-            error,
-          })
-          saveMessageInputDraft(
-            buildConversationDraftStorageKey(conversationId),
-            prepared.displayText
-          )
-          toast.error(tAgentInput("durableQueueFailed"))
-        })
-      return true
-    },
-    [mqEnqueueAgentInput, mqRemove, tAgentInput]
-  )
-
   const handlePromptingSubmit = useCallback(
-    (draft: PromptDraft, selectedModeIdArg: string | null) => {
+    (
+      draft: PromptDraft,
+      selectedModeIdArg: string | null,
+      behavior: MessageQueueBehavior
+    ) => {
+      const enqueuePrompt = (prepared: PromptDraft) =>
+        enqueueAgentDraft(
+          prepared,
+          selectedModeIdArg,
+          conn.isViewer && behavior === "interrupt" ? "queue" : behavior
+        )
       const packageRef = draft.skillPackage
-      if (!packageRef) return enqueueAgentDraft(draft, selectedModeIdArg)
+      if (!packageRef) return enqueuePrompt(draft)
       const toastId = packageRef.hiddenFromDisplay
         ? undefined
         : toast.loading(
@@ -2761,10 +3156,7 @@ const ConversationTabView = memo(function ConversationTabView({
           if (toastId !== undefined) {
             toast.success(`技能包 ${packageRef.slug} 已就绪`, { id: toastId })
           }
-          return enqueueAgentDraft(
-            { ...draft, skillPackage: undefined },
-            selectedModeIdArg
-          )
+          return enqueuePrompt({ ...draft, skillPackage: undefined })
         })
         .catch((error) => {
           toast.error("技能包准备失败", {
@@ -2782,7 +3174,13 @@ const ConversationTabView = memo(function ConversationTabView({
           return false
         })
     },
-    [enqueueAgentDraft, selectedAgent, tWelcome, workingDirForConnection]
+    [
+      enqueueAgentDraft,
+      conn.isViewer,
+      selectedAgent,
+      tWelcome,
+      workingDirForConnection,
+    ]
   )
 
   const handleDeleteAgentInput = useCallback(
@@ -2790,14 +3188,14 @@ const ConversationTabView = memo(function ConversationTabView({
       const connectionId = conn.connectionId
       const conversationId = dbConvIdRef.current
       if (!connectionId || conversationId == null) return
-      void deleteAgentInput(connectionId, conversationId, messageId).catch(
-        (error) => {
+      void deleteAgentInput(connectionId, conversationId, messageId)
+        .then(() => forgetAcceptedAgentInput(messageId))
+        .catch((error) => {
           console.error("[agent-input] delete failed", { messageId, error })
           toast.error(tAgentInput("deleteFailed"))
-        }
-      )
+        })
     },
-    [conn.connectionId, tAgentInput]
+    [conn.connectionId, forgetAcceptedAgentInput, tAgentInput]
   )
 
   const handleRetryAgentInput = useCallback(
@@ -2863,6 +3261,18 @@ const ConversationTabView = memo(function ConversationTabView({
   )
 
   // Sync handleSend ref for auto-send effect (declared before handleSend)
+  usePluginWindowContext({
+    tabId,
+    conversationId: dbConversationId,
+    agentType: selectedAgent,
+    modelId: draftConfigValues.model,
+    options: connectionConfigOptions,
+    send: (draft) =>
+      connStatus === "prompting"
+        ? handlePromptingSubmit(draft, selectedModeId, queueBehavior)
+        : handleSend(draft, selectedModeId),
+  })
+
   useEffect(() => {
     handleSendRef.current = handleSend
   }, [handleSend])
@@ -2982,8 +3392,12 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const handleConfigOptionChange = useCallback(
     (configId: string, valueId: string, behaviorModelId?: string) => {
+      retryContextWindow()
       if (configId === "model") {
         manualModelSelectionRef.current = valueId
+        setModelReapplyAttempt((current) =>
+          current?.target === valueId ? current : null
+        )
         console.info("[ConversationTabView] selected session model", {
           agentType: selectedAgent,
           model: valueId,
@@ -3046,6 +3460,7 @@ const ConversationTabView = memo(function ConversationTabView({
       conn.connectionId,
       fixedModelOption,
       fixedOptions.config_options,
+      retryContextWindow,
       selectedAgent,
       updateRequestedModel,
     ]
@@ -3122,39 +3537,72 @@ const ConversationTabView = memo(function ConversationTabView({
     [acpActions, tabId]
   )
 
-  // Queue edit flow: derive editing draft text from queue state
-  const editingQueueDraftText = useMemo(() => {
-    if (!mqEditingItemId) return null
-    const item = msgQueue.find((m) => m.id === mqEditingItemId)
-    return item?.draft.displayText ?? null
-  }, [mqEditingItemId, msgQueue])
-
-  // The editing item's full blocks, so the composer can restore inline badges +
-  // attachments (not just the display text) when re-opening a queued message.
-  const editingQueueDraftBlocks = useMemo(() => {
-    if (!mqEditingItemId) return null
-    const item = msgQueue.find((m) => m.id === mqEditingItemId)
-    return item?.draft.blocks ?? null
-  }, [mqEditingItemId, msgQueue])
+  const [editingStoredInput, setEditingStoredInput] =
+    useState<AgentInputItem | null>(null)
+  const editingLocal = msgQueue.find((item) => item.id === mqEditingItemId)
+  const editingQueueDraftText =
+    editingStoredInput?.payload.display_text ??
+    editingLocal?.draft.displayText ??
+    null
+  const editingQueueDraftBlocks =
+    editingStoredInput?.payload.blocks ?? editingLocal?.draft.blocks ?? null
 
   const handleQueueEdit = useCallback(
     (id: string) => {
+      setEditingStoredInput(
+        visibleAgentInputs.find(
+          (item) =>
+            item.id === id &&
+            (item.status === "waiting" || item.status === "fallback_queued")
+        ) ?? null
+      )
       mqStartEditing(id)
     },
-    [mqStartEditing]
+    [visibleAgentInputs, mqStartEditing]
   )
 
   const handleQueueCancelEdit = useCallback(() => {
+    setEditingStoredInput(null)
     mqCancelEditing()
   }, [mqCancelEditing])
 
   const handleSaveQueueEdit = useCallback(
-    (draft: PromptDraft) => {
-      if (mqEditingItemId) {
+    async (draft: PromptDraft) => {
+      if (!mqEditingItemId) return false
+      if (!editingStoredInput) {
         mqUpdateItem(mqEditingItemId, draft)
+        return true
+      }
+      if (!conn.connectionId) return false
+      try {
+        await reviseAgentInput(
+          conn.connectionId,
+          editingStoredInput.conversation_id,
+          editingStoredInput.id,
+          {
+            action: "edit",
+            payload: { blocks: draft.blocks, display_text: draft.displayText },
+          }
+        )
+        handleQueueCancelEdit()
+        return true
+      } catch (error) {
+        console.error("[agent-input] edit failed", {
+          messageId: editingStoredInput.id,
+          error,
+        })
+        toast.error(tAgentInput("editFailed"))
+        return false
       }
     },
-    [mqEditingItemId, mqUpdateItem]
+    [
+      conn.connectionId,
+      editingStoredInput,
+      handleQueueCancelEdit,
+      mqEditingItemId,
+      mqUpdateItem,
+      tAgentInput,
+    ]
   )
 
   const showDraftHeader =
@@ -3203,6 +3651,12 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const canShowDetailErrorActions =
     hasPersistedConversation && dbConversationId != null && !!folder
+  const imageSessionId =
+    dbConversationId != null
+      ? `conversation-${dbConversationId}`
+      : conn.connectionId
+        ? `connection-${conn.connectionId}`
+        : undefined
   const handleReloadDetail = useCallback(() => {
     if (dbConversationId == null) return
     // Clear the ACP load failure so canAutoConnect re-enables and the next
@@ -3211,8 +3665,15 @@ const ConversationTabView = memo(function ConversationTabView({
     if (acpLoadError) {
       acpActions.clearAcpLoadError(tabId)
     }
-    refetchDetail(dbConversationId)
-  }, [acpActions, acpLoadError, dbConversationId, refetchDetail, tabId])
+    refetchDetail(effectiveConversationId)
+  }, [
+    acpActions,
+    acpLoadError,
+    dbConversationId,
+    effectiveConversationId,
+    refetchDetail,
+    tabId,
+  ])
   // Open (or re-activate) the singleton draft tab BEFORE closing the failing
   // tab. closeTab auto-creates a replacement draft when it removes the last
   // tab, and `openNewConversationTab` reads `rawTabsRef.current` which
@@ -3265,6 +3726,9 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const messageListNode = isVisible ? (
     <MessageListView
+      verificationEntries={
+        brandFeatures("side-question") ? verificationEntries : undefined
+      }
       onUiAsk={async (text) => {
         const accepted = await handleSend({
           blocks: [{ type: "text", text }],
@@ -3303,6 +3767,36 @@ const ConversationTabView = memo(function ConversationTabView({
         conn.pendingChannelConfirmation
       )}
       scrollPositionRef={messageScrollPositionRef}
+      editMessage={
+        sideEligible && conn.supportsFork && hasPersistedConversation
+          ? async (target) => {
+              try {
+                return await fork(target)
+              } catch (error) {
+                if (error instanceof EditSendError && target.edit) {
+                  mqEnqueue(
+                    {
+                      displayText: target.edit.text,
+                      blocks: error.blocks ?? [
+                        { type: "text", text: target.edit.text },
+                      ],
+                    },
+                    null,
+                    { blocked: true }
+                  )
+                  toast.error(error.message)
+                }
+                throw error
+              }
+            }
+          : undefined
+      }
+      editDisabled={
+        !canFork ||
+        connStatus !== "connected" ||
+        msgQueue.length > 0 ||
+        forkPending
+      }
       sessionActions={
         conn.supportsFork && hasPersistedConversation
           ? (target) => {
@@ -3403,8 +3897,11 @@ const ConversationTabView = memo(function ConversationTabView({
       runtimeConnectionId={conn.connectionId}
       conversationId={effectiveConversationId}
       shareConversationId={dbConversationId}
+      canResumeOffline={canResumeOffline}
+      canManageChildren={!conn.isViewer}
       onReconnect={reconnect}
       onSideQuestion={sideEligible ? sideQuestion.ask : undefined}
+      onSelectionAction={sideEligible ? selectForSide : undefined}
       sideInject={sideInject}
       onSideInjectConsumed={consumeSideInject}
       sidePanel={
@@ -3457,6 +3954,7 @@ const ConversationTabView = memo(function ConversationTabView({
       agentType={selectedAgent}
       availableCommands={connectionCommands}
       attachmentTabId={tabId}
+      imageSessionId={imageSessionId}
       stageAttachmentsInWorkingDir={ownTab?.isChat === true}
       draftStorageKey={draftStorageKey}
       onEphemeralDraftChange={setHasEphemeralDraft}
@@ -3473,11 +3971,12 @@ const ConversationTabView = memo(function ConversationTabView({
       }
       onAddFeedback={feedback.featureEnabled ? feedback.openDialog : undefined}
       feedbackAddDisabled={!feedback.canSubmit}
-      agentInputs={conn.agentInputs}
+      agentInputs={visibleAgentInputs}
       onDeleteAgentInput={handleDeleteAgentInput}
       onRetryAgentInput={handleRetryAgentInput}
       onReorderAgentInputs={handleReorderAgentInputs}
       onForceAgentInputsThrough={handleForceAgentInputsThrough}
+      onSendAgentInputNow={conn.isViewer ? undefined : handleSendAgentInputNow}
       isActive={isActive}
       showActiveFlow={showActiveFlow}
       queue={msgQueue}
@@ -3486,6 +3985,9 @@ const ConversationTabView = memo(function ConversationTabView({
       onQueueEdit={handleQueueEdit}
       onQueueDelete={mqRemove}
       onQueueRetry={handleQueueRetry}
+      onQueueSendNow={handleQueueSendNow}
+      queueBehavior={queueBehavior}
+      onQueueBehaviorChange={setQueueBehavior}
       editingItemId={mqEditingItemId}
       editingDraftText={editingQueueDraftText}
       editingDraftBlocks={editingQueueDraftBlocks}
@@ -3514,7 +4016,7 @@ const ConversationTabView = memo(function ConversationTabView({
               onOpenAgentsSettings={handleOpenAgentsSettings}
               disabled={hasSentMessage || dbConversationId != null}
             />
-            <ModelNetworkStatus contextKey={tabId} />
+            <ConversationRequestStatus contextKey={tabId} />
             <ChatInput
               // composerConnStatus (not connStatus): a chat draft mid-reconnect
               // reads "connecting" until the connection's cwd matches, while
@@ -3537,6 +4039,7 @@ const ConversationTabView = memo(function ConversationTabView({
               agentType={selectedAgent}
               availableCommands={connectionCommands}
               attachmentTabId={tabId}
+              imageSessionId={imageSessionId}
               stageAttachmentsInWorkingDir={ownTab?.isChat === true}
               draftStorageKey={draftStorageKey}
               onEphemeralDraftChange={setHasEphemeralDraft}
@@ -3544,6 +4047,9 @@ const ConversationTabView = memo(function ConversationTabView({
               showActiveFlow={showActiveFlow}
               queue={msgQueue}
               onEnqueue={handlePromptingSubmit}
+              onQueueSendNow={handleQueueSendNow}
+              queueBehavior={queueBehavior}
+              onQueueBehaviorChange={setQueueBehavior}
               onQueueReorder={mqReorder}
               onQueueEdit={handleQueueEdit}
               onQueueDelete={mqRemove}
@@ -3788,6 +4294,8 @@ export function ConversationDetailPanel() {
   } = useTabActions()
   const isMobile = useIsMobile()
   const { isConversations } = useWorkbenchRoute()
+  const visible = useBrandVisibility()
+  const { newConversation } = useProjectActions()
   const { disconnect: disconnectByKey } = useAcpActions()
   const { addTask, updateTask } = useTaskContext()
   const [reloadByTabId, setReloadByTabId] = useState<Record<string, number>>({})
@@ -3825,7 +4333,7 @@ export function ConversationDetailPanel() {
   // Disconnect the old connection immediately when a preview tab is replaced
   useEffect(() => {
     return onPreviewTabReplaced((replacedTabId) => {
-      disconnectByKey(replacedTabId).catch(() => {})
+      disconnectByKey(replacedTabId, "preview_replaced").catch(() => {})
     })
   }, [onPreviewTabReplaced, disconnectByKey])
 
@@ -3970,8 +4478,8 @@ export function ConversationDetailPanel() {
   }, [contextMenuSelectedText, t])
 
   const handleNewConversation = useCallback(() => {
-    openChatModeTab()
-  }, [openChatModeTab])
+    void newConversation()
+  }, [newConversation])
 
   const handleCloseActiveTab = useCallback(() => {
     if (!activeTabId) return
@@ -4203,10 +4711,12 @@ export function ConversationDetailPanel() {
             {t("copyText")}
           </ContextMenuItem>
           <ContextMenuSeparator />
-          <ContextMenuItem onSelect={handleNewConversation}>
-            <SquarePen className="h-4 w-4" />
-            {t("newConversation")}
-          </ContextMenuItem>
+          {visible("conversations.new") && (
+            <ContextMenuItem onSelect={handleNewConversation}>
+              <SquarePen className="h-4 w-4" />
+              {t("newConversation")}
+            </ContextMenuItem>
+          )}
           <ContextMenuSub>
             <ContextMenuSubTrigger disabled={!canExport}>
               <Download className="h-4 w-4" />

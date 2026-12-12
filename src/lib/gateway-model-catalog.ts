@@ -79,6 +79,7 @@ function buildModelOption(
       current_value: selectedId,
       options: models.map((model) => ({
         ...selectOption(model.id, model.name, model.description, model.iconUrl),
+        displayGroup: model.displayGroup,
         priceMultiplier: model.priceMultiplier,
         modelBehavior: {
           reasoningOptions: buildReasoningOptions(model),

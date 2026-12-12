@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { loadShareSource } from "@/lib/conversation-share/prepare"
+import { usePluginPresentation } from "@/components/layout/plugin-presentation"
+import { useTranslations } from "next-intl"
+import { getToolDisplayName } from "@/lib/tool-display"
 import type { AgentType } from "@/lib/types"
 import type {
   ShareCandidate,
@@ -15,6 +18,12 @@ export function useShareSource(
   enabled: boolean
 ) {
   const [source, setSource] = useState<ShareSource | null>(null)
+  const catalog = usePluginPresentation()
+  const content = useTranslations("Folder.chat.contentParts")
+  const latestCatalog = useRef(catalog)
+  useEffect(() => {
+    latestCatalog.current = catalog
+  }, [catalog])
   const [ids, setIDs] = useState(new Set<string>())
   const [error, setError] = useState("")
   const [revision, setRevision] = useState(0)
@@ -26,7 +35,15 @@ export function useShareSource(
   useEffect(() => {
     if (!enabled) return
     let current = true
-    loadShareSource(conversationId, agentType)
+    loadShareSource(conversationId, agentType, {
+      catalog: latestCatalog.current,
+      toolLabel: (name) =>
+        getToolDisplayName({ toolName: name }, (key, values) =>
+          content.has(key as never)
+            ? content(key as never, values as never)
+            : null
+        ),
+    })
       .then((loaded) => {
         if (!current) return
         setSource(loaded)
@@ -38,7 +55,7 @@ export function useShareSource(
     return () => {
       current = false
     }
-  }, [conversationId, agentType, revision, enabled])
+  }, [conversationId, agentType, revision, enabled, content])
   return {
     source,
     setSource,

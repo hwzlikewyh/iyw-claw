@@ -1,85 +1,128 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { brandVisible } from "@/lib/brand-visibility"
+import { useCallback } from "react"
 import { useTranslations } from "next-intl"
+import { create } from "zustand"
 import { toast } from "sonner"
-import { createFolderDirectory, listDirectoryWithFiles } from "@/lib/api"
-import { joinFsPath } from "@/lib/path-utils"
-import { toErrorMessage } from "@/lib/app-error"
+import { isLocalDesktop, openFileDialog } from "@/lib/platform"
+import { listDirectoryEntries } from "@/lib/api"
 import { getTransport } from "@/lib/transport"
+import { toErrorMessage } from "@/lib/app-error"
+import type { FolderDetail } from "@/lib/types"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
-import { useTabActions } from "@/contexts/tab-context"
+import { useTabStore } from "@/stores/tab-store"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 
-function validProjectName(name: string) {
-  return (
-    !!name &&
-    !name.startsWith(".") &&
-    !/[<>:"/\\|?*\u0000-\u001f]/.test(name) &&
-    !/[. ]$/.test(name) &&
-    !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)
+const useProjectOperation = create(() => ({ pending: false }))
+
+function recentProjectPath() {
+  return useAppWorkspaceStore
+    .getState()
+    .allFolders.filter((folder) => folder.kind !== "chat")
+    .sort((first, second) =>
+      second.last_opened_at.localeCompare(first.last_opened_at)
+    )[0]?.path
+}
+
+async function activateProject(folder: FolderDetail, workingDir = folder.path) {
+  const backend = getTransport()
+  const selected = await useTabStore
+    .getState()
+    .openNewConversationTab(folder.id, workingDir, {
+      inheritFromActive: true,
+    })
+  if (backend !== getTransport()) return null
+  if (selected) useTabStore.getState().syncActiveFolderId()
+  console.info("[project-selection] activation finished", {
+    folderId: folder.id,
+    selected,
+  })
+  return selected
+}
+
+async function pickProject(title: string) {
+  const backend = getTransport()
+  const local = isLocalDesktop()
+  const selected = await openFileDialog({
+    directory: true,
+    multiple: false,
+    title,
+    defaultPath: local ? recentProjectPath() : undefined,
+  })
+  if (!selected || backend !== getTransport()) return null
+  const path = Array.isArray(selected) ? selected[0] : selected
+  if (!path) return null
+  if (!local) await listDirectoryEntries(path)
+  if (backend !== getTransport()) return null
+  const folder = await useAppWorkspaceStore.getState().openFolder(path)
+  if (backend !== getTransport()) return null
+  return activateProject(folder)
+}
+
+async function openCurrentProjectConversation() {
+  const tabs = useTabStore.getState()
+  const active = tabs.rawTabs.find((tab) => tab.id === tabs.activeTabId)
+  const folder = useAppWorkspaceStore
+    .getState()
+    .allFolders.find((entry) => entry.id === active?.folderId)
+  if (folder && folder.kind !== "chat" && !active?.isChat) {
+    return activateProject(folder, active?.workingDir ?? folder.path)
+  }
+  tabs.openChatModeTab()
+  return true
+}
+
+function useProjectRunner() {
+  const t = useTranslations("SidebarDesign")
+  const { openConversations } = useWorkbenchRoute()
+  return useCallback(
+    async (operation: () => Promise<boolean | null>) => {
+      if (useProjectOperation.getState().pending) return false
+      useProjectOperation.setState({ pending: true })
+      const backend = getTransport()
+      try {
+        const selected = await operation()
+        if (backend !== getTransport() || selected === null) return false
+        if (!selected) {
+          toast.error(t("projectSelectionFailed"))
+          return false
+        }
+        openConversations()
+        return true
+      } catch (error) {
+        const message = toErrorMessage(error)
+        console.error("[project-selection] operation failed", { message })
+        if (backend === getTransport()) {
+          toast.error(t("folderFailed", { message }))
+        }
+        return false
+      } finally {
+        useProjectOperation.setState({ pending: false })
+      }
+    },
+    [openConversations, t]
   )
 }
 
-export function useNewProject(onCreated: () => void) {
+export function useProjectActions() {
   const t = useTranslations("SidebarDesign")
-  const [name, setName] = useState("")
-  const [parent, setParent] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
-  const busy = useRef(false)
-  const createdPath = useRef<string | null>(null)
-  const openFolder = useAppWorkspaceStore((s) => s.openFolder)
-  const { openNewConversationTab } = useTabActions()
-  const { openConversations } = useWorkbenchRoute()
-  const create = async () => {
-    if (busy.current) return
-    const trimmed = name.trim()
-    if (!validProjectName(trimmed)) {
-      setError(t("invalidName"))
-      return
-    }
-    if (!parent) {
-      setError(t("chooseParent"))
-      return
-    }
-    busy.current = true
-    setPending(true)
-    setError(null)
-    const backend = getTransport()
-    try {
-      const path = joinFsPath(parent, trimmed)
-      if (createdPath.current !== path) {
-        const entries = await listDirectoryWithFiles(parent)
-        if (
-          entries.some(
-            (entry) =>
-              entry.name.toLocaleLowerCase() === trimmed.toLocaleLowerCase()
-          )
-        )
-          throw new Error(t("projectExists"))
-        if (backend !== getTransport()) return
-        await createFolderDirectory(path)
-        createdPath.current = path
-      }
-      if (backend !== getTransport()) return
-      const folder = await openFolder(path)
-      if (backend !== getTransport()) return
-      openConversations()
-      openNewConversationTab(folder.id, folder.path)
-      console.info("[sidebar-project] created and opened", {
-        folderId: folder.id,
-      })
-      toast.success(t("projectCreated"))
-      onCreated()
-    } catch (reason) {
-      const message = toErrorMessage(reason)
-      console.error("[sidebar-project] create or open failed", { message })
-      setError(t("projectFailed", { message }))
-    } finally {
-      busy.current = false
-      setPending(false)
-    }
-  }
-  return { name, setName, parent, setParent, error, pending, create }
+  const pending = useProjectOperation((state) => state.pending)
+  const run = useProjectRunner()
+  const addProject = useCallback(
+    () =>
+      !brandVisible("projects.add") ? Promise.resolve(false) : run(() =>
+        pickProject(t(isLocalDesktop() ? "addProject" : "remoteProjectPath"))
+      ),
+    [run, t]
+  )
+  const selectProject = useCallback(
+    (folder: FolderDetail) => run(() => activateProject(folder)),
+    [run]
+  )
+  const newConversation = useCallback(
+    () => brandVisible("conversations.new") ? run(openCurrentProjectConversation) : Promise.resolve(false),
+    [run]
+  )
+  return { pending, addProject, selectProject, newConversation }
 }

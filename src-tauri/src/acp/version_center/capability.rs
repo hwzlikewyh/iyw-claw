@@ -78,6 +78,9 @@ fn valid_platform_id(value: &str) -> bool {
 }
 
 pub fn validate_agent_offer(offer: &AgentOffer) -> Result<(), String> {
+    if !offer.delivery.node_required.is_empty() {
+        crate::system_compatibility::require_macos(crate::system_compatibility::node_requirement_minimum(&offer.delivery.node_required))?;
+    }
     let agent = registry::from_registry_id(&offer.registry_id)
         .ok_or_else(|| "unknown Agent registry id".to_string())?;
     validate_version(&offer.version)?;
@@ -104,7 +107,11 @@ pub fn validate_agent_offer(offer: &AgentOffer) -> Result<(), String> {
         (AgentDistribution::Binary { .. }, "binary") => require_artifact(offer)?,
         (AgentDistribution::Npx { package, .. }, "npm") => {
             validate_npm_components(package, &offer.delivery.components)?;
-            validate_trusted_node_requirement(agent, &offer.delivery.node_required)?;
+            validate_trusted_node_requirement(
+                agent,
+                &offer.version,
+                &offer.delivery.node_required,
+            )?;
         }
         (AgentDistribution::Uvx { package, .. }, "uvx") => {
             validate_uvx_components(package, &offer.delivery.components)?
@@ -119,9 +126,16 @@ pub fn validate_agent_offer(offer: &AgentOffer) -> Result<(), String> {
 
 fn validate_trusted_node_requirement(
     agent: crate::models::agent::AgentType,
+    version: &str,
     offered: &str,
 ) -> Result<(), String> {
-    let Some(required) = crate::acp::trusted_agents::minimum_node_version(agent) else {
+    // 旧版受管 recipe 发布时声明 Node 22；运行时仍按客户端要求校验 Node 24。
+    let minimum = if agent == crate::models::agent::AgentType::ClaudeCode && version == "0.73.0" {
+        Some("22.0.0")
+    } else {
+        crate::acp::trusted_agents::minimum_node_version(agent)
+    };
+    let Some(required) = minimum else {
         return Ok(());
     };
     let offered = Version::parse(offered.trim())
@@ -134,6 +148,9 @@ fn validate_trusted_node_requirement(
 }
 
 pub fn validate_tool_offer(offer: &ToolOffer) -> Result<(), String> {
+    if offer.tool_id == "node" {
+        crate::system_compatibility::require_macos(crate::system_compatibility::node_minimum(&offer.version))?;
+    }
     if !known_tool(&offer.tool_id) {
         return Err("unknown managed tool".to_string());
     }

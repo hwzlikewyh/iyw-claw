@@ -152,7 +152,13 @@ impl ChannelToolService {
                 },
             )
             .await
-            .map_err(|_| "INVALID_ROUTER_SETTINGS".to_string())?;
+            .map_err(|error| {
+                match error.code {
+                    crate::app_error::AppErrorCode::InvalidInput => "INVALID_ROUTER_SETTINGS",
+                    _ => "SETTINGS_UPDATE_FAILED",
+                }
+                .to_string()
+            })?;
             if router.delete_api_key == Some(true) {
                 chat_channel::delete_chat_natural_router_api_key_core()
                     .map_err(|_| "ROUTER_CREDENTIAL_DELETE_FAILED".to_string())?;

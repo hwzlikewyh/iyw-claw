@@ -1301,7 +1301,7 @@ pub(super) async fn resume_conversation_for_followup(
                     }
                 };
                 if had_external_id && connection_recovery_failed(conn_mgr, &id).await {
-                    let _ = conn_mgr.disconnect(&id).await;
+                    let _ = conn_mgr.disconnect_with_source(&id, "channel_recovery_failed").await;
                     if let Some(expected_external_id) = expected_external_id.as_deref() {
                         let cleared = match conversation_service::clear_external_id_if_matches(
                             db,

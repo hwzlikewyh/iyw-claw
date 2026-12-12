@@ -1,0 +1,113 @@
+use std::time::Duration;
+
+use axum::{body::Bytes, http::StatusCode};
+use futures_util::{stream, StreamExt};
+use reqwest::{Response, ResponseBuilderExt};
+use tokio::time::{timeout_at, Instant};
+
+const MAX_ERROR_BYTES: usize = 8 * 1024;
+const ERROR_READ_TIMEOUT: Duration = Duration::from_millis(500);
+
+#[derive(Clone)]
+pub(super) struct PointError(pub &'static str);
+
+#[derive(Clone)]
+pub(super) struct FileInputError(pub &'static str);
+
+// 仅探测有界的 JSON 错误；已读取的正文和读取错误均交还原响应流。
+pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Response {
+    if !matches!(
+        response.status(),
+        StatusCode::BAD_REQUEST
+            | StatusCode::PAYMENT_REQUIRED
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::UNPROCESSABLE_ENTITY
+            | StatusCode::BAD_GATEWAY
+    ) || !super::forward::rewritable(response.headers())
+    {
+        return response;
+    }
+    let mut prefix = Vec::new();
+    let limit = deadline.min(Instant::now() + ERROR_READ_TIMEOUT);
+    let error = timeout_at(limit, read_error(&mut response, &mut prefix))
+        .await
+        .ok()
+        .flatten();
+    if prefix.is_empty() {
+        return response;
+    }
+    let mut response = replay(response, prefix);
+    let Some(error) = error else { return response };
+    if response.status() == StatusCode::BAD_REQUEST {
+        if let Some(location) = super::image_fallback::RejectedImage::parse(&error) {
+            response.extensions_mut().insert(location);
+        }
+    } else if let Some(code) = known_code(&error) {
+        if code.starts_with("points_") || code == "insufficient_points" {
+            response.extensions_mut().insert(PointError(code));
+        } else {
+            response.extensions_mut().insert(FileInputError(code));
+        }
+    }
+    response
+}
+
+async fn read_error(
+    response: &mut Response,
+    prefix: &mut Vec<Result<Bytes, reqwest::Error>>,
+) -> Option<serde_json::Value> {
+    let mut body = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let oversized = body.len().saturating_add(chunk.len()) > MAX_ERROR_BYTES;
+                if !oversized {
+                    body.extend_from_slice(&chunk);
+                }
+                prefix.push(Ok(chunk));
+                if oversized {
+                    return None;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                prefix.push(Err(error));
+                return None;
+            }
+        }
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+fn known_code(value: &serde_json::Value) -> Option<&'static str> {
+    match value.pointer("/error/code")?.as_str()? {
+        "points_balance_unavailable" => Some("points_balance_unavailable"),
+        "points_quota_exceeded" => Some("points_quota_exceeded"),
+        "insufficient_points" => Some("insufficient_points"),
+        "file_type_unsupported" => Some("file_type_unsupported"),
+        "deepseek_file_invalid_request" => Some("deepseek_file_invalid_request"),
+        "deepseek_file_capacity_exceeded" => Some("deepseek_file_capacity_exceeded"),
+        "deepseek_file_upload_result_unknown" => Some("deepseek_file_upload_result_unknown"),
+        "deepseek_file_transport" => Some("deepseek_file_transport"),
+        "deepseek_file_response" => Some("deepseek_file_response"),
+        "deepseek_file_upload" => Some("deepseek_file_upload"),
+        "deepseek_file_verify" => Some("deepseek_file_verify"),
+        "deepseek_file_list" => Some("deepseek_file_list"),
+        "deepseek_file_rate_limit" => Some("deepseek_file_rate_limit"),
+        _ => None,
+    }
+}
+
+fn replay(response: Response, prefix: Vec<Result<Bytes, reqwest::Error>>) -> Response {
+    let mut builder = axum::http::Response::builder()
+        .status(response.status())
+        .version(response.version());
+    *builder.headers_mut().expect("valid response status") = response.headers().clone();
+    *builder.extensions_mut().expect("valid response status") = response.extensions().clone();
+    let builder = builder.url(response.url().clone());
+    let body = reqwest::Body::wrap_stream(stream::iter(prefix).chain(response.bytes_stream()));
+    builder
+        .body(body)
+        .expect("unchanged response metadata")
+        .into()
+}

@@ -241,11 +241,12 @@ pub(crate) async fn specs(
             return Err(AppCommandError::configuration_invalid(reason));
         }
         super::mcp_cli_config::require_scope(conn, &entry.spec).await?;
-        let spec = super::mcp::hydrate_market_spec(&entry.spec)?;
+        let mut spec = super::mcp::hydrate_market_spec(&entry.spec)?;
         if entry.spec["iyw_market"]["auth_mode"].as_str() == Some("cli")
             && !super::mcp_cli_config::authenticated(&entry.spec).await? {
             return Err(AppCommandError::configuration_invalid(format!("连接器 {id} 需要 CLI 登录，请在已安装连接器中完成登录后重连")));
         }
+        super::mcp_conversation_compatibility::project_cwd(context.1, &mut spec);
         specs.insert(id, spec);
     }
     super::mcp_conversation_applied::record(context.0, selected.revision);

@@ -27,7 +27,7 @@ iyw-claw 是一个多智能体编码工作台，用于在同一个工作区内�
 - pnpm 11 或更高版本
 - Rust stable
 - 桌面模式需要安装对应系统的 Tauri 构建依赖
-- macOS 桌面端要求 13.5 或更高版本（与内置 Node.js 24 运行时一致），支持 Intel 和 Apple Silicon
+- macOS 桌面端构建基线为 11.0，支持 Intel 和 Apple Silicon；需要 Safari/WebKit 16.4+。同一安装包按系统版本选择受管组件，旧系统兼容仍须完成制品准备和实机验收，见 [macOS 系统兼容](docs/macos-system-compatibility.md)。
 
 ### Windows 7 兼容性
 

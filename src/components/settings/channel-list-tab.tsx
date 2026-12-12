@@ -242,6 +242,11 @@ export function ChannelListTab() {
           readiness={readiness}
           onReload={loadChannels}
           onEdit={handleEdit}
+          onSaved={(updated) =>
+            setChannels((items) =>
+              items.map((item) => (item.id === updated.id ? updated : item))
+            )
+          }
           onQrAuth={setQrReauthTarget}
           onViewRuntime={(channel) => {
             setRuntimeChannelId(channel.id)

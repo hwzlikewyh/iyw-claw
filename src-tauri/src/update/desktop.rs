@@ -1,26 +1,22 @@
 //! 桌面更新先预下载并缓存，由用户操作或受保护的后台空闲流程安装。
 
-use std::sync::Mutex;
-
 use sea_orm::DatabaseConnection;
 use tauri_plugin_updater::Update;
 
-use crate::app_error::AppCommandError;
 use crate::web::event_bridge::EventEmitter;
 
 use super::desktop_cache;
 use super::offer::{self, Identity};
 use super::preferences;
 use super::release::{self, AppUpdateInfo, CheckReason, DesktopUpdateRequest};
-use super::state::{self, AppUpdateState, AppUpdateStateHandle};
-
-// 只保存 SDK 的安装上下文，完整更新包留在磁盘，不常驻内存。
-static PREPARED_UPDATE: Mutex<Option<(Identity, Update, bool)>> = Mutex::new(None);
+use super::state::{self, AppUpdateStateHandle};
 
 pub struct Task {
     pub(super) app: tauri::AppHandle,
     pub(super) conn: DatabaseConnection,
     pub(super) handle: AppUpdateStateHandle,
+    pub(super) force_resume: bool,
+    pub(super) relaunch_claimed: bool,
 }
 
 impl Task {
@@ -33,6 +29,8 @@ impl Task {
             app: app.clone(),
             conn: conn.clone(),
             handle: handle.clone(),
+            force_resume: false,
+            relaunch_claimed: false,
         }
     }
 
@@ -62,9 +60,15 @@ pub(super) async fn install_silently(task: &Task, identity: &Identity) -> Result
         return Ok(false);
     }
     tracing::info!(version = %identity.version, "[app-update] silent installation started");
-    if let Err(error) = update
-        .install(bytes)
-        .map_err(|error| error.to_string())
+    #[cfg(target_os = "windows")]
+    if super::direct_payload::uses_installer(&update) {
+        drop(bytes);
+        if let Err(error) = super::direct_handoff::launch(task, &update, true).await {
+            task.fail(error);
+        }
+        return Ok(true);
+    }
+    if let Err(error) = install_verified(&update, bytes)
         .and_then(|_| finish_install(task, update.version))
     {
         task.fail(error);
@@ -72,6 +76,15 @@ pub(super) async fn install_silently(task: &Task, identity: &Identity) -> Result
     }
     restart_after_silent_install(task).await?;
     Ok(true)
+}
+
+pub(super) fn install_verified(update: &Update, bytes: Vec<u8>) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(app) = super::linux_extracted::managed_app_dir().map_err(|error| error.to_string())? {
+        return super::linux_extracted::install(&app, &bytes, update)
+            .map_err(|error| error.to_string());
+    }
+    update.install(bytes).map_err(|error| error.to_string())
 }
 
 async fn restart_after_silent_install(task: &Task) -> Result<(), String> {
@@ -89,7 +102,7 @@ async fn restart_after_silent_install(task: &Task) -> Result<(), String> {
             && state::try_claim_restart(&task.handle, &task.emitter())
         {
             tracing::info!("[app-update] restarting after silent installation");
-            task.app.restart();
+            crate::desktop_shutdown::restart(&task.app).await;
         }
     }
     #[cfg(target_os = "windows")]
@@ -98,15 +111,7 @@ async fn restart_after_silent_install(task: &Task) -> Result<(), String> {
 }
 
 async fn checked_silent_update(task: &Task, identity: &Identity) -> Result<Update, String> {
-    let prepared = PREPARED_UPDATE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .as_ref()
-        .filter(|(expected, _, silent)| expected == identity && *silent)
-        .map(|(_, update, _)| update.clone());
-    if let Some(update) = prepared {
-        return Ok(update);
-    }
+    // 安装前重新查询已保存的渠道范围，已下载文件由磁盘缓存复用。
     let mut preferences = preferences::load(&task.conn)
         .await
         .map_err(|error| error.to_string())?;
@@ -122,14 +127,10 @@ async fn checked_silent_update(task: &Task, identity: &Identity) -> Result<Updat
         .ok_or("Prepared release is no longer available; check for updates again")?;
     let extensions = release::extensions(&update).map_err(|error| error.to_string())?;
     offer::validate_checked_update(&update, &extensions, identity)?;
-    *PREPARED_UPDATE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) =
-        Some((identity.clone(), update.clone(), true));
     Ok(update)
 }
 
-pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), silent: bool) {
+pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), _silent: bool) {
     let (info, mut update) = checked;
     let identity = Identity {
         version: info.version,
@@ -143,9 +144,6 @@ pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), silent: bool) {
         tracing::info!(version = %identity.version, "[app-update] preparing update in background");
         match load_or_download(&task, &mut update).await {
             Ok(_) => {
-                *PREPARED_UPDATE
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some((identity, update, silent));
                 offer::set_downloaded(&task.handle, &task.emitter());
                 tracing::info!("[app-update] download ready; waiting for user to install");
             }
@@ -154,58 +152,11 @@ pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), silent: bool) {
     });
 }
 
-pub fn install(task: Task) -> Result<AppUpdateState, AppCommandError> {
-    let (started, snapshot, identity) = offer::try_begin(&task.handle, &task.emitter());
-    if !started {
-        return Ok(snapshot);
-    }
-    let Some(identity) = identity else {
-        task.fail("Available update metadata is incomplete".to_string());
-        return Err(AppCommandError::configuration_invalid(
-            "Available update metadata is incomplete",
-        ));
-    };
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = install_impl(&task, &identity).await {
-            task.fail(error);
-        }
-    });
-    Ok(snapshot)
-}
-
-async fn install_impl(task: &Task, identity: &Identity) -> Result<(), String> {
-    let preferences = preferences::load(&task.conn)
-        .await
-        .map_err(|error| error.to_string())?;
-    if preferences.channel.as_str() != identity.channel {
-        return Err("The selected update channel changed before installation".to_string());
-    }
-    let mut update = checked_update(task, identity, &preferences).await?;
-    let bytes = load_or_download(task, &mut update).await?;
-    let data_dir = crate::system_skills::data_dir_from_env();
-    if let Err(error) = super::digest::record_before_update(&data_dir).await {
-        tracing::warn!(%error, "[app-update] failed to record pre-update managed-root digest");
-    }
-    state::set_installing(&task.handle, &task.emitter());
-    tracing::info!(version = %update.version, "[app-update] installing cached update after user request");
-    update.install(bytes).map_err(|error| error.to_string())?;
-    finish_install(task, update.version)
-}
-
-async fn checked_update(
+pub(super) async fn checked_update(
     task: &Task,
     identity: &Identity,
     preferences: &preferences::UpdatePreferences,
 ) -> Result<Update, String> {
-    let prepared = PREPARED_UPDATE
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .as_ref()
-        .filter(|(expected, _, _)| expected == identity)
-        .map(|(_, update, _)| update.clone());
-    if let Some(update) = prepared {
-        return Ok(update);
-    }
     let request = DesktopUpdateRequest {
         app: &task.app,
         preferences,
@@ -220,47 +171,45 @@ async fn checked_update(
     Ok(update)
 }
 
-async fn load_or_download(task: &Task, update: &mut Update) -> Result<Vec<u8>, String> {
+pub(super) async fn load_or_download(task: &Task, update: &mut Update) -> Result<Vec<u8>, String> {
     state::set_verifying(&task.handle, &task.emitter());
+    #[cfg(target_os = "windows")]
+    if super::direct_payload::uses_installer(update) {
+        // 向导也在预下载阶段准备，避免退出应用后再请求网络。
+        let _installer = super::direct_installer::prepare(task, update).await?;
+    }
     if let Some(bytes) = desktop_cache::load(&task.app, update).await? {
         return Ok(bytes);
     }
-    let access_token = crate::commands::iyw_account::iyw_account_access_token_core(&task.conn)
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "Sign in to download the update".to_string())?;
-    update.headers.insert(
-        "token",
-        access_token
-            .expose()
-            .parse()
-            .map_err(|_| "Invalid update authorization header")?,
-    );
+    if let Some(access_token) =
+        crate::commands::iyw_account::iyw_account_access_token_core(&task.conn)
+            .await
+            .map_err(|error| error.to_string())?
+    {
+        update.headers.insert(
+            "token",
+            access_token
+                .expose()
+                .parse()
+                .map_err(|_| "Invalid update authorization header")?,
+        );
+    }
     state::set_download_target(&task.handle, &task.emitter(), update.version.clone());
     let progress = state::ProgressEmitter::new(task.handle.clone(), task.emitter());
-    let mut downloaded = 0_u64;
-    let bytes = update
-        .download(
-            |chunk_len, content_len| {
-                downloaded += chunk_len as u64;
-                progress.downloading(downloaded, content_len);
-            },
-            || progress.verifying(),
-        )
-        .await
-        .map_err(|error| format!("Update download failed: {error}"))?;
+    let result = super::download_policy::download(update, &progress).await;
     update.headers.remove("token");
+    let bytes = result?;
     desktop_cache::store(&task.app, update, &bytes).await?;
     Ok(bytes)
 }
 
 #[cfg(target_os = "windows")]
-fn finish_install(_task: &Task, _version: String) -> Result<(), String> {
+pub(super) fn finish_install(_task: &Task, _version: String) -> Result<(), String> {
     Err("NSIS updater returned without terminating the application".to_string())
 }
 
 #[cfg(not(target_os = "windows"))]
-fn finish_install(task: &Task, version: String) -> Result<(), String> {
+pub(super) fn finish_install(task: &Task, version: String) -> Result<(), String> {
     state::set_ready(
         &task.handle,
         &task.emitter(),

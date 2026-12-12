@@ -114,8 +114,13 @@ pub struct MessageView {
     pub created_at: String,
 }
 
-impl From<chat_channel_message_log::Model> for MessageView {
-    fn from(model: chat_channel_message_log::Model) -> Self {
+impl MessageView {
+    pub(super) fn from_model(model: chat_channel_message_log::Model, channel_type: &str) -> Self {
+        let content_preview = if channel_type == "wecom_ai_bot" && model.direction == "inbound" {
+            redact_tokens(&model.content_preview)
+        } else {
+            safe_preview(&model.content_preview)
+        };
         Self {
             message_id: format!("cm_{}", model.id),
             channel_id: model.channel_id,
@@ -124,7 +129,7 @@ impl From<chat_channel_message_log::Model> for MessageView {
                 .unwrap_or_else(|| "legacy_unknown".to_string()),
             direction: model.direction,
             message_type: model.message_type,
-            content_preview: safe_preview(&model.content_preview),
+            content_preview,
             status: model.status,
             created_at: model.created_at.to_rfc3339(),
         }
@@ -171,7 +176,7 @@ async fn default_target(
 fn safe_config(model: &chat_channel::Model) -> Value {
     let parsed = serde_json::from_str::<Value>(&model.config_json).unwrap_or(Value::Null);
     let get = |key: &str| parsed.get(key).cloned().unwrap_or(Value::Null);
-    json!({
+    let mut config = json!({
         "app_id_configured": parsed.get("app_id").and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
         "bot_id_configured": parsed.get("bot_id").and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
         "client_id_configured": parsed.get("client_id").and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
@@ -180,7 +185,11 @@ fn safe_config(model: &chat_channel::Model) -> Value {
         "default_agent_type": get("default_agent_type"),
         "poll_interval_secs": get("poll_interval_secs"),
         "base_url_configured": parsed.get("base_url").and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
-    })
+    });
+    if model.channel_type == "wecom_ai_bot" {
+        config["group_auto_reply_enabled"] = crate::chat_channel::group_replies::enabled(&parsed).into();
+    }
+    config
 }
 
 fn capabilities(channel_type: &str) -> Value {
@@ -189,22 +198,23 @@ fn capabilities(channel_type: &str) -> Value {
 
 fn redact_tokens(value: &str) -> String {
     value
-        .split_whitespace()
+        .split_inclusive(char::is_whitespace)
         .map(|part| {
-            let lower = part.to_ascii_lowercase();
-            if lower.contains("token=") || lower.contains("key=") || lower.contains("secret=") {
+            let word = part.trim_end();
+            let lower = word.to_ascii_lowercase();
+            let visible = if lower.contains("token=") || lower.contains("key=") || lower.contains("secret=") {
                 "[redacted]"
             } else if lower.starts_with("http://") || lower.starts_with("https://") {
                 "[url]"
-            } else if std::path::Path::new(part).is_absolute() {
-                std::path::Path::new(part)
+            } else if std::path::Path::new(word).is_absolute() {
+                std::path::Path::new(word)
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or("[file]")
             } else {
-                part
-            }
+                word
+            };
+            format!("{}{}", visible, &part[word.len()..])
         })
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect()
 }

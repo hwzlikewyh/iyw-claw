@@ -7,6 +7,7 @@ pub(super) fn create_config(
     input: Option<&ChannelConfigInput>,
 ) -> Result<Value, String> {
     let input = input.cloned().unwrap_or_default();
+    validate_group_setting(channel_type, &input)?;
     match channel_type {
         "lark" => Ok(json!({
             "app_id": input.app_id.unwrap_or_default(),
@@ -24,6 +25,7 @@ pub(super) fn create_config(
             "poll_interval_secs": input.poll_interval_secs,
         })),
         "wecom_ai_bot" => Ok(json!({
+            "group_auto_reply_enabled": input.group_auto_reply_enabled.unwrap_or(true),
             "bot_id": input.bot_id.unwrap_or_default(),
             "default_chatid": input.default_target.unwrap_or_default(),
             "default_agent_type": input.default_agent_type,
@@ -41,6 +43,7 @@ pub(super) fn update_config(
     input: &ChannelConfigInput,
 ) -> Result<Value, String> {
     let mut patch = serde_json::Map::new();
+    validate_group_setting(channel_type, input)?;
     match channel_type {
         "lark" => {
             add(&mut patch, "appId", &input.app_id);
@@ -53,6 +56,7 @@ pub(super) fn update_config(
             add(&mut patch, "pollIntervalSecs", &input.poll_interval_secs);
         }
         "wecom_ai_bot" => {
+            add(&mut patch, "groupAutoReplyEnabled", &input.group_auto_reply_enabled);
             add(&mut patch, "botId", &input.bot_id);
             add(&mut patch, "defaultChatid", &input.default_target);
         }
@@ -61,6 +65,13 @@ pub(super) fn update_config(
     }
     add(&mut patch, "defaultAgentType", &input.default_agent_type);
     Ok(Value::Object(patch))
+}
+
+fn validate_group_setting(channel_type: &str, input: &ChannelConfigInput) -> Result<(), String> {
+    if channel_type != "wecom_ai_bot" && input.group_auto_reply_enabled.is_some() {
+        return Err("GROUP_AUTO_REPLY_UNSUPPORTED".to_owned());
+    }
+    Ok(())
 }
 
 fn add<T: serde::Serialize>(

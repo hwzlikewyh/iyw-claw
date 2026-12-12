@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CatalogRequest {
     pub conversation_id: Option<i64>,
+    #[serde(default)]
+    pub include_plugins: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -28,6 +30,7 @@ pub struct AppChoice {
     pub state: String,
 }
 const MAX_APPS: usize = 256;
+pub const OPENFILM_STUDIO_APP_KEY: &str = "iyw-openfilm-studio";
 
 pub async fn catalog_core(
     db: &crate::db::AppDatabase,
@@ -41,7 +44,27 @@ pub async fn catalog_core(
         None => None,
     };
     let snapshot = registry::global_snapshot().ok_or_else(|| invalid("插件目录未初始化"))?;
-    let apps = collect_apps(&snapshot, workspace.as_ref())?;
+    let mut apps = collect_apps(&snapshot, workspace.as_ref())?;
+    if request.include_plugins {
+        for plugin in snapshot.plugins.values() {
+            if apps.iter().any(|app| app.plugin_slug == plugin.slug) {
+                continue;
+            }
+            apps.push(AppChoice {
+                plugin_id: plugin.market_skill_id.to_string(),
+                plugin_slug: plugin.slug.clone(),
+                version: plugin.version.clone(),
+                app_key: String::new(),
+                label: plugin.manifest.name.clone(),
+                state: if plugin.available {
+                    "context_required"
+                } else {
+                    "unavailable"
+                }
+                .into(),
+            });
+        }
+    }
     if crate::commands::mcp_cli_config::account_scope(&db.conn).await? != scope {
         return Err(AppCommandError::permission_denied(
             "账号范围已变化，请刷新应用列表",
@@ -91,8 +114,43 @@ fn collect_apps(
                 state: state(plugin, config, (workspace, &snapshot.plugins)).into(),
             });
         }
+        add_openfilm_studio(plugin, &mut apps)?;
     }
     Ok(apps)
+}
+
+fn add_openfilm_studio(
+    plugin: &registry::PluginDescriptor,
+    apps: &mut Vec<AppChoice>,
+) -> Result<(), AppCommandError> {
+    let root = std::path::Path::new(&plugin.install_root);
+    if !cfg!(feature = "tauri-runtime")
+        || plugin.slug != "iyw-openfilm"
+        || apps
+            .iter()
+            .any(|app| app.plugin_slug == plugin.slug && app.app_key == OPENFILM_STUDIO_APP_KEY)
+        || !root.join("studio/ui/dist/index.html").is_file()
+        || !root.join("bin/openfilm.mjs").is_file()
+    {
+        return Ok(());
+    }
+    if apps.len() >= MAX_APPS {
+        return Err(invalid("已安装的插件页面过多，请管理本地安装后重试"));
+    }
+    apps.push(AppChoice {
+        plugin_id: plugin.market_skill_id.to_string(),
+        plugin_slug: plugin.slug.clone(),
+        version: plugin.version.clone(),
+        app_key: OPENFILM_STUDIO_APP_KEY.into(),
+        label: "OpenFilm Studio".into(),
+        state: if plugin.available {
+            "available"
+        } else {
+            "unavailable"
+        }
+        .into(),
+    });
+    Ok(())
 }
 
 fn app_label(plugin: &registry::PluginDescriptor, config: &serde_json::Value) -> String {
@@ -107,7 +165,12 @@ fn app_label(plugin: &registry::PluginDescriptor, config: &serde_json::Value) ->
             .resources
             .iter()
             .find(|resource| resource["uri"] == config["resourceUri"])
-            .and_then(|resource| resource["title"].as_str())
+            .and_then(|resource| {
+                resource["title"].as_str().or_else(|| {
+                    // MCP App 把窗口标题声明在 _meta.ui.title，而不是顶层 title。
+                    resource["_meta"]["ui"]["title"].as_str()
+                })
+            })
             .map(str::to_string)
     });
     label

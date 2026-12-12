@@ -24,6 +24,7 @@ struct PendingAck {
 }
 
 pub(crate) struct RunArgs {
+    pub(crate) database: sea_orm::DatabaseConnection,
     pub(crate) channel_id: i32,
     pub(crate) bot_id: String,
     pub(crate) secret: String,

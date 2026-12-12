@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::file_upload::{FileDescriptor, FileTransfer};
 use axum::{
     body::Body,
     extract::{multipart::Field, DefaultBodyLimit, FromRequest, Multipart, Request},
@@ -36,7 +37,7 @@ pub(super) fn is_multipart(path: &str, headers: &HeaderMap) -> bool {
 pub(super) async fn prepare(
     runtime: &Arc<Runtime>,
     body: Spool,
-    (headers, token): (&mut HeaderMap, &str),
+    (headers, token, scope): (&mut HeaderMap, &str, super::auth::AccountScope),
 ) -> Result<Spool, GatewayError> {
     if headers
         .get("content-encoding")
@@ -51,14 +52,14 @@ pub(super) async fn prepare(
         .acquire()
         .await
         .map_err(|_| GatewayError::unavailable("Image queue closed"))?;
-    let mut request = Request::new(Body::new(body.into_body()?));
+    let mut request = Request::new(Body::new(body.into_upload().open().await?));
     *request.headers_mut() = headers.clone();
     DefaultBodyLimit::max(limits::MAX_BODY_BYTES as usize).apply(&mut request);
     let multipart = Multipart::from_request(request, &())
         .await
         .map_err(|_| GatewayError::input("Invalid image edit multipart boundary"))?;
     let (payload, images) = fields(multipart).await?;
-    let body = upload_images(runtime, (payload, images), token).await?;
+    let body = upload_images(runtime, (payload, images), (token, scope)).await?;
     headers.insert("content-type", HeaderValue::from_static("application/json"));
     Ok(body)
 }
@@ -66,20 +67,15 @@ pub(super) async fn prepare(
 async fn upload_images(
     runtime: &Runtime,
     (mut payload, images): (Map<String, Value>, Vec<Image>),
-    token: &str,
+    (token, scope): (&str, super::auth::AccountScope),
 ) -> Result<Spool, GatewayError> {
-    let model = payload
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
     if payload.get("stream") == Some(&Value::Bool(true)) {
         return Err(GatewayError::input("Streaming image edits are unsupported"));
     }
     let mut sources = Vec::new();
     for image in images {
         let name = image.name.clone();
-        let url = upload(runtime, image, (token, &model)).await?;
+        let url = upload(runtime, image, (token, scope)).await?;
         let source = json!({"image_url": url});
         if name == "mask" {
             payload.insert(name, source);
@@ -213,7 +209,7 @@ async fn receive_image(field: &mut Field<'_>) -> Result<Spool, GatewayError> {
 async fn upload(
     runtime: &Runtime,
     image: Image,
-    (token, model): (&str, &str),
+    (token, scope): (&str, super::auth::AccountScope),
 ) -> Result<String, GatewayError> {
     let prepared = super::work::blocking(runtime, move || {
         let prepared = media::prepare_file(&image.body, &image.mime)?;
@@ -223,14 +219,56 @@ async fn upload(
         Ok(prepared)
     })
     .await?;
-    if model.trim().is_empty() {
-        return upload_prepared(runtime, token, prepared).await;
-    }
-    let key = AssetCache::key(token, &prepared.encoded_digest);
-    let _same_asset = runtime.asset_locks[usize::from(key[0]) % runtime.asset_locks.len()]
+    let key = AssetCache::key(scope, &prepared.encoded_digest);
+    let _same_asset = runtime.asset_locks[usize::from(key.digest[0]) % runtime.asset_locks.len()]
         .lock()
         .await;
-    Ok(runtime.upload((token, model), prepared).await?.image_url)
+    Ok(format!(
+        "iyw-image:{}",
+        runtime.upload((token, key), prepared).await?.image_id
+    ))
+}
+
+pub(crate) async fn upload_edit_body(
+    _client: &reqwest::Client,
+    token: &str,
+    (mime, size, body): (&str, u64, reqwest::Body),
+) -> Result<String, crate::app_error::AppCommandError> {
+    use crate::app_error::AppCommandError;
+    let scope = super::auth::scope(token)
+        .map_err(|error| AppCommandError::authentication_failed(error.message))?;
+    let spool = Spool::receive(Body::new(body))
+        .await
+        .map_err(|error| AppCommandError::io_error(error.message))?;
+    if spool.len() != size {
+        return Err(AppCommandError::invalid_input("Image upload size changed"));
+    }
+    let mime = mime.to_owned();
+    let prepared = tokio::task::spawn_blocking(move || media::prepare_file(&spool, &mime))
+        .await
+        .map_err(|_| AppCommandError::io_error("Image preparation task failed"))?
+        .map_err(|error| AppCommandError::invalid_input(error.message))?;
+    let descriptor = FileDescriptor {
+        filename: format!(
+            "image.{}",
+            prepared.mime.split('/').next_back().unwrap_or("bin")
+        ),
+        mime_type: prepared.mime.to_owned(),
+        sha256: prepared.digest,
+        size_bytes: prepared.size,
+    };
+    let api_url = crate::commands::skill_market::client::endpoint("/v1/files")?.to_string();
+    let client = crate::commands::skill_market::client::http_client()?;
+    let registered = FileTransfer {
+        client: &client,
+        api_url: &api_url,
+        token,
+        scope,
+    }
+    .upload(&descriptor, prepared.file)
+    .await
+    .map_err(|error| AppCommandError::network(error.message).with_detail(error.code))?;
+    Ok(registered.file_url)
 }
 
 async fn upload_prepared(

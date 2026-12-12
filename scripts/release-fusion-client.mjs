@@ -5,12 +5,12 @@ import { join } from "node:path"
 const BASE = "https://gateway.iyw.cn/iyw-fusion-api"
 const REQUEST_TIMEOUT = 180_000
 
-async function fetchJson(url, options = {}) {
+async function fetchJson(url, options = {}, timeout = REQUEST_TIMEOUT) {
   let response
   try {
     response = await fetch(url, {
       ...options,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+      signal: AbortSignal.timeout(timeout),
     })
   } catch {
     throw new Error(
@@ -49,6 +49,7 @@ export async function connectFusion(environment = process.env) {
       token,
       "admin-token": admin,
       "X-IYW-Admin-Actor": "desktop-release-script",
+      "X-IYW-Installation-ID": "desktop-release-verification",
     }
     try {
       await fetchJson(`${BASE}/admin/api/app-releases?pageSize=1`, { headers })

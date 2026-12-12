@@ -113,13 +113,13 @@ pub struct SkillMarketItem {
     #[serde(default, deserialize_with = "null_as_default")]
     pub tags: Vec<String>,
     pub visibility: String,
+    #[serde(default)]
+    pub audience: Option<String>,
     pub publisher_type: String,
     // Contract v2 fields. The gateway emits these (see internal/domain/skill
     // model.go); every one is `#[serde(default)]` so a pre-v2 gateway response
     // still deserializes. Without them declared here serde silently dropped the
     // values on the way through, and the frontend adapter fell back forever.
-    #[serde(default)]
-    pub audience: Option<String>,
     #[serde(default)]
     pub distribution_policy: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -198,6 +198,8 @@ pub struct SkillMarketPublishRequest {
     pub icon_url: Option<String>,
     pub tags: Vec<String>,
     pub visibility: String,
+    #[serde(default)]
+    pub audience: Option<String>,
     pub version: String,
     pub changelog: String,
     #[serde(default)]
@@ -328,7 +330,7 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-fn deserialize_id<'de, D>(deserializer: D) -> Result<String, D::Error>
+pub(super) fn deserialize_id<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

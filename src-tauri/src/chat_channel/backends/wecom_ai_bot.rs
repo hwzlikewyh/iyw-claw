@@ -22,6 +22,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 const OUTBOUND_QUEUE_CAPACITY: usize = 128;
 
 pub struct WecomAiBotBackend {
+    database: sea_orm::DatabaseConnection,
     channel_id: i32,
     config: WecomAiBotConfig,
     secret: String,
@@ -41,8 +42,14 @@ pub(crate) struct OutboundRequest {
 }
 
 impl WecomAiBotBackend {
-    pub fn new(channel_id: i32, config: WecomAiBotConfig, secret: String) -> Self {
+    pub fn new(
+        channel: (i32, sea_orm::DatabaseConnection),
+        config: WecomAiBotConfig,
+        secret: String,
+    ) -> Self {
+        let (channel_id, database) = channel;
         Self {
+            database,
             channel_id,
             config,
             secret,
@@ -107,6 +114,7 @@ impl WecomAiBotBackend {
         *self.state.stop_tx.lock().await = Some(stop_tx);
         *self.state.outbound_tx.lock().await = Some(outbound_tx);
         let task = tokio::spawn(runtime::run_loop(runtime::RunArgs {
+            database: self.database.clone(),
             channel_id: self.channel_id,
             bot_id: self.config.bot_id.clone(),
             secret: self.secret.clone(),

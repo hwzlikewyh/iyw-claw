@@ -56,6 +56,9 @@ pub(super) async fn install_market_plan_locked(
         return Err(AppCommandError::configuration_invalid(issues.join("；")));
     }
     for plugin in &input.plugins {
+        crate::plugin_runtime::legacy_names::require_owner(
+            plugin.market_skill_id, &plugin.slug,
+        )?;
         super::plugin_platforms::require_current(&plugin.plugin.manifest.platforms)?;
         super::plugin_client_version::require_current(&plugin.plugin.manifest.min_client_version)?;
         input.skill_installs.extend(plugin_skill_installs(plugin)?);
@@ -70,22 +73,6 @@ pub(super) async fn install_market_plan_locked(
         if let Err(error) = crate::plugin_runtime::registry::reconcile_global(conn).await {
             tracing::error!(error=%error, "[plugin-install] 提交失败后插件注册表恢复未完成");
         }
-        crate::plugin_runtime::registry::reconcile_global(input.conn).await?;
-        Ok::<(), AppCommandError>(())
-    }
-    .await;
-    if let Err(error) = result {
-        if let Some(skills) = skills {
-            skills.rollback().map_err(map_skill_error)?;
-        }
-        return Err(error);
-    }
-    if let Some(skills) = skills {
-        if let Err(error) = skills.migrate_plugin_skill_policies(input.conn).await {
-            skills.rollback().map_err(map_skill_error)?;
-            return Err(error);
-        }
-        skills.finish();
     }
     result
 }

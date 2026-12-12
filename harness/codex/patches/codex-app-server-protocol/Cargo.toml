@@ -1,6 +1,6 @@
 [package]
 name = "codex-app-server-protocol"
-version = "0.167.1"
+version = "0.174.0"
 edition = "2024"
 license = "Apache-2.0"
 autobins = false
@@ -15,49 +15,52 @@ doctest = false
 [dependencies.anyhow]
 version = "1"
 
+[dependencies.base64]
+version = "0.22.1"
+
 [dependencies.codex-experimental-api-macros]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-app-server-protocol-noop-macros]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-extension-items]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-history]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-rollout]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-secrets]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-shell-command]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-utils-path-uri]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-utils-redacted-string]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.serde]
 version = "1"
@@ -77,8 +80,8 @@ version = "2.0.17"
 
 [dependencies.rmcp]
 git = "https://github.com/modelcontextprotocol/rust-sdk"
-rev = "98a54789b80110ad210495c4ad845c89e1980471"
-version = "=3.5.1"
+rev = "b11a40d889e022087d7f2b8cd23aa28e19ceaf5b"
+version = "=3.6.0"
 default-features = false
 features = [ "base64", "macros", "server",]
 

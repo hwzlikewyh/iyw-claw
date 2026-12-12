@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl"
 import { ReferenceBadge } from "@/components/chat/composer/badges/reference-badge"
 import { useOpenLinkOrFile } from "@/components/ai-elements/link-safety"
 import { cn } from "@/lib/utils"
+import { fusionFileId } from "@/lib/fusion-file-reference"
 import type { ReferenceAttrs } from "@/components/chat/composer/types"
 
 import { parseUserMessageSegments } from "./user-message-segments"
@@ -53,7 +54,9 @@ export const PlainTextWithBadges = memo(function PlainTextWithBadges({
     <div className={cn("whitespace-pre-wrap break-words", className)}>
       {segments.map((segment, index) =>
         segment.kind === "reference" ? (
-          segment.attrs.refType === "file" && segment.attrs.uri ? (
+          segment.attrs.refType === "file" &&
+          segment.attrs.uri &&
+          !fusionFileId(segment.attrs.uri) ? (
             <FileReference key={index} attrs={segment.attrs} />
           ) : (
             <ReferenceBadge key={index} data={segment.attrs} />

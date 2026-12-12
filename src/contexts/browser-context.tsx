@@ -1,5 +1,6 @@
 "use client"
 
+import { brandVisible } from "@/lib/brand-visibility"
 import {
   createContext,
   useCallback,
@@ -133,7 +134,7 @@ export function BrowserProvider({
   )
 
   const openBrowser = useCallback(async () => {
-    if (!readBrowserVisibility()) return
+    if (!brandVisible("browser") || !readBrowserVisibility()) return
     setOpen(true)
     if (startingRef.current) return
     setError(null)
@@ -162,7 +163,7 @@ export function BrowserProvider({
 
   const detachTab = useCallback(
     async (tabId: string, sourceHostId?: string) => {
-      if (!readBrowserVisibility()) return
+      if (!brandVisible("browser") || !readBrowserVisibility()) return
       setBusy(true)
       setError(null)
       let label: string | null = null

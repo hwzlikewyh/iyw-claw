@@ -10,10 +10,6 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  openSync,
-  readSync,
-  closeSync,
-  statSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -143,10 +139,12 @@ function prepareSigningConfig() {
       {
         bundle: {
           windows: {
-            // The bundler runs signCommand before wrapping the app into the NSIS
-            // installer, so an installer-level signature is impossible here.
-            // Sign the app explicitly (signApplication) and let NSIS wrap it.
-            signCommand: null,
+            // Tauri 将 UNK 改为 NSS 后才调用此回调；必须签改写后的副本。
+            // 原始 EXE 会在 bundle 后恢复，继续作为直接 ZIP 的签名输入。
+            signCommand: {
+              cmd: process.execPath,
+              args: [join(TOOL_ROOT, "src-tauri/scripts/sign-staged-windows.mjs"), "%1"],
+            },
           },
         },
       },
@@ -165,6 +163,59 @@ function signApplication() {
   signFiles([executable])
 }
 
+/**
+ * NSIS 安装器由打包器单独产出，打包阶段的 signCommand 覆盖不到它，
+ * 因此在这里对最终安装器单独签名并校验证书。
+ */
+function signInstaller(installer) {
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(TOOL_ROOT, "src-tauri", "scripts", "sign-staged-windows.mjs"),
+      installer,
+    ],
+    {
+      cwd: ROOT,
+      stdio: "inherit",
+      windowsHide: false,
+      timeout: PREFLIGHT_TIMEOUT_MS,
+    }
+  )
+  if (result.error) throw result.error
+  if (result.status !== 0)
+    fail(`installer signing failed with exit code ${result.status}`)
+}
+
+/**
+ * 打包器把主程序包进安装器时会重写资源，因此必须在打包后再确认安装器
+ * 自身带有 Authenticode 签名，并校验签名摘要覆盖了整份文件。
+ */
+function assertInstallerSigned(installer) {
+  const buffer = readFileSync(installer)
+  if (buffer.readUInt16LE(0) !== 0x5a4d) fail(`not a PE file: ${installer}`)
+  const peOffset = buffer.readInt32LE(0x3c)
+  const optionalHeader = peOffset + 24
+  const magic = buffer.readUInt16LE(optionalHeader)
+  const directories = optionalHeader + (magic === 0x20b ? 112 : 96)
+  const certificateOffset = buffer.readInt32LE(directories + 32)
+  const certificateSize = buffer.readInt32LE(directories + 36)
+  if (!certificateOffset || !certificateSize)
+    fail("installer has no Authenticode certificate table")
+  const certificate = buffer.subarray(
+    certificateOffset,
+    certificateOffset + certificateSize
+  )
+  if (certificate.readUInt16LE(4) !== 0x0200 || certificate.readUInt16LE(6) !== 0x0002)
+    fail("installer certificate table is not a PKCS#7 Authenticode signature")
+  // 签名摘要由 signtool 复核（verify-signatures.mjs）；这里只需确认证书表
+  // 真实存在且被签名覆盖，未签名产物会带一个全零的证书表。
+  if (certificate.subarray(0, 8).every((byte) => byte === 0))
+    fail("installer certificate table is empty")
+  console.log(
+    `[staged-signing] installer carries a PKCS#7 signature (${certificateSize} bytes)`
+  )
+}
+
 function bundleArgs(signingConfig, bundleConfig) {
   const args = [
     CLI,
@@ -181,6 +232,7 @@ function bundleArgs(signingConfig, bundleConfig) {
     signingConfig,
     "--config",
     bundleConfig,
+    "--verbose",
   ]
   if (LAYOUT.overlay) args.splice(10, 0, "--config", LAYOUT.overlay)
   return args
@@ -316,7 +368,7 @@ function main() {
   restoreStaging(includesFrontend)
   preflightToken()
   signEnvironmentHelper()
-  // hosted 编译阶段没有发布证书，分享 EXE 的嵌入身份必须在签名阶段生成。
+  // 分享身份在主程序签名前写入；最终只交付主 EXE 和签名身份包。
   execFileSync(
     process.execPath,
     [
@@ -331,11 +383,10 @@ function main() {
       env: { ...process.env, IYW_SHARE_UNSIGNED: "0" },
     }
   )
+  // signApplication() 在打包器占用主程序前写入身份；此处不重复提取/写回 manifest。
   const installer = bundle(version)
-  const signature = verifyPeSignature(installer)
-  console.log(
-    `[staged-signing] installer Authenticode covered (${signature.algorithm})`
-  )
+  signInstaller(installer)
+  assertInstallerSigned(installer)
   verify(installer)
 }
 

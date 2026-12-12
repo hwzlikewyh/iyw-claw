@@ -34,6 +34,19 @@ Win7 分发目标使用 `windows7/x86_64` 和 `windows7/i686`；普通 Windows �
 
 ## 当前进度
 
+- 2026-11-17：`0.1.352` Win7 i686 编译成功，签名任务在下载 nightly 元数据时因 rsproxy TLS
+  连接中断失败，未进入签名步骤。签名任务现优先验证并复用已安装的固定 nightly 与 rust-src，
+  缺失时依次使用 Rust 官方分发站和镜像重试；签名输入校验与证书要求保持不变。
+- 同步切换独立安装向导 0.2.9，修复应用内更新时向导继承 app 工作目录导致目录无法替换，
+  以及首次失败后重试沿用旧父进程握手的问题。Win7 签名仍需在构建机实际完成才能确认成功。
+- `0.1.349` 的 Win7 x64 正式 CI 编译与硬件签名通过；x86 经两处 SDK packed
+  句柄修正后，单独补建 `43915493416` 的编译与硬件签名也已通过。两架构安装器及
+  更新签名都已上传至同一版本草稿。此记录不代替 Win7 SP1 实机安装与对话验收。
+- `0.1.349` Win7 x64 本地诊断构建完成 release 编译与链接；应用包使用
+  `opt-level=1`、`codegen-units=16`，依赖优化参数保持原样。主程序大小 431861760 字节，
+  PE 架构、静态 CRT 与 Win7 导入检查通过；只读电脑执行器身份返回
+  `0.1.349 / x86_64-win7-windows-msvc`，内置星河身份为 `0.167.1`。
+  此证据来自当前 Windows 构建机，没有包含固定 WebView2、正式签名或 Win7 实机安装验收。
 - 构建与分发源码已接通；手动候选工作流并行构建 x64 / x86，正式 release 增加两个 Win7 架构的可选矩阵，默认关闭。
 - 最终前端生产构建及 TypeScript 通过；全部 484 个生产 JS 文件在 Chromium 109.0.5414.46
   解析通过，登录页实际加载无脚本错误。PDF 文档加载、canvas 渲染、文字提取和经
@@ -123,6 +136,18 @@ GitHub Release 安装器分别为 `iyw-claw_<版本>_win7-x64-setup.exe` 与
 
 ## 已解决的编译缺口
 
+- `mxc-sdk` 固定版本在 Win7 x86 的两处 `SHELLEXECUTEINFOW.hProcess` 检查会触发
+  E0793。`prepare-mxc-win32.mjs` 仅在隔离的 GitHub hosted x86 构建中应用修正：
+  先核对 SDK 提交与两份源文件摘要，再把句柄复制到局部变量后检查并交给原有所有权包装。
+  重复准备可复用已修复内容，SDK 版本或源码不匹配时停止；不修改开发机共享 Cargo 缓存。
+  `Repair Windows 7 Release` 可用相同源码、草稿 ID 和原前端 run 单独重建失败架构，
+  编译后的签名输入仍走原有摘要与硬件签名校验。
+- 正式发布的 `--compile-only` 阶段直接执行 nightly Cargo 和
+  `-Z build-std=std,panic_abort`，避免 Tauri CLI 2.11.4 在 Cargo 启动前通过
+  `rustup target list` 拒绝没有预编译标准库的 Win7 目标。
+  同时显式启用 `tauri/custom-protocol`、静态 CRT，并通过 `TAURI_CONFIG`
+  传递固定 Runtime 109 与 compile-only 配置；复用已下载的前端产物。
+  后续仍由 `tauri bundle` 封装，不用普通 Windows 目标替代 Win7 目标。
 - indexmap 1 的自动 std 探测不适用于无预编译标准库的目标，Win7 显式启用已有 `std` feature。
 - windows-link 0.1.3/0.2.1 在 Win7 的经典 COM 函数重定向到 `ole32.dll`，其余平台沿用上游绑定；
   WinRT activation、MTA usage 和 capability SID 的可选入口动态解析，缺失返回失败，

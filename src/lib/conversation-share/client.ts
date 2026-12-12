@@ -1,6 +1,9 @@
 import { getTransport } from "@/lib/transport"
 import type { ShareLocation, ShareRecord } from "./types"
 
+export const DEFAULT_SHARE_PAGE = "https://ai.iyw.cn/#/share"
+const DEFAULT_SHARE_API = "https://gateway.iyw.cn/iyw-fusion-api"
+
 export function shareAction<T>(action: string, data: unknown): Promise<T> {
   return getTransport().call("conversation_share_action", { action, data })
 }
@@ -30,7 +33,26 @@ export function shareFileURL(
 }
 
 export function sharePageURL(location: ShareLocation, webBase: string) {
+  const route = new URL(webBase)
+  if (route.hash === "#/share" || route.hash === "#/share/") {
+    route.hash = ""
+    validateShareBase(route.href)
+    route.hash =
+      "/share?" +
+      shareParameters(location, route.origin === "https://ai.iyw.cn")
+    return route.href
+  }
   const base = validateShareBase(webBase)
+  // 旧安装的配置可能仍指向官方网关或前端兼容入口。
+  if (
+    [
+      "https://ai.iyw.cn",
+      "https://ai.iyw.cn/share.html",
+      DEFAULT_SHARE_API + "/conversation-shares/view",
+    ].includes(base)
+  ) {
+    return DEFAULT_SHARE_PAGE + "?" + shareParameters(location, true)
+  }
   const root = `${base.replace(/\/+$/, "")}/`
   const url = new URL(base)
   if (
@@ -42,12 +64,16 @@ export function sharePageURL(location: ShareLocation, webBase: string) {
   return buildSharePageURL(location, url)
 }
 
+function shareParameters(location: ShareLocation, officialPage = false) {
+  const params = new URLSearchParams({ token: location.token })
+  if (!officialPage || location.apiBase !== DEFAULT_SHARE_API) {
+    params.set("api", location.apiBase)
+  }
+  return params.toString()
+}
+
 function buildSharePageURL(location: ShareLocation, url: URL) {
-  // 凭据留在 fragment，不进入网页服务器请求和 Referer。
-  url.hash = new URLSearchParams({
-    token: location.token,
-    api: location.apiBase,
-  }).toString()
+  url.hash = shareParameters(location)
   return url.toString()
 }
 

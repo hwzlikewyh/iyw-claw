@@ -1,3 +1,7 @@
+import { brandVisible } from "./brand-visibility"
+import { APP_NAME } from "@/lib/brand"
+import { referenceToMarkdown } from "@/components/chat/composer/reference-text"
+import { parseFusionFileReference } from "@/components/chat/composer/reference-uri"
 import {
   getActiveRemoteConnectionId,
   getShellTransport,
@@ -265,18 +269,7 @@ export async function acpPrompt(
   const transport = conversationId
     ? await prepareUiInput(conversationId)
     : getTransport()
-  const agentBlocks = blocks.flatMap((block): PromptInputBlock[] => {
-    if (block.type === "text") {
-      return [
-        { type: "text", text: rewriteFileReferencesForPrompt(block.text) },
-      ]
-    }
-    if (block.type === "resource_link") {
-      const text = localFileReferenceForPrompt(block.uri)
-      if (text) return [{ type: "text", text }]
-    }
-    return [block]
-  })
+  const agentBlocks = normalizeAgentInputBlocks(blocks)
   try {
     await transport.call("acp_prompt", {
       connectionId,
@@ -301,6 +294,10 @@ function normalizeAgentInputBlocks(
       ]
     }
     if (block.type === "resource_link") {
+      const file = parseFusionFileReference(block.uri, block.name)
+      if (file) {
+        return [{ type: "text", text: referenceToMarkdown(file) }]
+      }
       const text = localFileReferenceForPrompt(block.uri)
       if (text) return [{ type: "text", text }]
     }
@@ -371,6 +368,33 @@ export async function deleteAgentInput(
     connectionId,
     conversationId,
     messageId,
+  })
+}
+
+export async function reviseAgentInput(
+  connectionId: string,
+  conversationId: number,
+  messageId: string,
+  change:
+    | { action: "send_now" }
+    | { action: "edit"; payload: AgentInputPayload }
+): Promise<AgentInputItem> {
+  const payload =
+    change.action === "edit"
+      ? {
+          ...change,
+          payload: {
+            ...change.payload,
+            blocks: normalizeAgentInputBlocks(change.payload.blocks),
+          },
+        }
+      : change
+  const transport = await prepareUiInput(conversationId)
+  return transport.call("revise_agent_input", {
+    connectionId,
+    conversationId,
+    messageId,
+    change: payload,
   })
 }
 
@@ -457,12 +481,15 @@ export async function acpSideQuestion(
 }
 
 export interface ForkResult {
+  editSendError?: string
+  editSendBlocks?: import("./types").PromptInputBlock[]
   forkedSessionId: string
   originalSessionId: string
-  siblingConversationId: number
+  siblingConversationId?: number
 }
 
 export interface ForkTarget {
+  edit?: { turnId: string; originalText: string; text: string }
   sessionId: string
   messageId: string
 }
@@ -527,8 +554,21 @@ export async function acpRespondChannelConfirmation(
   })
 }
 
-export async function acpDisconnect(connectionId: string): Promise<void> {
-  return getTransport().call("acp_disconnect", { connectionId })
+export type DisconnectSource =
+  | "session_disconnect"
+  | "view_unmount"
+  | "provider_unmount"
+  | "preview_replaced"
+  | "input_resume_failed"
+  | "connect_abandoned"
+  | "connect_superseded"
+  | "disconnect_all"
+
+export async function acpDisconnect(
+  connectionId: string,
+  source?: DisconnectSource
+): Promise<void> {
+  return getTransport().call("acp_disconnect", { connectionId, source })
 }
 
 export async function acpDisconnectForReplacement(
@@ -1876,6 +1916,13 @@ export async function getFolderConversation(
   })
 }
 
+export function getConversationVerifications(conversationId: number) {
+  return getTransport().call<import("./side-question").SideQuestionEntry[]>(
+    "get_conversation_verifications",
+    { conversationId }
+  )
+}
+
 export async function getConversationContextPrimer(
   conversationId: number
 ): Promise<ConversationContextPrimer> {
@@ -2362,6 +2409,7 @@ export async function openSettingsWindow(
   section?: SettingsSection,
   options?: OpenSettingsDialogOptions
 ): Promise<void> {
+  if (!brandVisible("settings")) return
   const normalizedSection = normalizeSettingsSection(section)
   if (!isDesktop() && requestSettingsDialog(normalizedSection, options)) return
 
@@ -2836,6 +2884,19 @@ export async function stageLocalChatAttachment(
     { sourcePath, chatDir }
   )
   return result.path
+}
+
+export async function prepareConversationFile(
+  path: string,
+  mimeType: string,
+  resourceContext?: ChatImageStorageOptions["resourceContext"]
+) {
+  await requireFileUploadCapability()
+  return getTransport().call<string | null>("prepare_conversation_file", {
+    path,
+    mimeType,
+    resourceContext,
+  })
 }
 
 async function stageLocalChatAttachmentFile(
@@ -4606,8 +4667,8 @@ export async function exportBackupDesktop(
   const ext = encrypted ? "iyw-clawbak" : "iyw-claw.zip"
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")
   const destPath = await save({
-    defaultPath: `原助理-backup-${stamp}.${ext}`,
-    filters: [{ name: "原助理 备份", extensions: [ext] }],
+    defaultPath: `${APP_NAME}-backup-${stamp}.${ext}`,
+    filters: [{ name: `${APP_NAME} 备份`, extensions: [ext] }],
   })
   if (!destPath) return null
   return getTransport().call<BackupManifest>("backup_create", {

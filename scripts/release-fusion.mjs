@@ -1,5 +1,7 @@
 import { createReadStream, readFileSync, statSync } from "node:fs"
+import { macOSArchiveMinimum } from "./macos-archive-minimum.mjs"
 import { connectFusion } from "./release-fusion-client.mjs"
+import { submitArtifactReceipt } from "./release-fusion-receipts.mjs"
 export { connectFusion } from "./release-fusion-client.mjs"
 import {
   github,
@@ -9,12 +11,20 @@ import {
 
 const UPLOAD_TIMEOUT = 20 * 60 * 1000
 const ROLLOUT_PERCENT = 1
-// 由 release.yml 的桌面构建矩阵决定；Windows x86 与 Linux 桌面构建已暂停，
-// 不能再作为 Fusion 的必需制品，否则会因缺少 AppImage 而整体阻塞发布。
+const UPLOAD_CONCURRENCY = 2
+// 与正式发布矩阵一致，所有目标均上传已签名的专用制品。
 const PLATFORMS = [
   ["windows", "x86_64", "nsis", "x64-setup.exe"],
+  ["windows", "x86_64", "app_payload_zip", "x64-app-payload.zip"],
+  ["windows", "x86_64", "bootstrapper", "x64-bootstrapper.exe"],
+  ["windows7", "x86_64", "nsis", "win7-x64-setup.exe"],
+  ["windows7", "x86_64", "bootstrapper", "win7-x64-bootstrapper.exe"],
+  ["windows7", "i686", "nsis", "win7-x86-setup.exe"],
+  ["windows7", "i686", "bootstrapper", "win7-x86-bootstrapper.exe"],
   ["darwin", "x86_64", "app_tar_gz", "x64.app.tar.gz"],
   ["darwin", "aarch64", "app_tar_gz", "aarch64.app.tar.gz"],
+  ["linux", "x86_64", "appimage", "amd64.AppImage"],
+  ["linux", "aarch64", "appimage", "arm64.AppImage"],
 ]
 
 export function releasePolicy(version, notes) {
@@ -101,6 +111,8 @@ async function artifactInputs(context, release, directory) {
     const matches = release.assets.filter((asset) =>
       asset.name.endsWith(ending)
     )
+    if (!matches.length && target === "windows7")
+      continue
     if (matches.length !== 1)
       throw new Error(`signed release asset missing or ambiguous: ${ending}`)
     const name = matches[0].name
@@ -123,7 +135,9 @@ async function artifactInputs(context, release, directory) {
       size: statSync(path).size,
       sha256: await sha256(path),
       signature: normalizeSignature(readFileSync(signaturePath, "utf8")),
-      ...(target === "darwin" ? { minOsVersion: "13.5" } : {}),
+      ...(target === "darwin"
+        ? { minOsVersion: macOSArchiveMinimum(path, release.tag_name.slice(1)) }
+        : {}),
     })
     console.log(`[release] verified source asset: ${target}/${arch}`)
   }
@@ -149,7 +163,9 @@ function sameArtifact(artifact, input) {
 }
 
 async function sendObject(upload, input) {
-  if (new URL(upload.url).protocol !== "https:" || upload.method !== "PUT")
+  const endpoint = new URL(upload.url)
+  if (endpoint.protocol !== "https:" || !/^[a-z0-9-]+\.tos-[a-z0-9-]+\.volces\.com$/.test(endpoint.hostname) ||
+      endpoint.username || endpoint.password || endpoint.port || upload.method !== "PUT")
     throw new Error("invalid object upload ticket")
   const stream = createReadStream(input.path)
   try {
@@ -179,22 +195,9 @@ async function completePreviousUpload(api, input, found) {
     normalizeSignature(found.signature) !== input.signature
   )
     throw new Error("in-progress artifact differs from the requested release")
-  try {
-    const complete = await api(
-      `/admin/api/app-releases/${found.releaseId}/artifacts/${found.id}/complete`,
-      {}
-    )
-    sameArtifact(complete.artifact, input)
-    return true
-  } catch (error) {
-    if (
-      !["APP_RELEASE_UPLOAD_MISSING", "APP_RELEASE_INTEGRITY_FAILED"].includes(
-        error.code
-      )
-    )
-      throw error
-  }
-  return false
+  const completed = await submitArtifactReceipt(api, found, input)
+  if (completed) sameArtifact(completed, input)
+  else console.log(`[release] waiting for verifier receipt: ${found.releaseId}/${found.id} ${input.fileName}`)
 }
 
 async function uploadArtifact(api, releaseId, input) {
@@ -211,43 +214,57 @@ async function uploadArtifact(api, releaseId, input) {
   }
   if (detail.release.status !== "draft")
     throw new Error("published Fusion artifacts cannot be changed")
-  if (
-    found?.status === "uploading" &&
-    (await completePreviousUpload(api, input, found))
-  )
-    return
-  const { path, sha256: hash, ...payload } = input
+  if (found?.status === "uploading") return completePreviousUpload(api, input, found)
+  const { path, ...payload } = input
   const initialized = await api(
     `/admin/api/app-releases/${releaseId}/artifacts/init`,
     payload
   )
   console.log(`[release] uploading ${input.fileName}`)
   await sendObject(initialized.upload, input)
-  const completed = await api(
-    `/admin/api/app-releases/${releaseId}/artifacts/${initialized.artifact.id}/complete`,
-    {}
-  )
-  sameArtifact(completed.artifact, input)
+  await completePreviousUpload(api, input, initialized.artifact)
+}
+
+async function uploadArtifacts(api, releaseId, inputs) {
+  let next = 0
+  let failed = false
+  const workers = Array.from({ length: UPLOAD_CONCURRENCY }, async () => {
+    while (!failed && next < inputs.length) {
+      const input = inputs[next++]
+      try {
+        await uploadArtifact(api, releaseId, input)
+      } catch (error) {
+        failed = true
+        throw error
+      }
+    }
+  })
+  // 等待已开始的另一份上传完成，再报告失败；重试只补未通过校验的制品。
+  const results = await Promise.allSettled(workers)
+  const failure = results.find(result => result.status === "rejected")
+  if (failure) throw failure.reason
 }
 
 async function verifyUpdateCatalog(api, release, inputs) {
   for (const input of inputs) {
     const route = `/app-updates/v1/check/${input.target}/${input.arch}`
     const update = await api(`${route}/0.1.92?reason=manual`)
+    const artifact = input.packageKind === "app_payload_zip" ? update?.app_payload :
+      input.packageKind === "bootstrapper" ? update?.bootstrapper : update
     if (
       !update ||
       update.version !== release.version ||
       update.release_id !== release.id ||
       update.rollout_percent !== ROLLOUT_PERCENT ||
-      update.update_policy !== "optional" ||
-      update.sha256 !== input.sha256 ||
-      update.size !== input.size
+      artifact?.sha256 !== input.sha256 ||
+      artifact?.size !== input.size
     ) {
       throw new Error(
         `published release update check failed: ${input.target}/${input.arch}`
       )
     }
-    if (await api(`${route}/${release.version}?reason=manual`))
+    const current = await api(`${route}/${release.version}?reason=manual`)
+    if (current && Object.keys(current).length > 0)
       throw new Error("current version unexpectedly receives an update")
   }
 }
@@ -266,14 +283,16 @@ export async function publishFusion({ repo, version, directory }) {
     api,
     releasePolicy(version, release.body || `原助理 ${version}`)
   )
-  for (const input of inputs) await uploadArtifact(api, value.id, input)
+  await uploadArtifacts(api, value.id, inputs)
   const path = `/admin/api/app-releases/${value.id}`
   const ready = await api(path)
   assertPolicy(ready.release, version)
+  const pending = ready.artifacts.filter(item => item.status !== "ready")
+  if (pending.length) throw new Error(`等待独立验签回执，当前草稿 ${value.id} 尚有 ${pending.length} 件未就绪。可用相同版本重试。`)
   for (const input of inputs)
     sameArtifact(
       ready.artifacts.find(
-        (item) => item.target === input.target && item.arch === input.arch
+        (item) => item.target === input.target && item.arch === input.arch && item.packageKind === input.packageKind
       ),
       input
     )

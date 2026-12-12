@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useCallback, useEffect, useState } from "react"
 import { AppWindow } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -150,6 +151,7 @@ export function CloudPlugins({ installed }: { installed: string[] }) {
 
 function CloudPlugin({ item }: { item: SkillMarketV2Item }) {
   const t = useTranslations("PluginPanels")
+  const visible = useBrandVisibility()
   const route = usePluginMarketNavigation()
   return (
     <li className="flex min-h-16 min-w-0 items-center gap-3">
@@ -172,13 +174,13 @@ function CloudPlugin({ item }: { item: SkillMarketV2Item }) {
           </p>
         )}
       </div>
-      <Button
+      {visible("skills") && (<Button
         size="xs"
         variant="outline"
         onClick={() => route.openSkillMarket(item.slug, item.packageType)}
       >
         {t(item.installState === "not_installed" ? "install" : "manage")}
-      </Button>
+      </Button>)}
     </li>
   )
 }

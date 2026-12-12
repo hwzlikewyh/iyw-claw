@@ -34,6 +34,10 @@ pub(super) fn load(root: &Path) -> Result<Arc<Snapshot>, String> {
             return Err(error);
         }
     };
+    for component in snapshot.components.iter().filter(|item| matches!(item.component_id.as_str(), "node" | "git" | "uv")) {
+        crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version)?;
+        crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT))?;
+    }
     let ids = snapshot
         .components
         .iter()

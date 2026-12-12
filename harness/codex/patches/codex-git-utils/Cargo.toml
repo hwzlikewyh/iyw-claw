@@ -1,6 +1,6 @@
 [package]
 name = "codex-git-utils"
-version = "0.167.1"
+version = "0.174.0"
 edition = "2024"
 license = "Apache-2.0"
 readme = "README.md"
@@ -10,7 +10,7 @@ doctest = false
 
 [dependencies.codex-utils-process]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.anyhow]
 version = "1"
@@ -20,23 +20,23 @@ version = "0.4.43"
 
 [dependencies.codex-file-system]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-utils-path-uri]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.codex-utils-pty]
 git = "https://github.com/openai/codex.git"
-rev = "0a94398fa60c4fac0e7659e4213a0a36e613dd46"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
 
 [dependencies.futures]
 version = "0.3"
@@ -72,7 +72,7 @@ version = "2.0.17"
 
 [dependencies.tokio]
 version = "1"
-features = [ "macros", "process", "rt", "time",]
+features = [ "macros", "process", "rt", "sync", "time",]
 
 [dependencies.ts-rs]
 version = "11"

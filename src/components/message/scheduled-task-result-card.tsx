@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useMemo } from "react"
 import { useTranslations } from "next-intl"
 import { CalendarClock, CircleCheck, ExternalLink, Loader2 } from "lucide-react"
@@ -42,6 +43,7 @@ function CreatingCard({ label }: { label: string }) {
 
 function VerifiedCard({ receipt }: { receipt: ScheduledTaskReceipt }) {
   const t = useTranslations("Folder.chat.scheduledTaskResult")
+  const visible = useBrandVisibility()
   const { setRoute } = useWorkbenchRoute()
   const fields = [
     [t("taskId"), String(receipt.id)],
@@ -67,11 +69,11 @@ function VerifiedCard({ receipt }: { receipt: ScheduledTaskReceipt }) {
         </div>
       </div>
       <div className="flex justify-end border-t bg-muted/20 px-3 py-2">
-        <Button type="button" variant="ghost" size="xs" onClick={() => setRoute("automations")}>
+        {visible("automations") && (<Button type="button" variant="ghost" size="xs" onClick={() => setRoute("automations")}>
           <CalendarClock data-icon="inline-start" />
           {t("openTasks")}
           <ExternalLink data-icon="inline-end" />
-        </Button>
+        </Button>)}
       </div>
     </div>
   )

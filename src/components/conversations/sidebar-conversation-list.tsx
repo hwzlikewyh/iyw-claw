@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import {
   memo,
   useCallback,
@@ -49,8 +50,8 @@ import {
   deleteConversation,
   listChildConversations,
 } from "@/lib/api"
-import { isDesktop, openFileDialog, revealItemInDir } from "@/lib/platform"
-import { getActiveRemoteConnectionId } from "@/lib/transport"
+import { isDesktop, revealItemInDir } from "@/lib/platform"
+import { useProjectActions } from "@/components/layout/use-new-project"
 import type {
   AgentType,
   ConversationStatus,
@@ -108,7 +109,6 @@ import {
   type SidebarFilters,
 } from "./sidebar-filters"
 import { ConversationManageDialog } from "./conversation-manage-dialog"
-import { DirectoryBrowserDialog } from "@/components/shared/directory-browser-dialog"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -211,6 +211,7 @@ const FolderHeader = memo(function FolderHeader({
   // Own the translations here rather than receiving `t` as a prop: next-intl
   // returns a fresh `t` on every parent render, so passing it down would defeat
   // this component's memo and re-render every header on each status event.
+  const showFeature = useBrandVisibility()
   const t = useTranslations("Folder.sidebar")
   // Only flag a stale default once the live list is known; before fresh,
   // `availableAgents` is the localStorage seed and may legitimately omit a
@@ -362,7 +363,7 @@ const FolderHeader = memo(function FolderHeader({
             >
               <MoreHorizontal className="h-[0.875rem] w-[0.875rem]" />
             </button>
-            <button
+            {showFeature("conversations.new") && (<button
               type="button"
               onClick={(e) => {
                 e.stopPropagation()
@@ -387,15 +388,15 @@ const FolderHeader = memo(function FolderHeader({
               )}
             >
               <SquarePen className="h-[0.875rem] w-[0.875rem]" />
-            </button>
+            </button>)}
           </div>
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ContextMenuItem onSelect={() => onNewConversation(folderId)}>
+        {showFeature("conversations.new") && (<ContextMenuItem onSelect={() => onNewConversation(folderId)}>
           <SquarePen className="h-4 w-4" />
           {t("newConversation")}
-        </ContextMenuItem>
+        </ContextMenuItem>)}
         <ContextMenuItem
           disabled={importing}
           onSelect={() => onImport(folderId)}
@@ -415,9 +416,9 @@ const FolderHeader = memo(function FolderHeader({
             >
               {systemExplorerLabel}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={() => onOpenInTerminal(folderId)}>
+            {showFeature("terminal") && (<ContextMenuItem onSelect={() => onOpenInTerminal(folderId)}>
               {tFileTree("openInTerminal")}
-            </ContextMenuItem>
+            </ContextMenuItem>)}
           </ContextMenuSubContent>
         </ContextMenuSub>
         <ContextMenuSeparator />
@@ -573,6 +574,7 @@ export function SidebarConversationList({
   const tFileTree = useTranslations("Folder.fileTreeTab")
   const { resolvedTheme } = useTheme()
   const { themeColor: appThemeColor } = useThemeColor()
+  const visible = useBrandVisibility()
   const { createTerminalInDirectory } = useTerminalContext()
   useZoomLevel()
   const folders = useAppWorkspaceStore((s) => s.folders)
@@ -594,19 +596,18 @@ export function SidebarConversationList({
     (s) => s.removeFolderFromWorkspace
   )
   const reorderFolders = useAppWorkspaceStore((s) => s.reorderFolders)
-  const openFolder = useAppWorkspaceStore((s) => s.openFolder)
+  const {
+    addProject: handleOpenFolderAction,
+    newConversation,
+    selectProject,
+  } = useProjectActions()
   const refreshFolder = useAppWorkspaceStore((s) => s.refreshFolder)
   const refreshing = loading
 
   const activeTabId = useTabStore((s) => s.activeTabId)
   const tabs = useTabStore((s) => s.tabs)
-  const {
-    openTab,
-    closeConversationTab,
-    closeTabsByFolder,
-    openNewConversationTab,
-    openChatModeTab,
-  } = useTabActions()
+  const { openTab, closeConversationTab, closeTabsByFolder, openChatModeTab } =
+    useTabActions()
   const { setRoute, openConversations } = useWorkbenchRoute()
   const { requestCreateFromConversation } = useAutomationsView()
   const { addTask, updateTask } = useTaskContext()
@@ -729,7 +730,6 @@ export function SidebarConversationList({
     folderId: number
     folderName: string
   } | null>(null)
-  const [browserOpen, setBrowserOpen] = useState(false)
   const [dragging, setDragging] = useState<number | null>(null)
   const [reordering, setReordering] = useState(false)
   const [dragOrder, setDragOrder] = useState<number[] | null>(null)
@@ -1475,22 +1475,16 @@ export function SidebarConversationList({
   )
 
   const handleNewConversation = useCallback(() => {
-    // Starting a conversation returns to the conversation workspace if a
-    // workbench route (e.g. Automations) was taking over the content region.
-    openConversations()
-    openChatModeTab()
-  }, [openChatModeTab, openConversations])
+    void newConversation()
+  }, [newConversation])
 
   const handleNewConversationForFolder = useCallback(
     (folderId: number) => {
-      const folder = folderIndex.get(folderId)
+      const folder = allFolders.find((entry) => entry.id === folderId)
       if (!folder) return
-      // Starting a conversation returns to the conversation workspace if a
-      // workbench route (e.g. Automations) was taking over the content region.
-      openConversations()
-      openNewConversationTab(folderId, folder.path)
+      void selectProject(folder)
     },
-    [folderIndex, openNewConversationTab, openConversations]
+    [allFolders, selectProject]
   )
 
   const handleAddToAutomation = useCallback(
@@ -1786,38 +1780,6 @@ export function SidebarConversationList({
   // Safety net: drop listeners / stop autoscroll if the list unmounts mid-drag.
   useEffect(() => () => teardownDragListeners(), [teardownDragListeners])
 
-  const handleOpenFolderAction = useCallback(async () => {
-    // Native Tauri dialog only when running on local desktop (no active
-    // remote workspace). Inside a remote workspace window the path lives
-    // on the remote host, so we route to the in-app server-side browser
-    // instead — the native dialog would pick a local path the remote
-    // server can't open.
-    if (isDesktop() && getActiveRemoteConnectionId() === null) {
-      try {
-        const result = await openFileDialog({
-          directory: true,
-          multiple: false,
-        })
-        if (!result) return
-        const selected = Array.isArray(result) ? result[0] : result
-        await openFolder(selected)
-      } catch (err) {
-        console.error("[SidebarConversationList] failed to open folder:", err)
-      }
-    } else {
-      setBrowserOpen(true)
-    }
-  }, [openFolder])
-
-  const handleBrowserSelect = useCallback(
-    (path: string) => {
-      openFolder(path).catch((err) => {
-        console.error("[SidebarConversationList] failed to open folder:", err)
-      })
-    },
-    [openFolder]
-  )
-
   const showEmptyWorkspaceActions =
     folders.length === 0 && allConversations.length === 0
 
@@ -1895,7 +1857,7 @@ export function SidebarConversationList({
           // context callback, so the memo holds.
           onNewChat={row.section === "chats" ? openChatModeTab : undefined}
           onOpenFolder={
-            row.section === "folders" ? handleOpenFolderAction : undefined
+            visible("projects.add") && row.section === "folders" ? handleOpenFolderAction : undefined
           }
           // Every section header carries a top gap: it separates "Folders" from
           // the "Pinned" section above it, and — now that a fixed New chat /
@@ -1992,7 +1954,7 @@ export function SidebarConversationList({
         onDelete={handleDelete}
         onStatusChange={handleStatusChange}
         onTogglePin={handleTogglePin}
-        onAddToAutomation={handleAddToAutomation}
+        onAddToAutomation={visible("automations") ? handleAddToAutomation : undefined}
         depth={row.depth}
         hasChildren={conv.child_count > 0}
         expanded={conversationExpanded.has(conv.id)}
@@ -2032,7 +1994,7 @@ export function SidebarConversationList({
             {t("error", { message: error })}
           </p>
         </div>
-      ) : showEmptyWorkspaceActions ? (
+      ) : showEmptyWorkspaceActions && visible("projects.add") ? (
         <div className="flex-1 px-3 py-3">
           <div className="rounded-2xl border border-dashed border-sidebar-border/80 bg-sidebar-accent/35 p-3">
             <div className="mb-2 flex items-center gap-2 text-[0.75rem] font-semibold text-sidebar-foreground/85">
@@ -2143,15 +2105,15 @@ export function SidebarConversationList({
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <ContextMenuItem onSelect={handleNewConversation}>
+            {visible("conversations.new") && (<ContextMenuItem onSelect={handleNewConversation}>
               <SquarePen className="h-4 w-4" />
               {t("newConversation")}
-            </ContextMenuItem>
+            </ContextMenuItem>)}
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={handleOpenFolderAction}>
+            {visible("projects.add") && (<ContextMenuItem onSelect={handleOpenFolderAction}>
               <FolderOpenDot className="h-4 w-4" />
               {tFolderDropdown("openFolder")}
-            </ContextMenuItem>
+            </ContextMenuItem>)}
           </ContextMenuContent>
         </ContextMenu>
       )}
@@ -2186,12 +2148,6 @@ export function SidebarConversationList({
           folderName={manageState.folderName}
         />
       )}
-
-      <DirectoryBrowserDialog
-        open={browserOpen}
-        onOpenChange={setBrowserOpen}
-        onSelect={handleBrowserSelect}
-      />
     </div>
   )
 }

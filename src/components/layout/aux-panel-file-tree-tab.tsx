@@ -1,5 +1,6 @@
 "use client"
 
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { revealItemInDir } from "@/lib/platform"
 import { useTranslations } from "next-intl"
@@ -199,6 +200,7 @@ function RenderNode({
   onRequestDownloadDir,
   onRefresh,
 }: RenderNodeProps) {
+  const visible = useBrandVisibility()
   const t = useTranslations("Folder.fileTreeTab")
   const tCommon = useTranslations("Folder.common")
 
@@ -278,11 +280,11 @@ function RenderNode({
               >
                 {systemExplorerLabel}
               </ContextMenuItem>
-              <ContextMenuItem
+              {visible("terminal") && (<ContextMenuItem
                 onSelect={() => void onOpenDirInTerminal(dirPath, node.name)}
               >
                 {t("openInTerminal")}
-              </ContextMenuItem>
+              </ContextMenuItem>)}
             </ContextMenuSubContent>
           </ContextMenuSub>
           <ContextMenuItem
@@ -397,11 +399,11 @@ function RenderNode({
             >
               {systemExplorerLabel}
             </ContextMenuItem>
-            <ContextMenuItem
+            {visible("terminal") && (<ContextMenuItem
               onSelect={() => void onOpenDirInTerminal(absolutePath, node.name)}
             >
               {t("openInTerminal")}
-            </ContextMenuItem>
+            </ContextMenuItem>)}
           </ContextMenuSubContent>
         </ContextMenuSub>
         <ContextMenuItem
@@ -439,6 +441,7 @@ function RenderNode({
 }
 
 export function FileTreeTab() {
+  const visible = useBrandVisibility()
   const t = useTranslations("Folder.fileTreeTab")
   const tCommon = useTranslations("Folder.common")
   const { pendingRevealPath, consumePendingRevealPath } = useAuxPanelContext()
@@ -1071,7 +1074,7 @@ export function FileTreeTab() {
                         >
                           {systemExplorerLabel}
                         </ContextMenuItem>
-                        <ContextMenuItem
+                        {visible("terminal") && (<ContextMenuItem
                           onSelect={() => {
                             void handleOpenDirInTerminal(
                               folder.path,
@@ -1080,7 +1083,7 @@ export function FileTreeTab() {
                           }}
                         >
                           {t("openInTerminal")}
-                        </ContextMenuItem>
+                        </ContextMenuItem>)}
                       </ContextMenuSubContent>
                     </ContextMenuSub>
                     <ContextMenuItem

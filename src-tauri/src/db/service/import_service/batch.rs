@@ -3,11 +3,13 @@ use std::collections::{HashMap, HashSet};
 
 use sea_orm::{
     ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, Set, TransactionTrait,
+    QueryFilter, QuerySelect, QueryTrait, Set, TransactionTrait,
 };
 
+use super::super::conversation_session_segment_service::{MODE_FULL_FORK, STATUS_CLOSED};
 use super::AutoTitleCandidate;
 use crate::db::entities::conversation::{self, ConversationTitleSource};
+use crate::db::entities::conversation_session_segment as segment;
 use crate::db::error::DbError;
 use crate::models::{AgentType, ConversationSummary};
 
@@ -27,11 +29,12 @@ pub(super) async fn import_batch(
 ) -> Result<BatchResult, DbError> {
     let txn = conn.begin().await?;
     let mut existing = load_existing(&txn, items).await?;
+    let replaced = replaced_sessions(&txn, items).await?;
     let mut inserted = HashSet::new();
     let mut models = Vec::new();
     for (agent, summary) in items {
         let key = session_key(*agent, summary);
-        if !existing.contains_key(&key) && inserted.insert(key) {
+        if !existing.contains_key(&key) && !replaced.contains(&key) && inserted.insert(key) {
             models.push(imported_model(folder_id, *agent, summary));
         }
     }
@@ -45,6 +48,29 @@ pub(super) async fn import_batch(
     let result = classify(items, existing, inserted);
     txn.commit().await?;
     Ok(result)
+}
+
+// 已归入会话段的旧原生记录不再作为独立会话导入。显式分叉的行仍由 load_existing 处理。
+async fn replaced_sessions<C: ConnectionTrait>(
+    conn: &C,
+    items: &[(AgentType, ConversationSummary)],
+) -> Result<HashSet<SessionKey>, DbError> {
+    let ids = items.iter().map(|(_, item)| item.id.as_str());
+    let parents = segment::Entity::find()
+        .select_only()
+        .column(segment::Column::PredecessorId)
+        .filter(segment::Column::HistoryMode.eq(MODE_FULL_FORK));
+    let rows = segment::Entity::find()
+        .select_only()
+        .column(segment::Column::AgentType)
+        .column(segment::Column::ExternalId)
+        .filter(segment::Column::ExternalId.is_in(ids))
+        .filter(segment::Column::Status.eq(STATUS_CLOSED))
+        .filter(segment::Column::Id.in_subquery(parents.into_query()))
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await?;
+    Ok(rows.into_iter().collect())
 }
 
 fn session_key(agent: AgentType, summary: &ConversationSummary) -> SessionKey {

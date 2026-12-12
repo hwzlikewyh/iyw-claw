@@ -478,6 +478,15 @@ impl ConnectionManager {
         }
         Ok(claim)
     }
+
+    #[cfg(feature = "tauri-runtime")]
+    pub(crate) fn claim_update_pause(&self) -> Result<RelaunchClaim, AcpError> {
+        self.operation_gate.claim_forced_relaunch()
+    }
+
+    pub(crate) fn is_relaunching(&self) -> bool {
+        self.operation_gate.is_relaunching()
+    }
     pub fn new() -> Self {
         Self {
             connections: Arc::new(Mutex::new(HashMap::new())),
@@ -566,7 +575,22 @@ impl ConnectionManager {
         &self,
         agent_type: AgentType,
     ) -> Result<(), AcpError> {
-        self.require_agent_launch_policy(agent_type, true).await
+        let conn = self
+            .version_center_db
+            .get()
+            .ok_or_else(|| AcpError::protocol("Agent platform authorization is not initialized"))?;
+        let store = self
+            .capability_policy
+            .get()
+            .ok_or_else(|| AcpError::protocol("Agent capability policy is not initialized"))?;
+        crate::acp::capability_policy::CapabilityEnforcer::new(conn.clone(), store.clone())
+            .require_agent_install(agent_type)
+            .await
+            .map_err(|error| {
+                let mapped = AcpError::from_capability_error(error);
+                tracing::warn!(agent = %agent_type, error = %mapped, "[capability-policy] Agent version management denied");
+                mapped
+            })
     }
 
     async fn require_agent_launch_policy(
@@ -604,7 +628,7 @@ impl ConnectionManager {
             .ok_or_else(|| AcpError::protocol("Agent platform data directory is not initialized"))
     }
 
-    pub(super) async fn codex_image_scope(
+    pub(super) async fn image_scope(
         state: &Arc<tokio::sync::RwLock<SessionState>>,
         conversation_id: Option<i32>,
     ) -> CodexImageScope {
@@ -629,7 +653,7 @@ impl ConnectionManager {
         if agent_type != AgentType::Codex || !has_prompt_images(&blocks) {
             return Ok(blocks);
         }
-        let scope = Self::codex_image_scope(state, conversation_id).await;
+        let scope = Self::image_scope(state, conversation_id).await;
         prepare_codex_image_inputs(self.agent_image_data_dir()?, scope, blocks).await
     }
 
@@ -645,8 +669,24 @@ impl ConnectionManager {
         if agent_type != AgentType::Codex || !has_prompt_images(blocks) {
             return Ok(());
         }
-        let scope = Self::codex_image_scope(state, None).await;
+        let scope = Self::image_scope(state, None).await;
         validate_codex_image_inputs(self.agent_image_data_dir()?, scope, blocks).await
+    }
+
+    pub(super) async fn image_tool_context(
+        &self,
+        state: &Arc<tokio::sync::RwLock<SessionState>>,
+        conversation_id: Option<i32>,
+        blocks: &[PromptInputBlock],
+    ) -> Option<Arc<str>> {
+        if !has_prompt_images(blocks) || state.read().await.agent_type == AgentType::Codex {
+            return None;
+        }
+        let scope = Self::image_scope(state, conversation_id).await;
+        let data_dir = self.agent_image_data_dir().ok();
+        super::agent_image_input::references::for_images(data_dir, scope, blocks)
+            .await
+            .map(Arc::from)
     }
 
     pub(crate) async fn begin_agent_activation(
@@ -1162,6 +1202,8 @@ impl ConnectionManager {
         // Logged on every wait so production can audit real-world handshake
         // latencies and tune `IYW_CLAW_ACP_SPAWN_HANDSHAKE_TIMEOUT_SECS`.
         if dedup_lock.is_some() {
+            // 保留状态引用；等待失败时连接表条目可能已经被清理。
+            let startup_state = self.get_state(&connection_id).await;
             let timeout = self.spawn_handshake_timeout;
             let (outcome, elapsed) = wait_for_session_started(session_started_rx, timeout).await;
             tracing::info!(
@@ -1172,6 +1214,14 @@ impl ConnectionManager {
                 timeout_ms = timeout.as_millis(),
                 "[ACP] deduplication wait completed"
             );
+            if matches!(outcome, HandshakeWaitOutcome::Aborted) {
+                let error = match startup_state {
+                    Some(state) => state.read().await.last_error.clone(),
+                    None => None,
+                };
+                return Err(error.map(|error| AcpError::protocol(error.message))
+                    .unwrap_or(AcpError::ProcessExited));
+            }
         }
         // session_started_rx (in the no-dedup branch) is dropped here. tx
         // staying inside SessionState gets dropped naturally when the
@@ -1751,6 +1801,11 @@ impl ConnectionManager {
                     .map_err(AcpError::from_capability_error)?;
             }
             if s.turn_in_flight || s.turn_completion_pending {
+                tracing::info!(
+                    connection_id = conn_id,
+                    settling = s.turn_completion_pending,
+                    "[ACP] prompt deferred by active turn"
+                );
                 return Err(AcpError::TurnInProgress);
             }
             if let Some(origin) = channel_origin.as_mut() {
@@ -1895,11 +1950,12 @@ impl ConnectionManager {
         let blocks = self
             .prepare_agent_image_inputs(agent_type, &state, None, blocks)
             .await?;
+        let image_refs = self.image_tool_context(&state, None, &blocks).await;
         self.send_prompt_inner(
             conn_id,
             blocks,
             Vec::new(),
-            None,
+            image_refs,
             None,
             upload_monitor.as_ref(),
             None,
@@ -1963,6 +2019,7 @@ impl ConnectionManager {
             None,
             None,
             Some(request.origin),
+            None,
         )
         .await
     }
@@ -1997,6 +2054,7 @@ impl ConnectionManager {
             None,
             None,
             None,
+            None,
         )
         .await
     }
@@ -2014,8 +2072,12 @@ impl ConnectionManager {
         user_messages_override: Option<Vec<(String, Vec<crate::acp::UserMessageBlock>)>>,
         accepted: Option<tokio::sync::oneshot::Sender<()>>,
         channel_origin: Option<crate::chat_channel::task_context::PreparedOrigin>,
+        owned_guards: Option<(tokio::sync::OwnedRwLockReadGuard<()>, tokio::sync::OwnedMutexGuard<()>)>,
     ) -> Result<Option<i32>, AcpError> {
-        let _operation_guard = self.acquire_operation_read().await?;
+        let (_operation_guard, owned_prompt) = match owned_guards {
+            Some((operation, prompt)) => (operation, Some(prompt)),
+            None => (self.acquire_operation_read().await?, None),
+        };
         let upload_monitor = crate::acp::capability_policy::monitor_prompt_file_upload(&blocks)
             .await
             .map_err(AcpError::from_capability_error)?;
@@ -2055,8 +2117,10 @@ impl ConnectionManager {
         // racing the UI) are now strictly serialized — the second waiter
         // observes `already_linked == true` after the first commits, so
         // it can't double-create a conversation row.
-        let prompt_lock = self.clone_prompt_lock(conn_id).await?;
-        let _prompt_guard = prompt_lock.lock_owned().await;
+        let _prompt_guard = match owned_prompt {
+            Some(guard) => guard,
+            None => self.clone_prompt_lock(conn_id).await?.lock_owned().await,
+        };
         self.wait_for_connection_launch(conn_id).await?;
         if let Some(monitor) = upload_monitor.as_ref() {
             monitor
@@ -2125,6 +2189,10 @@ impl ConnectionManager {
         // InProgress or broadcasting a phantom user message. The frontend turns
         // this rejection into a queued message above the input box.
         if turn_in_flight {
+            tracing::info!(
+                connection_id = conn_id,
+                "[ACP] linked prompt deferred by active turn"
+            );
             return Err(AcpError::TurnInProgress);
         }
 
@@ -2162,7 +2230,7 @@ impl ConnectionManager {
                 .any(|block| matches!(block, PromptInputBlock::Image { uri: Some(_), .. }))
         {
             Some(
-                crate::acp::image_analysis::normalize_prompt_images_for_agent(blocks.clone())
+                crate::acp::image_analysis::normalize_prompt_images_for_agent(agent_type, blocks.clone())
                     .await?,
             )
         } else {
@@ -2320,6 +2388,19 @@ impl ConnectionManager {
             }
         }
 
+        let knowledge_context = if delegation.is_none() {
+            let id = state_arc.read().await.conversation_id.or(conversation_id);
+            match crate::commands::knowledge::message_sources::prepare(&db.conn, id, &blocks)
+                .await
+                .map_err(|error| AcpError::protocol(error.to_string()))?
+            {
+                Some(context) => Some(context),
+                None => crate::commands::knowledge::selection::prompt_hint(&db.conn, id).await,
+            }
+        } else {
+            None
+        };
+
         // Centralized status transition: every prompt send flips the
         // conversation row to InProgress. This MUST happen on every call
         // (including the already-linked path) so that a follow-up turn whose
@@ -2330,20 +2411,6 @@ impl ConnectionManager {
         // the same status value, so re-writing `InProgress` is a benign no-op
         // on the row (touches `updated_at` only).
         let conversation_id_for_status = state_arc.read().await.conversation_id;
-        if let Some(cid) = conversation_id_for_status {
-            conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
-                .await
-                .map_err(|e| AcpError::protocol(e.to_string()))?;
-            emit_with_state(
-                &state_arc,
-                &emitter,
-                AcpEvent::ConversationStatusChanged {
-                    conversation_id: cid,
-                    status: ConversationStatus::InProgress,
-                },
-            )
-            .await;
-        }
 
         // Capture a bounded preview of the user's message BEFORE `blocks` is
         // moved into `send_prompt_inner`. Only on the genuine UI path
@@ -2391,6 +2458,51 @@ impl ConnectionManager {
             Vec::new()
         };
 
+        let receipt_generation = state_arc.read().await.turn_generation.saturating_add(1);
+        if agent_type == AgentType::ClaudeCode && user_messages.len() == 1 {
+            if let Some(cid) = conversation_id_for_status {
+                let (session_id, model, mode_id) = {
+                    let state = state_arc.read().await;
+                    (state.external_id.clone(), state.current_model.clone(), state.current_mode.clone())
+                };
+                crate::db::service::agent_prompt_receipt_service::record(&db.conn,
+                    crate::db::service::agent_prompt_receipt_service::PromptReceipt {
+                        id: user_messages[0].0.clone(),
+                        conversation_id: cid,
+                        connection_id: conn_id.to_owned(),
+                        generation: receipt_generation,
+                        model,
+                        session_id: session_id.ok_or_else(|| AcpError::protocol("Agent session is not ready"))?,
+                        agent_type,
+                        payload: crate::acp::AgentInputPayload {
+                            blocks: blocks.clone(),
+                            display_text: blocks.iter().filter_map(|block| match block {
+                                PromptInputBlock::Text { text } => Some(text.as_str()),
+                                _ => None,
+                            }).collect::<Vec<_>>().join("\n"),
+                            mode_id,
+                            delivery: crate::acp::InputDelivery::Smart,
+                        },
+                    }).await.map_err(|error| AcpError::protocol(error.to_string()))?;
+            }
+        }
+
+        // 消息落盘后再更新时间戳和状态，使历史缓存修订包含本次输入。
+        if let Some(cid) = conversation_id_for_status {
+            conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
+                .await
+                .map_err(|e| AcpError::protocol(e.to_string()))?;
+            emit_with_state(
+                &state_arc,
+                &emitter,
+                AcpEvent::ConversationStatusChanged {
+                    conversation_id: cid,
+                    status: ConversationStatus::InProgress,
+                },
+            )
+            .await;
+        }
+
         // We hold `_prompt_guard` here, so call the lock-free inner helper —
         // re-entering `send_prompt` would try to acquire the same mutex and
         // deadlock. The helper reserves channel capacity FIRST and only then
@@ -2402,7 +2514,18 @@ impl ConnectionManager {
         // for a prompt that never reached the agent, so without this the
         // lifecycle subscriber's PendingReview write also never fires and the
         // row would be stuck until a follow-up `send_prompt_linked` re-flipped it.
+        // 仅视觉分析的代理会移除原生图片，所以仍从用户提交的原始块提取工具引用。
+        let reference_blocks = if image_context.is_some() {
+            &blocks
+        } else {
+            prepared_agent_blocks.as_ref().unwrap_or(&blocks)
+        };
+        let image_refs = self
+            .image_tool_context(&state_arc, conversation_id, reference_blocks)
+            .await;
         let agent_blocks = prepared_agent_blocks.unwrap_or(blocks);
+        let private_context =
+            combine_prompt_context(combine_prompt_context(image_context, image_refs), knowledge_context);
         if let Some(monitor) = upload_monitor.as_ref() {
             monitor
                 .require_current()
@@ -2414,7 +2537,7 @@ impl ConnectionManager {
                 conn_id,
                 agent_blocks,
                 user_messages,
-                image_context,
+                private_context,
                 accepted,
                 upload_monitor.as_ref(),
                 channel_origin,
@@ -2436,6 +2559,11 @@ impl ConnectionManager {
                 Ok(conversation_id_for_status)
             }
             Err(send_err) => {
+                if let Err(error) = crate::db::service::agent_prompt_receipt_service::fail_dispatch(
+                    &db.conn, (conn_id, receipt_generation), &send_err.to_string(),
+                ).await {
+                    tracing::error!(connection_id = conn_id, %error, "[agent-input] failed to retain rejected prompt");
+                }
                 if let Some(cid) = conversation_id_for_status {
                     match conversation_service::update_status(
                         &db.conn,
@@ -2506,6 +2634,7 @@ impl ConnectionManager {
             Some(user_messages),
             Some(accepted),
             None,
+            None,
         )
         .await?;
         acceptance.await.map_err(|_| AcpError::ProcessExited)?;
@@ -2533,15 +2662,35 @@ impl ConnectionManager {
                 "Side-question session does not match connection",
             ));
         }
+        let action = request.action;
+        let id = request.request_id.clone();
+        let note = request.note.clone();
+        let prefix = super::side_transcript::prefix(state.read().await.agent_type, &request.session_id);
         let (reply, result) = tokio::sync::oneshot::channel();
         // Intentionally outside prompt_lock: side requests run alongside prompts.
         tx.send(ConnectionCommand::SideQuestion { request, reply })
             .await
             .map_err(|_| AcpError::ProcessExited)?;
-        tokio::time::timeout(Duration::from_secs(200), result)
+        let mut response = tokio::time::timeout(Duration::from_secs(200), result)
             .await
             .map_err(|_| AcpError::protocol("Side-question connection request timed out"))?
-            .map_err(|_| AcpError::ProcessExited)?
+            .map_err(|_| AcpError::ProcessExited)??;
+        if let Some(db) = self.version_center_db.get() {
+            if action == super::side_question::SideAction::Capabilities {
+                match super::side_transcript::recent(db, &prefix).await {
+                    Ok(entries) => response["history"] = serde_json::json!(entries),
+                    Err(error) => tracing::warn!(%error, "无法读取侧问历史"),
+                }
+            } else if let (Some(note), Some(id), Some(answer)) = (note, id, response["response"].as_str()) {
+                if response["cancelled"] != true && response["synthetic"] != true {
+                    if let Err(error) = super::side_transcript::save(db, (&prefix, &id), (&note, answer)).await {
+                        tracing::warn!(%error, request_id = %id, "无法保存侧问历史");
+                        response["saveFailed"] = serde_json::json!(true);
+                    }
+                }
+            }
+        }
+        Ok(response)
     }
 
     pub async fn set_mode(&self, conn_id: &str, mode_id: String) -> Result<(), AcpError> {
@@ -2555,7 +2704,10 @@ impl ConnectionManager {
         cmd_tx
             .send(ConnectionCommand::SetMode { mode_id })
             .await
-            .map_err(|_| AcpError::ProcessExited)
+            .map_err(|_| {
+                tracing::warn!(connection_id = conn_id, "[ACP] mode change channel closed");
+                AcpError::ProcessExited
+            })
     }
 
     pub async fn set_config_option(
@@ -2573,6 +2725,7 @@ impl ConnectionManager {
             (conn.cmd_tx.clone(), (reply_tx, reply_rx))
         };
         let (reply_tx, reply_rx) = reply;
+        let started = std::time::Instant::now();
         cmd_tx
             .send(ConnectionCommand::SetConfigOption {
                 config_id,
@@ -2580,14 +2733,28 @@ impl ConnectionManager {
                 reply: reply_tx,
             })
             .await
-            .map_err(|_| AcpError::ProcessExited)?;
-        tokio::time::timeout(CONFIG_OPTION_TIMEOUT, reply_rx)
+            .map_err(|_| {
+                tracing::warn!(connection_id = conn_id, "[ACP] configuration channel closed");
+                AcpError::ProcessExited
+            })?;
+        let confirmed = tokio::time::timeout(CONFIG_OPTION_TIMEOUT, reply_rx)
             .await
             .map_err(|_| {
+                tracing::warn!(
+                    connection_id = conn_id,
+                    "[ACP] configuration confirmation timed out"
+                );
                 AcpError::protocol("Agent did not confirm the configuration change in time")
             })?
-            .map_err(|_| AcpError::ProcessExited)?
-            .map_err(AcpError::protocol)
+            .map_err(|_| AcpError::ProcessExited)
+            .and_then(|reply| reply.map_err(AcpError::protocol));
+        tracing::info!(
+            connection_id = conn_id,
+            accepted = confirmed.is_ok(),
+            elapsed_ms = started.elapsed().as_millis(),
+            "[ACP] configuration confirmation"
+        );
+        confirmed
     }
 
     /// 渠道按任务取消时串行核对回合，不能停止同连接后来接受的新任务。
@@ -2611,6 +2778,7 @@ impl ConnectionManager {
     }
 
     pub async fn cancel(&self, db: &DatabaseConnection, conn_id: &str) -> Result<(), AcpError> {
+        let _operation_guard = self.acquire_operation_read().await?;
         let (cmd_tx, state_arc, emitter) = {
             let connections = self.connections.lock().await;
             let conn = connections
@@ -2636,6 +2804,9 @@ impl ConnectionManager {
         // status if the turn happened to end just before the user clicked.
         let conversation_id = state_arc.read().await.conversation_id;
         if let Some(cid) = conversation_id {
+            #[cfg(feature = "tauri-runtime")]
+            crate::update::task_recovery::discard_user_cancelled(db, cid)
+                .await.map_err(AcpError::protocol)?;
             match conversation_service::update_status_if(
                 db,
                 cid,
@@ -2690,13 +2861,7 @@ impl ConnectionManager {
             .map_err(|_| AcpError::ProcessExited)
     }
 
-    /// Fork the agent's session and persist the resulting two-row layout in
-    /// one backend call: the current row gets re-pointed at S2 (the forked
-    /// session) with a `[Fork]` title prefix, and a freshly-created sibling
-    /// row preserves the pre-fork (S1) history at `PendingReview`. Frontend
-    /// no longer touches `external_id` or fork-related row creation —
-    /// the wire `ForkResultInfo` carries `sibling_conversation_id` for tab/UI
-    /// reconciliation.
+    /// 编辑重发沿用当前会话；主动分叉时另存源会话。
     pub async fn fork_session(
         &self,
         db: &AppDatabase,
@@ -2732,12 +2897,25 @@ impl ConnectionManager {
         // future could strand and no window where a prompt's side effects (row
         // create / InProgress) commit only to lose the gate to a fork and roll
         // back to `Cancelled`.
+        let operation_guard = self.acquire_operation_read().await?;
         let prompt_lock = self.clone_prompt_lock(conn_id).await?;
         let prompt_guard = prompt_lock.lock_owned().await;
 
         // A resumed historical session is row-linked only when its first prompt
         // is sent. Fork-send happens before that prompt, so adopt the caller's
         // existing row while holding the same lock used by prompt linkage.
+        if let Some(target) = target.as_ref().filter(|t| t.edit.is_some()) {
+            let cid = link_conversation_id.ok_or_else(|| AcpError::protocol("缺少待编辑会话"))?;
+            let row = conversation_service::get_by_id(&db.conn, cid).await.map_err(|e| AcpError::protocol(e.to_string()))?;
+            let snapshot = state_arc.read().await;
+            if row.external_id.as_deref() != Some(target.session_id.as_str())
+                || Some(row.folder_id) != link_folder_id
+                || row.agent_type != snapshot.agent_type
+                || snapshot.conversation_id.is_some_and(|linked| linked != cid)
+                || snapshot.external_id != row.external_id || row.parent_id.is_some() {
+                return Err(AcpError::protocol("消息与当前会话不匹配"));
+            }
+        }
         if state_arc.read().await.conversation_id.is_none() {
             if let (Some(conversation_id), Some(folder_id)) = (link_conversation_id, link_folder_id)
             {
@@ -2772,10 +2950,11 @@ impl ConnectionManager {
         // underneath us, but we never SET it: not setting the gate is precisely
         // why a dropped fork can't wedge the connection.
         if state_arc.read().await.turn_in_flight {
+            tracing::info!(connection_id = conn_id, "[ACP] fork deferred by active turn");
             return Err(AcpError::TurnInProgress);
         }
 
-        let fork_point = if let Some(target) = target {
+        let (fork_point, replacement) = if let Some(target) = target {
             let state = state_arc.read().await;
             if state.external_id.as_deref() != Some(target.session_id.as_str()) {
                 return Err(AcpError::protocol("会话已切换，请刷新后重新选择分叉消息"));
@@ -2787,9 +2966,40 @@ impl ConnectionManager {
                 state.native_history_fork,
             )?;
             drop(state);
-            Some(crate::acp::fork_target::resolve(agent, target).await?)
+            if target.edit.is_some() {
+                if agent == AgentType::Codex && !state_arc.read().await.native_history_fork {
+                    return Err(AcpError::protocol("当前星河适配器不支持用户消息之前的原生分叉，请使用更新后的内置星河"));
+                }
+                if agent == AgentType::ClaudeCode && state_arc.read().await.managed_agent_version.as_deref()
+                    .and_then(|version| semver::Version::parse(version).ok())
+                    .is_none_or(|version| version < semver::Version::new(0, 115, 0)) {
+                    return Err(AcpError::protocol("编辑重发需要远山 0.115.0 或更新版本，请先更新智能体"));
+                }
+                if state_arc.read().await.turn_completion_pending || !state_arc.read().await.active_delegations.is_empty() {
+                    return Err(AcpError::TurnInProgress);
+                }
+                let items = crate::db::service::agent_input_outbox_service::list_visible(&db.conn, conversation_id).await
+                    .map_err(|e| AcpError::protocol(e.to_string()))?;
+                if items.iter().any(|i| matches!(i.status, super::AgentInputStatus::Waiting | super::AgentInputStatus::Dispatching | super::AgentInputStatus::FallbackQueued)) {
+                    return Err(AcpError::protocol("请先处理排队中的消息"));
+                }
+            }
+            let (point, replacement) = crate::acp::fork_target::resolve(agent, target).await?;
+            if let Some(blocks) = &replacement {
+                crate::acp::capability_policy::require_prompt_file_upload(blocks).await
+                    .map_err(AcpError::from_capability_error)?;
+                crate::commands::iyw_account::iyw_account_ensure_can_consume_core(&db.conn).await
+                    .map_err(|error| AcpError::protocol(error.to_string()))?;
+                // 首次打开导入的历史行可能尚无源段，编辑前将其登记，避免再次导入时多出一行。
+                let source = state_arc.read().await.external_id.clone()
+                    .ok_or_else(|| AcpError::protocol("当前会话尚未就绪"))?;
+                crate::db::service::conversation_session_segment_service::ensure_edit_source(
+                    &db.conn, conversation_id, &source,
+                ).await.map_err(|error| AcpError::protocol(error.to_string()))?;
+            }
+            (Some(point), replacement)
         } else {
-            None
+            (None, None)
         };
 
         // CANCELLATION SHIELD. Up to here the fork is side-effect-free: if THIS
@@ -2810,6 +3020,7 @@ impl ConnectionManager {
         let db_conn = db.conn.clone();
         let chat_channel_manager = chat_channel_manager.clone_ref();
         let conn_id_for_task = conn_id.to_string();
+        let manager = self.clone_ref();
         let handle = tokio::spawn(async move {
             // Holding the owned guard for the whole task is what shields the
             // persistence from caller cancellation.
@@ -2834,8 +3045,8 @@ impl ConnectionManager {
                 let sibling_id = Self::persist_fork_outcome(
                     &db_conn,
                     conversation_id,
-                    forked_session_id.clone(),
-                    original_session_id.clone(),
+                    (&original_session_id, &forked_session_id),
+                    replacement.is_none(),
                 )
                 .await?;
 
@@ -2845,25 +3056,30 @@ impl ConnectionManager {
                     .fork_reconnect
                     .confirm(forked_session_id.clone());
 
-                // Fork mutates the sidebar in two ways the rest of the system
-                // never sees otherwise: the current row's title (`[Fork] …`) and
-                // external_id (→ S2) changed, and a brand-new sibling row now
-                // exists (external_id S1, PendingReview). The current row goes
-                // through the shared title coordinator so its sidebar and chat
-                // topic side effects cannot finish out of order with Agent,
-                // parser, or manual title changes.
+                // 当前行始终沿用原会话 ID；显式分叉才发布另一个侧栏条目。
                 let title_context = ConversationTitleContext {
                     conn: &db_conn,
                     emitter: &emitter,
                     chat_channel_manager: &chat_channel_manager,
                 };
                 conversation_title::notify_current(&title_context, conversation_id).await;
-                crate::commands::conversations::emit_conversation_upsert(
-                    &emitter, &db_conn, sibling_id,
-                )
-                .await;
+                if let Some(id) = sibling_id {
+                    crate::commands::conversations::emit_conversation_upsert(&emitter, &db_conn, id).await;
+                }
 
+                // 编辑后的输入与原生历史切换共用同一把锁。
+                let edit_send_blocks = replacement.clone();
+                let edit_send_error = if let Some(blocks) = replacement {
+                    let db = AppDatabase { conn: db_conn.clone() };
+                    let folder = state_arc.read().await.folder_id;
+                    manager.send_prompt_linked_with_user_messages(
+                        &db, &conn_id_for_task, blocks, folder, Some(conversation_id),
+                        None, None, None, None, None, Some((operation_guard, _prompt_guard)),
+                    ).await.err().map(|e| e.to_string())
+                } else { None };
                 Ok(ForkResultInfo {
+                    edit_send_blocks: edit_send_error.as_ref().and(edit_send_blocks),
+                    edit_send_error,
                     forked_session_id,
                     original_session_id,
                     sibling_conversation_id: sibling_id,
@@ -2894,7 +3110,7 @@ impl ConnectionManager {
         }
     }
 
-    /// Persist the two-row fork layout in one transaction.
+    /// 在同一事务内切换原生历史，并按请求决定是否保留独立会话。
     ///
     /// SQLite transactions start deferred, so the opening statement must be a
     /// write. Claiming the live row first avoids promoting a stale read snapshot
@@ -2902,28 +3118,24 @@ impl ConnectionManager {
     async fn persist_fork_outcome(
         db_conn: &DatabaseConnection,
         conversation_id: i32,
-        forked_session_id: String,
-        original_session_id: String,
-    ) -> Result<i32, AcpError> {
-        use sea_orm::sea_query::Expr;
-        use sea_orm::{ColumnTrait, ConnectionTrait, QueryFilter};
+        (original_session_id, forked_session_id): (&str, &str),
+        create_sibling: bool,
+    ) -> Result<Option<i32>, AcpError> {
+        use sea_orm::ConnectionTrait;
 
+        let original_session_id = original_session_id.to_owned();
+        let forked_session_id = forked_session_id.to_owned();
         db_conn
-            .transaction::<_, i32, sea_orm::DbErr>(|txn| {
+            .transaction::<_, Option<i32>, sea_orm::DbErr>(|txn| {
                 Box::pin(async move {
-                    let now = chrono::Utc::now();
-                    let claimed = conversation::Entity::update_many()
-                        .col_expr(conversation::Column::UpdatedAt, Expr::value(now))
-                        .filter(conversation::Column::Id.eq(conversation_id))
-                        .filter(conversation::Column::DeletedAt.is_null())
-                        .exec(txn)
-                        .await?;
-                    if claimed.rows_affected == 0 {
-                        return Err(sea_orm::DbErr::Custom(format!(
-                            "conversation {conversation_id} not found or already deleted"
-                        )));
+                    crate::db::service::conversation_session_segment_transition::persist_fork(
+                        txn, conversation_id, (&original_session_id, &forked_session_id),
+                    ).await.map_err(|error| sea_orm::DbErr::Custom(error.to_string()))?;
+                    // 编辑只切换当前行的原生历史；只有用户主动分叉才创建侧栏副本。
+                    if !create_sibling {
+                        return Ok(None);
                     }
-
+                    let now = chrono::Utc::now();
                     let current = conversation::Entity::find_by_id(conversation_id)
                         .one(txn)
                         .await?
@@ -2969,7 +3181,6 @@ impl ConnectionManager {
                     if let Some(ref clean) = clean_title {
                         active.title = Set(Some(format!("[Fork] {clean}")));
                     }
-                    active.external_id = Set(Some(forked_session_id));
                     active.updated_at = Set(now);
                     active.update(txn).await?;
 
@@ -3002,7 +3213,7 @@ impl ConnectionManager {
                     txn.execute_raw(sea_orm::Statement::from_sql_and_values(sea_orm::DbBackend::Sqlite,
                         "INSERT OR IGNORE INTO intelligent_ui_state (conversation_id,turn_id,block_id,source_hash,state_json,revision,updated_at) SELECT ?,turn_id,block_id,source_hash,state_json,revision,updated_at FROM intelligent_ui_state WHERE conversation_id=?",
                         [inserted.id.into(), conversation_id.into()])).await?;
-                    Ok(inserted.id)
+                    Ok(Some(inserted.id))
                 })
             })
             .await
@@ -3010,21 +3221,40 @@ impl ConnectionManager {
     }
 
     pub async fn disconnect(&self, conn_id: &str) -> Result<(), AcpError> {
+        self.disconnect_with_source(conn_id, "runtime_request").await
+    }
+
+    pub(crate) async fn disconnect_from_client(
+        &self,
+        conn_id: &str,
+        source: Option<&str>,
+    ) -> Result<(), AcpError> {
+        let source = match source {
+            Some(
+                s @ ("session_disconnect" | "view_unmount" | "provider_unmount" | "preview_replaced"
+                | "input_resume_failed" | "connect_abandoned" | "connect_superseded" | "disconnect_all"),
+            ) => s,
+            _ => "explicit_request",
+        };
+        self.disconnect_with_source(conn_id, source).await
+    }
+
+    pub(crate) async fn disconnect_with_source(
+        &self,
+        conn_id: &str,
+        source: &str,
+    ) -> Result<(), AcpError> {
         let connection = {
             let mut connections = self.connections.lock().await;
             connections.remove(conn_id)
         };
         if let Some(connection) = connection {
-            tracing::info!(
-                connection_id = conn_id,
-                source = "explicit_request",
-                "[ACP] disconnect requested"
-            );
-            connection.request_disconnect();
+            connection.request_disconnect(source);
             Ok(())
         } else {
             tracing::warn!(
                 connection_id = conn_id,
+                source,
                 "[ACP] disconnect ignored because connection was not found"
             );
             Err(AcpError::ConnectionNotFound(conn_id.into()))
@@ -3037,10 +3267,8 @@ impl ConnectionManager {
             std::mem::take(&mut *connections)
         };
         let disconnected = connections.len();
-        for (connection_id, connection) in connections {
-            tracing::info!(connection_id, source = "account_session_change",
-                "[ACP] disconnect requested");
-            connection.request_disconnect();
+        for connection in connections.into_values() {
+            connection.request_disconnect("account_session_change");
         }
         disconnected
     }
@@ -3082,12 +3310,7 @@ impl ConnectionManager {
     ) -> Result<ReplacementResult, AcpError> {
         match self.take_replaceable_connection(conn_id).await {
             Ok(Some(connection)) => {
-                tracing::info!(
-                    connection_id = conn_id,
-                    source = "target_replacement",
-                    "[ACP] disconnect requested"
-                );
-                connection.request_disconnect();
+                connection.request_disconnect("target_replacement");
                 Ok(ReplacementResult::new(true, ReplacementReason::Replaced))
             }
             Ok(None) => Ok(ReplacementResult::new(
@@ -3266,7 +3489,7 @@ impl ConnectionManager {
         // Always disconnect — including on Err — so a failed probe doesn't
         // leak an agent process. Ignore disconnect errors (best-effort
         // cleanup; the agent will exit when its stdio is dropped anyway).
-        let _ = self.disconnect(&conn_id).await;
+        let _ = self.disconnect_with_source(&conn_id, "capability_probe_cleanup").await;
         snapshot
     }
 
@@ -3380,7 +3603,7 @@ impl ConnectionManager {
 
         let disconnected = removed.len();
         for connection in removed {
-            connection.request_disconnect();
+            connection.request_disconnect("owner_window_cleanup");
         }
         tracing::info!(
             owner_window = owner_window_label,
@@ -3403,7 +3626,7 @@ impl ConnectionManager {
         let pending: Vec<(String, Arc<AtomicBool>)> = {
             let connections = self.connections.lock().await;
             for connection in connections.values() {
-                connection.request_disconnect();
+                connection.request_disconnect("manager_shutdown");
             }
             connections
                 .values()
@@ -3665,66 +3888,6 @@ impl ConnectionManager {
             }
         }
         stale
-    }
-
-    /// Raw per-connection rows for the pet panel's active-session list.
-    /// "Active" = the connection is currently `Prompting`, awaiting a
-    /// permission, or in an `Error` state — the sessions a user would want to
-    /// see or act on from the floating pet. Idle `Connected` sessions are
-    /// excluded to keep the list focused (mirrors the Codex pet "signal"
-    /// model).
-    ///
-    /// `title` is left empty here: this layer has no DB handle. The command
-    /// layer (`pet_list_active_sessions_core`) fills it from the conversation
-    /// row. Connections without both a bound `conversation_id` and `folder_id`
-    /// are skipped — the panel needs both to render a row and to navigate to
-    /// it. Lock discipline mirrors `find_connection_by_conversation_id`: hold
-    /// the connections mutex while taking each per-session read lock (the
-    /// reads are microseconds and released each iteration).
-    pub async fn list_active_sessions(&self) -> Vec<crate::models::pet::PetSessionEntry> {
-        // Collect (id, agent_type, state_arc) without holding connections lock
-        // across state reads.
-        let candidates: Vec<(
-            String,
-            AgentType,
-            Arc<tokio::sync::RwLock<crate::acp::session_state::SessionState>>,
-        )> = {
-            let connections = self.connections.lock().await;
-            connections
-                .iter()
-                .map(|(id, conn)| (id.clone(), conn.agent_type, conn.state.clone()))
-                .collect()
-        };
-        let mut out = Vec::new();
-        for (id, agent_type, state_arc) in candidates {
-            let state = state_arc.read().await;
-            let (Some(conversation_id), Some(folder_id)) = (state.conversation_id, state.folder_id)
-            else {
-                continue;
-            };
-            let pending = state
-                .pending_permission
-                .as_ref()
-                .map(crate::models::pet::PetPermissionSummary::from);
-            let is_active = pending.is_some()
-                || matches!(
-                    state.status,
-                    ConnectionStatus::Prompting | ConnectionStatus::Error
-                );
-            if !is_active {
-                continue;
-            }
-            out.push(crate::models::pet::PetSessionEntry {
-                connection_id: id,
-                conversation_id,
-                folder_id,
-                agent_type,
-                title: String::new(),
-                status: state.status.clone(),
-                pending,
-            });
-        }
-        out
     }
 
     /// Clone the `Arc<RwLock<SessionState>>` for a given connection id so the
@@ -4025,10 +4188,21 @@ impl ConnectionManager {
         question_id: &str,
         answer: QuestionAnswer,
     ) -> Result<(), AcpError> {
+        self.try_answer_question(conn_id, question_id, answer)
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn try_answer_question(
+        &self,
+        conn_id: &str,
+        question_id: &str,
+        answer: QuestionAnswer,
+    ) -> Result<bool, AcpError> {
         let mut pending = self.pending_questions.lock().await;
         let Some(entry) = pending.get(question_id) else {
             // Already answered / canceled / gone elsewhere — idempotent success.
-            return Ok(());
+            return Ok(false);
         };
         if entry.parent_connection_id != conn_id {
             return Err(AcpError::protocol("Question belongs to another session"));
@@ -4055,14 +4229,15 @@ impl ConnectionManager {
             "Question response accepted"
         );
         drop(pending);
-        // Ignore a dropped receiver: the listener may have abandoned the wait
-        // (peer-close) at the same instant; the resolved-event below still clears
-        // the card.
-        let _ = entry.sender.send(outcome);
-        if let Some((state, emitter)) = self
-            .get_state_and_emitter(&entry.parent_connection_id)
-            .await
-        {
+        // 渠道答案若撞上超时，会转为原对话的后续输入。
+        let accepted = entry.sender.send(outcome).is_ok();
+        self.emit_question_resolved(&entry.parent_connection_id, question_id)
+            .await;
+        Ok(accepted)
+    }
+
+    async fn emit_question_resolved(&self, conn_id: &str, question_id: &str) {
+        if let Some((state, emitter)) = self.get_state_and_emitter(conn_id).await {
             emit_with_state(
                 &state,
                 &emitter,
@@ -4072,7 +4247,6 @@ impl ConnectionManager {
             )
             .await;
         }
-        Ok(())
     }
 
     /// Cancel a pending `ask_user_question` because its MCP call was
@@ -4325,6 +4499,18 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
     ) -> Result<String, crate::acp::delegation::spawner::SpawnerError> {
+        self.spawn_for_resume(parent_connection_id, agent_type, working_dir, preferred_mode_id, preferred_config_values, None).await
+    }
+
+    async fn spawn_for_resume(
+        &self,
+        parent_connection_id: &str,
+        agent_type: AgentType,
+        working_dir: Option<String>,
+        preferred_mode_id: Option<String>,
+        preferred_config_values: BTreeMap<String, String>,
+        session_id: Option<&str>,
+    ) -> Result<String, crate::acp::delegation::spawner::SpawnerError> {
         use crate::acp::delegation::spawner::SpawnerError;
         // Resolve the parent connection so we can inherit its emitter and
         // owner_window. Falling back is not safe: a child whose emitter is
@@ -4358,7 +4544,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         let runtime_env = crate::commands::acp::build_session_runtime_env(
             &self.db,
             agent_type,
-            None,
+            session_id,
             self.data_dir.as_path(),
         )
         .await
@@ -4373,7 +4559,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             .spawn_agent_with_origin(
                 agent_type,
                 effective_working_dir,
-                None,
+                session_id.map(str::to_owned),
                 runtime_env,
                 owner_window,
                 emitter,
@@ -4383,6 +4569,19 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             )
             .await
             .map_err(|e| SpawnerError::Spawn(e.to_string()))
+    }
+
+    async fn continue_child(&self, conn_id: &str, row: &crate::acp::delegation::types::ResumeChild, task: &str)
+        -> Result<i32, crate::acp::delegation::spawner::SpawnerError> {
+        use crate::acp::delegation::spawner::SpawnerError;
+        let (_, state) = self.manager.wait_for_connection_launch(conn_id).await.map_err(|e| SpawnerError::Send(e.to_string()))?;
+        if state.read().await.external_id.as_deref() != Some(&row.session_id) {
+            return Err(SpawnerError::Send("无法恢复原子会话".into()));
+        }
+        self.manager.send_prompt_linked(&self.db, conn_id,
+            vec![PromptInputBlock::Text { text: task.to_owned() }], Some(row.folder_id),
+            Some(row.conversation_id), None).await.map_err(|e| SpawnerError::Send(e.to_string()))?;
+        Ok(row.conversation_id)
     }
 
     async fn send_prompt_linked_for_delegation(
@@ -4477,7 +4676,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         conn_id: &str,
     ) -> Result<(), crate::acp::delegation::spawner::SpawnerError> {
         self.manager
-            .disconnect(conn_id)
+            .disconnect_with_source(conn_id, "delegation_cleanup")
             .await
             .map_err(|e| crate::acp::delegation::spawner::SpawnerError::Disconnect(e.to_string()))
     }

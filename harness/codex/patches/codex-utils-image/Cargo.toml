@@ -1,0 +1,46 @@
+[package]
+name = "codex-utils-image"
+version = "0.174.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+doctest = false
+
+[dependencies.base64]
+version = "0.22.1"
+
+[dependencies.image]
+version = "=0.25.9"
+default-features = false
+features = [ "jpeg", "png", "gif", "webp",]
+git = "https://github.com/image-rs/image.git"
+rev = "5ceb6af6c2b6671931a02fda955ce1676321711d"
+
+[dependencies.moxcms]
+version = "=0.7.11"
+features = [ "options",]
+
+[dependencies.png]
+version = "=0.18.1"
+features = [ "zlib-rs",]
+
+[dependencies.codex-utils-cache]
+git = "https://github.com/openai/codex.git"
+rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+
+[dependencies.mime_guess]
+version = "2.0.5"
+
+[dependencies.thiserror]
+version = "2.0.17"
+
+[dependencies.tokio]
+version = "1"
+features = [ "fs", "rt", "rt-multi-thread", "macros",]
+
+[dependencies.blake3]
+version = "1.8.2"
+
+[package.metadata.cargo-shear]
+ignored = [ "png",]

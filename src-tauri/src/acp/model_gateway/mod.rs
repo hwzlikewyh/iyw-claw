@@ -1,4 +1,5 @@
 //! 主进程模型出口：只准备媒体并同协议转发，计费与候选选择由 Fusion 完成。
+use super::manager::ConnectionManager;
 use std::{
     io,
     net::Ipv4Addr,
@@ -15,25 +16,41 @@ use tokio_util::sync::CancellationToken;
 
 mod assets;
 mod auth;
+mod diagnostics;
 mod edit;
 mod error;
+mod error_response;
+mod file_fallback;
+mod file_fallback_body;
+mod file_fallback_store;
+mod file_input;
+pub(crate) mod file_upload;
 mod forward;
 mod headers;
+mod image_fallback;
 mod json_image;
 mod json_scan;
 mod json_string;
 mod limits;
 mod media;
+mod media_string;
+mod reference_access;
+mod retry;
+mod retry_progress;
 mod rewrite;
 mod spool;
 mod spool_budget;
 mod target;
+mod token_count;
 mod transport;
 mod websocket;
 mod work;
 
+pub(crate) use auth::scope as account_scope;
 pub(crate) use auth::update_credentials;
+pub(crate) use auth::AccountScope;
 pub(crate) use edit::upload_edit_body;
+pub(crate) use token_count::catalog_refreshed;
 
 static ACTIVE_BASE: OnceLock<RwLock<Option<String>>> = OnceLock::new();
 
@@ -64,6 +81,7 @@ pub(crate) struct ModelGateway {
 }
 
 pub(super) struct Runtime {
+    connections: ConnectionManager,
     client: reqwest::Client,
     upstream: String,
     authority: String,
@@ -73,13 +91,13 @@ pub(super) struct Runtime {
     work: Arc<Semaphore>,
     sockets: Arc<Semaphore>,
     cache: assets::AssetCache,
-    transport: transport::TransportCache,
+    token_counts: token_count::CountCache,
     asset_locks: Vec<tokio::sync::Mutex<()>>,
     shutdown: CancellationToken,
 }
 
 impl ModelGateway {
-    pub async fn start() -> io::Result<Self> {
+    pub async fn start(connections: ConnectionManager) -> io::Result<Self> {
         let tcp = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         crate::web::socket_inherit::mark_listener_non_inheritable(&tcp)?;
         let authority = tcp.local_addr()?.to_string();
@@ -96,15 +114,15 @@ impl ModelGateway {
         );
         let shutdown = CancellationToken::new();
         let runtime = Arc::new(Runtime::new(
-            authority.clone(),
-            prefix.clone(),
+            (authority.clone(), prefix.clone()),
             shutdown.clone(),
+            connections,
         )?);
         let base = format!("http://{authority}{prefix}");
         *active_base()
             .write()
             .map_err(|_| io::Error::other("Local gateway state unavailable"))? = Some(base.clone());
-        tracing::info!(target: "model_gateway", proxy_mode = "direct", "process local model gateway ready");
+        diagnostics::ready(&runtime);
         let task = tokio::spawn(serve(tcp, runtime));
         Ok(Self {
             shutdown,
@@ -150,7 +168,11 @@ impl Drop for ModelGateway {
 }
 
 impl Runtime {
-    fn new(authority: String, prefix: String, shutdown: CancellationToken) -> io::Result<Self> {
+    fn new(
+        (authority, prefix): (String, String),
+        shutdown: CancellationToken,
+        connections: ConnectionManager,
+    ) -> io::Result<Self> {
         let client = reqwest::Client::builder()
             // 模型出口固定直连，避免继承系统或环境变量中的失效代理。
             .no_proxy()
@@ -162,6 +184,7 @@ impl Runtime {
             .build()
             .map_err(io::Error::other)?;
         Ok(Self {
+            connections,
             upstream: crate::acp::provider_overlay::cloud_model_gateway_base_url(),
             client,
             authority,
@@ -172,7 +195,7 @@ impl Runtime {
             work: Arc::new(Semaphore::new(limits::MAX_BLOCKING_WORK)),
             sockets: Arc::new(Semaphore::new(limits::MAX_WEBSOCKETS)),
             cache: assets::AssetCache::default(),
-            transport: transport::TransportCache::default(),
+            token_counts: token_count::CountCache::default(),
             asset_locks: (0..limits::MAX_ASSET_LOCKS)
                 .map(|_| tokio::sync::Mutex::new(()))
                 .collect(),

@@ -6,11 +6,12 @@ use rmcp::ErrorData;
 use serde_json::Value;
 
 use super::connection::RemoteConnection;
-use super::{failure, RemoteAccount, RemoteContext};
+use super::{failure, RemoteAccount, RemoteContext, RemoteGateway};
 
 const DIRECTORY_TIMEOUT: Duration = Duration::from_secs(10);
 const INVOKE_TIMEOUT: Duration = Duration::from_secs(120);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_BILLING_CALL_ID_BYTES: usize = 64;
 
 pub(super) struct RemoteRequest<'a> {
     pub name: &'a str,
@@ -21,25 +22,45 @@ pub(super) struct RemoteRequest<'a> {
 }
 
 pub(super) async fn call(
+    gateway: &RemoteGateway,
     connection: &RemoteConnection,
     request: RemoteRequest<'_>,
 ) -> Result<CallToolResult, ErrorData> {
     let _permit = super::resources::admit(request.execution)?;
-    let result = match send(connection, &request).await {
-        Ok(handle) => receive(handle, &request).await,
+    let result = call_once(connection, &request).await;
+    if request.execution || !result.as_ref().is_err_and(is_transport_failure) {
+        return result;
+    }
+    let (account, next) = gateway.ready_for(request.context).await?;
+    if !std::ptr::eq(account.as_ref(), request.account) {
+        return Err(failure(
+            "remote_account_changed",
+            "Account changed during directory read",
+            false,
+        ));
+    }
+    call_once(&next, &request).await
+}
+
+async fn call_once(
+    connection: &RemoteConnection,
+    request: &RemoteRequest<'_>,
+) -> Result<CallToolResult, ErrorData> {
+    let result = match send(connection, request).await {
+        Ok(handle) => receive(handle, request).await,
         Err(error) => Err(error),
     };
-    if result
-        .as_ref()
-        .err()
-        .and_then(|error| error.data.as_ref())
-        .and_then(|data| data.get("code"))
-        .and_then(Value::as_str)
-        .is_some_and(|code| code.starts_with("remote_transport"))
-    {
+    if result.as_ref().is_err_and(is_transport_failure) {
         connection.stop();
     }
     result
+}
+
+fn is_transport_failure(error: &ErrorData) -> bool {
+    matches!(
+        error.data.as_ref().and_then(|data| data["code"].as_str()),
+        Some("remote_transport_failed" | "remote_transport_closed")
+    )
 }
 
 async fn send(
@@ -148,12 +169,55 @@ async fn receive(
         })?
         .map_err(|error| service_error(error, request.execution))?;
     match response {
-        ServerResult::CallToolResult(result) => Ok(result),
+        ServerResult::CallToolResult(mut result) => {
+            preserve_billing_receipt(&mut result);
+            Ok(result)
+        }
         _ => Err(failure(
             "remote_response_invalid",
             "Remote server returned an unexpected response",
             request.execution,
         )),
+    }
+}
+
+fn preserve_billing_receipt(result: &mut CallToolResult) {
+    let Some(receipt) = result.meta.as_ref().and_then(|meta| meta.get("billing")) else {
+        return;
+    };
+    let Some(call_id) = receipt.get("call_id").and_then(Value::as_str) else {
+        return;
+    };
+    if call_id.is_empty()
+        || call_id.len() > MAX_BILLING_CALL_ID_BYTES
+        || call_id.chars().any(char::is_control)
+    {
+        return;
+    }
+    // 部分 SDK 历史只保存 content；保留最小回执供按当前账户核对，绝不复制金额或凭证。
+    let billing = serde_json::json!({
+        "call_id": call_id,
+        "status": receipt.get("status"),
+        "outcome": receipt.get("outcome"),
+    });
+    if let Some(structured) = result.structured_content.as_mut() {
+        attach_billing_receipt(structured, billing.clone());
+    }
+    let value = serde_json::json!({"_meta": {"billing": billing}});
+    result
+        .content
+        .push(rmcp::model::Content::text(value.to_string()));
+}
+
+fn attach_billing_receipt(structured: &mut Value, billing: Value) {
+    let Some(object) = structured.as_object_mut() else {
+        return;
+    };
+    let metadata = object
+        .entry("_meta")
+        .or_insert_with(|| Value::Object(Default::default()));
+    if let Some(metadata) = metadata.as_object_mut() {
+        metadata.insert("billing".into(), billing);
     }
 }
 
@@ -168,9 +232,21 @@ pub(super) fn service_error(error: ServiceError, execution: bool) -> ErrorData {
             "Remote MCP request cancelled",
             execution,
         ),
+        ServiceError::TransportClosed => failure(
+            "remote_transport_closed",
+            "Remote MCP connection closed",
+            execution,
+        ),
+        ServiceError::TransportSend(error) if super::connection::transient_transport(&error) => {
+            failure(
+                "remote_transport_failed",
+                "Remote MCP transport failed; no request was replayed",
+                execution,
+            )
+        }
         _ => failure(
-            "remote_transport_failed",
-            "Remote MCP transport failed; no request was replayed",
+            "remote_request_failed",
+            "Remote MCP request failed",
             execution,
         ),
     }

@@ -230,3 +230,11 @@ impl DelegationOutcome {
         }
     }
 }
+
+#[derive(Clone)]
+pub struct ResumeChild {
+    pub conversation_id: i32,
+    pub folder_id: i32,
+    pub session_id: String,
+    pub task_id: String,
+}

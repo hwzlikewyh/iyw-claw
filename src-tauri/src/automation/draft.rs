@@ -125,7 +125,7 @@ async fn summarize_with_agent(
         )
         .await
     {
-        let _ = runtime.manager.disconnect(&connection_id).await;
+        let _ = runtime.manager.disconnect_with_source(&connection_id, "draft_prompt_failed").await;
         tracing::warn!(
             connection_id = %connection_id,
             error = %error,
@@ -135,7 +135,7 @@ async fn summarize_with_agent(
     }
 
     let result = wait_for_draft(runtime.manager, &mut receiver, &connection_id).await;
-    let _ = runtime.manager.disconnect(&connection_id).await;
+    let _ = runtime.manager.disconnect_with_source(&connection_id, "draft_cleanup").await;
     if let Err(error) = &result {
         tracing::warn!(
             connection_id = %connection_id,

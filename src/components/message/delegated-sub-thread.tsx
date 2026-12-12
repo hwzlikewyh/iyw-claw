@@ -18,7 +18,11 @@
  * so the card and status row never disagree about a sub-agent.
  */
 
-import { useState } from "react"
+import { useRef, useState } from "react"
+import { getTransport } from "@/lib/transport"
+import { toErrorMessage } from "@/lib/app-error"
+import { toast } from "sonner"
+import { useConversationPresentation } from "@/components/chat/conversation-presentation-context"
 import { Eye } from "lucide-react"
 import { useTranslations } from "next-intl"
 
@@ -60,6 +64,10 @@ export function DelegatedSubThread({
 }: Props) {
   const t = useTranslations("Folder.chat.delegation")
   const [dialogOpen, setDialogOpen] = useState(false)
+  const features = useTranslations("ConversationFeatures")
+  const parent = useConversationPresentation()
+  const [resuming, setResuming] = useState(false)
+  const resumeLock = useRef(false)
   const {
     agentType,
     task,
@@ -121,6 +129,36 @@ export function DelegatedSubThread({
             )}
           </div>
         </div>
+        {status === "err" &&
+          childConversationId != null &&
+          parent?.canManageChildren &&
+          parent.connectionId && (
+            <button
+              type="button"
+              className="shrink-0 border-l px-3 text-xs"
+              disabled={resuming}
+              onClick={async () => {
+                if (resumeLock.current) return
+                resumeLock.current = true
+                setResuming(true)
+                try {
+                  await getTransport().call("resume_delegation", {
+                    request: {
+                      parentConnectionId: parent.connectionId,
+                      childConversationId,
+                    },
+                  })
+                } catch (error) {
+                  toast.error(toErrorMessage(error))
+                } finally {
+                  resumeLock.current = false
+                  setResuming(false)
+                }
+              }}
+            >
+              {features("resume")}
+            </button>
+          )}
         {childConversationId != null && (
           <button
             type="button"

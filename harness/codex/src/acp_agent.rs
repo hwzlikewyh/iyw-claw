@@ -40,7 +40,9 @@ mod session_options;
 mod settings_mapping;
 mod settings_update;
 mod side_question;
+mod prompt_suggestion;
 mod steering;
+mod input_boundary;
 mod runtime_tasks;
 mod subagent_items;
 mod tool_content;
@@ -260,10 +262,13 @@ async fn run_bridge_loop(
     let mut thinking = thinking_projection::ThinkingProjection::default();
     let mut native_title = native_title::NativeTitle::default();
     let mut side_questions = side_question::SideQuestions::default();
+    let mut prompt_suggestion = prompt_suggestion::PromptSuggestion::default();
+    let mut input_boundary = input_boundary::InputBoundary::default();
     let mut background_poll = tokio::time::interval(background_terminals::SYNC_INTERVAL);
     background_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut background_sync_failed = false;
     loop {
+        input_boundary.release_finished(upstream, session_id.as_deref()).await;
         let settings_deadline = authority.settings_update.deadline();
         if let Some(command) = authority.settings_update.take_prompt() {
             handle_command(upstream, command, &mut session_id, &mut pending_prompt, &mut authority, &mut session_settings, &cx).await?;
@@ -293,12 +298,21 @@ async fn run_bridge_loop(
             },
             command = commands.recv() => match command {
                 Some(command) => {
+                    if matches!(&command, BridgeCommand::Prompt { .. }) || matches!(&command,
+                        BridgeCommand::Request { method, .. } if matches!(method.as_str(), "session/new" | "session/load" | "session/resume" | "session/fork")) {
+                        prompt_suggestion.cancel();
+                    }
+
                     if let BridgeCommand::Request { method, params, .. } = &command {
                         if method == "initialize" {
                             item_projection.configure_output(params);
                         }
                     }
                     let command = match command {
+                        BridgeCommand::Request { method, params, response } if method == "_iyw/input_boundary" => {
+                            input_boundary.register(upstream, session_id.as_deref(), &params, response).await;
+                            continue;
+                        }
                         BridgeCommand::Request { method, params, response } if method == "_iyw/side_question" => {
                             let Some(parent) = session_id.clone() else {
                                 let _ = response.send(Err("Native side question requires an active session".into()));
@@ -374,6 +388,7 @@ async fn run_bridge_loop(
                     for event in events {
                     if side_questions.route(&event) { continue; }
                     if native_title.route(&event) { continue; }
+                    prompt_suggestion.observe(&event, session_id.as_deref(), upstream.native_side_question_handle());
                     authority.settings_update.observe(&event, &mut session_settings);
                     let context = BridgeEventContext {
                         upstream: &upstream,
@@ -396,6 +411,12 @@ async fn run_bridge_loop(
                 }
             },
             _ = native_title.finished() => {},
+            suggestion = prompt_suggestion.finished() => {
+                if let Some((source, text)) = suggestion.filter(|(source, _)| session_id.as_ref() == Some(source)) {
+                    let suggestions = text.map(|text| vec![json!({"text": text})]).unwrap_or_default();
+                    send_update(&cx, &Some(source), "session_info_update", json!({"_meta": {"promptSuggestions": {"suggestions": suggestions}}}))?;
+                }
+            },
         }
     }
 }
@@ -515,7 +536,10 @@ async fn handle_command(
             }
             let has_active_turn = upstream.active_turn_for(thread_id).await.is_some();
             authority.interactions.cancel_session(cx, thread_id)?;
-            upstream.cancel_owned_tree(thread_id).await.map_err(to_sacp_error)?;
+            upstream
+                .cancel_main_turn(thread_id)
+                .await
+                .map_err(to_sacp_error)?;
             if let Some(pending) = pending_prompt.take() {
                 if pending.thread_id == thread_id {
                     let _ = pending

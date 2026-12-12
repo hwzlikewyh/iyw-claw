@@ -1,19 +1,36 @@
 "use client"
 
+import { brandVisible, useBrandVisibility } from "@/lib/brand-visibility"
 import { useAccountChatRequestsBlocked } from "@/components/account/use-account-request-guard"
+import { useComposerSendGuard } from "@/hooks/use-composer-send-guard"
+import { reportSendEvent } from "@/lib/send-diagnostics"
 import { AccountPointsNotice } from "@/components/account/account-points-status"
 import { ConversationConnectorMenu } from "@/components/chat/conversation-connectors"
 import { ConversationPluginMenu } from "@/components/chat/conversation-plugins"
+import { getInstalledMarketInfo } from "@/lib/skill-market"
+import { ComposerSkillIcon } from "./composer-skill-icon"
+import { ConversationSkillMenu } from "@/components/chat/conversation-skills"
 import { insertPluginReferences } from "@/components/chat/composer/plugin-reference"
 import type { ComposerPluginChoice } from "@/lib/composer-plugins"
 import { KnowledgeDialog } from "@/components/chat/knowledge/knowledge-dialog"
+import { KnowledgeComposerChip } from "@/components/chat/knowledge/knowledge-composer-chip"
+import { useKnowledgeQueueDraft } from "@/components/chat/knowledge/use-knowledge-composer-selection"
+import {
+  clearKnowledgeComposerSelection,
+  restoreKnowledgeComposerSelection,
+  useKnowledgeComposerContext,
+} from "@/lib/knowledge-composer-context"
+import {
+  isKnowledgeSourceBlock,
+  knowledgePrompt,
+  knowledgeSelectionFromBlocks,
+} from "@/lib/knowledge-prompt"
+import type { KnowledgeSelection } from "@/lib/cloud-knowledge"
+import { useConversationFileUpload } from "./use-conversation-file-upload"
 import { useNativeShareComposer } from "@/components/native-share/use-native-share-composer"
 import { ComposerActivityBorder } from "./composer-activity-border"
 import { PluginComposerChip } from "./plugin-composer-chip"
-import {
-  clearComposerPlugin,
-  pluginPrompt,
-} from "@/lib/plugin-composer-context"
+import { pluginPrompt } from "@/lib/plugin-composer-context"
 import { parseSideQuestion } from "@/lib/side-question"
 
 import {
@@ -25,6 +42,10 @@ import {
   type SetStateAction,
 } from "react"
 import { isDesktop, openFileDialog } from "@/lib/platform"
+import {
+  attachmentPickerDirectory,
+  rememberAttachmentDirectory,
+} from "./attachment-picker-directory"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { IntelligentUiChatToggle } from "@/components/intelligent-ui/chat-toggle"
@@ -54,6 +75,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -90,8 +113,15 @@ import {
   clipboardHasText,
   imageFilesFromClipboardApi,
 } from "@/lib/clipboard-images"
+import { PromptPrediction } from "./composer/prompt-prediction"
+import { formatShortcutLabel } from "@/lib/keyboard-shortcuts"
+import { useIsMac } from "@/hooks/use-is-mac"
 import { useShortcutSettings } from "@/hooks/use-shortcut-settings"
 import { useWindowShown } from "@/hooks/use-window-shown"
+import {
+  isMessageQueueBehavior,
+  type MessageQueueBehavior,
+} from "@/hooks/use-message-queue-preference"
 import {
   quickMessagesList,
   prepareChatImagePath,
@@ -148,10 +178,12 @@ import {
   ATTACH_IMAGE_TO_SESSION_EVENT,
   APPEND_TEXT_TO_SESSION_EVENT,
   INSERT_REFERENCE_TO_SESSION_EVENT,
+  INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
   type AttachFileToSessionDetail,
   type AttachImageToSessionDetail,
   type AppendTextToSessionDetail,
   type InsertReferenceToSessionDetail,
+  type InsertPluginReferenceToSessionDetail,
 } from "@/lib/session-attachment-events"
 import {
   ConversationFolderBranchPicker,
@@ -257,6 +289,8 @@ import {
  * token).
  */
 export interface ComposerInjectContent {
+  /** 原生建议只填空草稿，随后全选供直接替换或局部编辑。 */
+  suggestion?: boolean
   /** 案例指定的逻辑模型，由欢迎页既有模型选择流程处理。 */
   model?: string
   text: string
@@ -277,6 +311,8 @@ interface PendingSendSnapshot {
   composerInstanceId: string
   fallbackText: string
   mutationVersion: number
+  knowledgeSelection?: KnowledgeSelection
+  knowledgeRestoreVersion?: number
 }
 
 type PendingSendRestoreListener = (snapshot: PendingSendSnapshot) => boolean
@@ -358,6 +394,7 @@ interface MessageInputProps {
   availableCommands?: AvailableCommandInfo[] | null
   promptCapabilities: PromptCapabilitiesInfo
   attachmentTabId?: string | null
+  imageSessionId?: string
   stageAttachmentsInWorkingDir?: boolean
   draftStorageKey?: string | null
   onEphemeralDraftChange?: (hasEphemeralDraft: boolean) => void
@@ -372,8 +409,11 @@ interface MessageInputProps {
   hasQueuedMessages?: boolean
   onEnqueue?: (
     draft: PromptDraft,
-    modeId: string | null
+    modeId: string | null,
+    behavior: MessageQueueBehavior
   ) => boolean | void | Promise<boolean>
+  queueBehavior?: MessageQueueBehavior
+  onQueueBehaviorChange?: (behavior: MessageQueueBehavior) => void
   /** Id of the queue item being edited — the stable key for (re)hydration, so
    *  switching between two items with identical display text still reloads. */
   editingItemId?: string | null
@@ -385,7 +425,7 @@ interface MessageInputProps {
    */
   editingDraftBlocks?: PromptInputBlock[] | null
   isEditingQueueItem?: boolean
-  onSaveQueueEdit?: (draft: PromptDraft) => void
+  onSaveQueueEdit?: (draft: PromptDraft) => void | Promise<boolean>
   onCancelQueueEdit?: () => void
   /** Fork the session and send `draft`. A synchronous false keeps the draft;
    *  accepted attempts clear immediately and the parent re-queues async failures. */
@@ -423,6 +463,17 @@ const MIME_BY_EXT: Record<string, string> = {
   xml: "application/xml",
   toml: "application/toml",
   pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  ogg: "audio/ogg",
   ...CHAT_IMAGE_MIME_BY_EXTENSION,
 }
 
@@ -462,7 +513,6 @@ function isPublicImageUrl(value: string | null | undefined): value is string {
       Boolean(url.hostname) &&
       !url.username &&
       !url.password &&
-      !url.search &&
       !url.hash
     )
   } catch {
@@ -867,6 +917,7 @@ export function MessageInput({
   availableCommands,
   promptCapabilities,
   attachmentTabId,
+  imageSessionId,
   stageAttachmentsInWorkingDir = false,
   draftStorageKey,
   onEphemeralDraftChange,
@@ -874,6 +925,8 @@ export function MessageInput({
   showActiveFlow = false,
   hasQueuedMessages = false,
   onEnqueue,
+  queueBehavior = "smart",
+  onQueueBehaviorChange,
   editingItemId,
   editingDraftText,
   editingDraftBlocks,
@@ -920,6 +973,7 @@ export function MessageInput({
     },
     [tAttach]
   )
+  const visible = useBrandVisibility()
   const desktopMode = isDesktop()
   // Cached for the window's lifetime: `getActiveRemoteConnectionId()` is
   // configured once when a remote-workspace window is created and never
@@ -934,7 +988,7 @@ export function MessageInput({
   )
   const chatImageStorage = useMemo<ChatImageStorageOptions>(
     () => ({
-      sessionId: attachmentTabId ?? null,
+      sessionId: imageSessionId ?? attachmentTabId ?? null,
       chatDir: stageAttachmentsInWorkingDir ? (defaultPath ?? null) : null,
       resourceContext: {
         agentType: agentType ?? null,
@@ -944,6 +998,7 @@ export function MessageInput({
     }),
     [
       attachmentTabId,
+      imageSessionId,
       defaultPath,
       stageAttachmentsInWorkingDir,
       agentType,
@@ -976,6 +1031,7 @@ export function MessageInput({
   )
   const skillPrefix = agentType === "codex" ? "$" : "/"
   const { shortcuts } = useShortcutSettings()
+  const isMac = useIsMac()
   const effectiveDraftStorageKey = draftStorageKey ?? null
   const editorRef = useRef<RichComposerHandle>(null)
   const updateInlineImage = useCallback(
@@ -992,7 +1048,8 @@ export function MessageInput({
   const [runningTask, setRunningTask] = useState<ReferenceAttrs | null>(null)
   // Flips true once the RichComposer's async (immediatelyRender:false) editor has
   // mounted, so the hydration effect can use the imperative handle.
-  const [composerReady, setComposerReady] = useState(false)
+  const [composerEditor, setComposerEditor] = useState<Editor | null>(null)
+  const composerReady = composerEditor !== null
   const [composerHydrated, setComposerHydrated] = useState(false)
   // `attachments` now holds only images; non-image files live inline as editor
   // reference badges. This map carries the real bytes-bearing block for each
@@ -1000,8 +1057,11 @@ export function MessageInput({
   // is reconciled into the outgoing blocks by `buildDraft`.
   const [attachments, setAttachmentState] = useState<InputAttachment[]>([])
   const attachmentsRef = useRef<InputAttachment[]>([])
-  const [sendPending, setSendPending] = useState(false)
-  const sendPendingRef = useRef(false)
+  const {
+    pending: sendPending,
+    begin: beginSend,
+    finishTurn: finishPendingTurn,
+  } = useComposerSendGuard()
   const resolvedPlaceholder = sendPending
     ? t("conversationStarting")
     : (placeholder ?? t("askAnything"))
@@ -1010,6 +1070,29 @@ export function MessageInput({
   const showPlaceholderActivity =
     (sendPending || animatePlaceholder) && windowShown
   const composerMutationVersionRef = useRef(0)
+  const prediction =
+    injectContent?.suggestion &&
+    composerHydrated &&
+    composerEmpty &&
+    visible("suggest") &&
+    !isEditingQueueItem &&
+    !sendPending &&
+    !isPrompting &&
+    !attachments.length
+      ? injectContent.text
+      : ""
+  const acceptPrediction = useCallback(() => {
+    const handle = editorRef.current
+    if (
+      !prediction ||
+      !handle?.isEmpty() ||
+      handle.getEditor()?.view.composing ||
+      attachmentsRef.current.length
+    )
+      return
+    handle.setText(prediction)
+    handle.focus()
+  }, [prediction])
   const programmaticResetRef = useRef(false)
   const setAttachments = useCallback(
     (update: SetStateAction<InputAttachment[]>) => {
@@ -1036,6 +1119,7 @@ export function MessageInput({
     [effectiveDraftStorageKey, isEditingQueueItem, onEphemeralDraftChange]
   )
   const embeddedPayloadsRef = useRef<Map<string, PromptInputBlock>>(new Map())
+  useKnowledgeQueueDraft(attachmentTabId, isEditingQueueItem)
   useConversationWindowDraft({
     tabId: attachmentTabId,
     ready: composerHydrated,
@@ -1107,10 +1191,11 @@ export function MessageInput({
     const wasPrompting = isPromptingRef.current
     isPromptingRef.current = isPrompting
     if (wasPrompting && !isPrompting) {
+      finishPendingTurn()
       sendGenerationRef.current += 1
       setRunningTask(null)
     }
-  }, [isPrompting])
+  }, [isPrompting, finishPendingTurn])
 
   useEffect(() => {
     // navigator.clipboard is undefined at runtime in non-secure contexts even
@@ -1148,7 +1233,7 @@ export function MessageInput({
 
   // 引用菜单按需读取文件；激活输入框只开放搜索，不预读整个工作区。
   const referenceSearch = useReferenceSearch({
-    defaultPath: defaultPath ?? null,
+    defaultPath: visible("composer.project") ? (defaultPath ?? null) : null,
     enabled: isActive,
     labels: referenceGroupLabels,
   })
@@ -1331,7 +1416,17 @@ export function MessageInput({
   const hydrateFromBlocks = useCallback(
     (editor: Editor, blocks: PromptInputBlock[]) => {
       embeddedPayloadsRef.current.clear()
-      const restored = restoreBlocksIntoEditor(editor, blocks)
+      if (attachmentTabId) {
+        clearKnowledgeComposerSelection(attachmentTabId)
+        restoreKnowledgeComposerSelection(
+          attachmentTabId,
+          knowledgeSelectionFromBlocks(blocks)
+        )
+      }
+      const restored = restoreBlocksIntoEditor(
+        editor,
+        blocks.filter((block) => !isKnowledgeSourceBlock(block))
+      )
       const { images, uploads } = prepareRestoredImages(restored)
       setAttachments(images)
       for (const image of images) {
@@ -1347,7 +1442,7 @@ export function MessageInput({
       uploadRestoredImages(uploads)
       insertRestoredResources(editor, restored, embeddedPayloadsRef.current)
     },
-    [setAttachments, updateInlineImage, uploadRestoredImages]
+    [attachmentTabId, setAttachments, updateInlineImage, uploadRestoredImages]
   )
 
   const takeWindowDraft = useCallback(() => {
@@ -1355,6 +1450,11 @@ export function MessageInput({
     if (!draft) return false
     if (draft.doc) editorRef.current?.setDoc(draft.doc)
     embeddedPayloadsRef.current = new Map(draft.embeddedPayloads)
+    if (attachmentTabId)
+      restoreKnowledgeComposerSelection(
+        attachmentTabId,
+        knowledgeSelectionFromBlocks([...embeddedPayloadsRef.current.values()])
+      )
     setAttachments(draft.attachments)
     for (const attachment of draft.attachments) {
       if (attachment.type === "image") {
@@ -1491,6 +1591,18 @@ export function MessageInput({
     const raf = requestAnimationFrame(() => {
       const handle = editorRef.current
       if (handle) {
+        if (payload.suggestion) {
+          if (
+            composerHydrated &&
+            (!payload.text ||
+              isEditingQueueItem ||
+              !handle.isEmpty() ||
+              attachmentsRef.current.length > 0 ||
+              handle.getEditor()?.view.composing)
+          )
+            onInjectConsumed?.()
+          return
+        }
         if (payload.append) {
           handle.appendText(`\n\n${payload.text}`)
         } else if (payload.scenario) {
@@ -1527,6 +1639,8 @@ export function MessageInput({
     return () => cancelAnimationFrame(raf)
   }, [
     injectContent,
+    composerHydrated,
+    attachments.length,
     composerReady,
     skillPrefix,
     onInjectConsumed,
@@ -1581,14 +1695,17 @@ export function MessageInput({
       }
     }
     if (programmaticResetRef.current) return
+    if (injectContent?.suggestion) onInjectConsumed?.()
     composerMutationVersionRef.current += 1
     scheduleDraftSave()
     detectSlashTriggerRef.current?.()
-  }, [setAttachments, syncComposerEmpty, scheduleDraftSave])
-
-  const handleComposerReady = useCallback(() => {
-    setComposerReady(true)
-  }, [])
+  }, [
+    setAttachments,
+    syncComposerEmpty,
+    scheduleDraftSave,
+    injectContent,
+    onInjectConsumed,
+  ])
 
   const availableModes = useMemo(() => modes ?? [], [modes])
   const rawConfigOptions = useMemo(() => configOptions ?? [], [configOptions])
@@ -1669,7 +1786,7 @@ export function MessageInput({
     [previewAttachmentId, imageAttachments]
   )
   const hasAttachments = attachments.length > 0
-  const hasSendableContent = !composerEmpty || hasAttachments
+  const hasSendableContent = !composerEmpty || hasAttachments || !!prediction
   const hasUnstagedImage = imageAttachments.some(
     (attachment) => attachment.staging !== undefined
   )
@@ -1911,6 +2028,11 @@ export function MessageInput({
     [insertFileReferences]
   )
 
+  const { pending: pendingFileUploads, upload: uploadFileLinks } =
+    useConversationFileUpload({
+      onReady: appendResourceLinks,
+    })
+
   const appendResourceAttachments = useCallback(
     (paths: string[], opts: { atCaret?: boolean } = {}) => {
       const normalized = paths
@@ -1920,15 +2042,20 @@ export function MessageInput({
         .map((path) => {
           const uri = buildFileUri(path)
           return {
+            path,
             uri,
             name: fileNameFromPath(path),
             mimeType: mimeTypeFromPath(path),
             dedupeKey: uri,
           }
         })
-      appendResourceLinks(normalized, opts)
+      if (!agentType || !["codex", "claude_code"].includes(agentType)) {
+        appendResourceLinks(normalized, opts)
+        return
+      }
+      uploadFileLinks(normalized, opts)
     },
-    [appendResourceLinks]
+    [agentType, appendResourceLinks, uploadFileLinks]
   )
 
   const appendImageAttachment = useCallback(
@@ -2560,7 +2687,7 @@ export function MessageInput({
 
   const appendFilesFromInput = useCallback(
     async (files: File[]) => {
-      if (files.length === 0) return
+      if (!brandVisible("composer.files") || files.length === 0) return
       await appendFilesAsResources(files)
     },
     [appendFilesAsResources]
@@ -2577,7 +2704,7 @@ export function MessageInput({
       // image fallback below would otherwise fire a stray async clipboard read),
       // so let the editor's own text paste proceed. Real pastes always carry a
       // (non-null) DataTransfer, so this never short-circuits a genuine paste.
-      if (!event.clipboardData) return false
+      if (!brandVisible("composer.files") || !event.clipboardData) return false
       const files = filesFromClipboard(event.clipboardData)
       if (files.length > 0) {
         void appendFilesFromInput(files).catch((error) => {
@@ -2714,6 +2841,14 @@ export function MessageInput({
         applyTaskReference(editor, reference)
         return
       }
+      reference.meta = {
+        ...reference.meta,
+        composerSource: {
+          kind: "skill",
+          slug: skill.id,
+          marketId: getInstalledMarketInfo(skill).marketId ?? undefined,
+        },
+      }
       const { $from } = editor.state.selection
       const charBefore =
         $from.parentOffset > 0
@@ -2753,13 +2888,15 @@ export function MessageInput({
       const selected = await open({
         multiple: true,
         directory: false,
-        defaultPath:
-          getActiveRemoteConnectionId() === null ? defaultPath : undefined,
+        defaultPath: attachmentPickerDirectory(
+          getActiveRemoteConnectionId() === null ? defaultPath : undefined
+        ),
       })
       if (!selected) return
       picked = (Array.isArray(selected) ? selected : [selected]).filter(
         (item): item is string => !!item
       )
+      if (picked[0]) rememberAttachmentDirectory(picked[0])
       await appendNativePickedPaths(picked)
     } catch (error) {
       console.error("[MessageInput] pick files failed:", error)
@@ -2779,7 +2916,9 @@ export function MessageInput({
         directory: true,
         multiple: false,
         title: localPicker ? t("referenceFolder") : t("folderReferencePrompt"),
-        defaultPath: localPicker ? defaultPath : undefined,
+        defaultPath: localPicker
+          ? attachmentPickerDirectory(defaultPath)
+          : undefined,
       })
       if (!selected || Array.isArray(selected)) return
       const path = selected.trim()
@@ -2787,6 +2926,7 @@ export function MessageInput({
         toast.error(t("folderReferenceInvalid"))
         return
       }
+      if (localPicker) rememberAttachmentDirectory(path, true)
       insertFileReferences(
         [
           {
@@ -3001,6 +3141,7 @@ export function MessageInput({
       editor.view.pasteText(text)
       return
     }
+    if (!brandVisible("composer.files")) return
     // No text — try a pasted image (screenshot), mirroring `handlePasteFiles`.
     try {
       const imageFiles = await imageFilesFromClipboardApi()
@@ -3155,6 +3296,34 @@ export function MessageInput({
   }, [attachmentTabId])
 
   useEffect(() => {
+    if (!attachmentTabId) return
+    const handleInsertPluginReference = (event: Event) => {
+      if (event.defaultPrevented) return
+      const detail = (
+        event as CustomEvent<InsertPluginReferenceToSessionDetail>
+      ).detail
+      if (detail?.tabId !== attachmentTabId || disabledRef.current) return
+      const editor = editorRef.current?.getEditor()
+      if (!editor) return
+      insertPluginReferences(editor, {
+        plugin: detail.plugin,
+        prefix: skillPrefix,
+        instruction: detail.instruction,
+      })
+      event.preventDefault()
+    }
+    window.addEventListener(
+      INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
+      handleInsertPluginReference
+    )
+    return () =>
+      window.removeEventListener(
+        INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
+        handleInsertPluginReference
+      )
+  }, [attachmentTabId, skillPrefix])
+
+  useEffect(() => {
     let cancelled = false
     const unlisteners: Array<() => void | Promise<void>> = []
 
@@ -3177,6 +3346,7 @@ export function MessageInput({
       | { type: "leave" }
 
     const handlePayload = (payload: DragDropPayload) => {
+      if (!brandVisible("composer.files")) return
       const host = containerRef.current
       if (!host) return
       if (payload.type === "leave") {
@@ -3436,6 +3606,7 @@ export function MessageInput({
   )
 
   const buildDraft = useCallback((): PromptDraft | null => {
+    if (pendingFileUploads > 0) return null
     const editor = editorRef.current?.getEditor()
     const attachmentSnapshot = attachmentsRef.current
     const imageAttachments = attachmentSnapshot.filter(
@@ -3594,8 +3765,18 @@ export function MessageInput({
             hiddenFromDisplay: packageMeta.hiddenFromDisplay === true,
           }
         : undefined
-    return pluginPrompt(attachmentTabId, { blocks, displayText, skillPackage })
-  }, [attachmentTabId, skillPrefix, t, tAttach])
+    return knowledgePrompt(
+      pluginPrompt(
+        attachmentTabId,
+        { blocks, displayText, skillPackage },
+        skillPrefix
+      ),
+      attachmentTabId
+        ? useKnowledgeComposerContext.getState().entries[attachmentTabId]
+            ?.selection
+        : undefined
+    )
+  }, [attachmentTabId, pendingFileUploads, skillPrefix, t, tAttach])
 
   // Clear the accepted draft immediately. Invalidate the pre-send debounce so
   // it cannot write the old document back after the visible composer is empty.
@@ -3615,8 +3796,10 @@ export function MessageInput({
     setHasSideCommand(false)
     setDraftTask(null)
     embeddedPayloadsRef.current.clear()
+    if (attachmentTabId) clearKnowledgeComposerSelection(attachmentTabId)
     closeSlashMenu()
   }, [
+    attachmentTabId,
     cancelPendingDraftSave,
     closeSlashMenu,
     effectiveDraftStorageKey,
@@ -3633,9 +3816,14 @@ export function MessageInput({
         composerInstanceId: composerInstanceIdRef.current,
         fallbackText: draft.displayText.trim(),
         mutationVersion: composerMutationVersionRef.current,
+        knowledgeSelection: knowledgeSelectionFromBlocks(draft.blocks),
+        knowledgeRestoreVersion: attachmentTabId
+          ? (useKnowledgeComposerContext.getState().entries[attachmentTabId]
+              ?.version ?? 0) + 1
+          : undefined,
       }
     },
-    []
+    [attachmentTabId]
   )
 
   const restoreRejectedSend = useCallback(
@@ -3653,7 +3841,13 @@ export function MessageInput({
         unchanged &&
         attachmentsRef.current.length === 0 &&
         editor.getText().trim() === snapshot.fallbackText
+      const knowledgeDraftChanged =
+        attachmentTabId &&
+        snapshot.knowledgeRestoreVersion !== undefined &&
+        useKnowledgeComposerContext.getState().entries[attachmentTabId]
+          ?.version !== snapshot.knowledgeRestoreVersion
       if (
+        knowledgeDraftChanged ||
         !unchanged ||
         (!editor.isEmpty() && !onlyFailureFallback) ||
         attachmentsRef.current.length > 0
@@ -3663,12 +3857,18 @@ export function MessageInput({
       embeddedPayloadsRef.current = new Map(snapshot.embeddedPayloads)
       editor.setDoc(snapshot.doc)
       setAttachments(snapshot.attachments)
+      if (attachmentTabId)
+        restoreKnowledgeComposerSelection(
+          attachmentTabId,
+          snapshot.knowledgeSelection,
+          snapshot.knowledgeRestoreVersion
+        )
       setComposerEmpty(editor.isEmpty())
       setDraftTask(getTaskReference(restoredEditor))
       editor.focus()
       return true
     },
-    [setAttachments]
+    [attachmentTabId, setAttachments]
   )
 
   const pendingSendScope = attachmentTabId ?? effectiveDraftStorageKey
@@ -3691,8 +3891,13 @@ export function MessageInput({
   )
 
   const sendCurrentDraft = useCallback(() => {
-    if (sendDisabled && !isEditingQueueItem) return
-    if (accountRequestsBlocked && !isEditingQueueItem) return
+    if (!isEditingQueueItem && (sendDisabled || accountRequestsBlocked)) {
+      reportSendEvent(sendDisabled ? "offline" : "account_blocked")
+      toast.info(t(sendDisabled ? "sendOffline" : "sendAccountBlocked"), {
+        id: "composer-send-blocked",
+      })
+      return
+    }
     // The editor stays editable while `disabled` (the agent is busy) so the user
     // can keep typing, but a plain send is blocked — only enqueue / queue-edit
     // save go through. Mirrors the legacy textarea's keydown guard.
@@ -3727,21 +3932,58 @@ export function MessageInput({
 
     // Edit mode: save back to queue item
     if (isEditingQueueItem && onSaveQueueEdit) {
-      onSaveQueueEdit(draft)
-      resetComposer()
+      const attempt = beginSend()
+      if (!attempt) return
+      const version = composerMutationVersionRef.current
+      let saving: ReturnType<typeof onSaveQueueEdit>
+      try {
+        saving = onSaveQueueEdit(draft)
+      } catch (error) {
+        attempt.finish()
+        throw error
+      }
+      if (saving instanceof Promise) {
+        void saving
+          .then((accepted) => {
+            if (
+              accepted &&
+              attempt.active() &&
+              version === composerMutationVersionRef.current
+            )
+              resetComposer()
+          })
+          .catch((error) =>
+            console.error("[MessageInput] queue edit failed", { error })
+          )
+          .finally(attempt.finish)
+      } else {
+        attempt.finish()
+        resetComposer()
+      }
       return
     }
 
     // Prompting mode: enqueue instead of sending
     if (isPrompting) {
-      if (!onEnqueue || sendPendingRef.current) return
+      if (!onEnqueue) return
       const snapshot = capturePendingSend(draft)
-      const result = onEnqueue(draft, showModeSelector ? effectiveModeId : null)
+      const attempt = beginSend()
+      if (!attempt) return
+      let result: ReturnType<typeof onEnqueue>
+      try {
+        result = onEnqueue(
+          draft,
+          showModeSelector ? effectiveModeId : null,
+          queueBehavior
+        )
+      } catch (error) {
+        attempt.finish()
+        throw error
+      }
+      if (!(result instanceof Promise)) attempt.finish()
       if (result === false) return
       resetComposer()
       if (result instanceof Promise) {
-        sendPendingRef.current = true
-        setSendPending(true)
         void result
           .then((accepted) => {
             if (accepted === false) rejectPendingSend(snapshot)
@@ -3750,17 +3992,13 @@ export function MessageInput({
             console.error("[MessageInput] enqueue preflight failed", { error })
             rejectPendingSend(snapshot)
           })
-          .finally(() => {
-            sendPendingRef.current = false
-            setSendPending(false)
-          })
+          .finally(attempt.finish)
       }
       return
     }
 
-    // Only a direct send is single-flighted. Queue edits and prompting-time
-    // enqueue actions above remain usable while the previous send is accepted.
-    if (sendPendingRef.current) return
+    const attempt = beginSend(true)
+    if (!attempt) return
 
     if (
       !promptCapabilities.image &&
@@ -3775,33 +4013,32 @@ export function MessageInput({
     const sendGeneration = ++sendGenerationRef.current
     const trackSentTask = !hasQueuedMessages
     setRunningTask(null)
-    sendPendingRef.current = true
     let result: boolean | void | Promise<boolean>
     try {
       result = onSend(draft, showModeSelector ? effectiveModeId : null)
     } catch (error) {
       console.error("[MessageInput] send failed before acceptance", { error })
-      sendPendingRef.current = false
+      attempt.finish()
       resetComposer()
       rejectPendingSend(snapshot)
       return
     }
     if (result === false) {
-      sendPendingRef.current = false
+      attempt.finish()
       return
     }
     resetComposer()
     if (result === undefined || result === true) {
       if (trackSentTask) setRunningTask(sentTask)
-      sendPendingRef.current = false
+      attempt.finish()
       return
     }
-    setSendPending(true)
     void result
       .then((accepted) => {
         if (accepted === false) rejectPendingSend(snapshot)
         else if (
           trackSentTask &&
+          attempt.active() &&
           sendGenerationRef.current === sendGeneration
         ) {
           setRunningTask(sentTask)
@@ -3811,11 +4048,10 @@ export function MessageInput({
         console.error("[MessageInput] send failed before acceptance", { error })
         rejectPendingSend(snapshot)
       })
-      .finally(() => {
-        sendPendingRef.current = false
-        setSendPending(false)
-      })
+      .finally(attempt.finish)
   }, [
+    beginSend,
+    t,
     accountRequestsBlocked,
     sendDisabled,
     disabled,
@@ -3824,6 +4060,7 @@ export function MessageInput({
     isPrompting,
     onSaveQueueEdit,
     onEnqueue,
+    queueBehavior,
     onSend,
     effectiveModeId,
     showModeSelector,
@@ -3848,7 +4085,7 @@ export function MessageInput({
   }, [])
 
   const voice = useRealtimeVoiceInput({
-    enabled: desktopMode && !isEditingQueueItem,
+    enabled: visible("composer.voice") && desktopMode && !isEditingQueueItem,
     scopeKey: attachmentTabId ?? effectiveDraftStorageKey,
     onFinal: handleVoiceFinal,
     onAutoSend: sendCurrentDraft,
@@ -3867,13 +4104,15 @@ export function MessageInput({
 
   const handleSend = useCallback(() => {
     if (voice.status !== "idle") return
+    if (prediction) acceptPrediction()
     sendCurrentDraft()
-  }, [sendCurrentDraft, voice.status])
+  }, [prediction, acceptPrediction, sendCurrentDraft, voice.status])
 
   const handleForkSendClick = useCallback(() => {
     if (accountRequestsBlocked || sendDisabled) return
     if (voice.status !== "idle") return
     if (!onForkSend) return
+    if (prediction) acceptPrediction()
     const draft = buildDraft()
     if (!draft) return
     if (parseSideQuestion(draft.displayText) !== null) {
@@ -3893,6 +4132,8 @@ export function MessageInput({
   }, [
     accountRequestsBlocked,
     onForkSend,
+    prediction,
+    acceptPrediction,
     sendDisabled,
     buildDraft,
     effectiveModeId,
@@ -3983,6 +4224,9 @@ export function MessageInput({
   // textarea, instead of always jumping to the end.
   const handleChromeMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      // Portal 菜单的事件仍会冒泡到输入框，不能抢走菜单焦点。
+      if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target))
+        return
       // Not gated on `disabled`: the editor stays editable while connecting (see
       // `handleSend`), so chrome clicks must focus too — else only the existing
       // text line is clickable and the blank area below it is dead until ready.
@@ -4025,7 +4269,7 @@ export function MessageInput({
       if (!hasDragFiles(event.dataTransfer)) return
       event.preventDefault()
       setDragActiveIfChanged(false)
-      if (disabled) return
+      if (disabled || !brandVisible("composer.files")) return
       const files = Array.from(event.dataTransfer.files ?? [])
       // Tauri's native drop event carries real OS paths. When the DOM File
       // objects omit those paths, let the native event own the drop so large
@@ -4053,7 +4297,7 @@ export function MessageInput({
     ]
   )
 
-  const showDragActive = isDragActive && !disabled
+  const showDragActive = visible("composer.files") && isDragActive && !disabled
   const visibleTask = draftTask ?? (isPrompting ? runningTask : null)
 
   const inlineSelectorItems = (
@@ -4229,6 +4473,7 @@ export function MessageInput({
     <div className="flex items-center gap-1">
       <Button
         onClick={onCancelQueueEdit}
+        disabled={sendPending}
         variant="ghost"
         size="icon"
         className="h-8 w-8"
@@ -4238,7 +4483,12 @@ export function MessageInput({
       </Button>
       <Button
         onClick={handleSend}
-        disabled={!hasSendableContent || hasUnstagedImage}
+        disabled={
+          sendPending ||
+          !hasSendableContent ||
+          hasUnstagedImage ||
+          pendingFileUploads > 0
+        }
         size="icon"
         className="h-8 w-8"
         title={tQueue("saveEdit")}
@@ -4260,16 +4510,42 @@ export function MessageInput({
       <Send className="size-4" />
     </Button>
   ) : isPrompting ? (
-    <Button
-      onClick={onCancel}
-      disabled={!onCancel}
-      size="icon"
-      className="iyw-claw-prompting-button iyw-claw-send-button h-8 w-8"
-      title={t("stopGeneration")}
-      aria-label={t("stopGeneration")}
-    >
-      <Square className="size-3.5 fill-current" />
-    </Button>
+    <div className="flex items-center gap-1">
+      {hasSendableContent && onEnqueue && (
+        <Button
+          onClick={handleSend}
+          size="icon"
+          className="iyw-claw-send-button h-8 w-8"
+          disabled={
+            sendDisabled ||
+            accountRequestsBlocked ||
+            sendPending ||
+            hasUnstagedImage ||
+            pendingFileUploads > 0 ||
+            voice.status !== "idle"
+          }
+          title={tQueue(
+            queueBehavior === "queue"
+              ? "addToQueue"
+              : queueBehavior === "interrupt"
+                ? "interruptBehavior"
+                : "smartBehavior"
+          )}
+        >
+          <Send className="size-4" />
+        </Button>
+      )}
+      <Button
+        onClick={onCancel}
+        disabled={!onCancel}
+        size="icon"
+        className="iyw-claw-prompting-button iyw-claw-send-button h-8 w-8"
+        title={t("stopGeneration")}
+        aria-label={t("stopGeneration")}
+      >
+        <Square className="size-3.5 fill-current" />
+      </Button>
+    </div>
   ) : onForkSend ? (
     <div className="flex items-center">
       <Button
@@ -4281,7 +4557,8 @@ export function MessageInput({
           disabled ||
           voice.status !== "idle" ||
           !hasSendableContent ||
-          hasUnstagedImage
+          hasUnstagedImage ||
+          pendingFileUploads > 0
         }
         size="icon"
         className="iyw-claw-send-button h-8 w-8 rounded-r-none"
@@ -4299,7 +4576,8 @@ export function MessageInput({
               disabled ||
               voice.status !== "idle" ||
               !hasSendableContent ||
-              hasUnstagedImage
+              hasUnstagedImage ||
+              pendingFileUploads > 0
             }
             size="icon"
             className="h-8 w-5 rounded-l-none border-l border-primary-foreground/20"
@@ -4326,7 +4604,8 @@ export function MessageInput({
         disabled ||
         voice.status !== "idle" ||
         !hasSendableContent ||
-        hasUnstagedImage
+        hasUnstagedImage ||
+        pendingFileUploads > 0
       }
       size="icon"
       className="iyw-claw-send-button h-8 w-8"
@@ -4345,6 +4624,11 @@ export function MessageInput({
       onDragLeave={handleContainerDragLeave}
       onDrop={handleContainerDrop}
     >
+      {pendingFileUploads > 0 && (
+        <div role="status" className="mb-2 text-xs text-muted-foreground">
+          {tAttach("attachmentsUploading")}
+        </div>
+      )}
       <ComputerWindowPicker
         open={
           computerSharing.open &&
@@ -4398,9 +4682,18 @@ export function MessageInput({
                     handleSkillAutocompleteSelect(skill)
                   }}
                 >
-                  <BookOpenText className="mt-0.5 size-4 shrink-0 text-primary/80" />
+                  <ComposerSkillIcon
+                    id={skill.id}
+                    label={skill.name || skill.id}
+                    marketId={getInstalledMarketInfo(skill).marketId}
+                  />
                   <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className="shrink-0 font-medium">{skill.name}</span>
+                    <span
+                      className="max-w-32 truncate font-medium"
+                      title={skill.name}
+                    >
+                      {skill.name}
+                    </span>
                     <span
                       className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
                       title={skill.description ?? undefined}
@@ -4436,7 +4729,7 @@ export function MessageInput({
                 // blank areas (padding, the dead space below a short message, the
                 // action-bar gaps) so the whole input reads as clickable-to-type;
                 // interactive controls re-assert their own cursor (see globals.css).
-                "iyw-claw-composer-chrome @container relative flex flex-col rounded-xl border border-input bg-transparent transition-colors",
+                "iyw-claw-composer-chrome [&_[data-composer-source-node]]:hidden @container relative flex flex-col rounded-xl border border-input bg-transparent transition-colors",
                 // Keep the active-session ring subtle so the moving runner
                 // remains visible while the editor is focused.
                 isPrompting
@@ -4444,8 +4737,8 @@ export function MessageInput({
                     ? "bg-background focus-within:border-primary/30 focus-within:ring-[1px] focus-within:ring-inset focus-within:ring-primary/20"
                     : "focus-within:border-primary/30 focus-within:ring-[1px] focus-within:ring-primary/20"
                   : folderBranchPickerAttached
-                    ? "bg-background focus-within:border-ring focus-within:ring-[3px] focus-within:ring-inset focus-within:ring-ring/50"
-                    : "focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
+                    ? "bg-background focus-within:border-ring/65 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/30"
+                    : "focus-within:border-ring/65 focus-within:ring-1 focus-within:ring-ring/30",
                 // Prompting uses the compositor-friendly runner. The tiled active
                 // flow is reserved for idle, focused-out composers; inactive
                 // tiles keep the plain border.
@@ -4459,7 +4752,18 @@ export function MessageInput({
               )}
             >
               <ComposerActivityBorder active={isPrompting} />
-              <PluginComposerChip tabId={attachmentTabId} />
+              <div className="flex max-h-20 min-w-0 flex-wrap items-center gap-1.5 overflow-y-auto px-3 pt-2 pb-0.5 empty:hidden">
+                <PluginComposerChip
+                  tabId={attachmentTabId}
+                  editor={composerEditor}
+                />
+                {visible("library") && (
+                  <KnowledgeComposerChip
+                    tabId={attachmentTabId}
+                    onOpen={() => setKnowledgeOpen(true)}
+                  />
+                )}
+              </div>
               {visibleTask && (
                 <TaskModeRail
                   task={visibleTask}
@@ -4473,39 +4777,53 @@ export function MessageInput({
                   onRemove={handleTaskRemove}
                 />
               )}
-              <RichComposer
-                ref={editorRef}
-                placeholder={resolvedPlaceholder}
-                ariaLabel={resolvedPlaceholder}
-                autoFocus={autoFocus}
-                referenceSearch={referenceSearch}
-                onReferenceSelect={handleComposerReferenceSelect}
-                onReferenceGroupSelect={
-                  attachmentTabId
-                    ? (kind) => {
-                        if (kind === "knowledge") setKnowledgeOpen(true)
-                      }
-                    : undefined
-                }
-                mentionUiLabels={mentionUiLabels}
-                tabLabels={referenceGroupLabels}
-                onChange={handleComposerChange}
-                onReady={handleComposerReady}
-                onSubmit={handleSend}
-                onFocus={onFocus}
-                onPasteFiles={handlePasteFiles}
-                onPlainPaste={handlePlainPasteShortcut}
-                submitShortcut={shortcuts.send_message}
-                newlineShortcut={shortcuts.newline_in_message}
-                isExternalMenuOpen={slashMenuOpen && slashAutocompleteCount > 0}
-                onExternalMenuKeyDown={handleExternalMenuKeyDown}
-                partialText={voice.partialText}
-                className={cn(
-                  "min-h-0 flex-1",
-                  showPlaceholderActivity &&
-                    "iyw-claw-composer-placeholder-active"
-                )}
-              />
+              <PromptPrediction
+                text={voice.status === "idle" ? prediction : ""}
+                shortcut={formatShortcutLabel(shortcuts.send_message, isMac)}
+                onAccept={acceptPrediction}
+                onDismiss={onInjectConsumed}
+              >
+                <RichComposer
+                  ref={editorRef}
+                  placeholder={resolvedPlaceholder}
+                  ariaLabel={
+                    prediction
+                      ? t("predictionLabel", { text: prediction })
+                      : resolvedPlaceholder
+                  }
+                  autoFocus={autoFocus}
+                  referenceSearch={referenceSearch}
+                  onReferenceSelect={handleComposerReferenceSelect}
+                  onReferenceGroupSelect={
+                    attachmentTabId
+                      ? (kind) => {
+                          if (visible("library") && kind === "knowledge")
+                            setKnowledgeOpen(true)
+                        }
+                      : undefined
+                  }
+                  mentionUiLabels={mentionUiLabels}
+                  tabLabels={referenceGroupLabels}
+                  onChange={handleComposerChange}
+                  onReady={setComposerEditor}
+                  onSubmit={handleSend}
+                  onFocus={onFocus}
+                  onPasteFiles={handlePasteFiles}
+                  onPlainPaste={handlePlainPasteShortcut}
+                  submitShortcut={shortcuts.send_message}
+                  newlineShortcut={shortcuts.newline_in_message}
+                  isExternalMenuOpen={
+                    slashMenuOpen && slashAutocompleteCount > 0
+                  }
+                  onExternalMenuKeyDown={handleExternalMenuKeyDown}
+                  partialText={voice.partialText}
+                  className={cn(
+                    "min-h-0 flex-1",
+                    showPlaceholderActivity &&
+                      "iyw-claw-composer-placeholder-active"
+                  )}
+                />
+              </PromptPrediction>
               <div className="flex shrink-0 items-center justify-between gap-1 px-2 pb-2">
                 <div className="flex min-w-0 items-center gap-1">
                   <DropdownMenu onOpenChange={handleAddMenuOpenChange}>
@@ -4526,36 +4844,37 @@ export function MessageInput({
                       align="start"
                       className="min-w-48"
                     >
-                      {desktopMode ? (
-                        <DropdownMenuItem
-                          onClick={() => {
-                            handlePickFiles().catch((error) => {
-                              console.error(
-                                "[MessageInput] pick files from menu failed:",
-                                error
-                              )
-                            })
-                          }}
-                        >
-                          <Paperclip className="size-4" />
-                          {t("attachFiles")}
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem
-                          onClick={() => {
-                            handleUploadLocalFiles().catch((error) => {
-                              console.error(
-                                "[MessageInput] upload local files failed:",
-                                error
-                              )
-                            })
-                          }}
-                        >
-                          <Upload className="size-4" />
-                          {t("attachLocalUpload")}
-                        </DropdownMenuItem>
-                      )}
-                      {!showNativePaperclip && (
+                      {visible("composer.files") &&
+                        (desktopMode ? (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              handlePickFiles().catch((error) => {
+                                console.error(
+                                  "[MessageInput] pick files from menu failed:",
+                                  error
+                                )
+                              })
+                            }}
+                          >
+                            <Paperclip className="size-4" />
+                            {t("attachFiles")}
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              handleUploadLocalFiles().catch((error) => {
+                                console.error(
+                                  "[MessageInput] upload local files failed:",
+                                  error
+                                )
+                              })
+                            }}
+                          >
+                            <Upload className="size-4" />
+                            {t("attachLocalUpload")}
+                          </DropdownMenuItem>
+                        ))}
+                      {visible("composer.files") && !showNativePaperclip && (
                         <DropdownMenuItem
                           onClick={() => setServerFilePickerOpen(true)}
                         >
@@ -4563,20 +4882,49 @@ export function MessageInput({
                           {t("attachServerFile")}
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem
-                        onClick={() => setProjectReferenceOpen(true)}
-                      >
-                        <FolderSearch className="size-4" />
-                        {t("projectReference.menuLabel")}
-                      </DropdownMenuItem>
+                      {visible("composer.project") && (
+                        <DropdownMenuItem
+                          onClick={() => setProjectReferenceOpen(true)}
+                        >
+                          <FolderSearch className="size-4" />
+                          {t("projectReference.menuLabel")}
+                        </DropdownMenuItem>
+                      )}
                       <ComputerSharingMenuItems control={computerSharing} />
-                      <DropdownMenuItem
-                        disabled={!attachmentTabId}
-                        onClick={() => setKnowledgeOpen(true)}
-                      >
-                        <BookOpenText className="size-4" />
-                        {t("cloudKnowledge")}
-                      </DropdownMenuItem>
+                      {visible("library") && (
+                        <DropdownMenuItem
+                          disabled={!attachmentTabId}
+                          onClick={() => setKnowledgeOpen(true)}
+                        >
+                          <BookOpenText className="size-4" />
+                          {t("cloudKnowledge")}
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>
+                          <Cog className="size-4" />
+                          {tQueue("sendBehavior")}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="min-w-48">
+                          <DropdownMenuRadioGroup
+                            value={queueBehavior}
+                            onValueChange={(value) => {
+                              if (isMessageQueueBehavior(value))
+                                onQueueBehaviorChange?.(value)
+                            }}
+                          >
+                            <DropdownMenuRadioItem value="smart">
+                              {tQueue("smartBehavior")}
+                            </DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="interrupt">
+                              {tQueue("interruptBehavior")}
+                            </DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="queue">
+                              {tQueue("queueBehavior")}
+                            </DropdownMenuRadioItem>
+                          </DropdownMenuRadioGroup>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
                       <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
                           <MessageSquareText className="size-4" />
@@ -4625,69 +4973,32 @@ export function MessageInput({
                         skillPrefix={skillPrefix}
                         onSelect={handleTaskCommandSelect}
                       />
-                      <DropdownMenuSub
-                        onOpenChange={handleSkillsMenuOpenChange}
-                      >
-                        <DropdownMenuSubTrigger disabled={!agentType}>
-                          <BookOpenText className="size-4" />
-                          {t("skills")}
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent
-                          className="min-w-44 overflow-y-auto"
-                          style={{
-                            maxWidth: "min(20rem, calc(100vw - 1rem))",
-                            maxHeight:
-                              "min(32rem, var(--radix-dropdown-menu-content-available-height))",
-                          }}
-                        >
-                          {skillsMenuScanning &&
-                          visibleEnabledSkills.length === 0 ? (
-                            <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                              {t("skillsLoading")}
-                            </div>
-                          ) : skillsMenuScanFailed &&
-                            visibleEnabledSkills.length === 0 ? (
-                            <div className="px-3 py-4 text-center text-xs text-destructive">
-                              {t("skillsScanFailed")}
-                            </div>
-                          ) : visibleEnabledSkills.length === 0 ? (
-                            <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                              {t("skillsEmpty")}
-                            </div>
-                          ) : (
-                            visibleEnabledSkills.map((skill) => (
-                              <DropdownMenuItem
-                                key={`${skill.scope}-${skill.id}`}
-                                onClick={() => handleSkillMenuSelect(skill)}
-                              >
-                                <BookOpenText className="size-4" />
-                                <span className="min-w-0 flex-1">
-                                  <span className="block truncate">
-                                    {skill.name || skill.id}
-                                  </span>
-                                  {skill.description && (
-                                    <span className="block truncate text-xs text-muted-foreground">
-                                      {skill.description}
-                                    </span>
-                                  )}
-                                </span>
-                              </DropdownMenuItem>
-                            ))
-                          )}
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                      <ConversationConnectorMenu tabId={attachmentTabId} />
-                      <ConversationPluginMenu
-                        key={JSON.stringify([
-                          attachmentTabId,
-                          agentType,
-                          defaultPath,
-                        ])}
-                        tabId={attachmentTabId ?? null}
-                        agentType={agentType ?? null}
-                        workspacePath={defaultPath ?? null}
-                        onSelect={handlePluginMenuSelect}
-                      />
+                      {visible("composer.skills") && (
+                        <ConversationSkillMenu
+                          skills={visibleEnabledSkills}
+                          disabled={!agentType}
+                          scanning={skillsMenuScanning}
+                          scanFailed={skillsMenuScanFailed}
+                          onOpenChange={handleSkillsMenuOpenChange}
+                          onSelect={handleSkillMenuSelect}
+                        />
+                      )}
+                      {visible("composer.connectors") && (
+                        <ConversationConnectorMenu tabId={attachmentTabId} />
+                      )}
+                      {visible("composer.plugins") && (
+                        <ConversationPluginMenu
+                          key={JSON.stringify([
+                            attachmentTabId,
+                            agentType,
+                            defaultPath,
+                          ])}
+                          tabId={attachmentTabId ?? null}
+                          agentType={agentType ?? null}
+                          workspacePath={defaultPath ?? null}
+                          onSelect={handlePluginMenuSelect}
+                        />
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                   {hasInlineSelectors && (
@@ -4766,19 +5077,21 @@ export function MessageInput({
                     popoverSide="top"
                     popoverSideOffset={8}
                   />
-                  {desktopMode && !isEditingQueueItem && (
-                    <RealtimeVoiceButton
-                      status={voice.status}
-                      autoSend={voice.autoSend}
-                      disabled={
-                        voice.status === "starting" ||
-                        voice.status === "stopping" ||
-                        (voice.status === "idle" && disabled)
-                      }
-                      onToggle={handleVoiceToggle}
-                      onAutoSendChange={voice.setAutoSend}
-                    />
-                  )}
+                  {visible("composer.voice") &&
+                    desktopMode &&
+                    !isEditingQueueItem && (
+                      <RealtimeVoiceButton
+                        status={voice.status}
+                        autoSend={voice.autoSend}
+                        disabled={
+                          voice.status === "starting" ||
+                          voice.status === "stopping" ||
+                          (voice.status === "idle" && disabled)
+                        }
+                        onToggle={handleVoiceToggle}
+                        onAutoSendChange={voice.setAutoSend}
+                      />
+                    )}
                   {!isEditingQueueItem && <AccountPointsNotice />}
                   {actionButtons}
                 </div>
@@ -4901,21 +5214,21 @@ export function MessageInput({
       />
       {!showNativePaperclip && (
         <ServerFileBrowserDialog
-          open={serverFilePickerOpen}
+          open={visible("composer.files") && serverFilePickerOpen}
           onOpenChange={setServerFilePickerOpen}
           onSelect={handleServerFilesSelected}
           initialPath={defaultPath ?? undefined}
         />
       )}
       <ProjectReferenceDialog
-        open={projectReferenceOpen}
+        open={visible("composer.project") && projectReferenceOpen}
         onOpenChange={setProjectReferenceOpen}
         rootPath={defaultPath ?? null}
         onSelect={handleProjectReferenceSelect}
         onBrowseFolder={handlePickFolder}
       />
       <KnowledgeDialog
-        open={knowledgeOpen}
+        open={visible("library") && knowledgeOpen}
         onOpenChange={setKnowledgeOpen}
         tabId={attachmentTabId}
       />

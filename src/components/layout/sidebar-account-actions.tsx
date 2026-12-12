@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { useTheme } from "next-themes"
 import { useTranslations } from "next-intl"
 import {
@@ -139,6 +140,7 @@ function AccountShortcuts({ onClose }: { onClose: () => void }) {
   const t = useTranslations("SidebarDesign")
   const account = useTranslations("SidebarAccount")
   const { openConnectorMarket } = useWorkbenchRoute()
+  const visible = useBrandVisibility()
   const entries = [
     { section: "appearance", title: account("openSettings"), icon: Settings },
     { section: "usage", title: t("usage"), icon: ChartNoAxesCombined },
@@ -163,7 +165,7 @@ function AccountShortcuts({ onClose }: { onClose: () => void }) {
   }
   return (
     <div className="grid grid-cols-2 gap-2 px-4 py-3">
-      {entries.map((entry) => (
+      {entries.filter(entry => entry.section === "appearance" ? visible("settings") : visible("settings." + entry.section) && (entry.section !== "connectors" || visible("skills"))).map((entry) => (
         <button
           key={entry.section}
           type="button"
@@ -184,6 +186,7 @@ function AccountTheme() {
   const t = useTranslations("SidebarDesign")
   const labels = useTranslations("AppearanceSettings")
   const { theme, setTheme } = useTheme()
+  if (!useBrandVisibility()("settings.appearance")) return null
   return (
     <div className="flex items-center justify-between mx-4 mb-3 rounded-xl bg-muted/35 px-3 py-2.5 text-[11px]">
       <span>{t("appearance")}</span>
@@ -222,6 +225,7 @@ function AccountTheme() {
 
 function AccountUpdate({ onClose }: { onClose: () => void }) {
   const t = useTranslations("SystemSettings")
+  if (!useBrandVisibility()("updates")) return null
   return (
     <Button
       variant="ghost"

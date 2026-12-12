@@ -20,15 +20,22 @@ use codex_protocol::protocol::WarningEvent;
 use tokio::time::Instant;
 use tracing::warn;
 
-const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(5);
-const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
+const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(10);
+const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(120);
+const MANAGED_GATEWAY_PROVIDER: &str = "iyw-claw";
+pub(crate) const MANAGED_GATEWAY_MAX_RETRIES: u64 = 3;
+const SILENT_TIMEOUT_RETRIES: u64 = 5;
+const VISIBLE_TIMEOUT_RETRIES: u64 = 10;
 
 pub(crate) fn is_request_too_large(err: &CodexErr) -> bool {
     matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response)
         if response.status == http::StatusCode::PAYLOAD_TOO_LARGE)
 }
 
-pub(crate) fn is_retryable_response_error(err: &CodexErr) -> bool {
+pub(crate) fn is_retryable_response_error(provider_name: &str, err: &CodexErr) -> bool {
+    if is_managed_gateway_timeout(provider_name, err) {
+        return false;
+    }
     if is_output_limit_stream_error(err) {
         return false;
     }
@@ -46,9 +53,16 @@ pub(crate) fn is_retryable_response_error(err: &CodexErr) -> bool {
 }
 
 fn is_output_limit_stream_error(err: &CodexErr) -> bool {
-    matches!(err.details(), CodexErrorDetails::Stream(detail) if detail
-        .to_ascii_lowercase()
-        .contains("max_output_tokens"))
+    match err.details() {
+        CodexErrorDetails::ResponseIncomplete(error) => error.reason == "max_output_tokens",
+        CodexErrorDetails::Stream(detail) => {
+            detail
+                .strip_prefix("Incomplete response returned, reason:")
+                .and_then(|reason| reason.split_whitespace().next())
+                == Some("max_output_tokens")
+        }
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,19 +71,51 @@ pub(crate) enum ResponsesStreamRequest {
     RemoteCompactionV2,
 }
 
+/// A new generation cannot repair a terminal provider response or settle the
+/// previous attempt's bill. Preserve these outcomes across transport retries,
+/// same-turn steering, and compaction's fallback to another model.
+pub(crate) fn is_terminal_sampling_outcome(error: &CodexErr) -> bool {
+    matches!(
+        error.details(),
+        CodexErrorDetails::ResponseIncomplete(_)
+            | CodexErrorDetails::UsageAccountingFailed(_)
+            | CodexErrorDetails::SessionBudgetExceeded
+            | CodexErrorDetails::APISpendLimitExceeded(_)
+            | CodexErrorDetails::InferenceHookDenied { .. }
+    )
+}
+
+#[derive(Default)]
 pub(crate) struct ResponsesStreamRetryState {
     retries: u64,
     connection_retries: u64,
-    connection_retry_delay: Duration,
+    pc_timeout_retries: u64,
 }
 
-impl Default for ResponsesStreamRetryState {
-    fn default() -> Self {
-        Self {
-            retries: 0,
-            connection_retries: 0,
-            connection_retry_delay: INITIAL_CONNECTION_RETRY_DELAY,
-        }
+fn connection_backoff(attempt: u64) -> Duration {
+    codex_client::backoff(
+        INITIAL_CONNECTION_RETRY_DELAY,
+        attempt.clamp(1, u64::from(u32::MAX)),
+    )
+    .min(MAX_CONNECTION_RETRY_DELAY)
+}
+
+pub(crate) fn model_retry_delay(err: &CodexErr, attempt: u64) -> Option<Duration> {
+    let delay = err.retry_delay(attempt)?;
+    if err.retry_after().is_some() {
+        return Some(delay);
+    }
+    match err.details() {
+        CodexErrorDetails::ConnectionFailed(_)
+        | CodexErrorDetails::ResponseStreamFailed(_)
+        | CodexErrorDetails::Stream(_)
+        | CodexErrorDetails::UnexpectedStatus(_)
+        | CodexErrorDetails::RateLimitExceeded(_)
+        | CodexErrorDetails::InternalServerError
+        | CodexErrorDetails::Io(_)
+        | CodexErrorDetails::RequestTimeout
+        | CodexErrorDetails::Timeout => Some(connection_backoff(attempt)),
+        _ => Some(delay),
     }
 }
 
@@ -93,6 +139,34 @@ pub(crate) async fn handle_response_stream_error(
     request: ResponsesStreamRequest,
 ) -> Result<(), CodexErr> {
     let turn_context = &step_context.turn;
+    let provider_name = turn_context.provider.info().name.as_str();
+    let managed_gateway = provider_name == MANAGED_GATEWAY_PROVIDER;
+    let managed_gateway_timeout = is_managed_gateway_timeout(provider_name, &err);
+    let pc_timeout = matches!(request, ResponsesStreamRequest::Sampling)
+        && managed_gateway_timeout
+        && matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response) if response.url.is_some());
+    let max_retries = match request {
+        ResponsesStreamRequest::Sampling if pc_timeout => {
+            max_retries.min(SILENT_TIMEOUT_RETRIES + VISIBLE_TIMEOUT_RETRIES)
+        }
+        ResponsesStreamRequest::Sampling => max_retries.min(MANAGED_GATEWAY_MAX_RETRIES),
+        ResponsesStreamRequest::RemoteCompactionV2 => max_retries,
+    };
+    let retries_for_limit = if pc_timeout {
+        retry_state.pc_timeout_retries
+    } else {
+        retry_state.retries
+    };
+    if managed_gateway_timeout {
+        warn!(
+            turn_id = %turn_context.sub_id,
+            provider = %provider_name,
+            retry_count = retries_for_limit,
+            max_retries,
+            action = if retries_for_limit < max_retries { "retry" } else { "stop" },
+            "managed gateway returned 504; applying bounded request retry"
+        );
+    }
     // 请求体不变时重连无法消除 413，交由回合层进行有界压缩恢复。
     if is_request_too_large(&err) {
         warn!(
@@ -103,7 +177,7 @@ pub(crate) async fn handle_response_stream_error(
         return Err(err);
     }
     // 余额、认证及参数错误不会因重连或切换传输而恢复。
-    if !is_retryable_response_error(&err) {
+    if !managed_gateway_timeout && !is_retryable_response_error(provider_name, &err) {
         return Err(err);
     }
     if matches!(request, ResponsesStreamRequest::Sampling)
@@ -127,7 +201,13 @@ pub(crate) async fn handle_response_stream_error(
         ResponsesStreamRequest::RemoteCompactionV2 => RetryOperation::RemoteCompactionV2,
     };
     let retry_count = retry_state.retries.saturating_add(1);
-    let Some(delay) = err.retry_delay(retry_count) else {
+    let retry_number = retries_for_limit.saturating_add(1);
+    let delay_attempt = if managed_gateway_timeout {
+        retry_number
+    } else {
+        retry_count
+    };
+    let Some(delay) = model_retry_delay(&err, delay_attempt) else {
         return Err(err);
     };
     let retry_after = err.retry_after();
@@ -136,12 +216,15 @@ pub(crate) async fn handle_response_stream_error(
         .config
         .features
         .enabled(Feature::UnboundedConnectionRetries)
+        && !managed_gateway
         && matches!(request, ResponsesStreamRequest::Sampling)
         && matches!(err.details(), CodexErrorDetails::ConnectionFailed(_))
         && !turn_context.session_source.is_internal()
         && !turn_context.provider.info().is_amazon_bedrock()
     {
-        let retry_delay = retry_state.connection_retry_delay;
+        let retry_delay = err.server_retry_delay().unwrap_or_else(|| {
+            connection_backoff(retry_state.connection_retries.saturating_add(1))
+        });
         warn!(
             turn_id = %turn_context.sub_id,
             error = %err,
@@ -153,18 +236,13 @@ pub(crate) async fn handle_response_stream_error(
         retry_state.connection_retries = retry_state.connection_retries.saturating_add(1);
         codex_client::record_retry!(retry_state.connection_retries, retry_delay, operation);
         tokio::time::sleep(retry_delay).await;
-        retry_state.connection_retry_delay = retry_delay
-            .saturating_mul(2)
-            .min(MAX_CONNECTION_RETRY_DELAY);
         return Ok(());
     }
 
-    if retry_state.retries >= max_retries
-        && client_session.try_switch_fallback_transport(
-            &turn_context.session_telemetry,
-            turn_context.model_info(),
-        )
-    {
+    let requires_http_fallback = !managed_gateway && err.requires_http_fallback();
+    let switched = !managed_gateway && (requires_http_fallback || retry_state.retries >= max_retries)
+        && client_session.try_switch_fallback_transport(&turn_context.session_telemetry, &err);
+    if switched {
         // Changing transport must not bypass the server's retry deadline.
         if let Some(retry_after) = retry_after {
             tokio::time::sleep_until(retry_after.deadline()).await;
@@ -176,34 +254,56 @@ pub(crate) async fn handle_response_stream_error(
             }),
         )
         .await;
+    }
+    // Another request can already have switched this session to HTTP.
+    if switched || requires_http_fallback {
         retry_state.retries = 0;
         return Ok(());
     }
 
-    if retry_state.retries < max_retries {
-        retry_state.retries = retry_count;
-        log_retry(request, turn_context, &err, retry_count, max_retries, delay);
+    if retries_for_limit < max_retries {
+        let now = Instant::now();
+        let retry_at = retry_after.map(RetryAfter::deadline).unwrap_or(now + delay);
+        let delay = retry_at.saturating_duration_since(now);
+        if pc_timeout {
+            retry_state.pc_timeout_retries = retry_number;
+        } else {
+            retry_state.retries = retry_count;
+        }
+        log_retry(
+            request,
+            turn_context,
+            &err,
+            retry_number,
+            max_retries,
+            delay,
+        );
 
         // In release builds, hide the first websocket retry notification to reduce noisy
         // transient reconnect messages. In debug builds, keep full visibility for diagnosis.
         let report_error = retry_count > 1
             || cfg!(debug_assertions)
-            || !sess.services.model_client.responses_websocket_enabled();
-        if report_error {
+            || !sess.services.model_client.responses_websocket_enabled()
+            || is_windows_loopback_connect_timeout(turn_context, &err);
+        if pc_timeout {
+            if retry_number > SILENT_TIMEOUT_RETRIES {
+                let attempt = retry_number - SILENT_TIMEOUT_RETRIES;
+                let max = max_retries - SILENT_TIMEOUT_RETRIES;
+                let visible_deadline = (chrono::Utc::now() + delay).to_rfc3339();
+                let message = format!("Reconnecting... {attempt}/{max} (HTTP 504, retry at {visible_deadline})");
+                sess.notify_stream_error(turn_context, message, err).await;
+            }
+        } else if report_error {
             // Surface retry information to any UI/front-end so the user understands what is
             // happening instead of staring at a seemingly frozen screen.
             sess.notify_stream_error(
                 turn_context,
-                format!("Reconnecting... {retry_count}/{max_retries}"),
+                format!("Reconnecting... {retry_number}/{max_retries}"),
                 err,
             )
             .await;
         }
-        // Use one clock sample so local backoff telemetry retains the selected delay.
-        let now = Instant::now();
-        let retry_at = retry_after.map(RetryAfter::deadline).unwrap_or(now + delay);
-        let delay = retry_at.saturating_duration_since(now);
-        codex_client::record_retry!(retry_count, delay, operation);
+        codex_client::record_retry!(retry_number, delay, operation);
         tokio::time::sleep_until(retry_at).await;
         return Ok(());
     }
@@ -215,6 +315,48 @@ pub(crate) async fn handle_response_stream_error(
             retry_at: retry_after.map(RetryAfter::deadline),
         });
     Err(err)
+}
+
+pub(crate) fn is_windows_loopback_connect_timeout(turn: &TurnContext, err: &CodexErr) -> bool {
+    use std::error::Error;
+    use std::io::ErrorKind;
+
+    let provider = turn.provider.info();
+    if !cfg!(windows) || provider.name != MANAGED_GATEWAY_PROVIDER {
+        return false;
+    }
+    let CodexErrorDetails::ConnectionFailed(failure) = err.details() else {
+        return false;
+    };
+    let Some(url) = provider
+        .base_url
+        .as_deref()
+        .and_then(|base| url::Url::parse(base).ok())
+    else {
+        return false;
+    };
+    // 内置模型网关绑定 IPv4 回环。只识别建连超时，避免把云端响应超时归因于防火墙。
+    if url.host() != Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST))
+        || !failure.source.is_connect()
+    {
+        return false;
+    }
+    let mut cause = failure.source.source();
+    while let Some(error) = cause {
+        if let Some(io) = error.downcast_ref::<std::io::Error>()
+            && io.kind() == ErrorKind::TimedOut
+        {
+            return true;
+        }
+        cause = error.source();
+    }
+    failure.source.is_timeout()
+}
+
+pub(crate) fn is_managed_gateway_timeout(provider_name: &str, err: &CodexErr) -> bool {
+    provider_name == MANAGED_GATEWAY_PROVIDER
+        && matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response)
+            if response.status == http::StatusCode::GATEWAY_TIMEOUT)
 }
 
 fn log_retry(

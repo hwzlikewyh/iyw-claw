@@ -33,7 +33,7 @@ on:
       build_matrix:
         required: false
         type: string
-        default: '{"include":[{"name":"macOS x64","runner":"macos-latest","target":"x86_64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"macOS arm64","runner":"macos-latest","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Windows x64","runner":["self-hosted","Windows","X64","iyw-signing"],"target":"x86_64-pc-windows-msvc","codegen_units":"64","lto":"off","optional":false}]}'
+        default: '{"include":[{"name":"macOS x64","runner":"macos-15-intel","target":"x86_64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"macOS arm64","runner":"macos-15-intel","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Windows x64","runner":["self-hosted","Windows","X64","iyw-signing"],"target":"x86_64-pc-windows-msvc","codegen_units":"64","lto":"off","optional":false}]}'
       release_draft:
         required: false
         type: boolean
@@ -50,7 +50,7 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.name }}
-    timeout-minutes: 180
+    timeout-minutes: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 360 || endsWith(matrix.target, '-apple-darwin') && 225 || 180 }}
     continue-on-error: ${{ matrix.optional }}
     permissions:
       contents: write
@@ -137,19 +137,10 @@ jobs:
         id: pathdeps
         if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
         shell: bash
-        run: node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs harness/codex
-
-      - name: Rust cache
-        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
-        uses: swatinem/rust-cache@v2
-        with:
-          # Worker binaries have their own cache and artifact backup.
-          prefix-key: v1-desktop-app
-          workspaces: ./src-tauri -> target
-          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
-          cache-bin: "false"
-          cache-workspace-crates: "false"
-          cache-on-failure: "true"
+        run: |
+          roots=(harness/codex)
+          if [[ "$RUNNER_OS" == macOS ]]; then roots+=(src-tauri/vendor src-tauri/environment-core); fi
+          node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs "${roots[@]}"
 
       - name: Install Windows x86 assembler
         if: matrix.target == 'i686-pc-windows-msvc'
@@ -174,7 +165,9 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             libssl-dev \
-            patchelf
+            patchelf \
+            xdg-utils \
+            desktop-file-utils
 
       - name: Configure native Linux arm64 compiler
         if: matrix.target == 'aarch64-unknown-linux-gnu' && runner.arch == 'ARM64'
@@ -182,8 +175,12 @@ jobs:
         run: |
           set -euo pipefail
           gcc -dumpmachine
+          sudo apt-get install -y lld
+          linker="$RUNNER_TEMP/iyw-arm64-linker"
+          printf '%s\n' '#!/bin/sh' 'exec /usr/bin/gcc -fuse-ld=lld "$@"' > "$linker"
+          chmod +x "$linker"
           {
-            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=gcc"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$linker"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_AR=ar"
           } >> "$GITHUB_ENV"
 
@@ -333,8 +330,47 @@ jobs:
       - name: Verify staged sidecars
         run: node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
 
+      - name: Prepare memory for Linux application compilation
+        if: ${{ contains(matrix.target, 'linux') && !contains(toJSON(matrix.runner), 'self-hosted') }}
+        shell: bash
+        run: bash .release-workflow/.github/scripts/release/prepare-linux-memory.sh
+
+      - name: Reuse identical desktop executable
+        id: executable
+        if: inputs.parallel_worker && runner.os == 'macOS' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
+        uses: ./.github/actions/compiled-desktop
+        with:
+          target: ${{ matrix.target }}
+      - name: Rust cache
+        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') && steps.executable.outputs.hit != 'true' }}
+        uses: swatinem/rust-cache@v2
+        with:
+          # Worker binaries have their own cache and artifact backup.
+          prefix-key: v1-desktop-app
+          workspaces: ./src-tauri -> target
+          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
+          cache-bin: "false"
+          cache-workspace-crates: ${{ runner.os == 'macOS' }}
+          cache-on-failure: "true"
+
+      - name: Restore missing Linux V8 archive after Cargo cache restore
+        if: contains(matrix.target, 'linux')
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd src-tauri
+          obj="target/$BUILD_TARGET/release/gn_out/obj"
+          if [[ ! -s "$obj/librusty_v8.a" ]]; then
+            # v8 以 URL 回执跳过下载，Cargo 缓存可能只恢复回执和构建指纹。
+            rm -f -- "$obj/librusty_v8.sum"
+            cargo clean --release --target "$BUILD_TARGET" -p v8
+          fi
+
       - name: Compile application alongside worker
-        if: inputs.parallel_worker
+        id: compile
+        if: inputs.parallel_worker && steps.executable.outputs.hit != 'true'
         shell: bash
         env:
           BUILD_TARGET: ${{ matrix.target }}
@@ -342,6 +378,12 @@ jobs:
           TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
         run: bash .github/scripts/release/compile-desktop.sh "$BUILD_TARGET"
 
+      - name: Preserve compiled desktop executable
+        if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
+        uses: ./.github/actions/save-compiled-desktop
+        with:
+          target: ${{ matrix.target }}
+          name: ${{ steps.executable.outputs.name }}
       - name: Archive application compile timings
         if: always() && inputs.parallel_worker
         continue-on-error: true
@@ -386,9 +428,9 @@ jobs:
             const { assertBuildContext } = require('./.release-workflow/.github/scripts/release/release-context.cjs');
             await assertBuildContext({github,repository:context.repo,tag:process.env.RELEASE_TAG,releaseId:process.env.RELEASE_ID,sourceRef:process.env.SOURCE_REF});
 
-      - name: Build and upload Linux arm64
+      - name: Build and upload Linux arm64 DEB
         if: matrix.target == 'aarch64-unknown-linux-gnu'
-        timeout-minutes: ${{ inputs.parallel_worker && 20 || 100 }}
+        timeout-minutes: ${{ inputs.parallel_worker && 60 || 100 }}
         uses: tauri-apps/tauri-action@v0.6.1
         env:
           IYW_CLAW_SKIP_SIDECAR: "1"
@@ -403,14 +445,14 @@ jobs:
           releaseDraft: ${{ inputs.release_draft }}
           prerelease: ${{ inputs.prerelease }}
           assetNamePattern: iyw-claw_[version]_arm64[ext]
-          tauriScript: ${{ inputs.parallel_worker && 'node .github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
-          args: --target ${{ matrix.target }} --features tauri-runtime --bundles deb,rpm --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.linux-arm64-ci.conf.json -- --timings
+          tauriScript: ${{ inputs.parallel_worker && 'node .release-workflow/.github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
+          args: --target ${{ matrix.target }} --features tauri-runtime --bundles deb --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.linux-arm64-ci.conf.json -- --timings
           includeUpdaterJson: false
           retryAttempts: 2
 
-      - name: Build and upload Linux arm64 RPM
+      - name: Build and upload Linux arm64 AppImage
         if: matrix.target == 'aarch64-unknown-linux-gnu'
-        timeout-minutes: ${{ inputs.parallel_worker && 15 || 100 }}
+        timeout-minutes: ${{ inputs.parallel_worker && 180 || 100 }}
         uses: tauri-apps/tauri-action@v0.6.1
         env:
           IYW_CLAW_SKIP_SIDECAR: "1"
@@ -424,7 +466,28 @@ jobs:
           releaseDraft: ${{ inputs.release_draft }}
           prerelease: ${{ inputs.prerelease }}
           assetNamePattern: iyw-claw_[version]_arm64[ext]
-          tauriScript: ${{ inputs.parallel_worker && 'node .github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
+          tauriScript: ${{ inputs.parallel_worker && 'node .release-workflow/.github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
+          args: --target ${{ matrix.target }} --features tauri-runtime --bundles appimage --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.linux-arm64-ci.conf.json -- --timings
+          includeUpdaterJson: false
+          retryAttempts: 2
+
+      - name: Build and upload Linux arm64 RPM
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        timeout-minutes: ${{ inputs.parallel_worker && 30 || 100 }}
+        uses: tauri-apps/tauri-action@v0.6.1
+        env:
+          IYW_CLAW_SKIP_SIDECAR: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ inputs.release_id }}
+          tagName: ${{ inputs.release_tag }}
+          releaseBody: ${{ inputs.release_body }}
+          releaseDraft: ${{ inputs.release_draft }}
+          prerelease: ${{ inputs.prerelease }}
+          assetNamePattern: iyw-claw_[version]_arm64[ext]
+          tauriScript: ${{ inputs.parallel_worker && 'node .release-workflow/.github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
           args: --target ${{ matrix.target }} --features tauri-runtime --bundles rpm --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.linux-arm64-ci.conf.json -- --timings
           includeUpdaterJson: false
           retryAttempts: 0
@@ -516,7 +579,7 @@ jobs:
           releaseDraft: ${{ inputs.release_draft }}
           prerelease: ${{ inputs.prerelease }}
           assetNamePattern: iyw-claw_[version]_amd64[ext]
-          tauriScript: ${{ inputs.parallel_worker && 'node .github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
+          tauriScript: ${{ inputs.parallel_worker && 'node .release-workflow/.github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
           args: --target ${{ matrix.target }} --features tauri-runtime --bundles appimage --config src-tauri/tauri.ci.conf.json -- --timings
           includeUpdaterJson: false
           retryAttempts: 2
@@ -526,9 +589,9 @@ jobs:
         shell: bash
         run: pnpm tauri:verify-bundle-size --target "${{ matrix.target }}"
 
-      - name: Build ad-hoc and upload macOS
+      - name: Build and upload macOS
         if: contains(matrix.target, 'apple-darwin')
-        timeout-minutes: ${{ inputs.parallel_worker && 30 || 100 }}
+        timeout-minutes: ${{ inputs.parallel_worker && 30 || 165 }}
         uses: tauri-apps/tauri-action@v0.6.1
         env:
           IYW_CLAW_SKIP_SIDECAR: "1"
@@ -542,7 +605,7 @@ jobs:
           releaseDraft: ${{ inputs.release_draft }}
           prerelease: ${{ inputs.prerelease }}
           assetNamePattern: iyw-claw_[version]_${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || 'aarch64' }}[ext]
-          tauriScript: ${{ inputs.parallel_worker && 'node .github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
+          tauriScript: ${{ inputs.parallel_worker && 'node .release-workflow/.github/scripts/release/bundle-precompiled.mjs' || 'pnpm dlx @tauri-apps/cli@2.11.4' }}
           args: --target ${{ matrix.target }} --features tauri-runtime --bundles app,dmg --config src-tauri/tauri.ci.conf.json -- --timings
           includeUpdaterJson: false
           retryAttempts: 2

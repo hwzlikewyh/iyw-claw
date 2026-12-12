@@ -114,11 +114,20 @@ export function extractArtifactRegistration(
 ): ArtifactRegistration {
   const calls: ArtifactToolCall[] = []
   collectArtifactToolCalls(parts, calls)
+  return resolveArtifactRegistration(calls)
+}
+
+export function resolveArtifactRegistration(
+  calls: ArtifactToolCall[]
+): ArtifactRegistration {
   const references: string[] = []
   const artifactIds: number[] = []
   let messageId: string | null = null
   let rejected = false
+  let hasCall = false
   for (const call of calls) {
+    if (!isArtifactToolCall(call)) continue
+    hasCall = true
     if (call.output && indicatesRejectedArtifactCall(call.output)) {
       rejected = true
       continue
@@ -133,7 +142,7 @@ export function extractArtifactRegistration(
     artifactIds.push(...extractAcceptedIds(call.output))
   }
   return {
-    hasCall: calls.length > 0,
+    hasCall,
     rejected,
     references: dedupeStrings(references),
     ...(artifactIds.length ? { artifactIds: [...new Set(artifactIds)] } : {}),
@@ -242,7 +251,7 @@ function matchReplyArtifacts(
   return Array.from(matched.values())
 }
 
-function resolveReplyItems(
+export function resolveReplyItems(
   registration: ArtifactRegistration,
   items: TaskArtifactInfo[],
   folderPath?: string

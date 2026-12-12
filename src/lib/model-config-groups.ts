@@ -11,10 +11,7 @@ export {
   modelDisplayName,
 } from "@/lib/model-display-name"
 
-// A visual group of model options for the composer's model selector. `name`
-// being `null` renders the options with no header — used for the leading
-// "floating" bucket of values that carry no `provider/` prefix. A non-null
-// name is a provider header (e.g. "OpenCode Zen", "anthropic").
+// 未分组区段使用空标题，仍保留每个模型的名称与选择值。
 export interface ModelOptionGroup {
   key: string
   name: string | null
@@ -130,25 +127,34 @@ function buildGroup(
   }
 }
 
-// Derive `provider/` prefix groups for the model selector's flat value list.
-//
-// Returns `null` (meaning "render the list as-is, ungrouped") when:
-//   - the option is not the model picker,
-//   - it is not a select,
-//   - the agent already shipped server-side groups (respected verbatim), or
-//   - grouping/stripping would add nothing: no value carries a "/", or there is
-//     a single provider with nothing floating AND no repeated display prefix to
-//     strip (a single provider whose rows DO repeat a prefix is still grouped so
-//     that prefix can be stripped — see the lone-provider branch below).
-//
-// Group MEMBERSHIP is by the VALUE's first-"/" segment (the stable model id, so
-// odd display names never fracture a group). The HEADER and the per-row labels
-// come from the DISPLAY NAME: when every row in a group repeats the same leading
-// `Provider/` (e.g. values `opencode/…` but names `OpenCode Zen/…`), that shared
-// segment becomes the header and is stripped from each row so it isn't shown
-// twice. When the names don't share a clean segment there's nothing redundant —
-// the header falls back to the value-id prefix and labels are left untouched.
-// Values are never rewritten; only display labels change.
+function catalogDisplayGroups(
+  options: SessionConfigSelectOptionInfo[]
+): ModelOptionGroup[] {
+  const groups = new Map<string, ModelOptionGroup>()
+  const ungrouped: ModelOptionGroup = {
+    key: "__all__",
+    name: null,
+    options: [],
+  }
+  for (const option of options) {
+    const name = option.displayGroup
+    if (!name) {
+      ungrouped.options.push(option)
+      continue
+    }
+    let group = groups.get(name)
+    if (!group) {
+      group = { key: `catalog:${name}`, name, options: [] }
+      groups.set(name, group)
+    }
+    group.options.push(option)
+  }
+  const result = Array.from(groups.values())
+  if (ungrouped.options.length) result.push(ungrouped)
+  return result
+}
+
+// 显式目录分组优先。旧目录继续按模型 ID 的 provider/ 前缀归组。
 export function deriveModelGroups(
   option: SessionConfigOptionInfo
 ): ModelOptionGroup[] | null {
@@ -156,6 +162,9 @@ export function deriveModelGroups(
   if (option.kind.type !== "select") return null
   const kind = option.kind
   if (kind.groups.length > 0) return null
+  if (kind.options.some((item) => item.displayGroup !== undefined)) {
+    return catalogDisplayGroups(kind.options)
+  }
 
   const prefixes = kind.options.map((opt) => prefixOf(opt.value))
   if (!prefixes.some((prefix) => prefix !== null)) return null
@@ -205,10 +214,7 @@ export function deriveModelGroups(
 // scrolling). Short lists (Claude's handful) keep the lightweight rendering.
 export const MODEL_LIST_VIRTUALIZE_THRESHOLD = 24
 
-// The grouped list to render in the searchable model picker: derived `provider/`
-// groups when applicable, else the agent's server-provided groups (preserved
-// verbatim), else a single headerless group for a flat list. Keeps the wide and
-// collapsed pickers consistent for every shape (incl. server-grouped lists).
+// 宽窗与窄窗共用目录分组、代理分组及平铺列表。
 export function modelListGroups(
   option: SessionConfigOptionInfo
 ): ModelOptionGroup[] {
@@ -251,6 +257,7 @@ export function filterModelGroups(
 // (non-null group name) or a selectable option. Headers carry no value; options
 // carry their full option plus the owning group key (for stable React keys).
 export type ModelOptionRow =
+  | { kind: "divider"; key: string }
   | { kind: "header"; key: string; name: string }
   | {
       kind: "option"
@@ -274,6 +281,8 @@ export function flattenModelGroups(
         key: `header:${group.key}`,
         name: group.name,
       })
+    } else if (rows.length > 0) {
+      rows.push({ kind: "divider", key: `divider:${group.key}` })
     }
     for (const option of group.options) {
       rows.push({

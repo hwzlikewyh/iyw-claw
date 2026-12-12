@@ -1,0 +1,54 @@
+name: Verify installer draft from release repository
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'hwzlikewyh/iyw-claw' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Verify the draft submission
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'hwzlikewyh/iyw-claw-installer'
+          $tag = 'v0.2.24'
+          $commit = '1e961aca90eb1b9682c0151211b375b5a96ffe7f'
+          $releaseId = 464804067
+          $assetId = 817609139
+          $name = 'YuanAssistant-Setup-windows.exe'
+          $hash = 'bb8e4641accfc3d5a472026b0cf5e17b1c724ac0e966be4fe806718df529b961'
+          $signer = 'E0F7DCA01BBA77A2DF1CB40A3B3459F37D4D4248'
+
+          $ref = gh api "repos/$repo/git/ref/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $ref.object.type -ne 'commit' -or $ref.object.sha -cne $commit) { throw 'Unexpected installer tag' }
+          $release = gh api "repos/$repo/releases/$releaseId" | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$release.draft -or $release.id -ne $releaseId -or $release.tag_name -cne $tag -or $release.target_commitish -cne $commit) { throw 'Unexpected draft release' }
+          $matches = @($release.assets | Where-Object { $_.name -ceq $name })
+          if ($matches.Count -ne 1) { throw 'Draft must contain exactly one matching EXE' }
+          $asset = $matches[0]
+          if ($asset.id -ne $assetId -or $asset.state -ne 'uploaded' -or $asset.digest -cne "sha256:$hash") { throw 'Draft asset changed' }
+
+          $directory = [IO.Directory]::CreateTempSubdirectory('iyw-review-')
+          $file = Join-Path $directory.FullName $name
+          try {
+            if ($PSVersionTable.PSVersion -lt [version]'7.4') { throw 'Binary redirection needs PowerShell 7.4 or later' }
+            gh api -H 'Accept: application/octet-stream' "repos/$repo/releases/assets/$assetId" > $file
+            if ($LASTEXITCODE -or (Get-Item -LiteralPath $file).Length -ne $asset.size) { throw 'Incomplete asset download' }
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash) { throw 'Installer SHA-256 differs from submission' }
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $signer -or !$signature.TimeStamperCertificate) { throw 'Publisher or timestamp verification failed' }
+            $version = (Get-Item -LiteralPath $file).VersionInfo
+            if ($version.FileVersion -ne $tag.Substring(1) -or $version.ProductVersion -ne $version.FileVersion) { throw 'Unexpected PE version' }
+            "Verified $tag at commit $commit, asset $assetId, SHA-256 $hash." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          } finally {
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+            $directory.Delete()
+          }

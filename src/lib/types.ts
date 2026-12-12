@@ -566,6 +566,8 @@ export interface ConfirmedConsumption {
 }
 
 export interface ConsumptionStage {
+  purpose?: string | null
+  display_name?: string | null
   request_id: string
   stage_key: string
   actual_points: string | null
@@ -1031,10 +1033,13 @@ export type AgentInputStrategy =
   | "deferred_next"
   | "safe_force_next"
 
+export type InputDelivery = "smart" | "queue" | "interrupt"
+
 export interface AgentInputPayload {
   blocks: PromptInputBlock[]
   display_text: string
   mode_id?: string | null
+  delivery?: InputDelivery
 }
 
 export interface AgentInputItem {
@@ -1171,6 +1176,7 @@ export interface SessionModeStateInfo {
 export interface SessionConfigSelectOptionInfo {
   value: string
   name: string
+  displayGroup?: string
   description?: string | null
   iconUrl?: string | null
   priceMultiplier?: number | null
@@ -1382,6 +1388,7 @@ export interface ToolCallImageWire {
 
 // ACP events pushed from Rust backend (discriminated by "type" field)
 export type AcpEvent =
+  | { type: "prompt_suggestion"; session_id: string; text: string | null }
   | {
       type: "runtime_tasks_changed"
       revision: number
@@ -1737,6 +1744,7 @@ export interface SessionActivitySnapshot {
   retry_attempt: number | null
   retry_max_attempts: number | null
   retry_reason: string | null
+  retry_at?: string | null
   processes: ProcessObservation[]
   sampled_at: string
 }

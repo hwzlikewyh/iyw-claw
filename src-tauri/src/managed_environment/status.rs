@@ -43,6 +43,7 @@ pub fn init_status_report() -> ManagedEnvironmentStatusReport {
             value
                 .components
                 .iter()
+                .filter(|component| component.component_id != "officecli")
                 .map(|component| component_status(&root, component))
                 .collect::<Vec<_>>()
         })
@@ -133,6 +134,8 @@ fn component_status(root: &Path, component: &ManagedComponent) -> ManagedCompone
 fn component_error(root: &Path, component: &ManagedComponent) -> Option<String> {
     const RECHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
     let check = || {
+        crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version)?;
+        crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT))?;
         if component.files.is_empty() {
             return Err("组件安装记录为空".to_string());
         }
@@ -168,17 +171,30 @@ pub(super) fn component_entrypoint(
     component: &ManagedComponent,
     name: &str,
 ) -> Result<PathBuf, String> {
-    let relative = component
-        .entrypoints
-        .get(name)
-        .ok_or_else(|| format!("缺少组件入口记录：{name}"))?;
+    crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version)?;
+    crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT))?;
+    let relative =
+        if cfg!(windows) && component.component_id == "node" && matches!(name, "npm" | "npx") {
+            let node = component
+                .entrypoints
+                .get("node")
+                .ok_or("缺少 Node.js 入口记录")?;
+            let directory = node.rsplit_once('/').map(|(directory, _)| directory);
+            directory.map_or_else(|| format!("{name}.cmd"), |dir| format!("{dir}/{name}.cmd"))
+        } else {
+            component
+                .entrypoints
+                .get(name)
+                .ok_or_else(|| format!("缺少组件入口记录：{name}"))?
+                .clone()
+        };
     let component_root = super::snapshot::component_path(root, &component.relative_path)
         .ok_or("组件目录缺失、不可读或不在受管目录内")?;
-    let candidate = managed_path(&component_root, relative).ok_or("组件入口路径无效")?;
+    let candidate = managed_path(&component_root, &relative).ok_or("组件入口路径无效")?;
     let record = component
         .files
         .iter()
-        .find(|file| file.path == *relative)
+        .find(|file| file.path == relative)
         .ok_or("组件入口缺少文件校验记录")?;
     super::verification::verify(&component_root, &candidate, record)
         .map_err(|error| format!("{name}：{error}"))?;

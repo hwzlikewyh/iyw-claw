@@ -13,13 +13,37 @@
 
 #[cfg(feature = "tauri-runtime")]
 pub mod desktop;
+#[cfg(all(feature = "tauri-runtime", target_os = "linux"))]
+mod linux_extracted;
+#[cfg(feature = "tauri-runtime")]
+pub mod manual;
+#[cfg(feature = "tauri-runtime")]
+mod manual_wait;
+#[cfg(feature = "tauri-runtime")]
+pub(crate) mod task_recovery;
+#[cfg(feature = "tauri-runtime")]
+mod recovery_store;
+#[cfg(feature = "tauri-runtime")]
+mod recovery_resume;
 #[cfg(feature = "tauri-runtime")]
 mod desktop_cache;
+#[cfg(feature = "tauri-runtime")]
+mod download_policy;
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+mod direct_payload;
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+mod direct_handoff;
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+mod direct_installer;
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+mod direct_trust;
 pub mod digest;
 pub mod install;
 pub mod offer;
 pub mod preferences;
+pub mod promotion;
 pub mod release;
+pub mod release_history;
 pub mod runtime;
 pub mod scheduler;
 #[cfg(feature = "tauri-runtime")]

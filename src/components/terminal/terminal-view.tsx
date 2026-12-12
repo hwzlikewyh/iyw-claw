@@ -9,6 +9,7 @@ import {
   terminalKill,
 } from "@/lib/api"
 import { createWriteQueue } from "@/lib/terminal/write-queue"
+import { toErrorMessage } from "@/lib/app-error"
 import { useZoomLevel, useTerminalFont } from "@/hooks/use-appearance"
 import { detectPlatform } from "@/hooks/use-platform"
 import type { TerminalEvent } from "@/lib/types"
@@ -142,6 +143,7 @@ interface TerminalViewProps {
   isActive: boolean
   isVisible: boolean
   onProcessExited?: (terminalId: string) => void
+  onProcessError?: (error: unknown) => void
   spawnProcess?: (terminalId: string) => Promise<void>
 }
 
@@ -153,6 +155,7 @@ export function TerminalView({
   isActive,
   isVisible,
   onProcessExited,
+  onProcessError,
   spawnProcess,
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -162,6 +165,7 @@ export function TerminalView({
   const isActiveRef = useRef(isActive)
   const isVisibleRef = useRef(isVisible)
   const onProcessExitedRef = useRef(onProcessExited)
+  const onProcessErrorRef = useRef(onProcessError)
   const { zoomLevel } = useZoomLevel()
   const { terminalFontStack, terminalFontSize, terminalLigatures } =
     useTerminalFont()
@@ -179,7 +183,8 @@ export function TerminalView({
 
   useEffect(() => {
     onProcessExitedRef.current = onProcessExited
-  }, [onProcessExited])
+    onProcessErrorRef.current = onProcessError
+  }, [onProcessExited, onProcessError])
 
   useEffect(() => {
     let cancelled = false
@@ -298,17 +303,43 @@ export function TerminalView({
         }
       )
 
+      // 订阅和启动可能一直未返回，视图资源从创建起就由本次挂载负责释放。
+      const listeners: (() => void)[] = []
+      let fitTimer: ReturnType<typeof setTimeout> | null = null
+      cleanup = () => {
+        cleanup = undefined
+        writeQueue.dispose()
+        if (resizeTimer) clearTimeout(resizeTimer)
+        if (fitTimer) clearTimeout(fitTimer)
+        themeObserver.disconnect()
+        onDataDisposable.dispose()
+        onResizeDisposable.dispose()
+        for (const stop of listeners) stop()
+        term.dispose()
+        if (termRef.current === term) {
+          fitAddonRef.current = null
+          termRef.current = null
+          ligaturesAddonRef.current = null
+          lastResizeRef.current = null
+        }
+      }
       // Subscribe to events BEFORE spawning so no initial output is lost
       const unlisten = await subscribe<TerminalEvent>(
         `terminal://output/${terminalId}`,
         (payload) => {
-          term.write(payload.data)
+          if (!cancelled) term.write(payload.data)
         }
       )
+      if (cancelled) {
+        unlisten()
+        return
+      }
+      listeners.push(unlisten)
 
       const unlistenExit = await subscribe<TerminalEvent>(
         `terminal://exit/${terminalId}`,
         () => {
+          if (cancelled) return
           // PTY is gone — stop the input pump (the reliable terminal-gone
           // signal; the queue's error-string match is only a fast-path).
           writeQueue.dispose()
@@ -318,39 +349,32 @@ export function TerminalView({
       )
 
       if (cancelled) {
-        writeQueue.dispose()
-        themeObserver.disconnect()
-        onDataDisposable.dispose()
-        onResizeDisposable.dispose()
-        unlisten()
         unlistenExit()
-        term.dispose()
         return
       }
+      listeners.push(unlistenExit)
 
       // Spawn the terminal AFTER subscribing to events
       try {
         if (spawnProcess) await spawnProcess(terminalId)
         else await terminalSpawn(workingDir, shell, initialCommand, terminalId)
+        if (cancelled) {
+          terminalKill(terminalId).catch(() => {})
+          return
+        }
       } catch (err) {
-        onProcessExitedRef.current?.(terminalId)
-        term.write(`\r\n\x1b[31m[Failed to start terminal: ${err}]\x1b[0m\r\n`)
+        writeQueue.dispose()
+        if (!cancelled) {
+          onProcessErrorRef.current?.(err)
+          term.write(
+            `\r\n\x1b[31m[Failed to start terminal: ${toErrorMessage(err)}]\x1b[0m\r\n`
+          )
+        }
       } finally {
         if (!cancelled) setLoading(false)
       }
 
-      // If unmounted while spawn was in flight, clean up the spawned PTY
-      if (cancelled) {
-        writeQueue.dispose()
-        terminalKill(terminalId).catch(() => {})
-        themeObserver.disconnect()
-        onDataDisposable.dispose()
-        onResizeDisposable.dispose()
-        unlisten()
-        unlistenExit()
-        term.dispose()
-        return
-      }
+      if (cancelled) return
 
       const fitIfReady = () => {
         const el = containerRef.current
@@ -366,34 +390,23 @@ export function TerminalView({
       })
 
       // Debounced fit on container resize while active
-      let fitTimer: ReturnType<typeof setTimeout> | null = null
       const resizeObserver = new ResizeObserver(() => {
         if (fitTimer) clearTimeout(fitTimer)
         fitTimer = setTimeout(() => {
           fitIfReady()
         }, 30)
       })
+      listeners.push(() => resizeObserver.disconnect())
       resizeObserver.observe(containerRef.current)
-
-      cleanup = () => {
-        writeQueue.dispose()
-        if (resizeTimer) clearTimeout(resizeTimer)
-        if (fitTimer) clearTimeout(fitTimer)
-        themeObserver.disconnect()
-        onDataDisposable.dispose()
-        onResizeDisposable.dispose()
-        unlisten()
-        unlistenExit()
-        resizeObserver.disconnect()
-        term.dispose()
-        fitAddonRef.current = null
-        termRef.current = null
-        ligaturesAddonRef.current = null
-        lastResizeRef.current = null
-      }
     }
 
-    init()
+    void init().catch((error: unknown) => {
+      cleanup?.()
+      if (cancelled) return
+      console.error("[terminal] initialization failed", { terminalId, error })
+      setLoading(false)
+      onProcessErrorRef.current?.(error)
+    })
 
     return () => {
       cancelled = true

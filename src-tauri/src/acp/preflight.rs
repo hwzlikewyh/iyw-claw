@@ -332,6 +332,7 @@ pub(crate) async fn enforce_minimum_node_version(
     environment: &BTreeMap<String, String>,
     required: &str,
 ) -> Result<(), String> {
+    crate::system_compatibility::require_macos(crate::system_compatibility::node_requirement_minimum(required))?;
     if let Some(node_path) = crate::acp::version_center::managed_tool_executable("node") {
         return enforce_node_binary_version(&node_path, environment, required).await;
     }

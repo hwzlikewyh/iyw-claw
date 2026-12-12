@@ -8,10 +8,7 @@ import {
   checkConnector,
   type ConnectorCheck,
 } from "@/lib/connector-auth"
-import { extractAppCommandError } from "@/lib/app-error"
-
-const message = (cause: unknown) =>
-  extractAppCommandError(cause)?.message || String(cause)
+import { toErrorMessage } from "@/lib/app-error"
 
 function useLifetime(terminal: string | null, transport: Transport) {
   const lease = useRef({
@@ -67,7 +64,7 @@ function useVerification({
         onChecked(value)
       }
     } catch (cause) {
-      if (lease.current.alive) setError(message(cause))
+      if (lease.current.alive) setError(toErrorMessage(cause))
     } finally {
       lease.current.running = false
       if (lease.current.alive) setChecking(false)
@@ -77,16 +74,19 @@ function useVerification({
     setView(null)
     setError("")
   }
-  const fail = (cause: unknown) => setError(message(cause))
+  const fail = (cause: unknown) => setError(toErrorMessage(cause))
   return { checking, view, error, verify, clear, fail }
 }
 
 export function useConnectorCLI(
   id: string,
-  onChecked: (value: ConnectorCheck) => void
+  onChecked: (value: ConnectorCheck) => void,
+  autoStart = false
 ) {
   const [transport] = useState(getTransport)
-  const [terminal, setTerminal] = useState<string | null>(null)
+  const [terminal, setTerminal] = useState<string | null>(() =>
+    autoStart ? `mcp-cli-${crypto.randomUUID()}` : null
+  )
   const lease = useLifetime(terminal, transport)
   const state = useVerification({ id, terminal, transport, onChecked, lease })
   const spawn = useCallback(

@@ -123,6 +123,7 @@ pub fn build_router(
         )
         .merge(handlers::computer_routes::routes())
         .route("/health", post(health_check))
+        .route("/inspect_request_host", post(handlers::network_diagnostics::inspect_request_host))
         .route(
             "/get_network_traffic",
             post(handlers::network_diagnostics::get_network_traffic),
@@ -417,6 +418,11 @@ pub fn build_router(
             post(handlers::agent_input::list_agent_inputs),
         )
         .route(
+            "/revise_agent_input",
+            post(handlers::agent_input::revise_agent_input)
+                .layer(DefaultBodyLimit::max(INLINE_IMAGE_PROMPT_MAX_BODY_BYTES)),
+        )
+        .route(
             "/delete_agent_input",
             post(handlers::agent_input::delete_agent_input),
         )
@@ -484,6 +490,7 @@ pub fn build_router(
             "/get_folder_conversation",
             post(handlers::conversations::get_folder_conversation),
         )
+        .route("/get_conversation_verifications", post(handlers::conversations::get_conversation_verifications))
         .route(
             "/get_conversation_context_primer",
             post(handlers::conversations::get_conversation_context_primer),
@@ -759,6 +766,10 @@ pub fn build_router(
             post(handlers::files::read_file_preview),
         )
         .route("/read_file_base64", post(handlers::files::read_file_base64))
+        .route(
+            "/prepare_conversation_file",
+            post(handlers::chat_image::prepare_conversation_file),
+        )
         .route(
             "/prepare_chat_image",
             post(handlers::chat_image::prepare_chat_image),
@@ -1039,6 +1050,10 @@ pub fn build_router(
         .route("/list_log_files", post(handlers::logging::list_log_files))
         .route("/read_log_file", post(handlers::logging::read_log_file))
         .route(
+            "/report_frontend_event",
+            post(handlers::logging::report_frontend_event),
+        )
+        .route(
             "/get_log_report_context",
             post(handlers::log_report::get_log_report_context),
         )
@@ -1169,6 +1184,8 @@ pub fn build_router(
             post(handlers::runtime_tasks::control),
         )
         .route("/acp_fork", post(handlers::acp::acp_fork))
+        .route("/list_permission_decisions", post(handlers::acp::list_permission_decisions))
+        .route("/resume_delegation", post(handlers::delegation::resume_delegation))
         .route("/acp_side_question", post(handlers::acp::acp_side_question))
         .route(
             "/acp_respond_permission",
@@ -1403,6 +1420,10 @@ pub fn build_router(
             post(handlers::skill_market::publish).layer(DefaultBodyLimit::disable()),
         )
         .route(
+            "/skill_market_check_publication",
+            post(handlers::skill_market::check_publication),
+        )
+        .route(
             "/skill_market_add_version",
             post(handlers::skill_market::add_version).layer(DefaultBodyLimit::disable()),
         )
@@ -1427,6 +1448,11 @@ pub fn build_router(
         .route("/plugin_app_catalog",post(handlers::plugin_apps::catalog))
         .route("/plugin_app_sync",post(handlers::plugin_apps::sync))
         .route("/plugin_app_launch",post(handlers::plugin_apps::launch))
+        .route("/plugin_app_draft",post(handlers::plugin_apps::draft))
+        .route(
+            "/plugin_openfilm_studio",
+            post(handlers::plugin_apps::open_studio),
+        )
         .route(
             "/plugin_app_message",
             post(handlers::plugin_apps::message).layer(DefaultBodyLimit::max(
@@ -1622,6 +1648,10 @@ pub fn build_router(
         .route(
             "/check_app_update",
             post(handlers::web_server::check_app_update),
+        )
+        .route(
+            "/get_app_release_history",
+            post(handlers::web_server::get_app_release_history),
         )
         .route(
             "/app_update_status",

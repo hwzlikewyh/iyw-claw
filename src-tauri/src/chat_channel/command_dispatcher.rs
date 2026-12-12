@@ -79,7 +79,7 @@ pub fn spawn_command_dispatcher(
 
         while let Some(cmd) = command_rx.recv().await {
             // Idempotency gate BEFORE any side effect.
-            if let Some(provider_id) = cmd.provider_message_id.as_deref() {
+            if let Some(provider_id) = cmd.provider_message_id.as_deref().filter(|_| !super::group_replies::applies(&cmd)) {
                 if !dedupe.check_and_insert(cmd.channel_id, provider_id) {
                     tracing::info!(
                         channel_id = cmd.channel_id,
@@ -91,6 +91,10 @@ pub fn spawn_command_dispatcher(
             manager
                 .record_inbound(cmd.channel_id, cmd.received_at)
                 .await;
+            if super::group_replies::receive_only(&db_conn, &cmd).await {
+                super::group_replies::record(&db_conn, &cmd).await;
+                continue;
+            }
 
             let target_label = cmd
                 .metadata
@@ -153,27 +157,34 @@ pub fn spawn_command_dispatcher(
             );
 
             // Log inbound command with the end-to-end trace id.
-            let _ = chat_channel_message_log_service::create_log_for_target(
-                &db_conn,
-                cmd.channel_id,
-                "inbound",
-                if cmd.attachments.is_empty() {
-                    "command_query"
-                } else {
-                    "attachment"
-                },
-                text,
-                "sent",
-                None,
-                Some(trace_id.clone()),
-                cmd.provider_message_id.clone(),
-                Some(target_id),
-            )
-            .await;
+            match chat_channel_message_log_service::log_inbound(&db_conn, &cmd, Some(target_id)).await {
+                Ok(false) => continue,
+                Ok(true) => {}
+                Err(error) => {
+                    tracing::error!(channel_id = cmd.channel_id, trace_id, error = %error,
+                        "[ChatChannel] failed to persist inbound message");
+                    if super::group_replies::applies(&cmd) {
+                        continue;
+                    }
+                }
+            }
 
             config.refresh_if_needed(&db_conn).await;
 
             if let Some(message) = super::task_progress::control(&cmd, &config.prefix).await {
+                send_dispatch_message(&db_conn, &manager, cmd.channel_id,
+                    super::command_response::DispatchMessage::Rich(message),
+                    cmd.target.clone(), Some(&trace_id)).await;
+                continue;
+            }
+
+            if let Some(message) = super::reply_routes::forward(
+                &cmd,
+                &route.target_id,
+                (&db_conn, &manager, &conn_mgr),
+            )
+            .await
+            {
                 send_dispatch_message(&db_conn, &manager, cmd.channel_id,
                     super::command_response::DispatchMessage::Rich(message),
                     cmd.target.clone(), Some(&trace_id)).await;

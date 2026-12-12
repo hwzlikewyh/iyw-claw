@@ -89,7 +89,7 @@ async fn persist(
         super::mcp_credentials::publish(session);
         publication.finish();
     } else {
-        crate::acp::model_gateway::update_credentials(None, None, false);
+        crate::acp::model_gateway::update_credentials(None, None, None);
         super::mcp_credentials::invalidate();
     }
     result
@@ -102,7 +102,8 @@ fn publish_gateway_credentials(session: &StoredSession) {
             .as_ref()
             .map(|token| token.access_token.as_str()),
         session.expires_at_ms,
-        !session.workspace_pending,
+        (!session.workspace_pending)
+            .then_some((session.session_id.as_str(), session.org_code.as_deref())),
     );
 }
 

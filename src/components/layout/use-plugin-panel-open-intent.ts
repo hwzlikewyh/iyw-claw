@@ -12,8 +12,12 @@ import {
 import { onNewConversationOpened } from "@/stores/tab-store"
 import { pluginPanelError } from "./use-plugin-panel-choices"
 import { usePluginMarketNavigation } from "./use-plugin-market-navigation"
-import { selectComposerPlugin } from "@/lib/plugin-composer-context"
+import {
+  deferComposerPlugin,
+  selectComposerPlugin,
+} from "@/lib/plugin-composer-context"
 import { usePluginPanelRegistry } from "@/stores/plugin-panel-registry"
+import { OPENFILM_STUDIO_APP_KEY } from "@/lib/plugin-panel"
 
 interface OpenIntent {
   tabId: string
@@ -33,7 +37,7 @@ export function usePluginPanelOpenIntent(options: Options) {
   const workspace = usePluginWorkspace(tabId)
   const route = useWorkbenchRoute()
   const navigation = usePluginMarketNavigation()
-  const { isOpen, openTab } = useAuxPanelContext()
+  const { setActiveTab, setOpen } = useAuxPanelContext()
   const pending = useRef<OpenIntent | null>(null)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState("")
@@ -48,10 +52,27 @@ export function usePluginPanelOpenIntent(options: Options) {
     setRevision,
     transport: options.transport,
   })
-  useHiddenIntentCancellation({ isOpen, pending, setBusy })
-
   const open = async (app: PluginPanelChoice) => {
     if (!tabId || pending.current) return
+    if (!options.conversationId && app.appKey !== OPENFILM_STUDIO_APP_KEY) {
+      deferComposerPlugin(tabId, app)
+      route.openConversations()
+      setActiveTab("home")
+      setOpen(false)
+      return
+    }
+    if (!options.conversationId) {
+      deferComposerPlugin(tabId, app)
+      route.openConversations()
+      setActiveTab("home")
+      setOpen(false)
+      const transport = getTransport()
+      const current = () =>
+        getTransport() === transport &&
+        useTabStore.getState().activeTabId === tabId
+      await latest.current.options.open(app, current)
+      return
+    }
     selectComposerPlugin(tabId, app)
     const request: OpenIntent = {
       tabId,
@@ -78,17 +99,21 @@ export function usePluginPanelOpenIntent(options: Options) {
   useApplicationOpenRequest(async (app) => {
     route.openConversations()
     if (tabId) selectComposerPlugin(tabId, app)
-    const existing = usePluginPanelRegistry.getState().panels.find(
-      (entry) =>
-        entry.conversationId === options.conversationId &&
-        entry.pluginSlug === app.pluginSlug &&
-        entry.appKey === app.appKey
-    )
+    const existing = usePluginPanelRegistry
+      .getState()
+      .panels.find(
+        (entry) =>
+          entry.conversationId === options.conversationId &&
+          entry.pluginSlug === app.pluginSlug &&
+          entry.appKey === app.appKey
+      )
     if (existing) {
-      openTab(`app:${existing.id}`)
+      setActiveTab(`app:${existing.id}`)
+      setOpen(false)
       return
     }
-    openTab("home")
+    setActiveTab("home")
+    setOpen(false)
     return open(app)
   })
   return { open, busy: busy || workspace.busy, error: error || workspace.error }
@@ -108,30 +133,6 @@ function useApplicationOpenRequest(
       }),
     []
   )
-}
-
-function useHiddenIntentCancellation({
-  isOpen,
-  pending: pendingRef,
-  setBusy,
-}: {
-  isOpen: boolean
-  pending: { current: OpenIntent | null }
-  setBusy: (value: boolean) => void
-}) {
-  useEffect(() => {
-    if (
-      isOpen ||
-      !pendingRef.current ||
-      pendingRef.current.phase === "preparing"
-    )
-      return
-    pendingRef.current = null
-    const timer = setTimeout(() => {
-      if (!pendingRef.current) setBusy(false)
-    }, 0)
-    return () => clearTimeout(timer)
-  }, [isOpen, pendingRef, setBusy])
 }
 
 function useAdvanceIntent(input: {

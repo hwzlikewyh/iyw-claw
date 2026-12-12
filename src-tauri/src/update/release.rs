@@ -37,6 +37,14 @@ impl CheckReason {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ReleaseExtensions {
+    #[serde(default, alias = "minOsVersion")]
+    pub min_os_version: String,
+    #[serde(default, deserialize_with = "deserialize_artifact_limit")]
+    pub max_artifact_bytes: Option<u64>,
+    #[serde(default)]
+    pub app_payload: Option<DirectArtifact>,
+    #[serde(default)]
+    pub bootstrapper: Option<DirectArtifact>,
     #[serde(default, alias = "releaseId")]
     pub release_id: Option<String>,
     #[serde(default)]
@@ -51,6 +59,27 @@ pub struct ReleaseExtensions {
     pub size: Option<u64>,
     #[serde(default)]
     pub sha256: Option<String>,
+}
+
+fn deserialize_artifact_limit<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    u64::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DirectArtifact {
+    pub schema_version: u8,
+    pub package_kind: String,
+    pub artifact_id: String,
+    pub release_id: String,
+    pub target: String,
+    pub arch: String,
+    pub url: String,
+    pub signature: String,
+    pub size: u64,
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -107,8 +136,10 @@ pub fn endpoint(preferences: &UpdatePreferences, reason: CheckReason) -> String 
         "{{target}}"
     };
     format!(
-        "{}/app-updates/v1/tauri/check/{target}/{{{{arch}}}}/{{{{current_version}}}}?product=iyw-claw&runtime=desktop&channel={}&reason={}",
+        "{}/app-updates/v1/tauri/check/{target}/{{{{arch}}}}/{{{{current_version}}}}?product={}&runtime=desktop&brandId={}&channel={}&reason={}",
         configured_base_url(),
+        crate::brand::PRODUCT,
+        crate::brand::id(),
         preferences.channel.as_str(),
         reason.as_str()
     )
@@ -143,6 +174,10 @@ pub fn desktop_updater(
             &request.preferences.installation_id,
         )
         .map_err(updater_error)?;
+    if let Some(version) = crate::system_compatibility::current_version()
+        .map_err(|error| AppCommandError::configuration_invalid(&error))? {
+        builder = builder.header("X-IYW-OS-Version", version).map_err(updater_error)?;
+    }
     if let Some(access_token) = request.access_token {
         builder = builder
             .header("token", access_token)
@@ -157,6 +192,11 @@ pub fn desktop_updater(
     let builder = windows::retain_install_root(builder)?;
     builder
         .timeout(Duration::from_secs(20))
+        .configure_client(|client| {
+            client
+                .connect_timeout(super::download_policy::CONNECT_TIMEOUT)
+                .read_timeout(super::download_policy::READ_TIMEOUT)
+        })
         .build()
         .map_err(updater_error)
 }
@@ -166,7 +206,7 @@ pub async fn check_desktop_update(
     request: &DesktopUpdateRequest<'_>,
     reason: CheckReason,
 ) -> Result<Option<(AppUpdateInfo, Update)>, AppCommandError> {
-    let Some(update) = desktop_updater(request, reason)?
+    let Some(mut update) = desktop_updater(request, reason)?
         .check()
         .await
         .map_err(updater_error)?
@@ -174,7 +214,12 @@ pub async fn check_desktop_update(
         return Ok(None);
     };
     let extensions = validated_extensions(&update, request.preferences)?;
-    let info = update_info(&update, &extensions, request.preferences.channel);
+    // SDK 将检查与下载的 timeout 分开保存；大包显式使用独立总时限。
+    update.timeout = Some(super::download_policy::TOTAL_TIMEOUT);
+    #[cfg(target_os = "windows")]
+    let update = super::direct_payload::select(update, &extensions)
+        .map_err(|error| AppCommandError::configuration_invalid(error))?;
+    let info = update_info(&update, &self::extensions(&update)?, request.preferences.channel);
     Ok(Some((info, update)))
 }
 
@@ -192,9 +237,14 @@ fn validated_extensions(
     preferences: &UpdatePreferences,
 ) -> Result<ReleaseExtensions, AppCommandError> {
     let extensions = extensions(update)?;
+    crate::system_compatibility::require_macos(&extensions.min_os_version)
+        .map_err(|error| AppCommandError::configuration_invalid(&error))?;
+    super::download_policy::validate_release(&extensions)
+        .map_err(AppCommandError::configuration_invalid)?;
     if extensions
         .channel
-        .is_some_and(|value| value != preferences.channel)
+        .is_some_and(|value| !super::promotion::accepts_channel(
+            preferences, value.as_str(), extensions.release_id.as_deref()))
     {
         return Err(AppCommandError::configuration_invalid(
             "Application update channel does not match the request",

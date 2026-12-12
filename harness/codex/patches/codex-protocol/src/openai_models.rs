@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use chrono::DateTime;
 use chrono::Utc;
+use codex_utils_cached_str::CodexCachedStr;
 use schemars::JsonSchema;
 use schemars::r#gen::SchemaGenerator;
 use schemars::schema::InstanceType;
@@ -41,6 +42,11 @@ mod memento_v2;
 pub use memento_v2::ContextManagementToolMessages;
 pub use memento_v2::HistoryToolMessages;
 pub use memento_v2::NotesToolMessages;
+mod plugins;
+pub use plugins::GenericPluginMessages;
+pub use plugins::PluginMessages;
+pub use plugins::PluginRecommendationMessages;
+pub use plugins::SelectedPluginMessages;
 #[path = "openai_models/guardian.rs"]
 mod guardian;
 pub use guardian::GuardianModelPolicy;
@@ -53,7 +59,9 @@ mod guardian_v2;
 #[path = "openai_models/reasoning_effort.rs"]
 mod reasoning_effort;
 
+pub use access_programs::DaybreakAvailability;
 pub use access_programs::ModelAccessPrograms;
+pub use access_programs::SavedDaybreakChoice;
 pub use guardian_v2::AsyncClassifierMode;
 pub use guardian_v2::GuardianV2ModelConfig;
 pub use guardian_v2::GuardianV2TranscriptModelConfig;
@@ -513,6 +521,10 @@ pub struct ModelInfo {
     /// Reasoning effort used for multi-agent work when the user selects Ultra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_reasoning_effort: Option<ReasoningEffort>,
+    /// Whether native multi-agent tools follow the model's tool mode instead of staying direct-only.
+    /// When absent, preserve the runtime's `multi_agent_v2.non_code_mode_only` setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi_agent_tools_in_code_mode: Option<bool>,
 }
 
 /// Where model metadata was obtained during local catalog resolution.
@@ -580,20 +592,23 @@ impl ModelInfo {
 /// retained for model catalog compatibility.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct ModelMessages {
-    /// Optional model-owned Apps wording, transported without runtime interpretation.
+    /// Model-owned Apps usage guidance, subject to existing Apps availability and authorization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps: Option<AppsMessages>,
+    /// Model-owned plugin wording; runtime capability facts and eligibility remain client-owned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugins: Option<PluginMessages>,
     /// Developer guidance after a content-filter block. Missing, null, blank, or values over
     /// 512 UTF-8 bytes use the bundled guidance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content_filter_guidance: Option<String>,
+    pub content_filter_guidance: Option<CodexCachedStr>,
     /// Additional developer instructions for persistent mode. Missing or null uses the built-in
     /// instructions; an empty string disables them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub persistent_instructions: Option<String>,
+    pub persistent_instructions: Option<CodexCachedStr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolMessages>,
-    pub instructions_template: Option<String>,
+    pub instructions_template: Option<CodexCachedStr>,
     pub approvals: Option<ApprovalMessages>,
     pub collaboration_modes: Option<CollaborationModeMessages>,
     pub auto_review: Option<AutoReviewMessages>,
@@ -608,13 +623,13 @@ pub struct ModelMessages {
     pub confirmation_policies: Option<ConfirmationPolicies>,
 }
 
-/// Optional Apps wording from the model catalog, preserved for future runtime consumption.
+/// Literal model-owned Apps guidance inside the existing developer fragment markers.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct AppsMessages {
-    /// Missing and null deserialize as `None`; all strings preserve their exact bytes.
-    /// Rendering, size limits, and empty-string behavior are defined by consumers.
+    /// Missing/null uses bundled guidance; empty clears it. Whitespace-only or more than
+    /// 800 UTF-8 bytes falls back to bundled guidance. Other values preserve exact bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage_instructions: Option<String>,
+    pub usage_instructions: Option<CodexCachedStr>,
 }
 
 /// Model-owned confirmation-policy Markdown, forwarded unchanged to actor tools.
@@ -622,11 +637,14 @@ pub struct AppsMessages {
 pub struct ConfirmationPolicies {
     /// Replacement Markdown for the Browser Use confirmation-policy document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub browser_use: Option<String>,
+    pub browser_use: Option<CodexCachedStr>,
     /// Replacement Markdown for the native Computer Use confirmation policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub computer_use: Option<String>,
+    pub computer_use: Option<CodexCachedStr>,
 }
+
+/// Catalog selectors and the model-owned description prefixes they apply.
+pub type ToolDescriptionPrefixes = std::collections::BTreeMap<CodexCachedStr, CodexCachedStr>;
 
 /// Model-owned tool messages and description prefixes.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
@@ -645,13 +663,16 @@ pub struct ToolMessages {
     pub incremental_tools: Option<IncrementalToolMessages>,
     /// Prefixes for individual functions in the `functions` namespace, keyed by unqualified name.
     /// Applies to direct declarations, Code Mode, and tool search, including custom tools.
-    /// Values are trimmed; empty values and unavailable functions add nothing. The trimmed
-    /// values for available functions plus separating blank lines must fit in 256 UTF-8 bytes
-    /// in total. This bounds the added text, not the complete definition or its token count.
+    /// Only available functions are annotated. All configured prefixes share the
+    /// `description_prefix_budget_bytes` limit with indirect namespace guidance.
     /// Other namespaces are never affected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub functions_namespace_functions_description_prefixes:
-        Option<std::collections::BTreeMap<String, String>>,
+    pub functions_namespace_functions_description_prefixes: Option<ToolDescriptionPrefixes>,
+    /// Maximum total UTF-8 bytes of trimmed prefix values in this model's catalog entry.
+    /// Defaults to 512. Each configured dictionary entry counts once, including unused
+    /// selectors. Keys, paragraph separators, and rendered copies are excluded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_prefix_budget_bytes: Option<usize>,
     /// Optional guidance for indirectly presented tools; missing or empty adds no prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub indirect_description_prefixes: Option<IndirectDescriptionPrefixes>,
@@ -672,13 +693,18 @@ pub struct ToolMessages {
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct IndirectDescriptionPrefixes {
     /// Exact rendered namespaces, including `functions` for plain tools.
-    /// Overlap with an MCP server prefix is allowed only when the trimmed values match.
+    /// Overlapping selectors must have the same trimmed value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub namespaces: Option<std::collections::BTreeMap<String, String>>,
+    pub namespaces: Option<ToolDescriptionPrefixes>,
+    /// Exact rendered namespaces of registered built-in tools, including `functions` for plain tools.
+    /// Adds guidance once to the namespace header, including a header shared with client tools.
+    /// Flat listings have no header and omit this selector. External-only namespaces are ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin_tool_namespaces: Option<ToolDescriptionPrefixes>,
     /// Configured MCP server names, before callable namespace normalization.
     /// Each prefix applies to all namespaces exposed by that server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_servers: Option<std::collections::BTreeMap<String, String>>,
+    pub mcp_servers: Option<ToolDescriptionPrefixes>,
 }
 
 /// Model-owned messages for a built-in tool.
@@ -687,7 +713,7 @@ pub struct ToolMessage {
     /// Missing or null uses the built-in description; an empty string suppresses its static
     /// text without disabling the tool. Tool-owned runtime guidance is retained.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
+    pub description: Option<CodexCachedStr>,
     /// Complete JSON Schema encoded as a string. Consumed by Multi-Agent V2 tools, Code Mode wait,
     /// request_user_input_async (the send_user_message_async catalog key), MCP resource helpers,
     /// and Memento V2 tools.
@@ -697,7 +723,7 @@ pub struct ToolMessage {
     /// Overrides must declare harness-encrypted properties so their annotations can be retained.
     /// Argument handling is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parameters: Option<String>,
+    pub parameters: Option<CodexCachedStr>,
 }
 
 /// Model-owned descriptions and parameters for Multi-Agent V2 tools, independent of their namespace.
@@ -716,6 +742,8 @@ pub struct MultiAgentToolMessages {
     pub wait_agent: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupt_agent: Option<ToolMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_agent: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list_agents: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -747,6 +775,7 @@ impl MultiAgentToolMessages {
             "followup_task" => &self.followup_task,
             "wait_agent" => &self.wait_agent,
             "interrupt_agent" => &self.interrupt_agent,
+            "stop_agent" => &self.stop_agent,
             "list_agents" => &self.list_agents,
             "create_channel" => &self.create_channel,
             "get_channels" => &self.get_channels,
@@ -788,12 +817,12 @@ pub struct CodeModeToolMessages {
     /// Literal guidance appended when deferred nested tools exist.
     /// Missing or null uses bundled text; an empty string omits the section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deferred_nested_tools_guidance: Option<String>,
+    pub deferred_nested_tools_guidance: Option<CodexCachedStr>,
     /// Literal shared TypeScript definitions, emitted when Code Mode Only exposes MCP results.
     /// Missing or null uses bundled definitions; an empty string omits the section.
     /// Custom definitions must remain compatible with the generated tool declarations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mcp_typescript_preamble: Option<String>,
+    pub mcp_typescript_preamble: Option<CodexCachedStr>,
 }
 
 /// Model-owned defaults for the context-window token-budget feature.
@@ -804,28 +833,28 @@ pub struct ModelTokenBudgetConfig {
     #[serde(default)]
     pub use_history_notes_extension: bool,
     pub reminder_threshold_tokens: i64,
-    pub reminder_message_template: String,
-    pub guidance_message: String,
-    pub auto_compact_fallback_prompt: String,
+    pub reminder_message_template: CodexCachedStr,
+    pub guidance_message: CodexCachedStr,
+    pub auto_compact_fallback_prompt: CodexCachedStr,
     pub auto_compact_fallback_buffer_tokens: i64,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct ApprovalMessages {
-    pub on_request: Option<String>,
-    pub on_request_auto_review: Option<String>,
-    pub never: Option<String>,
-    pub unless_trusted: Option<String>,
+    pub on_request: Option<CodexCachedStr>,
+    pub on_request_auto_review: Option<CodexCachedStr>,
+    pub never: Option<CodexCachedStr>,
+    pub unless_trusted: Option<CodexCachedStr>,
     /// Optional replacement heading for the request_permissions tool instructions.
     #[serde(
         default,
         alias = "request_permissions_tool",
         skip_serializing_if = "Option::is_none"
     )]
-    pub request_permissions: Option<String>,
+    pub request_permissions: Option<CodexCachedStr>,
     /// Optional introduction to the harness-owned automatic escalation review policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_review_suffix: Option<String>,
+    pub auto_review_suffix: Option<CodexCachedStr>,
     /// Optional catalog templates for harness-owned granular approval facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granular: Option<GranularApprovalMessages>,
@@ -838,64 +867,69 @@ pub struct GranularApprovalMessages {
     /// Rendering contract: at most 500 UTF-8 bytes with exactly one `{{ policy }}` marker.
     /// Consumers must use bundled text for missing, null, empty, invalid, or oversized templates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intro: Option<String>,
+    pub intro: Option<CodexCachedStr>,
     /// Presentation around `{{ categories }}`, including the fixed prompted-bucket label.
     /// Uses the same byte limit and fallback rules as `intro`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompted_categories: Option<String>,
+    pub prompted_categories: Option<CodexCachedStr>,
     /// Presentation around `{{ categories }}`, including the fixed rejected-bucket label.
     /// Uses the same byte limit and fallback rules as `intro`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rejected_categories: Option<String>,
+    pub rejected_categories: Option<CodexCachedStr>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct CollaborationModeMessages {
-    pub default: Option<String>,
-    pub plan: Option<String>,
+    /// Optional guidance for Default before the first Plan turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<CodexCachedStr>,
+    pub default: Option<CodexCachedStr>,
+    pub plan: Option<CodexCachedStr>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct AutoReviewMessages {
-    pub policy: Option<String>,
-    pub policy_template: Option<String>,
+    pub policy: Option<CodexCachedStr>,
+    pub policy_template: Option<CodexCachedStr>,
     /// Extra developer policy for `node_repl` and `cua_repl` reviews.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_repl_policy: Option<String>,
-    pub rejection_instructions: Option<String>,
-    pub timeout_instructions: Option<String>,
+    pub node_repl_policy: Option<CodexCachedStr>,
+    pub rejection_instructions: Option<CodexCachedStr>,
+    pub timeout_instructions: Option<CodexCachedStr>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct PermissionMessages {
-    pub danger_full_access: Option<String>,
-    pub workspace_write: Option<String>,
-    pub read_only: Option<String>,
+    pub danger_full_access: Option<CodexCachedStr>,
+    pub workspace_write: Option<CodexCachedStr>,
+    pub read_only: Option<CodexCachedStr>,
     /// Supports `{{ approved_prefixes }}`. Missing or null uses the bundled text;
     /// an empty string suppresses the approved-prefix section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_prefixes: Option<String>,
+    pub approved_prefixes: Option<CodexCachedStr>,
     /// Optional plain heading for the separate saved-command-prefix notification.
     /// The harness formats the prefix list and falls back to its bundled heading for invalid text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_command_prefix_saved: Option<String>,
+    pub approved_command_prefix_saved: Option<CodexCachedStr>,
     /// Single writable-root sentence with exactly one `{{ roots }}` placeholder.
-    /// Missing, null, empty, invalid, or oversized templates use the bundled sentence.
+    /// An empty string suppresses the sentence. Missing, null, invalid, or oversized
+    /// templates use the bundled sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writable_root: Option<String>,
+    pub writable_root: Option<CodexCachedStr>,
     /// Multiple writable-roots sentence with exactly one `{{ roots }}` placeholder.
-    /// Missing, null, empty, invalid, or oversized templates use the bundled sentence.
+    /// An empty string suppresses the sentence. Missing, null, invalid, or oversized
+    /// templates use the bundled sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writable_roots: Option<String>,
+    pub writable_roots: Option<CodexCachedStr>,
     /// Optional presentation before the harness-owned omission and no-bypass warning.
     /// Empty, invalid, or oversized text uses the bundled warning without a lead-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omitted_paths: Option<String>,
+    pub omitted_paths: Option<CodexCachedStr>,
     /// Presentation with exactly one `{{ denied_reads }}` placeholder for the
     /// harness-owned denial explanation, no-escalation rule, and path/glob list.
     /// Empty, invalid, or oversized templates use the bundled presentation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub denied_reads: Option<String>,
+    pub denied_reads: Option<CodexCachedStr>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
@@ -906,17 +940,17 @@ pub struct MultiAgentMessages {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct MultiAgentRoleMessages {
-    pub root: Option<String>,
-    pub subagent: Option<String>,
+    pub root: Option<CodexCachedStr>,
+    pub subagent: Option<CodexCachedStr>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct MultiAgentModeMessages {
-    pub explicit: Option<String>,
+    pub explicit: Option<CodexCachedStr>,
     /// Ultra-only mode instructions. Missing or null uses the built-in proactive hint;
     /// an empty string suppresses the mode message. `hint_text` takes precedence.
-    pub proactive: Option<String>,
-    pub hint_text: Option<String>,
+    pub proactive: Option<CodexCachedStr>,
+    pub hint_text: Option<CodexCachedStr>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
@@ -972,13 +1006,13 @@ pub struct ModelsResponse {
 struct ModelInfoWithLegacyBaseInstructionsRef<'a> {
     #[serde(flatten)]
     model: &'a ModelInfo,
-    base_instructions: String,
+    base_instructions: &'a str,
 }
 
 #[derive(Deserialize)]
 struct ModelInfoWithLegacyBaseInstructions {
     #[serde(default)]
-    base_instructions: Option<String>,
+    base_instructions: Option<CodexCachedStr>,
     #[serde(flatten)]
     model: ModelInfo,
 }
@@ -1002,13 +1036,13 @@ where
                 .as_ref()
                 .and_then(|messages| messages.instructions_template.as_deref())
             {
-                template.to_owned()
+                template
             } else {
                 warn!(
                     model = %model.slug,
                     "Model has no instruction template; returning empty instructions."
                 );
-                String::new()
+                ""
             };
             ModelInfoWithLegacyBaseInstructionsRef {
                 model,

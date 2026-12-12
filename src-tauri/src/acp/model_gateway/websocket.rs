@@ -30,6 +30,7 @@ pub(super) async fn upgrade(
     (socket, headers, target): (WebSocketUpgrade, HeaderMap, String),
     (path, token, permit): (String, String, OwnedSemaphorePermit),
 ) -> Result<Response, GatewayError> {
+    let scope = super::auth::scope(&token)?;
     let socket_permit = runtime
         .sockets
         .clone()
@@ -37,6 +38,7 @@ pub(super) async fn upgrade(
         .map_err(|_| GatewayError::unavailable("Local model WebSocket capacity reached"))?;
     let request = handshake(&target, &headers, &token)?;
     let result = open_cloud(request).await;
+    scope.check(&token)?;
     let (upstream, response) = match result {
         Ok(result) => result,
         Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
@@ -67,7 +69,7 @@ pub(super) async fn upgrade(
             bridge(
                 runtime,
                 (client, upstream),
-                (path, token, (permit, socket_permit)),
+                (path, token, scope, (permit, socket_permit)),
             )
         })
         .into_response())
@@ -135,14 +137,19 @@ type Remote =
 async fn bridge(
     runtime: Arc<Runtime>,
     (client, upstream): (axum::extract::ws::WebSocket, Remote),
-    (path, token, permit): (String, String, (OwnedSemaphorePermit, OwnedSemaphorePermit)),
+    (path, token, scope, permit): (
+        String,
+        String,
+        super::auth::AccountScope,
+        (OwnedSemaphorePermit, OwnedSemaphorePermit),
+    ),
 ) {
     let _permit = permit;
     let (remote_send, remote_read) = upstream.split();
     let (client_send, client_read) = client.split();
     tokio::select! {
         _ = runtime.shutdown.cancelled() => {},
-        result = client_to_cloud(&runtime, (client_read, remote_send), (&path, &token)) => {
+        result = client_to_cloud(&runtime, (client_read, remote_send), (&path, &token, scope)) => {
             if let Err(error) = result {
                 tracing::warn!(target: "model_gateway", code = error.code, stage = "websocket_prepare", "local image preparation failed; socket closed");
             }
@@ -157,10 +164,10 @@ async fn client_to_cloud(
         SplitStream<axum::extract::ws::WebSocket>,
         SplitSink<Remote, UpstreamMessage>,
     ),
-    context: (&str, &str),
+    context: (&str, &str, super::auth::AccountScope),
 ) -> Result<(), GatewayError> {
     while let Some(Ok(message)) = client.next().await {
-        super::auth::check(context.1)?;
+        context.2.check(context.1)?;
         let closing = matches!(message, Message::Close(_));
         let mapped = match message {
             Message::Text(text) => UpstreamMessage::Text(
@@ -178,6 +185,7 @@ async fn client_to_cloud(
                 }
             })),
         };
+        context.2.check(context.1)?;
         if remote.send(mapped).await.is_err() || closing {
             break;
         }
@@ -213,14 +221,18 @@ async fn cloud_to_client(
 async fn prepare_text(
     runtime: &Arc<Runtime>,
     bytes: &[u8],
-    context: (&str, &str),
+    context: (&str, &str, super::auth::AccountScope),
 ) -> Result<String, GatewayError> {
     let body = Spool::memory(Bytes::copy_from_slice(bytes))?;
     let output = tokio::time::timeout(
         super::limits::PREPARE_TIMEOUT,
         rewrite::prepare(runtime, body, context),
-    ).await.map_err(|_| GatewayError::unavailable("Image preparation exceeded the request time budget"))??;
-    super::auth::check(context.1)?;
+    )
+    .await
+    .map_err(|_| {
+        GatewayError::unavailable("Image preparation exceeded the request time budget")
+    })??;
+    context.2.check(context.1)?;
     let Output::Request(body) = output else {
         return Err(GatewayError::input("Invalid model WebSocket request"));
     };

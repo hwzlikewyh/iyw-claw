@@ -1,4 +1,4 @@
-name: Staged Windows Signing Test
+name: Signed Windows Release Rebuild
 
 on:
   workflow_dispatch:
@@ -16,13 +16,33 @@ on:
         description: "Reuse staging from this run; version and source commit must match"
         required: false
         type: string
+      staging_asset_id:
+        description: "Release asset ID of the same-version staging ZIP; skips the expired build artifact"
+        required: false
+        type: string
       staging_archive_sha256:
         description: "Optional verified staging ZIP SHA-256 for signer cache reuse"
         required: false
         type: string
+      signed_artifact_id:
+        description: "Action artifact ID holding an already signed same-version installer; skips re-signing and only publishes payload/bootstrapper"
+        required: false
+        type: string
+      signed_artifact_sha256:
+        description: "Expected SHA-256 of the signed artifact ZIP"
+        required: false
+        type: string
+      signed_run_id:
+        description: "Run ID owning the signed installer artifact (fallback when the artifact API is restricted)"
+        required: false
+        type: string
+      assets_only:
+        description: "Set to 1 to only upload finished payload/bootstrapper assets from local build output"
+        required: false
+        type: string
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 concurrency:
@@ -36,7 +56,7 @@ env:
 
 jobs:
   build-staging:
-    if: ${{ inputs.staging_run_id == '' }}
+    if: ${{ inputs.assets_only != '1' && inputs.staging_run_id == '' && inputs.staging_asset_id == '' && inputs.signed_artifact_id == '' }}
     name: Build unsigned Windows staging input
     runs-on: windows-2022
     timeout-minutes: 120
@@ -196,7 +216,7 @@ jobs:
   finalize-signing:
     name: Sign staged Windows bundle with SafeNet
     needs: build-staging
-    if: ${{ !cancelled() && (needs.build-staging.result == 'success' || (needs.build-staging.result == 'skipped' && inputs.staging_run_id != '')) }}
+    if: ${{ !cancelled() && (needs.build-staging.result == 'success' || (needs.build-staging.result == 'skipped' && (inputs.staging_run_id != '' || inputs.staging_asset_id != '' || inputs.signed_artifact_id != '' || inputs.assets_only == '1'))) }}
     runs-on: [self-hosted, Windows, X64, iyw-signing]
     timeout-minutes: 120
     env:
@@ -220,6 +240,35 @@ jobs:
           clean: false
           fetch-depth: 1
 
+      - name: Checkout signing compatibility scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .signing-tools
+          sparse-checkout: |
+            src-tauri/native-share/windows
+            src-tauri/scripts
+            .release-tools
+            .github
+            .signing-tools
+
+      - name: Apply signing compatibility scripts
+        shell: pwsh
+        run: |
+          Copy-Item -LiteralPath .signing-tools/src-tauri/native-share/windows/certificate-subject.ps1 -Destination src-tauri/native-share/windows/certificate-subject.ps1 -Force
+          Copy-Item -LiteralPath .signing-tools/src-tauri/scripts/finalize-staged-windows.mjs -Destination src-tauri/scripts/finalize-staged-windows.mjs -Force
+          Copy-Item -LiteralPath .signing-tools/src-tauri/scripts/native-share-main-identity.mjs -Destination src-tauri/scripts/native-share-main-identity.mjs -Force
+          Copy-Item -LiteralPath .signing-tools/src-tauri/native-share/windows/prepare-main-manifest.ps1 -Destination src-tauri/native-share/windows/prepare-main-manifest.ps1 -Force
+          # 发布工具的 payload 打包脚本位于 .release-tools/src-tauri，按仓库内路径补齐。
+          foreach ($file in @('windows-payload.mjs', 'windows-payload-zip.ps1', 'verify-payload-inputs.ps1')) {
+            # 发布工具的 payload 脚本位于 .release-tools/src-tauri，路径与仓库内 scripts 目录不同。
+            $source = Join-Path '.signing-tools/.release-tools/src-tauri' $file
+            if (!(Test-Path -LiteralPath $source -PathType Leaf)) { $source = Join-Path '.signing-tools/src-tauri/scripts' $file }
+            if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "payload script is missing: $file" }
+            Copy-Item -LiteralPath $source -Destination (Join-Path 'src-tauri/scripts' $file) -Force
+          }
+          Write-Host "payload packager: $((Test-Path -LiteralPath 'src-tauri/scripts/windows-payload.mjs'))"
+
       - uses: pnpm/action-setup@v4
         with:
           run_install: false
@@ -236,7 +285,55 @@ jobs:
         shell: pwsh
         run: node scripts/set-version.mjs "$env:TEST_VERSION"
 
+      - name: Reuse already signed installer
+        if: inputs.signed_artifact_id != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SIGNED_ARTIFACT_ID: ${{ inputs.signed_artifact_id }}
+          SIGNED_ARTIFACT_SHA256: ${{ inputs.signed_artifact_sha256 }}
+          SIGNED_RUN_ID: ${{ inputs.signed_run_id }}
+          SIGNED_INSTALLER_DIR: ${{ runner.temp }}\iyw-signed-installer
+          IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
+        run: |
+          if ($env:SIGNED_ARTIFACT_ID -notmatch '^\d+$') { throw 'signed artifact ID must be numeric' }
+          $target = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          $stagedSetup = Join-Path $target "bundle/nsis/原助理_$($env:TEST_VERSION)_x64-setup.exe"
+          New-Item -ItemType Directory -Force -Path $env:SIGNED_INSTALLER_DIR | Out-Null
+          $outer = Join-Path $env:SIGNED_INSTALLER_DIR 'signed-artifact.zip'
+          $token = gh auth token
+          if ($LASTEXITCODE -ne 0 -or !$token) { throw 'cannot read the run token' }
+          gh api "repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID" | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            # 运行令牌只能读取本工作流自己的产物：回退到发起本次运行的签名运行。
+            if ($env:SIGNED_RUN_ID -notmatch '^\d+$') { throw 'A signed run ID is required for artifact fallback' }
+            $name = "final-windows-x86_64-$($env:TEST_VERSION)"
+            $listing = gh api "repos/$env:GH_REPO/actions/runs/$env:SIGNED_RUN_ID/artifacts?name=$name" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'Signed run artifact lookup failed' }
+            $own = @($listing.artifacts | Where-Object { [string]$_.id -ceq $env:SIGNED_ARTIFACT_ID -and $_.name -ceq $name -and !$_.expired })
+            if ($own.Count -ne 1) { throw 'Expected one unexpired signed installer artifact' }
+            Write-Host "Falling back to run $($env:SIGNED_RUN_ID) artifact $($own[0].id)"
+            $url = $own[0].archive_download_url
+          } else {
+            $url = "https://api.github.com/repos/$env:GH_REPO/actions/artifacts/$env:SIGNED_ARTIFACT_ID/zip"
+          }
+          curl.exe --silent --show-error --fail --location --retry 3 --connect-timeout 30 --max-time 900 --header "Authorization: Bearer $token" --header 'Accept: application/vnd.github+json' --output $outer $url
+          if ($LASTEXITCODE -ne 0) { throw 'signed artifact download failed' }
+          if ((Get-Item -LiteralPath $outer).Length -le 0) { throw 'signed artifact download is empty' }
+          if ($env:SIGNED_ARTIFACT_SHA256 -and (Get-FileHash -LiteralPath $outer -Algorithm SHA256).Hash.ToLower() -ne $env:SIGNED_ARTIFACT_SHA256.ToLower()) { throw 'signed artifact SHA-256 mismatch' }
+          Expand-Archive -LiteralPath $outer -DestinationPath (Join-Path $env:SIGNED_INSTALLER_DIR 'files') -Force
+          $setup = @(Get-ChildItem -LiteralPath (Join-Path $env:SIGNED_INSTALLER_DIR 'files') -Recurse -File -Filter "*_$($env:TEST_VERSION)_x64-setup.exe")
+          if ($setup.Count -ne 1) { throw 'expected exactly one signed installer in the artifact' }
+          $file = $setup[0].FullName
+          if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'Valid') { throw 'signed installer signature is invalid' }
+          New-Item -ItemType Directory -Force -Path (Join-Path $target 'bundle/nsis') | Out-Null
+          Copy-Item -LiteralPath $file -Destination $stagedSetup -Force
+          Write-Host 'REUSED-SIGNED-INSTALLER'
+          if (Test-Path -LiteralPath $env:SIGNED_INSTALLER_DIR -PathType Container) { Remove-Item -LiteralPath $env:SIGNED_INSTALLER_DIR -Recurse -Force -ErrorAction SilentlyContinue }
+
       - name: Download unsigned staging artifact
+        if: ${{ inputs.signed_artifact_id == '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -245,8 +342,38 @@ jobs:
           CLICOLOR: "0"
           STAGING_RUN_ID: ${{ inputs.staging_run_id || github.run_id }}
           STAGING_ARCHIVE_SHA256: ${{ inputs.staging_archive_sha256 }}
+          STAGING_ASSET_ID: ${{ inputs.staging_asset_id }}
           STAGING_DOWNLOAD_DIR: ${{ runner.temp }}/iyw-windows-staging-download-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
+          Write-Host 'STAGING-REUSE-V1'
+          # 原构建产物过期后，优先复用同版本已发布到 release 的 staging 包（按配置的 SHA-256 精确匹配）。
+          $reuseAssetId = $null
+          if ($env:STAGING_ASSET_ID) {
+            if ($env:STAGING_ASSET_ID -notmatch '^\d+$') { throw 'staging asset ID must be numeric' }
+            $reuseAssetId = $env:STAGING_ASSET_ID
+          } elseif ($env:STAGING_ARCHIVE_SHA256 -match '^[0-9a-fA-F]{64}$') {
+            $listing = gh api "repos/$env:GH_REPO/releases/tags/v$env:TEST_VERSION" --jq '.assets[] | (.id|tostring) + " " + .digest + " " + .name' 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $matched = @($listing | ForEach-Object {
+                $parts = $_ -split " "
+                if ($parts.Count -eq 3 -and $parts[2] -like "iyw-staging-*-x86_64-pc-windows-msvc.zip" -and $parts[1] -eq "sha256:$env:STAGING_ARCHIVE_SHA256") { $parts[0] }
+              })
+              if ($matched.Count -eq 1) { $reuseAssetId = $matched[0] }
+            }
+          }
+          if ($reuseAssetId) {
+            Write-Host "Reusing published staging asset $reuseAssetId"
+            New-Item -ItemType Directory -Force -Path $env:STAGING_DOWNLOAD_DIR | Out-Null
+            $direct = Join-Path $env:STAGING_DOWNLOAD_DIR 'iyw-windows-staging.zip'
+            $sourceName = (gh api "repos/$env:GH_REPO/releases/assets/$reuseAssetId" --jq .name)
+            if ($LASTEXITCODE -ne 0 -or $sourceName -notlike 'iyw-staging-*-x86_64-pc-windows-msvc.zip') { throw 'staging asset lookup failed' }
+            gh release download --repo $env:GH_REPO --pattern $sourceName --dir $env:STAGING_DOWNLOAD_DIR --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'staging asset download failed' }
+            Move-Item -LiteralPath (Join-Path $env:STAGING_DOWNLOAD_DIR $sourceName) -Destination $direct -Force
+            if ((Get-FileHash -LiteralPath $direct -Algorithm SHA256).Hash -ne $env:STAGING_ARCHIVE_SHA256) { throw 'downloaded staging ZIP SHA-256 mismatch' }
+            Write-Host 'Reused the published staging ZIP; manifest validation follows.'
+            exit 0
+          }
           if ($env:STAGING_RUN_ID -notmatch '^\d+$') { throw 'staging run ID must be numeric' }
           $expectedHash = $env:STAGING_ARCHIVE_SHA256
           if ($expectedHash -and $expectedHash -notmatch '^[a-fA-F0-9]{64}$') { throw 'invalid staging ZIP SHA-256' }
@@ -326,6 +453,7 @@ jobs:
           throw 'staging artifact download through local proxy failed after retries'
 
       - name: Extract unsigned staging artifact
+        if: ${{ inputs.signed_artifact_id == '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
@@ -338,7 +466,7 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:IYW_CLAW_STAGING_DIR -Force
 
       - name: Rebuild frontend for legacy staging only
-        if: inputs.staging_run_id != ''
+        if: ${{ inputs.signed_artifact_id == '' && inputs.staging_run_id != '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
@@ -353,6 +481,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "frontend rebuild failed" }
 
       - name: Finalize, sign, and verify installer
+        if: ${{ inputs.signed_artifact_id == '' && inputs.assets_only != '1' }}
         shell: pwsh
         env:
           IYW_CLAW_SKIP_SIDECAR: "1"
@@ -369,6 +498,72 @@ jobs:
         with:
           name: final-windows-x86_64-${{ inputs.version }}
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*_${{ inputs.version }}_x64-setup.exe
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+      - name: Verify standalone Windows installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.signing-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.11
+
+      - name: Publish signed Windows release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          IYW_CLAW_STAGING_DIR: ${{ runner.temp }}\iyw-windows-staging
+          IYW_WEBVIEW2_SETUP: ${{ runner.temp }}\webview2\MicrosoftEdgeWebview2Setup.exe
+          ASSETS_ONLY: ${{ inputs.assets_only }}
+          REUSE_SIGNED: ${{ inputs.signed_artifact_id }}
+        run: |
+          $setupDir = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $setup = @(Get-ChildItem -LiteralPath $setupDir -File -Filter "*_$($env:RELEASE_VERSION)_x64-setup.exe")
+          if ($setup.Count -ne 1) { throw 'Expected exactly one signed NSIS installer' }
+          $sig = Get-AuthenticodeSignature -LiteralPath $setup[0].FullName
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $env:IYW_CLAW_SIGN_THUMBPRINT -or !$sig.TimeStamperCertificate) { throw 'NSIS publisher or timestamp mismatch' }
+          if ($setup[0].VersionInfo.ProductVersion -notin @($env:RELEASE_VERSION, "$($env:RELEASE_VERSION).0")) { throw 'NSIS version mismatch' }
+          $env:SIGNED_SETUP = $setup[0].FullName
+          $direct = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct'
+          if ($env:REUSE_SIGNED -and (Test-Path -LiteralPath (Join-Path $direct "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip"))) { $env:ASSETS_ONLY = '1' }
+          if ($env:REUSE_SIGNED -and $env:ASSETS_ONLY -ne '1') { throw 'Matching signed payload is unavailable; use the original staging_run_id to restore and sign its application files' }
+          if ($env:ASSETS_ONLY -eq '1') {
+            $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $direct "iyw-claw_$($env:RELEASE_VERSION)_x64-app-payload.zip"))
+            try {
+              $entry = $zip.GetEntry('payload-manifest.json')
+              if (!$entry -or $entry.Length -gt 32MB) { throw 'Invalid cached payload manifest' }
+              $reader = [IO.StreamReader]::new($entry.Open())
+              try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+              if ($manifest.sourceCommit -cne (git rev-parse HEAD).Trim() -or $manifest.version -cne $env:RELEASE_VERSION -or $manifest.target -cne 'windows' -or $manifest.arch -cne 'x86_64') { throw 'Cached payload does not match checked out source' }
+            } finally { $zip.Dispose() }
+          } else {
+            if (!(Test-Path -LiteralPath $env:IYW_WEBVIEW2_SETUP)) {
+              $env:IYW_WEBVIEW2_SETUP = Join-Path $env:LOCALAPPDATA 'tauri/MicrosoftEdgeWebview2Setup.exe'
+              if (!(Test-Path -LiteralPath $env:IYW_WEBVIEW2_SETUP)) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $env:IYW_WEBVIEW2_SETUP) | Out-Null
+                curl.exe --fail --silent --show-error --location --retry 3 --output $env:IYW_WEBVIEW2_SETUP 'https://go.microsoft.com/fwlink/p/?LinkId=2124701'
+                if ($LASTEXITCODE -ne 0) { throw 'WebView2 bootstrapper download failed' }
+              }
+            }
+            & ./.signing-tools/src-tauri/scripts/verify-payload-inputs.ps1 -Installer $env:IYW_UNIFIED_INSTALLER -WebView $env:IYW_WEBVIEW2_SETUP -Application 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe' -Helper 'src-tauri/binaries/iyw-environment-x86_64-pc-windows-msvc.exe'
+          }
+          node .signing-tools/.github/scripts/release/repair-windows-assets.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release asset verification or upload failed' }
+
+      - name: Upload published Windows assets for retrieval
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-windows-${{ inputs.version }}
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*_${{ inputs.version }}_x64-setup.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*_${{ inputs.version }}_x64-setup.exe.sig
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-app-payload.zip
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-app-payload.zip.sig
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-bootstrapper.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/direct/iyw-claw_${{ inputs.version }}_x64-bootstrapper.exe.sig
           if-no-files-found: error
           retention-days: 2
           compression-level: 0

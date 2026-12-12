@@ -80,6 +80,17 @@ pub trait ConnectionSpawner: Send + Sync {
         preferred_config_values: BTreeMap<String, String>,
     ) -> Result<String, SpawnerError>;
 
+    async fn spawn_for_resume(
+        &self, parent: &str, agent: AgentType, dir: Option<String>,
+        mode: Option<String>, config: BTreeMap<String, String>, session: Option<&str>,
+    ) -> Result<String, SpawnerError> {
+        if session.is_some() { return Err(SpawnerError::Spawn("resume unavailable".into())); }
+        self.spawn(parent, agent, dir, mode, config).await
+    }
+
+    async fn continue_child(&self, _connection: &str, _row: &super::types::ResumeChild, _task: &str)
+        -> Result<i32, SpawnerError> { Err(SpawnerError::Send("resume unavailable".into())) }
+
     /// Send the delegation task as the child's first prompt. The
     /// `DelegationLink` is persisted onto the new conversation row so the
     /// lifecycle subscriber can later notify the broker on `TurnComplete`.

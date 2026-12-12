@@ -24,6 +24,7 @@ import {
   Video,
   type LucideIcon,
 } from "lucide-react"
+import { useIywAccount } from "@/contexts/iyw-account-context"
 import { scenariosCatalog } from "@/lib/api"
 import type { Scenario, ScenarioCatalog } from "@/lib/types"
 import type { ComposerInjectContent } from "@/components/chat/message-input"
@@ -57,46 +58,31 @@ const ICONS: Record<string, LucideIcon> = {
   users: Users,
   video: Video,
 }
-let cachedCatalog: ScenarioCatalog | null = null
-let catalogRequest: Promise<ScenarioCatalog> | null = null
-
-function loadCatalog(force = false): Promise<ScenarioCatalog> {
-  if (cachedCatalog && !force) return Promise.resolve(cachedCatalog)
-  if (!catalogRequest) {
-    catalogRequest = scenariosCatalog()
-      .then((value) => {
-        cachedCatalog = value
-        return value
-      })
-      .finally(() => {
-        catalogRequest = null
-      })
-  }
-  return catalogRequest
-}
-
-function useOfficialScenarioCatalog(refreshKey?: string | number) {
-  const [catalog, setCatalog] = useState<ScenarioCatalog | null>(cachedCatalog)
+function useScenarioCatalog(refreshKey?: string | number) {
+  const [catalog, setCatalog] = useState<ScenarioCatalog | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     let active = true
-    const refresh = (force = false) =>
-      loadCatalog(force)
+    let generation = 0
+    const refresh = () => {
+      const request = ++generation
+      void scenariosCatalog()
         .then((value) => {
-          if (!active) return
+          if (!active || request !== generation) return
           setCatalog(value)
           setError(null)
         })
         .catch((cause: unknown) => {
-          if (active)
-            setError(cause instanceof Error ? cause.message : String(cause))
+          if (!active || request !== generation) return
+          setCatalog(null)
+          setError(cause instanceof Error ? cause.message : String(cause))
         })
-    void refresh(true)
-    const onFocus = () => void refresh(true)
-    window.addEventListener("focus", onFocus)
+    }
+    refresh()
+    window.addEventListener("focus", refresh)
     return () => {
       active = false
-      window.removeEventListener("focus", onFocus)
+      window.removeEventListener("focus", refresh)
     }
   }, [refreshKey])
   return { catalog, error }
@@ -107,13 +93,21 @@ interface QuickActionsProps {
   refreshKey?: string | number
 }
 
-export function QuickActions({ onSelect, refreshKey }: QuickActionsProps) {
-  const { catalog, error } = useOfficialScenarioCatalog(refreshKey)
+export function QuickActions(props: QuickActionsProps) {
+  const { status, profile } = useIywAccount()
+  if (status === "checking" || profile?.workspace_pending)
+    return <div className="h-28 animate-pulse rounded-lg bg-muted/30" />
+  const scope = JSON.stringify([status, profile?.user_id, profile?.org_code])
+  return <ScenarioActions key={scope} {...props} />
+}
+
+function ScenarioActions({ onSelect, refreshKey }: QuickActionsProps) {
+  const { catalog, error } = useScenarioCatalog(refreshKey)
   const { preferences } = useScenarioPreferences()
   const [categoryKey, setCategoryKey] = useState<string | null>(null)
   const categories = catalog?.categories ?? []
   const activeCategory =
-    categoryKey ??
+    categories.find((category) => category.key === categoryKey)?.key ??
     categories.find((category) =>
       (catalog?.scenarios ?? []).some(
         (scenario) =>
@@ -136,13 +130,13 @@ export function QuickActions({ onSelect, refreshKey }: QuickActionsProps) {
     [activeCategory, catalog?.scenarios, preferences]
   )
   if (error)
-    return <EmptyScenario text="官方场景暂时不可用，请直接输入任务。" />
+    return <EmptyScenario text="场景暂时不可用，请直接输入任务。" />
   if (!catalog)
     return <div className="h-28 animate-pulse rounded-lg bg-muted/30" />
   if (categories.length === 0)
     return <EmptyScenario text="暂无可用场景，请直接输入任务。" />
   return (
-    <section className={layoutStyles.actions} aria-label="官方场景">
+    <section className={layoutStyles.actions} aria-label="场景目录">
       <div className={layoutStyles.categories}>
         {categories.map((category) => (
           <button

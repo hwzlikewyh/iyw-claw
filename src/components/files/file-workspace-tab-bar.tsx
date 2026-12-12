@@ -14,7 +14,7 @@ import {
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { openPath } from "@/lib/platform"
-import { isHtmlPreviewable } from "@/lib/language-detect"
+import { isHtmlPreviewable, isPlantUmlFile } from "@/lib/language-detect"
 import {
   useWorkspaceActions,
   useWorkspaceFileTabs,
@@ -123,7 +123,9 @@ export function FileWorkspaceTabBar() {
   const activeTab = fileTabs.find((tab) => tab.id === activeFileTabId)
   const canPreview =
     activeTab?.kind === "file" &&
-    (activeTab.language === "markdown" || isHtmlPreviewable(activeTab.path))
+    (activeTab.language === "markdown" ||
+      isHtmlPreviewable(activeTab.path) ||
+      isPlantUmlFile(activeTab.path))
   const canOpenInBrowser =
     activeTab?.kind === "file" && isHtmlPreviewable(activeTab.path)
   const isPreviewActive =

@@ -6,6 +6,9 @@ import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useTabStore, useTabActions } from "@/contexts/tab-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { isAgentType, type AgentType } from "@/lib/types"
+import { openPendingSharedConversation } from "@/lib/conversation-share/open-conversation"
+import { subscribeConversationTabLimit } from "@/lib/conversation-tab-preferences"
+import { isDesktop } from "@/lib/transport"
 
 /**
  * Handles `/workspace?folderId=X&conversationId=Y&agent=Z` URLs.
@@ -16,6 +19,23 @@ export function DeepLinkBootstrap() {
   const tabsHydrated = useTabStore((s) => s.tabsHydrated)
   const { openTab } = useTabActions()
   const ranRef = useRef(false)
+  const tabCount = useTabStore((state) => state.rawTabs.length)
+
+  useEffect(() => {
+    if (!tabsHydrated || !foldersHydrated || !isDesktop()) return
+    const open = () => {
+      try {
+        openPendingSharedConversation()
+      } catch {
+        toast.error("无法打开分享草稿", {
+          id: "conversation-share-open",
+          action: { label: "重试", onClick: open },
+        })
+      }
+    }
+    open()
+    return subscribeConversationTabLimit(open)
+  }, [foldersHydrated, tabsHydrated, tabCount])
 
   useEffect(() => {
     if (ranRef.current) return
@@ -128,7 +148,7 @@ function hasLinkedConversation(
  * sees fresh state without re-subscribing on every change. A request that
  * arrives before folders/tabs hydrate is queued and replayed.
  */
-export function PetFocusBridge() {
+export function ConversationFocusBridge() {
   const foldersHydrated = useAppWorkspaceStore((s) => s.foldersHydrated)
   const tabsHydrated = useTabStore((s) => s.tabsHydrated)
   const { openTab } = useTabActions()
@@ -142,7 +162,7 @@ export function PetFocusBridge() {
   }, [tabsHydrated, openTab, openConversations])
 
   // Holds the latest focus request until the workspace has hydrated. The event
-  // is one-shot, so a pet-panel click during startup/reload (before folders &
+  // is one-shot, so a request during startup/reload (before folders &
   // tabs hydrate) must not be dropped — replay it once hydration completes.
   const pendingRef = useRef<FocusRequest | null>(null)
 
@@ -160,7 +180,7 @@ export function PetFocusBridge() {
         try {
           await workspace.addFolderToWorkspaceById(req.folderId)
         } catch (err) {
-          console.error("[PetFocusBridge] open folder failed:", err)
+          console.error("[ConversationFocusBridge] open folder failed:", err)
           return
         }
       }
@@ -211,7 +231,7 @@ export function PetFocusBridge() {
         if (cancelled) off()
         else dispose = off
       } catch (err) {
-        console.warn("[PetFocusBridge] subscription failed:", err)
+        console.warn("[ConversationFocusBridge] subscription failed:", err)
       }
     })()
 

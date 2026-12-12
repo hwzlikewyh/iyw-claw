@@ -34,7 +34,10 @@ pub(super) async fn authorize_app_message(
             "Plugin permissions are not granted",
         ));
     }
-    if matches!(method, "ui/open-link" | "ui/message" | "ui/download-file") {
+    if matches!(
+        method,
+        "ui/open-link" | "ui/message" | "ui/iyw/authorize-message" | "ui/download-file"
+    ) {
         authorize_host_action(db, (&instance, plugin, &snapshot.plugins), true).await?;
     }
     authorize_method(plugin, method)
@@ -143,8 +146,10 @@ pub(super) async fn route_app_tool(
             )
         })?;
     if matches!(
-        name.as_str(),
-        "infinite_canvas_model_request" | "infinite_canvas_store_data"
+        name,
+        "infinite_canvas_model_request"
+            | "infinite_canvas_store_data"
+            | "infinite_canvas_host_context"
     ) {
         return route_local_app_tool(db, &instance, &name, &arguments).await;
     }
@@ -155,9 +160,18 @@ pub(super) async fn route_app_tool(
     )
     .await
     .map_err(|error| plugin_error("plugin_app_unavailable", error.to_string()))?;
+    let conversation_id = if instance.conversation_id < 0 {
+        super::draft_workspace(&db.conn, instance.conversation_id)
+            .await
+            .map_err(|error| plugin_error("plugin_app_unavailable", error.message))?
+            .conversation_id
+            .map_or(instance.conversation_id, i64::from)
+    } else {
+        instance.conversation_id
+    };
     router
         .invoke_app_tool(crate::plugin_runtime::types::PluginAppToolCall {
-            conversation_id: instance.conversation_id,
+            conversation_id,
             plugin_slug: instance.plugin_slug,
             plugin_version: instance.plugin_version,
             app_key: instance.app_key,
@@ -191,8 +205,16 @@ async fn route_local_app_tool(
             "The plugin does not have local model gateway access",
         ));
     }
-    authorize_host_action(db, (instance, plugin, &snapshot.plugins), is_gateway).await?;
-    let result = if is_gateway {
+    let is_window = name == "infinite_canvas_host_context";
+    authorize_host_action(
+        db,
+        (instance, plugin, &snapshot.plugins),
+        is_gateway || is_window,
+    )
+    .await?;
+    let result = if is_window {
+        serde_json::json!({ "conversationId": instance.conversation_id, "modelGateway": true })
+    } else if is_gateway {
         super::plugin_app_model_gateway::request(db, arguments).await?
     } else {
         let workspace = super::plugin_app_context::load_workspace(
@@ -234,7 +256,7 @@ fn authorize_method(
 ) -> Result<(), crate::plugin_runtime::types::PluginInvokeError> {
     let required = match method {
         "ui/open-link" => Some("open-link"),
-        "ui/message" => Some("send-message"),
+        "ui/message" | "ui/iyw/authorize-message" => Some("send-message"),
         "ui/update-model-context" => {
             return Err(plugin_error(
                 "plugin_app_method_unsupported",

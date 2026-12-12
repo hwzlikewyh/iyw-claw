@@ -2,6 +2,7 @@
 
 import { FolderOpen } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { NewFolderDropdown } from "./new-folder-dropdown"
 
 export function AuxPanelNoFolderEmpty() {
   const t = useTranslations("Folder.auxPanel")
@@ -10,6 +11,7 @@ export function AuxPanelNoFolderEmpty() {
       <FolderOpen className="size-5 text-muted-foreground/60" aria-hidden />
       <p className="text-sm font-medium">{t("noFolderTitle")}</p>
       <p className="text-xs text-muted-foreground">{t("noFolderHint")}</p>
+      <NewFolderDropdown showLabel buttonClassName="mt-3 w-auto" />
     </div>
   )
 }

@@ -1,6 +1,6 @@
 [package]
 name = "iyw-claw"
-version = "0.1.334"
+version = "0.1.433"
 description = "Agent Code Generation App"
 authors = ["feitao"]
 edition = "2021"
@@ -19,6 +19,7 @@ crate-type = ["rlib"]
 [features]
 default = ["tauri-runtime", "memory-semantic"]
 tauri-runtime = [
+    "dep:obscura-cdp",
     "dep:iyw-share-core",
     "computer-executor",
     "dep:tauri",
@@ -82,8 +83,11 @@ tauri-build = { version = "2", features = [], optional = true }
 sha2 = "0.10"
 
 [dependencies]
+hcd-core = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
+hcd-formats = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
+iyw-office-engine = { path = "vendor/officecli-embedded" }
 iyw-share-core = { path = "share-core", optional = true }
-tauri = { version = "=2.10.2", features = ["devtools", "macos-private-api", "tray-icon"], optional = true }
+tauri = { version = "=2.10.2", features = ["devtools", "macos-private-api", "tray-icon", "unstable"], optional = true }
 tauri-plugin-opener = { version = "2", optional = true }
 tauri-plugin-deep-link = { version = "2", optional = true }
 tauri-runtime-wry = { version = "=2.10.0", features = ["devtools"], optional = true }
@@ -190,9 +194,9 @@ webkit2gtk = { version = "2.0.2", features = ["v2_40"], optional = true }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Ole", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_WinTrust", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Ole", "Win32_System_StationsAndDesktops", "Win32_System_LibraryLoader"] }
 webview2-com = { version = "=0.38.2", optional = true }
-windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"], optional = true }
+windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_WinRT", "ApplicationModel", "ApplicationModel_Activation", "ApplicationModel_DataTransfer", "ApplicationModel_DataTransfer_ShareTarget", "Storage", "Storage_FileProperties", "Storage_Search", "Storage_Streams", "Foundation", "Foundation_Collections"], optional = true }
 windows-core = { version = "=0.61.2", optional = true }
 junction = "1"
 
@@ -205,6 +209,10 @@ indexmap-win7 = { package = "indexmap", version = "1.9.3", features = ["std"] }
 
 [target.'cfg(target_pointer_width = "64")'.dependencies]
 qdrant-edge = { version = "=0.8.0", optional = true }
+
+# Obscura 直接链接到桌面主程序；Win7 和 32 位目标沿用系统 WebView。
+[target.'cfg(all(target_pointer_width = "64", not(target_vendor = "win7")))'.dependencies]
+obscura-cdp = { git = "https://github.com/h4ckf0r0day/obscura", rev = "0ecc41770da5c5300227dd83a15bfa1e5100d5d4", features = ["render"], optional = true }
 
 # This crate is built repeatedly with several feature sets. Full debug info plus
 # incremental caches grows into tens of gigabytes per feature/worktree on
@@ -233,6 +241,8 @@ insta = { version = "1", features = ["json", "redactions"] }
 axum-test = { version = "17", features = ["ws"] }
 
 [patch.crates-io]
+sqlx-core = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }
+sqlx-sqlite = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }
 tao = { path = "vendor/tao" }
 windows-link = { path = "vendor/windows-link" }
 windows-link-01 = { package = "windows-link", path = "vendor/windows-link-01" }
@@ -244,12 +254,12 @@ sacp-tokio = { path = "vendor/sacp-tokio" }
 # with that diagnostic feature disabled.
 qdrant-edge = { path = "../harness/codex/patches/qdrant-edge" }
 aws-config = { path = "../harness/codex/patches/aws-config" }
-crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "ed1cdab335221515706178d68495bba2aed1924f", version = "0.29.0" }
-tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "0e5b2d73aa18dd9f0a50ee9ff199d5aef7594186" }
-tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "4fffad30fe373adbdcffab9545e9e9bf4f2fc19f" }
+crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "37ca4a27a9424ec5dbe6451f48c339d7b45f8d63", version = "0.29.0" }
+tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "7a920470d62138955446b64220c7609e46ad770e" }
+tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
 
 [patch."ssh://git@github.com/openai-oss-forks/tungstenite-rs.git"]
-tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "4fffad30fe373adbdcffab9545e9e9bf4f2fc19f" }
+tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
 
 [patch."https://github.com/openai/codex.git"]
 codex-feedback = { path = "../harness/codex/patches/codex-feedback" }
@@ -261,6 +271,7 @@ codex-app-server-client = { path = "../harness/codex/patches/codex-app-server-cl
 codex-app-server = { path = "../harness/codex/patches/codex-app-server" }
 codex-thread-store = { path = "../harness/codex/patches/codex-thread-store" }
 codex-utils-pty = { path = "../harness/codex/patches/codex-utils-pty" }
+codex-utils-image = { path = "../harness/codex/patches/codex-utils-image" }
 codex-shell-command = { path = "../harness/codex/patches/codex-shell-command" }
 codex-windows-sandbox = { path = "../harness/codex/patches/codex-windows-sandbox" }
 codex-git-utils = { path = "../harness/codex/patches/codex-git-utils" }

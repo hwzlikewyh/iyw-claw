@@ -1315,7 +1315,7 @@ async fn disconnect_rejected_session(request: SessionStartRequest<'_>, session: 
 
 async fn disconnect_if_channel_owned(manager: &ConnectionManager, session: &ActiveSession) {
     if session.ownership.owns_connection() {
-        let _ = manager.disconnect(&session.connection_id).await;
+        let _ = manager.disconnect_with_source(&session.connection_id, "channel_session_cleanup").await;
         return;
     }
     tracing::info!(
@@ -1397,7 +1397,7 @@ async fn flush_progress(
 }
 
 fn sanitize_channel_content(content: &str) -> String {
-    content
+    crate::user_memory::visible_text(content)
         .lines()
         .filter(|line| !is_internal_process_line(line))
         .collect::<Vec<_>>()

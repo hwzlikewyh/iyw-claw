@@ -1,31 +1,20 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { FileWarning, Loader2 } from "lucide-react"
 
-import { openSettingsWindow } from "@/lib/api"
+import { acquireOfficePreview } from "./office-preview-session"
 import { usePreviewVisibility } from "./use-preview-resource"
 import { PreviewToolbar } from "./preview-toolbar"
 import {
   isDesktop,
   isRemoteDesktopMode,
   getServerBaseUrl,
-  getTransport,
 } from "@/lib/transport"
-import { extractAppCommandError } from "@/lib/app-error"
+import { extractAppCommandError, toErrorMessage } from "@/lib/app-error"
 
-// Machine code the backend stamps into `i18n_params.watchCode` for a missing
-// officecli (mirrors `WatchError::NotInstalled.code()` in office_watch/mod.rs).
-const NOT_INSTALLED = "NOT_INSTALLED"
 const FILE_NOT_READY = "FILE_NOT_READY"
-
-// One-liner that installs OfficeCLI on the *server* host — shown to web/remote
-// users, for whom an "open Settings" desktop link would point at the wrong
-// machine. Mirrors the command the backend's own installer runs
-// (`commands/office_tools.rs`).
-const SERVER_INSTALL_CMD =
-  "curl -fsSL https://raw.githubusercontent.com/iOfficeAI/OfficeCLI/main/install.sh | bash"
 
 function watchCodeOf(err: unknown): string | null {
   return extractAppCommandError(err)?.i18n_params?.watchCode ?? null
@@ -49,7 +38,12 @@ export function OfficePreview(props: {
       />
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="h-full w-full" style={{ zoom }}>
-          {visible && <ActiveOfficePreview {...props} />}
+          {visible && (
+            <ActiveOfficePreview
+              key={JSON.stringify([props.rootPath, props.relPath])}
+              {...props}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -66,6 +60,7 @@ function ActiveOfficePreview({
   relPath: string | null
 }) {
   const t = useTranslations("Folder.fileWorkspacePanel")
+  const locale = useLocale()
   const [port, setPort] = useState<number | null>(null)
   const [cap, setCap] = useState<string>("")
   const [errorCode, setErrorCode] = useState<string | null>(null)
@@ -87,48 +82,27 @@ function ActiveOfficePreview({
   useEffect(() => {
     const root = rootPath ?? ""
     if (!root || !path || remoteDesktop) return
-    const transport = getTransport()
-    const id = crypto.randomUUID()
-    let disposed = false
-    const release = () =>
-      void transport.call("close_office_preview", { id }).catch(() => {
-        console.warn(
-          "[office-preview] release failed; session lease will expire"
-        )
-      })
-    const timer = setInterval(() => {
-      void transport.call("renew_office_preview", { id }).catch(() => {
-        if (!disposed) setErrorCode("SESSION_EXPIRED")
-      })
-    }, 30_000)
-    void transport
-      .call<{ port: number; cap: string }>("open_office_preview", {
-        id,
-        rootPath: root,
-        path,
-      })
-      .then((res) => {
-        if (disposed) {
-          release()
-          return
-        }
-        setPort(res.port)
-        setCap(res.cap)
-        setErrorCode(null)
-        setErrorMessage(null)
-      })
-      .catch((err) => {
-        if (disposed) return
-        clearInterval(timer)
-        release()
-        setErrorCode(watchCodeOf(err) ?? "START_FAILED")
-        setErrorMessage(extractAppCommandError(err)?.message ?? String(err))
-      })
-    return () => {
-      disposed = true
-      clearInterval(timer)
-      release()
-    }
+    return acquireOfficePreview(
+      { rootPath: root, path },
+      {
+        onReady: (connection) => {
+          setPort(connection.port)
+          setCap(connection.cap)
+          setErrorCode(null)
+          setErrorMessage(null)
+        },
+        onRecovering: () => {
+          setPort(null)
+          setCap("")
+        },
+        onError: (error, phase) => {
+          const fallback =
+            phase === "renew" ? "SESSION_EXPIRED" : "START_FAILED"
+          setErrorCode(watchCodeOf(error) ?? fallback)
+          setErrorMessage(toErrorMessage(error))
+        },
+      }
+    )
   }, [path, rootPath, retryKey, remoteDesktop])
 
   const watchUrl = useMemo(() => {
@@ -136,13 +110,13 @@ function ActiveOfficePreview({
     if (loopbackDirect) {
       // The Tauri webview loads loopback directly (no mixed-content: the host
       // page is tauri://localhost, also loopback).
-      return `http://127.0.0.1:${port}/`
+      return `http://127.0.0.1:${port}/?cap=${encodeURIComponent(cap)}&locale=${encodeURIComponent(locale)}`
     }
     // Web: route through the reverse proxy on the server that backs this
     // window, carrying the per-watch capability the proxy validates.
     const base = getServerBaseUrl()
-    return `${base}/api/office-watch-proxy/${port}/?cap=${encodeURIComponent(cap)}`
-  }, [port, cap, loopbackDirect])
+    return `${base}/api/office-watch-proxy/${port}/?cap=${encodeURIComponent(cap)}&locale=${encodeURIComponent(locale)}`
+  }, [port, cap, loopbackDirect, locale])
 
   const retry = () => {
     setErrorCode(null)
@@ -162,51 +136,6 @@ function ActiveOfficePreview({
         <div className="max-w-sm text-xs text-muted-foreground">
           {t("officeRemoteDesktopUnsupported")}
         </div>
-      </div>
-    )
-  }
-
-  if (errorCode === NOT_INSTALLED) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <FileWarning className="h-8 w-8 text-muted-foreground" />
-        <div className="text-sm font-medium text-foreground">
-          {t("officeNotInstalled")}
-        </div>
-        {loopbackDirect ? (
-          <>
-            <div className="max-w-sm text-xs text-muted-foreground">
-              {t("officeNotInstalledHint")}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                openSettingsWindow().catch(() => {})
-              }}
-              className="mt-1 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/8"
-            >
-              {t("officeOpenSettings")}
-            </button>
-          </>
-        ) : (
-          <>
-            {/* Web/remote: officecli must be installed on the server host, not
-                the user's machine — show the exact command to run there. */}
-            <div className="max-w-sm text-xs text-muted-foreground">
-              {t("officeServerInstallHint")}
-            </div>
-            <code className="block max-w-sm select-all rounded-md bg-muted px-3 py-2 text-left text-[11px] text-foreground">
-              {SERVER_INSTALL_CMD}
-            </code>
-            <button
-              type="button"
-              onClick={retry}
-              className="mt-1 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/8"
-            >
-              {t("officeWatchRetry")}
-            </button>
-          </>
-        )}
       </div>
     )
   }
@@ -234,7 +163,11 @@ function ActiveOfficePreview({
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <FileWarning className="h-8 w-8 text-muted-foreground" />
         <div className="text-sm font-medium text-foreground">
-          {t("officeWatchFailed")}
+          {t(
+            errorCode === "SESSION_EXPIRED"
+              ? "officePreviewTitle"
+              : "officeWatchFailed"
+          )}
         </div>
         {errorMessage && (
           <div className="max-w-sm break-words text-xs text-muted-foreground">

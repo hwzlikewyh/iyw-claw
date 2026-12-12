@@ -1,18 +1,34 @@
 "use client"
 
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { AlertTriangle, Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 
+import { NetworkDiagnosisDetails } from "./model-network-details"
 import { useConnection } from "@/hooks/use-connection"
 import { useSessionActivity } from "@/hooks/use-session-activity"
+import { useVisibleNow } from "@/hooks/use-visible-now"
+import type { ObservedSessionActivity } from "@/lib/session-activity"
+import {
+  hostFinding,
+  reportedRequestCause,
+} from "@/lib/request-host-diagnostics"
 import { classifyAgentRuntimeError } from "@/lib/agent-runtime-error"
+import {
+  clearModelNetworkDiagnosis,
+  getModelNetworkDiagnosis,
+  type ModelNetworkDiagnosis,
+} from "@/lib/model-network-diagnostics"
 import { cn } from "@/lib/utils"
 
+const MILLISECONDS_PER_SECOND = 1_000
 const SEVERE_RETRY_ATTEMPTS = 2
 const NETWORK_ERROR_KINDS = new Set([
   "networkError",
   "requestTimeout",
   "serviceUnavailable",
+  "modelOverloaded",
+  "modelStreamInterrupted",
 ])
 const NETWORK_ERROR_KEYS = [
   "backendErrors.networkError",
@@ -20,13 +36,24 @@ const NETWORK_ERROR_KEYS = [
   "backendErrors.serviceUnavailable",
   "backendErrors.modelStreamInterrupted",
 ] as const
+const NETWORK_RETRY_REASONS = new Set([
+  "windowsLoopbackConnectTimeout",
+  "networkError",
+  "serverError",
+  "streamDisconnected",
+])
+const NON_NETWORK_FAILURE_RE =
+  /insufficient_points|insufficient[ _-]+(?:balance|quota|credit|funds)|(?:balance|quota|credit)[ _-]+(?:insufficient|exhausted)|credit balance (?:is )?too low|payment[ _-]+required|billing|余额不足|额度不足|配额不足|欠费/i
 
 function isModelNetworkError(
   error: string | null,
   messages: string[]
 ): boolean {
   if (!error) return false
-  if (/max_output_tokens|max_tokens|context_length_exceeded/i.test(error)) {
+  if (
+    /max_output_tokens|max_tokens|context_length_exceeded/i.test(error) ||
+    NON_NETWORK_FAILURE_RE.test(error)
+  ) {
     return false
   }
   const kind =
@@ -41,21 +68,92 @@ function isModelNetworkError(
   )
 }
 
-export function ModelNetworkStatus({ contextKey }: { contextKey: string }) {
+export function ModelNetworkStatus({
+  contextKey,
+  recordedFailure,
+  recordedCategory,
+}: {
+  contextKey: string
+  recordedFailure?: string
+  recordedCategory?: string
+}) {
   const t = useTranslations("Folder.chat.acpConnections")
   const { error, loadError, status } = useConnection(contextKey)
   const activity = useSessionActivity(contextKey)
   const retry = activity?.snapshot
   const retrying = status === "prompting" && Boolean(retry?.retrying_since)
   const attempt = retry?.retry_attempt
+  const retryReason = retry?.retry_reason
+  const runtimeErrorKind = classifyAgentRuntimeError(
+    recordedFailure ?? (retrying ? retryReason : error) ?? error ?? ""
+  )
+  const pointsUnavailable = runtimeErrorKind === "pointsBalanceUnavailable"
+  const authorizationError =
+    pointsUnavailable ||
+    runtimeErrorKind === "insufficientBalance" ||
+    runtimeErrorKind === "quotaExceeded" ||
+    runtimeErrorKind === "imageAccessDenied"
+  const reported = reportedRequestCause(recordedFailure ?? error)
   const networkError =
     !loadError &&
-    isModelNetworkError(
-      error,
-      NETWORK_ERROR_KEYS.map((key) => t(key))
-    )
+    !authorizationError &&
+    (Boolean(reported) ||
+      recordedCategory === "connection" ||
+      isModelNetworkError(
+        recordedFailure ?? error,
+        NETWORK_ERROR_KEYS.map((key) => t(key))
+      ))
+  const gatewayRetry =
+    !recordedFailure &&
+    retrying &&
+    activity &&
+    retry?.retry_at &&
+    attempt &&
+    retry.retry_max_attempts
+      ? {
+          activity,
+          retryAt: retry.retry_at,
+          progress: { attempt, max: retry.retry_max_attempts },
+        }
+      : null
+  const networkIssue =
+    !pointsUnavailable &&
+    (networkError ||
+      Boolean(gatewayRetry) ||
+      (!recordedFailure &&
+        retrying &&
+        (!retryReason || NETWORK_RETRY_REASONS.has(retryReason))))
+  const diagnosisScope = useMemo(
+    () => ({ contextKey, networkIssue }),
+    [contextKey, networkIssue]
+  )
 
-  if (!retrying && !networkError) return null
+  const [diagnosisState, setDiagnosisState] = useState<{
+    scope: typeof diagnosisScope | null
+    diagnosis: ModelNetworkDiagnosis | null
+  }>({ scope: null, diagnosis: null })
+
+  useEffect(() => {
+    let cancelled = false
+    if (!networkIssue) {
+      clearModelNetworkDiagnosis(contextKey)
+      return
+    }
+
+    getModelNetworkDiagnosis(contextKey)
+      .then((diagnosis) => {
+        if (!cancelled) setDiagnosisState({ scope: diagnosisScope, diagnosis })
+      })
+      .catch(() => {
+        if (!cancelled)
+          setDiagnosisState({ scope: diagnosisScope, diagnosis: null })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [contextKey, diagnosisScope, networkIssue, attempt])
+
+  if ((recordedFailure || !retrying) && !networkError) return null
 
   const severe = (attempt ?? 0) >= SEVERE_RETRY_ATTEMPTS
   const message = networkError
@@ -64,15 +162,65 @@ export function ModelNetworkStatus({ contextKey }: { contextKey: string }) {
 
   return (
     <ModelNetworkBanner
-      message={message}
-      networkError={networkError}
+      message={
+        retrying &&
+        !recordedFailure &&
+        retryReason === "windowsLoopbackConnectTimeout" ? (
+          t("modelNetwork.windowsLoopbackConnectTimeout")
+        ) : reported && !recordedFailure ? (
+          t(`modelNetwork.host.reported.${reported}`)
+        ) : gatewayRetry ? (
+          <GatewayRetryMessage {...gatewayRetry} />
+        ) : recordedFailure ? (
+          t("modelNetwork.host.recorded")
+        ) : (
+          message
+        )
+      }
+      networkError={networkError && !gatewayRetry}
       severe={severe}
       attempts={
-        retrying && !networkError && attempt != null && attempt > 0
-          ? t("modelNetwork.attempts", { count: attempt })
+        gatewayRetry
+          ? (retryReason?.replace(" · points_balance_unavailable", "") ?? null)
+          : retrying && !networkError && attempt != null && attempt > 0
+            ? t("modelNetwork.attempts", { count: attempt })
+            : null
+      }
+      diagnosis={
+        networkIssue && diagnosisState.scope === diagnosisScope
+          ? diagnosisState.diagnosis
           : null
       }
+      gatewayStatus={gatewayRetry ? retryReason?.split(" · ", 1)[0] : null}
+      pointsUnavailable={pointsUnavailable}
+      diagnosisLoading={networkIssue && diagnosisState.scope !== diagnosisScope}
     />
+  )
+}
+
+function GatewayRetryMessage({
+  activity,
+  retryAt,
+  progress,
+}: {
+  activity: ObservedSessionActivity
+  retryAt: string
+  progress: { attempt: number; max: number }
+}) {
+  const t = useTranslations("Folder.chat.acpConnections.modelNetwork")
+  const now = useVisibleNow(true)
+  const elapsed = Math.max(0, now - activity.receivedAt)
+  const remaining =
+    Date.parse(retryAt) - Date.parse(activity.snapshot.sampled_at) - elapsed
+  const seconds = Math.ceil(remaining / MILLISECONDS_PER_SECOND)
+  if (seconds <= 0) return t("reconnectNow", progress)
+  return (
+    <>
+      {t("reconnectWait", progress)}
+      <span role="timer" aria-live="off" className="ms-2">
+        {t("retryIn", { seconds })}
+      </span>
+    </>
   )
 }
 
@@ -81,13 +229,32 @@ function ModelNetworkBanner({
   networkError,
   severe,
   attempts,
+  diagnosis,
+  diagnosisLoading,
+  gatewayStatus,
+  pointsUnavailable,
 }: {
-  message: string
+  message: ReactNode
   networkError: boolean
   severe: boolean
   attempts: string | null
+  diagnosis: ModelNetworkDiagnosis | null
+  diagnosisLoading: boolean
+  gatewayStatus?: string | null
+  pointsUnavailable: boolean
 }) {
+  const t = useTranslations("Folder.chat.acpConnections.modelNetwork")
+  const tError = useTranslations("Folder.chat.acpConnections.backendErrors")
+  const gateway =
+    gatewayStatus === "HTTP 504"
+      ? "gateway.timeout"
+      : gatewayStatus === "HTTP 503"
+        ? "gateway.unavailable"
+        : gatewayStatus === "HTTP 502"
+          ? "gateway.badResponse"
+          : null
   const Icon = networkError || severe ? AlertTriangle : Loader2
+  const finding = diagnosis?.host && hostFinding(diagnosis.host)
   return (
     <div
       role={networkError || severe ? "alert" : "status"}
@@ -112,6 +279,20 @@ function ModelNetworkBanner({
           {attempts && <span className="ms-2 opacity-80">{attempts}</span>}
         </p>
       </div>
+      {pointsUnavailable ? (
+        <p className="mt-2 leading-relaxed">
+          {tError("pointsBalanceUnavailable")}
+        </p>
+      ) : gateway ? (
+        <p className="mt-2 leading-relaxed">{t(gateway)}</p>
+      ) : null}
+      {finding && (
+        <p className="mt-2 leading-relaxed">
+          {t("host.observed", { finding: t(`host.${finding}`) })}
+        </p>
+      )}
+      {diagnosisLoading ? <p className="mt-2">{t("checking")}</p> : null}
+      {diagnosis ? <NetworkDiagnosisDetails diagnosis={diagnosis} /> : null}
     </div>
   )
 }

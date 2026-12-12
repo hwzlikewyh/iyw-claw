@@ -174,6 +174,7 @@ pub async fn acp_connect(
 #[serde(rename_all = "camelCase")]
 pub struct AcpDisconnectParams {
     pub connection_id: String,
+    pub source: Option<String>,
 }
 
 pub async fn acp_disconnect(
@@ -182,7 +183,7 @@ pub async fn acp_disconnect(
 ) -> Result<Json<()>, AppCommandError> {
     let manager = &state.connection_manager;
     manager
-        .disconnect(&params.connection_id)
+        .disconnect_from_client(&params.connection_id, params.source.as_deref())
         .await
         .map_err(|e| AppCommandError::task_execution_failed(e.to_string()))?;
     Ok(Json(()))
@@ -552,6 +553,18 @@ pub async fn acp_cancel(
 pub struct AcpSideQuestionParams {
     pub connection_id: String,
     pub request: crate::acp::side_question::SideQuestionRequest,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionHistoryParams { conversation_id: i32 }
+
+pub async fn list_permission_decisions(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<PermissionHistoryParams>,
+) -> Result<Json<Vec<crate::acp::permission_history::Decision>>, AppCommandError> {
+    crate::acp::permission_history::list(&state.db.conn, params.conversation_id).await
+        .map(Json).map_err(|error| AppCommandError::task_execution_failed(error.to_string()))
 }
 
 pub async fn acp_side_question(

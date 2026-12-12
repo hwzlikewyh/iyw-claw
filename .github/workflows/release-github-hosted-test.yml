@@ -17,7 +17,7 @@ on:
         required: false
         default: all
         type: choice
-        options: [all, windows_x86, environment, environment_only, installer_only]
+        options: [all, windows_x86, environment, environment_only, installer_only, unix_candidate, online_brands]
       installer_run_id:
         description: "Verify the real Windows installer from a prior hosted packaging run"
         required: false
@@ -35,6 +35,15 @@ on:
         required: false
         default: false
         type: boolean
+      installer_run_id_for_candidate:
+        description: Successful signed brand-installer run for the common PC candidate
+        required: false
+        type: string
+      candidate_windows_only:
+        description: Repair Windows while other platforms keep their verified artifacts
+        required: false
+        type: boolean
+        default: false
       candidate_repair_run:
         description: Repair only Linux for a prior signed candidate run
         required: false
@@ -42,13 +51,25 @@ on:
       candidate_release_id:
         required: false
         type: string
+      candidate_staging_name:
+        description: Reuse the exact archive from an earlier Windows candidate build on the same draft
+        required: false
+        type: string
+      external_macos_signing:
+        description: macOS is compiled and verified by the installer repository Developer ID workflow
+        type: boolean
+        default: false
+      verify_candidate_environment:
+        description: Verify the candidate's bound runtime components after extracting its signed AppImage
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: github-hosted-packaging-test-${{ inputs.version }}-${{ inputs.platforms }}-${{ inputs.candidate_repair_run || 'primary' }}
+  group: github-hosted-packaging-test-${{ inputs.version }}-${{ inputs.platforms }}-${{ inputs.installer_artifact_name || 'all-targets' }}-${{ inputs.candidate_repair_run || 'primary' }}-${{ inputs.candidate_windows_only && 'windows' || 'all' }}
   cancel-in-progress: false
 
 env:
@@ -105,7 +126,7 @@ jobs:
       version: ${{ inputs.version }}
 
   prepare-frontend:
-    if: inputs.platforms != 'environment_only' && inputs.platforms != 'installer_only' && inputs.frontend_run_id == '' && inputs.candidate_repair_run == ''
+    if: inputs.platforms != 'environment_only' && inputs.platforms != 'installer_only' && inputs.platforms != 'unix_candidate' && inputs.platforms != 'online_brands' && inputs.frontend_run_id == '' && inputs.candidate_repair_run == ''
     name: Prepare frontend input
     runs-on: ubuntu-22.04
     outputs:
@@ -136,6 +157,12 @@ jobs:
       - name: Restore frontend compiler cache
         if: hashFiles('.github/actions/frontend-cache/action.yml') != ''
         uses: ./.github/actions/frontend-cache
+
+      - name: Check candidate frontend types
+        if: inputs.signed_candidate
+        run: |
+          pnpm exec next typegen
+          pnpm exec tsc --noEmit --incremental false
 
       - name: Compile frontend
         run: pnpm build
@@ -286,7 +313,7 @@ jobs:
         run: sccache --show-stats
 
   signed-candidate:
-    if: inputs.signed_candidate && inputs.candidate_repair_run == ''
+    if: ${{ !cancelled() && inputs.signed_candidate && inputs.candidate_repair_run == '' && (needs.prepare-frontend.result == 'success' || (needs.prepare-frontend.result == 'skipped' && inputs.frontend_run_id != '')) }}
     needs: prepare-frontend
     permissions:
       contents: write
@@ -294,8 +321,13 @@ jobs:
     uses: ./.github/workflows/release-candidate.yml
     with:
       version: ${{ inputs.version }}
-      source_ref: ${{ needs.prepare-frontend.outputs.source_sha }}
+      source_ref: ${{ needs.prepare-frontend.outputs.source_sha || inputs.source_ref }}
       frontend_artifact: github-hosted-test-frontend-${{ inputs.version }}
+      frontend_run_id: ${{ inputs.frontend_run_id }}
+      installer_run_id: ${{ inputs.installer_run_id_for_candidate }}
+      staging_name: ${{ inputs.candidate_staging_name }}
+      external_macos_signing: ${{ inputs.external_macos_signing }}
+      windows_only: ${{ inputs.candidate_windows_only }}
     secrets: inherit
 
   repair-candidate:
@@ -310,3 +342,28 @@ jobs:
       prior_run: ${{ inputs.candidate_repair_run }}
       release_id: ${{ inputs.candidate_release_id }}
     secrets: inherit
+
+  unix-candidate:
+    if: inputs.platforms == 'unix_candidate'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/verify-unix-candidate.yml
+    with:
+      version: ${{ inputs.version }}
+      source_ref: ${{ inputs.source_ref }}
+      release_id: ${{ inputs.candidate_release_id }}
+      signing_run: ${{ inputs.installer_run_id }}
+      verify_environment: ${{ inputs.verify_candidate_environment }}
+      target: ${{ inputs.installer_artifact_name }}
+    secrets: inherit
+
+  online-brands:
+    if: inputs.platforms == 'online_brands'
+    uses: ./.github/workflows/verify-online-brands.yml
+    with:
+      signed_windows_run: ${{ inputs.installer_run_id }}
+      target: ${{ inputs.installer_artifact_name }}
+      version: ${{ inputs.version }}
+      release_id: ${{ inputs.candidate_release_id }}
+      installer_build_run: ${{ inputs.installer_run_id_for_candidate }}

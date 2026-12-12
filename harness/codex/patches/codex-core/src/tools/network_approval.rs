@@ -45,9 +45,10 @@ use std::io;
 use std::sync::Arc;
 use std::sync::Mutex as SyncMutex;
 use std::sync::OnceLock as SyncOnceLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
-use tokio::sync::OnceCell;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::RwLock;
 use tokio::sync::Semaphore;
@@ -73,18 +74,49 @@ pub(crate) struct NetworkApprovalSpec {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct DeferredNetworkApproval {
+struct NetworkApprovalProxy {
+    proxy: NetworkProxy,
+    // Only an executor-owned remote proxy can drain its decisions. A shared listener
+    // can also attribute untagged traffic to this execution, even after a config refresh.
+    shared_ingress_for_remote: Option<Arc<AtomicBool>>,
+}
+
+/// Owns the service entry from registration through command completion.
+/// The map never owns this guard; cancelling startup therefore removes its entry on drop.
+#[derive(Debug)]
+struct NetworkApprovalRegistration {
     registration_id: String,
+    calls: std::sync::Weak<SyncMutex<NetworkApprovalCallState>>,
+    finish_outcome: SyncOnceLock<Option<String>>,
+}
+
+impl NetworkApprovalRegistration {
+    fn finish(&self) -> &Option<String> {
+        self.finish_outcome.get_or_init(|| {
+            let calls = self.calls.upgrade()?;
+            let mut calls = calls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            calls.active_calls.shift_remove(&self.registration_id);
+            calls.call_outcomes.remove(&self.registration_id)
+        })
+    }
+}
+
+impl Drop for NetworkApprovalRegistration {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DeferredNetworkApproval {
+    registration: Arc<NetworkApprovalRegistration>,
     cancellation_token: CancellationToken,
-    finish_outcome: Arc<OnceCell<Option<String>>>,
-    _execution_proxy: Option<NetworkProxy>,
+    _execution_proxy: Option<NetworkApprovalProxy>,
 }
 
 impl DeferredNetworkApproval {
-    pub(crate) fn registration_id(&self) -> &str {
-        &self.registration_id
-    }
-
     pub(crate) fn cancellation_token(&self) -> CancellationToken {
         self.cancellation_token.clone()
     }
@@ -93,23 +125,35 @@ impl DeferredNetworkApproval {
         self.cancellation_token.is_cancelled()
     }
 
-    async fn finish(&self, service: &NetworkApprovalService) -> Result<(), ToolError> {
+    pub(crate) async fn remote_decisions_drained(&self) {
+        if let Some(NetworkApprovalProxy {
+            proxy,
+            shared_ingress_for_remote: Some(shared_ingress),
+        }) = &self._execution_proxy
+        {
+            proxy.wait_for_remote_policy_deciders().await;
+            if !shared_ingress.load(Ordering::Acquire) {
+                return;
+            }
+        }
+        std::future::pending().await
+    }
+
+    pub(crate) fn finish(&self) -> Result<(), ToolError> {
         let outcome = self
-            .finish_outcome
-            .get_or_init(|| async { service.finish_call_outcome(&self.registration_id).await })
-            .await
-            .clone();
-        let outcome =
-            outcome.or_else(|| abandoned_network_approval_outcome(&self.cancellation_token));
+            .registration
+            .finish()
+            .clone()
+            .or_else(|| abandoned_network_approval_outcome(&self.cancellation_token));
         network_approval_outcome_to_result(outcome)
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct ActiveNetworkApproval {
-    registration_id: Option<String>,
+    registration: NetworkApprovalRegistration,
     cancellation_token: CancellationToken,
-    execution_proxy: NetworkProxy,
+    execution_proxy: NetworkApprovalProxy,
 }
 
 impl ActiveNetworkApproval {
@@ -118,21 +162,20 @@ impl ActiveNetworkApproval {
     }
 
     pub(crate) fn execution_proxy(&self) -> &NetworkProxy {
-        &self.execution_proxy
+        &self.execution_proxy.proxy
     }
 
-    pub(crate) fn into_deferred(self) -> Option<DeferredNetworkApproval> {
+    pub(crate) fn into_deferred(self) -> DeferredNetworkApproval {
         let ActiveNetworkApproval {
-            registration_id,
+            registration,
             cancellation_token,
             execution_proxy,
         } = self;
-        registration_id.map(|registration_id| DeferredNetworkApproval {
-            registration_id,
+        DeferredNetworkApproval {
+            registration: Arc::new(registration),
             cancellation_token,
-            finish_outcome: Arc::new(OnceCell::new()),
             _execution_proxy: Some(execution_proxy),
-        })
+        }
     }
 }
 
@@ -246,6 +289,7 @@ impl PendingHostApproval {
 struct ActiveNetworkApprovalCall {
     registration_id: String,
     turn_id: String,
+    root_turn_id: Option<String>,
     trigger: GuardianNetworkAccessTrigger,
     tool_name: ToolName,
     command: String,
@@ -264,6 +308,8 @@ enum ActiveNetworkApprovalAttribution {
 struct NetworkRequestAttribution {
     owner_call: Option<Arc<ActiveNetworkApprovalCall>>,
     environment_id: Option<String>,
+    /// Only a verified execution tag establishes the action's root.
+    reviewed_action_root_turn_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -279,8 +325,9 @@ struct PendingNetworkApprovals {
 }
 
 pub(crate) struct NetworkApprovalService {
+    shared_ingress_registered: Arc<AtomicBool>,
     // Pending-request cleanup must publish a tool outcome synchronously before cancelling it.
-    calls: SyncMutex<NetworkApprovalCallState>,
+    calls: Arc<SyncMutex<NetworkApprovalCallState>>,
     // Owner cleanup runs from Drop, so this lock cannot require an async task.
     pending_host_approvals: SyncMutex<PendingNetworkApprovals>,
     // Keep persisted session policy and the in-memory approval caches in the same order.
@@ -461,7 +508,8 @@ impl Drop for PendingHostApprovalOwner<'_> {
 impl Default for NetworkApprovalService {
     fn default() -> Self {
         Self {
-            calls: SyncMutex::new(NetworkApprovalCallState::default()),
+            shared_ingress_registered: Arc::default(),
+            calls: Arc::default(),
             pending_host_approvals: SyncMutex::default(),
             session_policy_commit_lock: Mutex::new(()),
             session_approved_hosts: Mutex::new(HashSet::new()),
@@ -485,7 +533,12 @@ impl NetworkApprovalService {
         other_approved_hosts.extend(approved_hosts.iter().cloned());
     }
 
-    async fn register_call(&self, call: ActiveNetworkApprovalCall) {
+    fn register_call(&self, call: ActiveNetworkApprovalCall) -> NetworkApprovalRegistration {
+        let registration = NetworkApprovalRegistration {
+            registration_id: call.registration_id.clone(),
+            calls: Arc::downgrade(&self.calls),
+            finish_outcome: SyncOnceLock::new(),
+        };
         let mut calls = self
             .calls
             .lock()
@@ -493,10 +546,7 @@ impl NetworkApprovalService {
         calls
             .active_calls
             .insert(call.registration_id.clone(), Arc::new(call));
-    }
-
-    pub(crate) async fn unregister_call(&self, registration_id: &str) {
-        self.remove_call(registration_id).await;
+        registration
     }
 
     async fn resolve_single_active_call(&self) -> Option<Arc<ActiveNetworkApprovalCall>> {
@@ -553,6 +603,7 @@ impl NetworkApprovalService {
                 .clone()
                 .unwrap_or_else(|| call.environment_id.clone());
             return (call.environment_id == environment_id).then_some(NetworkRequestAttribution {
+                reviewed_action_root_turn_id: call.root_turn_id.clone(),
                 owner_call: Some(call),
                 environment_id: Some(environment_id),
             });
@@ -569,6 +620,7 @@ impl NetworkApprovalService {
             return Some(NetworkRequestAttribution {
                 owner_call,
                 environment_id: Some(environment_id),
+                reviewed_action_root_turn_id: None,
             });
         }
 
@@ -576,12 +628,14 @@ impl NetworkApprovalService {
             ActiveNetworkApprovalAttribution::None => Some(NetworkRequestAttribution {
                 owner_call: None,
                 environment_id: None,
+                reviewed_action_root_turn_id: None,
             }),
             ActiveNetworkApprovalAttribution::Single(call) => {
                 let environment_id = call.environment_id.clone();
                 Some(NetworkRequestAttribution {
                     owner_call: Some(call),
                     environment_id: Some(environment_id),
+                    reviewed_action_root_turn_id: None,
                 })
             }
             ActiveNetworkApprovalAttribution::Ambiguous => None,
@@ -664,19 +718,6 @@ impl NetworkApprovalService {
         call.cancellation_token.cancel();
     }
 
-    async fn remove_call(&self, registration_id: &str) -> Option<String> {
-        let mut calls = self
-            .calls
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        calls.active_calls.shift_remove(registration_id);
-        calls.call_outcomes.remove(registration_id)
-    }
-
-    async fn finish_call_outcome(&self, registration_id: &str) -> Option<String> {
-        self.remove_call(registration_id).await
-    }
-
     pub(crate) async fn record_blocked_request(&self, blocked: BlockedRequest) {
         let Some(message) = denied_network_policy_message(&blocked) else {
             return;
@@ -719,6 +760,7 @@ impl NetworkApprovalService {
         let Some(NetworkRequestAttribution {
             owner_call,
             environment_id: active_environment_id,
+            reviewed_action_root_turn_id,
         }) = self.resolve_request_attribution(&request).await
         else {
             return NetworkDecision::deny(REASON_NOT_ALLOWED);
@@ -804,6 +846,7 @@ impl NetworkApprovalService {
             Arc::clone(&turn_context),
             &settings,
             review_environments,
+            reviewed_action_root_turn_id,
         );
         if !allows_network_approval_flow(review_context.approval_policy) {
             if let Some(owner_call) = owner_call.as_ref() {
@@ -882,7 +925,11 @@ impl NetworkApprovalService {
                 .as_ref()
                 .map(|call| call.trigger.call_id.as_str()),
             &policy_denial_message,
-            session.request_user_approval(&action, &approval_context),
+            session.request_user_approval(
+                &action,
+                &approval_context,
+                /*command_approval*/ None,
+            ),
         );
         let approval =
             session.request_approval_with_user_prompt(&action, &approval_context, user_prompt);
@@ -1146,6 +1193,9 @@ impl NetworkApprovalService {
 pub(crate) fn build_blocked_request_observer(
     network_approval: Arc<NetworkApprovalService>,
 ) -> Arc<dyn BlockedRequestObserver> {
+    network_approval
+        .shared_ingress_registered
+        .store(true, Ordering::Release);
     Arc::new(move |blocked: BlockedRequest| {
         let network_approval = Arc::clone(&network_approval);
         async move {
@@ -1203,12 +1253,16 @@ pub(crate) async fn begin_network_approval(
         )
     });
     let registration_id = Uuid::new_v4().to_string();
-    let Some(execution_proxy) = execution_network_proxy(
+    let environment = environments
+        .turn_environments()
+        .find(|environment| environment.selection.environment_id == environment_id);
+    let executor_owns_proxy = network_policy.is_some()
+        && turn.config.permissions.network.is_none()
+        && environment.is_some_and(|environment| environment.environment().is_remote());
+    let Some(proxy) = execution_network_proxy(
         session,
         turn,
-        environments
-            .turn_environments()
-            .find(|environment| environment.selection.environment_id == environment_id),
+        environment,
         network,
         &environment_id,
         &permission_profile,
@@ -1221,12 +1275,13 @@ pub(crate) async fn begin_network_approval(
         return Ok(None);
     };
     let cancellation_token = CancellationToken::new();
-    session
+    let registration = session
         .services
         .network_approval
         .register_call(ActiveNetworkApprovalCall {
             registration_id: registration_id.clone(),
             turn_id: turn.sub_id.clone(),
+            root_turn_id: turn.turn_metadata_state.root_turn_id(),
             trigger,
             tool_name,
             command,
@@ -1234,13 +1289,16 @@ pub(crate) async fn begin_network_approval(
             permission_profile,
             environments: environments.clone(),
             cancellation_token: cancellation_token.clone(),
-        })
-        .await;
+        });
 
     Ok(Some(ActiveNetworkApproval {
-        registration_id: Some(registration_id),
+        registration,
         cancellation_token,
-        execution_proxy,
+        execution_proxy: NetworkApprovalProxy {
+            proxy,
+            shared_ingress_for_remote: executor_owns_proxy
+                .then(|| Arc::clone(&session.services.network_approval.shared_ingress_registered)),
+        },
     }))
 }
 
@@ -1357,7 +1415,7 @@ pub(crate) async fn remote_network_proxy_launch(
     turn: &TurnContext,
 ) -> Result<(RemoteNetworkProxyLaunchConfig, RemoteCredentialMasking), ToolError> {
     let network_proxy = environment
-        .environment
+        .environment()
         .info()
         .await
         .map_err(|err| {
@@ -1391,12 +1449,11 @@ pub(crate) async fn remote_network_proxy_launch(
     Ok((launch, credential_masking))
 }
 
-pub(crate) async fn finish_deferred_network_approval(
-    session: &Session,
+pub(crate) fn finish_deferred_network_approval(
     deferred: Option<DeferredNetworkApproval>,
 ) -> Result<(), ToolError> {
     let Some(deferred) = deferred else {
         return Ok(());
     };
-    deferred.finish(&session.services.network_approval).await
+    deferred.finish()
 }

@@ -59,6 +59,8 @@ pub struct ChannelConfigInput {
     pub base_url: Option<String>,
     pub app_id: Option<String>,
     pub bot_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_auto_reply_enabled: Option<bool>,
     pub client_id: Option<String>,
     pub default_target: Option<String>,
     pub default_target_type: Option<u8>,

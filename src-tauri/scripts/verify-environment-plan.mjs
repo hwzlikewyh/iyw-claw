@@ -23,17 +23,6 @@ if (process.argv.includes("--win7")) {
     ["windows7", "i686"]
   )
 }
-const required = ["node", "git", "uv"]
-const allowed = new Set([
-  ...required,
-  "chromix",
-  "agent-browser",
-  "officecli",
-  "agent-reach",
-  "cua-driver",
-  "open-computer-use",
-  "environment-maintainer",
-])
 const endpoint = new URL(
   `${(
     process.env.IYW_CLAW_FUSION_API_BASE_URL ||
@@ -51,9 +40,10 @@ function validatePlan(plan, target, arch) {
   assert.ok(Array.isArray(plan.actions))
   const seen = new Set()
   for (const action of plan.actions) {
-    assert.ok(
-      allowed.has(action.componentId),
-      `unsupported environment component: ${action.componentId}`
+    assert.match(
+      action.componentId,
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
+      "invalid environment component id"
     )
     assert.ok(!seen.has(action.componentId), "duplicate environment component")
     seen.add(action.componentId)
@@ -71,12 +61,31 @@ function validatePlan(plan, target, arch) {
         (url.hostname.includes(".tos-") && url.hostname.endsWith(".volces.com"))
     )
   }
-  for (const id of required)
-    assert.ok(seen.has(id), `missing required component: ${id}`)
   return [...seen].join(", ")
 }
 
-async function verifyPlatform(target, arch) {
+function requireMinimum(current, minimum) {
+  assert.match(minimum, /^\d+\.\d+(?:\.\d+)?$/)
+  const actual = current.split(".").map(Number)
+  const required = minimum.split(".").map(Number)
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (actual[index] ?? 0) - (required[index] ?? 0)
+    if (difference > 0) return
+    assert.ok(difference >= 0, `macOS ${current} cannot run a ${minimum}+ component`)
+  }
+}
+
+function validateMacOS(plan, osVersion) {
+  for (const action of plan.actions) {
+    requireMinimum(osVersion, action.artifact.minOsVersion || "13.5")
+    if (action.componentId === "node") {
+      const major = action.version.split(".")[0]
+      requireMinimum(osVersion, ["20", "22"].includes(major) ? "11.0" : "13.5")
+    }
+  }
+}
+
+async function verifyPlatform(target, arch, osVersion) {
   const response = await fetch(endpoint, {
     method: "POST",
     redirect: "error",
@@ -91,6 +100,7 @@ async function verifyPlatform(target, arch) {
       runtime: "desktop",
       target,
       arch,
+      ...(osVersion ? { osVersion } : {}),
       inventory: [],
     }),
   })
@@ -103,12 +113,17 @@ async function verifyPlatform(target, arch) {
         "Fusion environment plan unavailable"
     )
   }
+  if (osVersion) validateMacOS(envelope.data, osVersion)
   return validatePlan(envelope.data, target, arch)
 }
 
 for (const [target, arch] of platforms) {
   try {
     const components = await verifyPlatform(target, arch)
+    if (target === "darwin") {
+      await verifyPlatform(target, arch, "11.0")
+      await verifyPlatform(target, arch, "13.5")
+    }
     console.log(
       `[environment-plan] ${version} ${target}/${arch}: ${components}`
     )

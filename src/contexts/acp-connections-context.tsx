@@ -1,5 +1,7 @@
 "use client"
 
+import { APP_NAME } from "@/lib/brand"
+
 import {
   awaitAcpPreparation,
   consumeAcpPreparation,
@@ -37,6 +39,7 @@ import {
   acpAnswerQuestion,
   acpRespondChannelConfirmation,
   acpDisconnect,
+  type DisconnectSource,
   acpDisconnectForReplacement,
   acpDisconnectForReplacementDetailed,
   acpTouchConnection,
@@ -108,6 +111,7 @@ import {
   sanitizeAgentRuntimeErrorDetails,
   type AgentRuntimeErrorMessages,
 } from "@/lib/agent-runtime-error"
+import { fusionPointErrorCode } from "@/lib/fusion-point-error"
 import {
   getSavedPrefsForConnect,
   saveModePreference,
@@ -209,6 +213,7 @@ export interface LiveMessage {
   firstTextAt?: number | null
   recoveredVersion?: number
   completedAt?: number | null
+  stopReason?: string
 }
 
 // ── Per-connection state ──
@@ -437,6 +442,7 @@ type Action =
       status: ConnectionStatus
       startedAt?: number
       completedActivity?: SessionActivitySnapshot | null
+      stopReason?: string
     }
   | {
       type: "SESSION_FAILURE"
@@ -1734,10 +1740,22 @@ function connectionsReducer(
           "all"
         )
         updated.outOfTurnToolCalls = null
-      } else if (conn.status === "prompting" || action.completedActivity) {
+      } else if (
+        conn.status === "prompting" ||
+        action.completedActivity ||
+        action.stopReason
+      ) {
         if (conn.liveMessage) {
           updated.liveMessage = completeLiveTurnTiming(
-            conn.liveMessage,
+            {
+              ...conn.liveMessage,
+              stopReason:
+                action.stopReason ??
+                conn.liveMessage.stopReason ??
+                (action.status === "error" || action.status === "disconnected"
+                  ? "stream_disconnected"
+                  : undefined),
+            },
             action.completedActivity
           )
         }
@@ -2772,7 +2790,7 @@ export interface AcpActionsValue {
       continuationContext?: string
     }
   ): Promise<void>
-  disconnect(contextKey: string): Promise<void>
+  disconnect(contextKey: string, source?: DisconnectSource): Promise<void>
   attachWindowConnection(connection: ConnectionState): Promise<void>
   setWindowConnectionViewer(contextKey: string, isViewer: boolean): void
   releaseWindowConnection(contextKey: string): void
@@ -2983,6 +3001,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   const runtimeErrorMessages = useMemo<AgentRuntimeErrorMessages>(
     () => ({
       insufficientBalance: t("backendErrors.insufficientBalance"),
+      pointsBalanceUnavailable: t("backendErrors.pointsBalanceUnavailable"),
       authenticationFailed: t("backendErrors.authenticationFailed"),
       permissionDenied: t("backendErrors.permissionDenied"),
       rateLimited: t("backendErrors.rateLimited"),
@@ -2992,6 +3011,21 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       networkError: t("backendErrors.networkError"),
       serviceUnavailable: t("backendErrors.serviceUnavailable"),
       requestFailed: t("backendErrors.requestFailed"),
+      workspaceSwitching: t("backendErrors.workspaceSwitching"),
+      contextTooLong: t("backendErrors.contextTooLong"),
+      requestTooLarge: t("backendErrors.requestTooLarge"),
+      contentRejected: t("backendErrors.contentRejected"),
+      modelOverloaded: t("backendErrors.modelOverloaded"),
+      sessionUnavailable: t("backendErrors.sessionUnavailable"),
+      toolProtocolError: t("backendErrors.toolProtocolError"),
+      outputLimitReached: t("backendErrors.outputLimitReached"),
+      modelStreamInterrupted: t("backendErrors.modelStreamInterrupted"),
+      imageDownloadFailed: t("backendErrors.imageDownloadFailed"),
+      imageAccessDenied: t("backendErrors.imageAccessDenied"),
+      imageAuthorizationUnavailable: t("backendErrors.imageAuthorizationUnavailable"),
+      documentInputUnsupported: t("backendErrors.documentInputUnsupported"),
+      localFileFallbackFailed: t("backendErrors.localFileFallbackFailed"),
+      invalidRequest: t("backendErrors.invalidRequest"),
     }),
     [t]
   )
@@ -3214,7 +3248,21 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         }
       }
       const prev = storeRef.current.connections
-      const next = connectionsReducer(prev, action)
+      const normalizedAction =
+        action.type === "HYDRATE_FROM_SNAPSHOT" && action.patch.lastError
+          ? {
+              ...action,
+              patch: {
+                ...action.patch,
+                lastError:
+                  formatAgentRuntimeError(
+                    action.patch.lastError,
+                    runtimeErrorMessages
+                  ) ?? sanitizeAgentRuntimeErrorDetails(action.patch.lastError),
+              },
+            }
+          : action
+      const next = connectionsReducer(prev, normalizedAction)
       if (next === prev) return // no change
 
       storeRef.current.connections = next
@@ -3275,7 +3323,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [notifyKeyListeners, notifyAllKeyListeners, setReplacementState]
+    [
+      notifyKeyListeners,
+      notifyAllKeyListeners,
+      runtimeErrorMessages,
+      setReplacementState,
+    ]
   )
 
   const reportReplacementRetryExhausted = useCallback(
@@ -3957,7 +4010,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
               ? getAgentDisplayName(connection.agentType)
               : "Agent"
             const folderName = folderNameRef.current
-            const title = folderName ? `${folderName} - 原助理` : "原助理"
+            const title = folderName ? `${folderName} - ${APP_NAME}` : APP_NAME
             for (const settled of e.settled) {
               const body =
                 settled.summary ??
@@ -4006,7 +4059,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             if (nc) {
               const agentLabel = getAgentDisplayName(nc.agentType)
               const fn = folderNameRef.current
-              const title = fn ? `${fn} - 原助理` : "原助理"
+              const title = fn ? `${fn} - ${APP_NAME}` : APP_NAME
               sendSystemNotification(
                 title,
                 `${agentLabel}: ${tChat("permissionDialog.subtitle")}`
@@ -4178,6 +4231,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             contextKey,
             status: "connected",
             completedActivity: e.activity,
+            stopReason: e.stop_reason,
           })
           // Detect pending question from tool calls in the completed turn
           const turnConn = storeRef.current.connections.get(contextKey)
@@ -4211,10 +4265,14 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           // Send OS notification when window is not focused
           {
             const nc = storeRef.current.connections.get(contextKey)
-            if (nc && getTaskCompletionNotificationEnabled()) {
+            if (
+              nc &&
+              e.stop_reason === "end_turn" &&
+              getTaskCompletionNotificationEnabled()
+            ) {
               const agentLabel = getAgentDisplayName(nc.agentType)
               const fn = folderNameRef.current
-              const title = fn ? `${fn} - 原助理` : "原助理"
+              const title = fn ? `${fn} - ${APP_NAME}` : APP_NAME
               sendSystemNotification(
                 title,
                 t("notificationTurnComplete", { agent: agentLabel })
@@ -4225,6 +4283,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           break
         }
         case "error": {
+          const businessCode = fusionPointErrorCode(e) ?? e.code
           // Stream disconnect is completed by the following TurnComplete event.
           // Keep this transport detail silent in the user-facing UI.
           // A stall timeout is also non-terminal: the backend has only sent a
@@ -4240,7 +4299,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           }
           flushStreamingQueue()
           if (
-            isInsufficientBalanceError(e.message, e.code) &&
+            isInsufficientBalanceError(e.message, businessCode) &&
             !balanceRefreshConnectionsRef.current.has(e.connection_id)
           ) {
             balanceRefreshConnectionsRef.current.add(e.connection_id)
@@ -4257,7 +4316,21 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           // Prefer stable backend codes, then classify common provider errors.
           // Unknown protocol details stay hidden behind a generic prompt.
           const localizedMessage = (() => {
-            switch (e.code) {
+            switch (businessCode) {
+              case "insufficient_points":
+                return t("backendErrors.insufficientBalance")
+              case "points_quota_exceeded":
+                return t("backendErrors.quotaExceeded")
+              case "points_balance_unavailable":
+                return t("backendErrors.pointsBalanceUnavailable")
+              case "image_access_denied":
+                return t("backendErrors.imageAccessDenied")
+              case "image_authorization_unavailable":
+                return t("backendErrors.imageAuthorizationUnavailable")
+              case "file_type_unsupported":
+                return t("backendErrors.documentInputUnsupported")
+              case "file_local_fallback_failed":
+                return t("backendErrors.localFileFallbackFailed")
               case "initialize_timeout":
                 return t("backendErrors.initializeTimeout", {
                   agent: agentLabel,
@@ -4322,6 +4395,11 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
                 return t("backendErrors.promptStallDisconnect", {
                   agent: agentLabel,
                 })
+              case "prompt_payload_too_large":
+                return (
+                  runtimeErrorMessages.requestTooLarge ??
+                  t("backendErrors.requestFailed")
+                )
               case "model_stream_interrupted":
                 return t("backendErrors.modelStreamInterrupted")
               case "session_rebind_required":
@@ -4358,7 +4436,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           // Send OS notification for agent errors
           if (nc) {
             const fn = folderNameRef.current
-            const title = fn ? `${fn} - 原助理` : "原助理"
+            const title = fn ? `${fn} - ${APP_NAME}` : APP_NAME
             sendSystemNotification(
               title,
               t("notificationError", {
@@ -4696,6 +4774,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       const rawEvidence = patch.lastErrorDetails?.trim()
       if (!rawEvidence) return
       const evidence = sanitizeAgentRuntimeErrorDetails(rawEvidence)
+      if (!evidence) return
       if (alertedErrorDetailsRef.current.get(contextKey) === evidence) return
       alertedErrorDetailsRef.current.set(contextKey, evidence)
       pushAlertRef.current(
@@ -5059,7 +5138,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         }
       }
       for (const connectionId of disconnected) {
-        acpDisconnect(connectionId).catch(() => {})
+        acpDisconnect(connectionId, "provider_unmount").catch(() => {})
       }
       for (const [, sub] of attachSubs) {
         try {
@@ -5543,7 +5622,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           try {
             await resumeAgentInputs(connectionId, conversationId)
           } catch (error) {
-            await acpDisconnect(connectionId).catch(() => {})
+            await acpDisconnect(connectionId, "input_resume_failed").catch(
+              () => {}
+            )
             throw error
           }
         }
@@ -5551,12 +5632,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         // If disconnect was requested while connect was in flight,
         // tear down immediately instead of registering the connection.
         if (abandonedKeysRef.current.delete(contextKey)) {
-          acpDisconnect(connectionId).catch(() => {})
+          acpDisconnect(connectionId, "connect_abandoned").catch(() => {})
           return
         }
         const pendingRequest = pendingConnectRequestsRef.current.get(contextKey)
         if (pendingRequest && !sameConnectRequest(pendingRequest, request)) {
-          acpDisconnect(connectionId).catch(() => {})
+          acpDisconnect(connectionId, "connect_superseded").catch(() => {})
           return
         }
 
@@ -5743,7 +5824,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   connectRef.current = connect
 
   const disconnect = useCallback(
-    async (contextKey: string) => {
+    async (
+      contextKey: string,
+      source: DisconnectSource = "session_disconnect"
+    ) => {
       clearPendingReplacement(contextKey)
       setReplacementState(contextKey, false)
       pendingConnectRequestsRef.current.delete(contextKey)
@@ -5769,7 +5853,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "CONNECTION_REMOVED", contextKey })
         return
       }
-      await acpDisconnect(conn.connectionId)
+      await acpDisconnect(conn.connectionId, source)
       releaseConnectionRoute(conn.connectionId, contextKey)
       teardownAttachSubscription(contextKey)
       lastActivityRef.current.delete(contextKey)
@@ -5933,7 +6017,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       // read-only subscription but never acpDisconnect (that would kill the
       // owner's agent). Owners are torn down normally.
       if (!conn.isViewer) {
-        promises.push(acpDisconnect(conn.connectionId).catch(() => {}))
+        promises.push(
+          acpDisconnect(conn.connectionId, "disconnect_all").catch(() => {})
+        )
       }
       releaseConnectionRoute(conn.connectionId, contextKey)
       teardownAttachSubscription(contextKey)

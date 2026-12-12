@@ -61,11 +61,11 @@ impl ToolOutput for StoredImageOutput {
         }
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> serde_json::Value {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> codex_code_mode::CodeModeToolResult {
         let mut value = serde_json::json!({"image_url":self.image_url});
         if !self.request.unified_image_budget {
             value["detail"] = serde_json::json!(self.request.detail);
         }
-        value
+        codex_code_mode::CodeModeToolResult::from(value)
     }
 }

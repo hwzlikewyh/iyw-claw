@@ -9,6 +9,7 @@ import {
   useState,
   type RefCallback,
 } from "react"
+import dynamic from "next/dynamic"
 import type { ImperativePanelGroupHandle } from "react-resizable-panels"
 import { FolderTitleBar } from "@/components/layout/folder-title-bar"
 import { NetworkStatusBar } from "@/components/layout/network-status-bar"
@@ -58,12 +59,11 @@ import {
   InteractivePageProvider,
   useInteractivePage,
 } from "@/contexts/interactive-page-context"
-import { InteractivePagePanel } from "@/components/chat/interactive-page-panel"
-import { WorkspaceBrowserShell as BrowserShell } from "@/components/browser/workspace-browser-shell"
 import { RemoteConnectionGate } from "@/contexts/remote-connection-context"
 import { UpdateProvider } from "@/components/providers/update-provider"
 import { TabBar } from "@/components/tabs/tab-bar"
 import { TerminalPanel } from "@/components/terminal/terminal-panel"
+import { PluginPresentationProvider } from "@/components/layout/plugin-presentation"
 import { MobileAuxPanel } from "@/components/layout/mobile-aux-panel"
 import { FileWorkspaceTabBar } from "@/components/files/file-workspace-tab-bar"
 import { FileWorkspacePanel } from "@/components/files/file-workspace-panel"
@@ -73,7 +73,7 @@ import { TrayActionBridge } from "@/components/layout/tray-action-bridge"
 import { AppToaster } from "@/components/ui/app-toaster"
 import {
   DeepLinkBootstrap,
-  PetFocusBridge,
+  ConversationFocusBridge,
 } from "@/components/workspace/deep-link-bootstrap"
 import { NativeShareInbox } from "@/components/native-share/native-share-inbox"
 import { ModelCatalogBootstrap } from "@/components/workspace/model-catalog-bootstrap"
@@ -92,18 +92,36 @@ import { IywAccountProvider } from "@/contexts/iyw-account-context"
 import { StartupLoginGate } from "@/components/account/startup-login-gate"
 import { StartupCodexGate } from "@/components/account/startup-codex-gate"
 import { groupOfTab } from "@/stores/tab-store"
+import { APP_NAME } from "@/lib/brand"
 import type { LayoutNode } from "@/lib/tab-group-layout"
 
 function WorkspaceDocumentTitle() {
   const { activeFolder } = useActiveFolder()
 
   useEffect(() => {
-    document.title = activeFolder ? `${activeFolder.name} - 原助理` : "原助理"
+    document.title = activeFolder
+      ? `${activeFolder.name} - ${APP_NAME}`
+      : APP_NAME
   }, [activeFolder])
 
   return null
 }
 
+// 仅在打开交互页面或内置浏览器时才渲染，按需加载以减小工作区首屏脚本。
+const InteractivePagePanel = dynamic(
+  () =>
+    import("@/components/chat/interactive-page-panel").then(
+      (mod) => mod.InteractivePagePanel
+    ),
+  { ssr: false }
+)
+const BrowserShell = dynamic(
+  () =>
+    import("@/components/browser/workspace-browser-shell").then(
+      (mod) => mod.WorkspaceBrowserShell
+    ),
+  { ssr: false }
+)
 const TOAST_DURATION_MS = 15000
 const WORKSPACE_PANEL_GROUP_ID = "workspace-panel-group"
 const WORKSPACE_CONVERSATION_PANEL_ID = "workspace-conversation-panel"
@@ -233,7 +251,13 @@ function resolvePanelSizeRange(
   return { minSize, maxSize }
 }
 
-function WorkspaceContent({ children }: { children: React.ReactNode }) {
+function WorkspaceContent({
+  children,
+  railSlotRef,
+}: {
+  children: React.ReactNode
+  railSlotRef: RefCallback<HTMLDivElement>
+}) {
   const { mode, filesMaximized } = useWorkspaceView()
   const { isOpen: browserOpen } = useBrowser()
   const { isOpen: pageOpen } = useInteractivePage()
@@ -314,6 +338,13 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
   )
 
   const { isConversations } = useWorkbenchRoute()
+  const railInConversation = isConversations && !filesOverlay
+  const railSlot = (
+    <div
+      ref={railSlotRef}
+      className="pointer-events-none absolute inset-0 z-40"
+    />
+  )
   const fileWorkspaceVisible =
     isConversations &&
     !pageOpen &&
@@ -340,7 +371,7 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
           >
             <section
               className={cn(
-                "flex h-full min-h-0 flex-col overflow-hidden",
+                "relative flex h-full min-h-0 flex-col overflow-hidden",
                 !pageOpen &&
                   !browserOpen &&
                   mode === "conversation" &&
@@ -354,6 +385,7 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
               <div className="relative flex-1 min-h-0 overflow-hidden">
                 {children}
               </div>
+              {railInConversation && railSlot}
             </section>
           </ResizablePanel>
           <ResizableHandle
@@ -411,6 +443,7 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
           <WorkbenchRoutePage />
         </div>
       ) : null}
+      {!railInConversation && railSlot}
     </div>
   )
 }
@@ -516,9 +549,11 @@ function MobileFolderWorkspaceShell({
 function FolderWorkspaceShell({
   children,
   auxSlotRef,
+  railSlotRef,
 }: {
   children: React.ReactNode
   auxSlotRef: RefCallback<HTMLDivElement>
+  railSlotRef: RefCallback<HTMLDivElement>
 }) {
   const { zoomLevel } = useZoomLevel()
   const {
@@ -893,7 +928,7 @@ function FolderWorkspaceShell({
   return (
     <div
       ref={shellContainerRef}
-      className="flex flex-1 min-h-0 overflow-hidden"
+      className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
     >
       <ResizablePanelGroup
         id={FOLDER_SHELL_GROUP_ID}
@@ -954,7 +989,9 @@ function FolderWorkspaceShell({
                 defaultSize={workspaceDefaultSize}
                 minSize={15}
               >
-                <WorkspaceContent>{children}</WorkspaceContent>
+                <WorkspaceContent railSlotRef={railSlotRef}>
+                  {children}
+                </WorkspaceContent>
               </ResizablePanel>
 
               <ResizableHandle
@@ -1007,6 +1044,7 @@ function FolderWorkspaceShell({
 function FolderLayoutShell({ children }: { children: React.ReactNode }) {
   const isMobile = useIsMobile()
   const [auxSlot, setAuxSlot] = useState<HTMLDivElement | null>(null)
+  const [auxRailSlot, setAuxRailSlot] = useState<HTMLDivElement | null>(null)
   useNewConversationBrowser()
 
   return (
@@ -1020,11 +1058,18 @@ function FolderLayoutShell({ children }: { children: React.ReactNode }) {
       {isMobile ? (
         <MobileFolderWorkspaceShell>{children}</MobileFolderWorkspaceShell>
       ) : (
-        <FolderWorkspaceShell auxSlotRef={setAuxSlot}>
+        <FolderWorkspaceShell
+          auxSlotRef={setAuxSlot}
+          railSlotRef={setAuxRailSlot}
+        >
           {children}
         </FolderWorkspaceShell>
       )}
-      <MobileAuxPanel mobile={isMobile} desktopSlot={auxSlot} />
+      <MobileAuxPanel
+        mobile={isMobile}
+        desktopSlot={auxSlot}
+        railSlot={auxRailSlot}
+      />
       <AppToaster
         position="bottom-right"
         duration={TOAST_DURATION_MS}
@@ -1035,8 +1080,8 @@ function FolderLayoutShell({ children }: { children: React.ReactNode }) {
 }
 
 // Single chokepoint that keeps the workbench route honest: opening or switching
-// to a conversation from ANY entry point (sidebar, ⌘T, search, deep links, pet
-// focus, branch switch, run history …) activates a tab, so leaving a non-default
+// to a conversation from ANY entry point (sidebar, ⌘T, search, deep links,
+// branch switch, run history …) activates a tab, so leaving a non-default
 // route whenever activeTabId changes covers every opener — present and future —
 // without patching each call site. Re-selecting the ALREADY-active tab does not
 // change activeTabId, so the interactive conversation pickers (sidebar list,
@@ -1096,11 +1141,13 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                                             <AutomationsViewProvider>
                                               <WorkbenchRouteProvider>
                                                 <WorkbenchRouteConversationSync />
-                                                <PetFocusBridge />
+                                                <ConversationFocusBridge />
                                                 <TrayActionBridge />
-                                                <FolderLayoutShell>
-                                                  {children}
-                                                </FolderLayoutShell>
+                                                <PluginPresentationProvider>
+                                                  <FolderLayoutShell>
+                                                    {children}
+                                                  </FolderLayoutShell>
+                                                </PluginPresentationProvider>
                                               </WorkbenchRouteProvider>
                                             </AutomationsViewProvider>
                                           </SearchDialogProvider>

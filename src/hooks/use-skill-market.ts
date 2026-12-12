@@ -17,6 +17,10 @@ import type {
   SkillMarketViewV2,
 } from "@/lib/skill-market"
 import {
+  onMarketCatalogChanged,
+  notifyMarketCatalogChanged,
+} from "@/lib/market-catalog-events"
+import {
   getSkillMarketSource,
   type SkillMarketAddVersionRequestV2,
   type SkillMarketMetadataRequestV2,
@@ -178,7 +182,7 @@ function persistQuery(query: SkillMarketQueryState): void {
     "page",
   ])
     params.delete(key)
-  if (query.view !== "market") params.set("view", query.view)
+  if (query.view !== "all") params.set("view", query.view)
   if (query.publisher !== "all") params.set("publisher", query.publisher)
   if (query.distribution !== "all")
     params.set("distribution", query.distribution)
@@ -192,7 +196,10 @@ function persistQuery(query: SkillMarketQueryState): void {
   window.history.replaceState(null, "", url)
 }
 
-export function useSkillMarket(targetSkillId?: string | null) {
+export function useSkillMarket(
+  targetSkillId?: string | null,
+  packageType: "skill" | "plugin" = "skill"
+) {
   const searchParams = useSearchParams()
   const perfParam = searchParams.get("perf")
   const perfCount = perfParam
@@ -211,12 +218,17 @@ export function useSkillMarket(targetSkillId?: string | null) {
   )
 
   const { list, setList, refresh, reset, pagination } = useSkillMarketList({
+    packageType,
     query,
     source,
     metric: recordSkillMarketMetric,
     initial: {
-      page: targetSkillId ? null : searchParams.get("page"),
-      pageSize: searchParams.get("pageSize"),
+      page:
+        targetSkillId || packageType === "plugin"
+          ? null
+          : searchParams.get("page"),
+      pageSize: packageType === "plugin" ? null : searchParams.get("pageSize"),
+      persist: packageType === "skill",
     },
   })
 
@@ -229,11 +241,11 @@ export function useSkillMarket(targetSkillId?: string | null) {
       setSelectedVersion(null)
       setQueryState((current) => {
         const next = { ...current, ...patch }
-        persistQuery(next)
+        if (packageType === "skill") persistQuery(next)
         return next
       })
     },
-    [reset]
+    [reset, packageType]
   )
   const [detailRetryKey, setDetailRetryKey] = useState(0)
   const retryDetail = useCallback(
@@ -376,6 +388,17 @@ export function useSkillMarket(targetSkillId?: string | null) {
     selectedId && activeVersion
       ? `${list.revision}:${selectedId}:${activeVersion}`
       : null
+
+  useEffect(
+    () =>
+      onMarketCatalogChanged(() => {
+        detailCache.current.clear()
+        filesCache.current.clear()
+        setDetailRetryKey((value) => value + 1)
+        refresh()
+      }),
+    [refresh]
+  )
 
   useEffect(() => {
     const request = ++filesRequestRef.current
@@ -558,15 +581,29 @@ export function useSkillMarket(targetSkillId?: string | null) {
       const item = await source.publish(request)
       setSelectedId(item.id)
       setSelectedVersion(null)
-      refresh()
+      detailCache.current.clear()
+      filesCache.current.clear()
+      updateQuery({
+        view: "mine",
+        publisher: "all",
+        distribution: "all",
+        compatibility: "all",
+        category: null,
+        sort: "updated",
+        q: "",
+      })
+      notifyMarketCatalogChanged()
       return item
     },
-    [refresh, source]
+    [source, updateQuery]
   )
 
   const addVersion = useCallback(
     async (request: SkillMarketAddVersionRequestV2) => {
       const item = await source.addVersion(request)
+      detailCache.current.clear()
+      filesCache.current.clear()
+      notifyMarketCatalogChanged()
       applyItemPatch(item.id, {
         currentVersion: item.currentVersion,
         installState: item.installState,

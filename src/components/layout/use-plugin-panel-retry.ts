@@ -5,6 +5,7 @@ import { readPluginPanels } from "@/lib/plugin-panel"
 import { requestPluginApplicationOpen } from "@/lib/plugin-preparation-events"
 import { onNewConversationOpened } from "@/stores/tab-store"
 import type { PluginPanelTab } from "./use-plugin-panel-tabs"
+import { draftPluginTab } from "@/lib/plugin-draft-context"
 
 export function usePluginPanelRetry(input: {
   tabs: PluginPanelTab[]
@@ -28,9 +29,10 @@ export function usePluginPanelRetry(input: {
     const current = scope.current
     try {
       if (!current() || !(await input.close(id))) return
-      await input.transport.call("plugin_app_teardown", {
-        request: { instanceId: id, conversationId: tab.conversationId },
-      })
+      if (tab.kind === "mcp-app")
+        await input.transport.call("plugin_app_teardown", {
+          request: { instanceId: id, conversationId: tab.conversationId },
+        })
       if (!current()) return
       const catalog = await readPluginPanels(
         tab.conversationId,
@@ -42,11 +44,10 @@ export function usePluginPanelRetry(input: {
           item.pluginSlug === tab.pluginSlug && item.appKey === tab.appKey
       )
       if (!app || !requestPluginApplicationOpen(app))
-        throw Error("Plugin application is no longer available")
+        throw Error("插件应用已不可用，请刷新插件列表后重试")
     } catch (cause) {
       if (current()) {
         input.onError(String(cause))
-        throw cause
       }
     } finally {
       scope.dispose()
@@ -71,7 +72,11 @@ function watchRetryScope(
       store.activeTabId === tabId &&
       store.tabs.some(
         (item) =>
-          item.id === tabId && item.conversationId === tab.conversationId
+          (item.id === tabId && (item.conversationId ?? null) === tab.conversationId) ||
+          (item.id === tabId &&
+            tab.conversationId != null &&
+            tab.conversationId < 0 &&
+            draftPluginTab(tab.conversationId) === tabId)
       )
     )
   }

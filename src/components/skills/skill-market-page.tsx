@@ -1,6 +1,7 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useState } from "react"
+import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import type { MarketViewAction } from "./market/market-view-action"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import { onTransportChange } from "@/lib/transport"
 import {
@@ -12,6 +13,7 @@ import { SkillMarketView } from "@/components/skills/market/view"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { cn } from "@/lib/utils"
 import { CapabilityCatalogView } from "./market/capability-catalog-view"
+import { MarketConversationReferenceProvider } from "./market/market-conversation-reference"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -29,19 +31,22 @@ export function SkillMarketPage() {
     []
   )
   return (
-    <SkillMarketContent
-      key={JSON.stringify([
-        profile?.user_id,
-        profile?.org_code,
-        profile?.workspace_pending,
-        status,
-        transportRevision,
-      ])}
-    />
+    <MarketConversationReferenceProvider>
+      <SkillMarketContent
+        key={JSON.stringify([
+          profile?.user_id,
+          profile?.org_code,
+          profile?.workspace_pending,
+          status,
+          transportRevision,
+        ])}
+      />
+    </MarketConversationReferenceProvider>
   )
 }
 
 function SkillMarketContent() {
+  const t = useTranslations("CapabilityMarket")
   const {
     skillMarketTarget,
     consumeSkillMarketTarget,

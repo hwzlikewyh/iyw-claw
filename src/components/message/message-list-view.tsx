@@ -1,6 +1,7 @@
 "use client"
 
 import "./conversation-presentation.css"
+import { EditSentMessage, type EditablePrompt } from "./edit-sent-message"
 
 import {
   memo,
@@ -16,7 +17,11 @@ import {
   selectTimelineTurns,
   useConversationRuntimeActions,
   useConversationRuntimeStore,
+  type ConversationTimelineTurn,
 } from "@/stores/conversation-runtime-store"
+import { useAgentInputDelivery } from "@/components/chat/agent-input-delivery-context"
+import { buildOptimisticUserTurnFromDraft } from "@/lib/prompt-draft"
+import type { QueuedMessage } from "@/hooks/use-message-queue"
 import { ContentPartsRenderer } from "./content-parts-renderer"
 import { createMessageGroupCache } from "@/lib/message-group-cache"
 import { ShareMessageSelection } from "@/components/share/share-message-selection"
@@ -43,6 +48,10 @@ import {
   mergeToolCallIds,
 } from "./message-output-metrics"
 import { resolveTurnDuration, sumTurnDurations } from "@/lib/turn-duration"
+import {
+  recordedTurnCompletion,
+  type TurnCompletion,
+} from "@/lib/turn-completion"
 import { LiveTurnStats } from "./live-turn-stats"
 import { UserResourceLinks } from "./user-resource-links"
 import { MessageTimestamp } from "./message-timestamp"
@@ -71,14 +80,19 @@ import {
 import { Button } from "@/components/ui/button"
 import { useTranslations } from "next-intl"
 import type {
+  AgentInputItem,
   AgentType,
   ConnectionStatus,
+  MessageTurn,
+  PromptDraft,
   SessionConfigOptionInfo,
   SessionStats,
 } from "@/lib/types"
+import type { GatewayModel } from "@/lib/gateway-model-parser"
 import { copyTextToClipboard } from "@/lib/utils"
 import { isModelConfigOption } from "@/lib/model-config-groups"
 import { VirtualizedMessageThread } from "@/components/message/virtualized-message-thread"
+import { ConversationHistoryControls } from "./conversation-history-controls"
 import type { MessageScrollPosition } from "@/components/message/virtualized-message-thread"
 import { SubAgentDelegationsPopover } from "@/components/message/sub-agent-delegations-popover"
 import {
@@ -93,12 +107,21 @@ import { resolveArtifactConversationId } from "@/lib/artifact-conversation-id"
 import { useStickToBottomContext } from "use-stick-to-bottom"
 import { UserMemoryMessageActions } from "@/components/message/user-memory-message-actions"
 import { CurrentReplyArtifacts } from "@/components/message/current-reply-artifacts"
+import { useAgentModelCatalog } from "@/components/message/use-agent-model-catalog"
 import { AssistantTurnContent } from "@/components/message/assistant-turn-content"
 import { AgentInputDelivery } from "./agent-input-delivery"
 import { ConversationProgressButton } from "./conversation-progress-button"
 import { PendingReplyIndicator as PendingTypingIndicator } from "./pending-reply-indicator"
 import { useConversationDisplayPreferences } from "@/contexts/conversation-display-context"
 import type { ForkTarget } from "@/lib/api"
+import type { ReplyAnchor, SideQuestionEntry } from "@/lib/side-question"
+import {
+  bindReplySource,
+  placeVerifications,
+  replyFingerprint,
+} from "@/lib/reply-verification"
+import { ReplyVerifications } from "./reply-verifications"
+import { promptText, resolveEditHistory } from "./edit-history-target"
 import type { ConversationDisplayMode } from "@/lib/conversation-display-preferences"
 import {
   CompletionEntrance,
@@ -107,7 +130,87 @@ import {
 
 import { UiActionsProvider } from "@/components/intelligent-ui/actions"
 
+const replyTextKeys = new WeakMap<ResolvedMessageGroup, string>()
+const noChecks: SideQuestionEntry[] = []
+const noQueuedMessages: QueuedMessage[] = []
+const noAgentInputs: AgentInputItem[] = []
+
+function pendingInputTimelineTurn(turn: MessageTurn): ConversationTimelineTurn {
+  return {
+    key: `pending-input-${turn.id}`,
+    turn,
+    phase: "optimistic",
+    pendingInput: true,
+  }
+}
+
+function turnFromQueuedMessage(
+  item: QueuedMessage,
+  attachedResourcesFallback: string
+): MessageTurn {
+  const id = item.delivery === "prompt" ? `optimistic-${item.id}` : item.id
+  const turn = buildOptimisticUserTurnFromDraft(
+    item.draft,
+    attachedResourcesFallback,
+    id
+  )
+  turn.timestamp = new Date(item.queuedAt).toISOString()
+  return turn
+}
+
+function turnFromAgentInput(
+  item: AgentInputItem,
+  attachedResourcesFallback: string
+): MessageTurn {
+  const draft: PromptDraft = {
+    blocks: item.payload.blocks,
+    displayText: item.payload.display_text,
+  }
+  const turn = buildOptimisticUserTurnFromDraft(
+    draft,
+    attachedResourcesFallback,
+    item.id
+  )
+  turn.timestamp = item.created_at
+  return turn
+}
+
+function appendPendingInputTurns(
+  timeline: ConversationTimelineTurn[],
+  localQueue: QueuedMessage[],
+  agentInputs: AgentInputItem[],
+  attachedResourcesFallback: string
+): ConversationTimelineTurn[] {
+  if (localQueue.length === 0 && agentInputs.length === 0) return timeline
+  const seenIds = new Set(timeline.map((entry) => entry.turn.id))
+  const pending: ConversationTimelineTurn[] = []
+  for (const item of agentInputs) {
+    if (item.status === "failed") continue
+    if (seenIds.has(item.id)) continue
+    seenIds.add(item.id)
+    pending.push(
+      pendingInputTimelineTurn(
+        turnFromAgentInput(item, attachedResourcesFallback)
+      )
+    )
+  }
+  for (const item of localQueue) {
+    if (item.blocked) continue
+    const turn = turnFromQueuedMessage(item, attachedResourcesFallback)
+    if (seenIds.has(turn.id)) continue
+    seenIds.add(turn.id)
+    pending.push(pendingInputTimelineTurn(turn))
+  }
+  pending.sort(
+    (left, right) =>
+      (Date.parse(left.turn.timestamp) || 0) -
+      (Date.parse(right.turn.timestamp) || 0)
+  )
+  return [...timeline, ...pending]
+}
+
 interface MessageListViewProps {
+  verificationEntries?: SideQuestionEntry[]
   onUiAsk?: (text: string) => void | Promise<void>
   activityContextKey?: string
   conversationId: number
@@ -150,10 +253,13 @@ interface MessageListViewProps {
   standaloneStatus?: ReactNode
   scrollPositionRef?: RefObject<MessageScrollPosition | null>
   /** null 表示最新位置的完整会话操作，其余参数指向已保存的消息终点。 */
+  editMessage?: (target: ForkTarget) => Promise<boolean>
+  editDisabled?: boolean
   sessionActions?: (target: ForkTarget | null) => ReactNode
 }
 
 interface ResolvedMessageGroup {
+  completion: TurnCompletion | null
   id: string
   sourceMessageIDs: string[]
   forkTarget?: ForkTarget
@@ -186,6 +292,7 @@ type ThreadRenderItem =
       showStats: boolean
       isRoleTransition: boolean
       previousUserIndex: number | null
+      promptModel?: string | null
       promptText?: string
       durationMs?: number | null
     }
@@ -193,10 +300,6 @@ type ThreadRenderItem =
       key: string
       kind: "typing"
       sourceId: string
-    }
-  | {
-      key: string
-      kind: "history"
     }
 
 // Module-scope so the reference is stable across renders — lets the memoized
@@ -506,12 +609,16 @@ const UserMessageCopyButton = memo(function UserMessageCopyButton({
 
 const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   group,
+  checkAnchor,
+  completion = group.completion,
   durationMs,
   liveMessage,
   conversationId,
   artifactConversationId,
   agentType,
   modelOptions,
+  gatewayModels,
+  promptModel,
   enableUserMemoryActions,
   promptText,
   dimmed = false,
@@ -526,14 +633,19 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   autoOpenErrors,
   isLatest = false,
   actions,
+  editAction,
 }: {
   group: ResolvedMessageGroup
+  checkAnchor?: ReplyAnchor
+  completion?: TurnCompletion | null
   durationMs?: number | null
   liveMessage?: import("@/contexts/acp-connections-context").LiveMessage | null
   conversationId: number
   artifactConversationId: number | null
   agentType: AgentType
   modelOptions?: SessionConfigOptionInfo[]
+  gatewayModels: GatewayModel[]
+  promptModel?: string | null
   enableUserMemoryActions: boolean
   dimmed?: boolean
   showStats?: boolean
@@ -548,7 +660,15 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
   autoOpenErrors: boolean
   isLatest?: boolean
   actions?: ReactNode
+  editAction?: ReactNode
 }) {
+  const sourceRef = useCallback(
+    (element: HTMLDivElement | null) =>
+      element && checkAnchor
+        ? bindReplySource(element, checkAnchor)
+        : undefined,
+    [checkAnchor]
+  )
   if (group.role === "system") {
     return <CollapsibleSystemMessage group={group} />
   }
@@ -573,15 +693,17 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
             />
             {enableUserMemoryActions && (
               <UserMemoryMessageActions
+                rememberOnly
                 content={userText}
                 agentType={agentType}
               />
             )}
+            {editAction}
             <MessageContent>
               <ContentPartsRenderer
                 parts={group.parts}
                 role={group.role}
-                conversationId={conversationId}
+                conversationId={artifactConversationId ?? conversationId}
                 entranceKey={`${conversationId}:${group.id}`}
                 animationEnabled={animationEnabled}
               />
@@ -589,19 +711,22 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
           </div>
         ) : (
           <MessageContent className="overflow-visible">
-            <AssistantTurnContent
-              agentType={agentType}
-              parts={group.parts}
-              conversationId={conversationId}
-              entranceKey={`${conversationId}:${group.id}`}
-              animationEnabled={animationEnabled}
-              isResponseComplete={isResponseComplete}
-              displayMode={conversationDisplayMode}
-              collapseCompletedTurn={collapseCompletedTurn}
-              autoOpenErrors={autoOpenErrors}
-              durationMs={durationMs ?? group.duration_ms}
-              isLatest={isLatest}
-            />
+            <div ref={sourceRef}>
+              <AssistantTurnContent
+                agentType={agentType}
+                parts={group.parts}
+                conversationId={conversationId}
+                entranceKey={`${conversationId}:${group.id}`}
+                animationEnabled={animationEnabled}
+                isResponseComplete={isResponseComplete}
+                completion={completion}
+                displayMode={conversationDisplayMode}
+                collapseCompletedTurn={collapseCompletedTurn}
+                autoOpenErrors={autoOpenErrors}
+                durationMs={durationMs ?? group.duration_ms}
+                isLatest={isLatest}
+              />
+            </div>
           </MessageContent>
         )}
         {group.role === "user" && group.resources.length > 0 ? (
@@ -635,9 +760,11 @@ const HistoricalMessageGroup = memo(function HistoricalMessageGroup({
                 <TurnStats
                   usage={group.usage}
                   duration_ms={durationMs ?? group.duration_ms}
-                  model={group.model}
+                  model={group.model ?? promptModel}
                   models={group.models}
                   modelOptions={modelOptions}
+                  gatewayModels={gatewayModels}
+                  promptModel={promptModel}
                   previousUserIndex={previousUserIndex}
                   isResponseComplete={isResponseComplete}
                   copyText={extractTextFromParts(group.parts)}
@@ -696,6 +823,7 @@ const AutoScrollOnSend = memo(function AutoScrollOnSend({
 })
 
 export function MessageListView({
+  verificationEntries,
   onUiAsk,
   activityContextKey,
   conversationId,
@@ -723,12 +851,15 @@ export function MessageListView({
   standaloneStatus,
   scrollPositionRef,
   sessionActions,
+  editMessage,
+  editDisabled = false,
 }: MessageListViewProps) {
   const resolvedArtifactConversationId = resolveArtifactConversationId(
     conversationId,
     artifactConversationId
   )
   const t = useTranslations("Folder.chat.messageList")
+  const gatewayModels = useAgentModelCatalog(agentType)
   const {
     mode: conversationDisplayMode,
     collapseCompletedTurn,
@@ -752,10 +883,26 @@ export function MessageListView({
   }, [conversationId])
   const animationEnabled = animationScope === conversationId && isActive
   const liveMessage = session?.liveMessage ?? null
-  const hasEarlierHistory = (session?.detail?.history_start ?? 0) > 0
-  const { loadEarlierHistory } = useConversationRuntimeActions()
-  const timelineTurns = useConversationRuntimeStore((s) =>
+  const historyStart = session?.detail?.history_start
+  const { loadEarlierHistory, refetchDetail } = useConversationRuntimeActions()
+  const runtimeTimelineTurns = useConversationRuntimeStore((s) =>
     selectTimelineTurns(s, conversationId)
+  )
+  const inputDelivery = useAgentInputDelivery()
+  const timelineTurns = useMemo(
+    () =>
+      appendPendingInputTurns(
+        runtimeTimelineTurns,
+        inputDelivery?.localQueue ?? noQueuedMessages,
+        inputDelivery?.pending ?? noAgentInputs,
+        sharedT("attachedResources")
+      ),
+    [
+      runtimeTimelineTurns,
+      inputDelivery?.localQueue,
+      inputDelivery?.pending,
+      sharedT,
+    ]
   )
 
   const { setSessionStats } = useSessionStats()
@@ -778,6 +925,7 @@ export function MessageListView({
       toolCallFailed: sharedT("toolCallFailed"),
       runtimeErrors: {
         insufficientBalance: backendErrorT("insufficientBalance"),
+        pointsBalanceUnavailable: backendErrorT("pointsBalanceUnavailable"),
         authenticationFailed: backendErrorT("authenticationFailed"),
         permissionDenied: backendErrorT("permissionDenied"),
         rateLimited: backendErrorT("rateLimited"),
@@ -787,12 +935,24 @@ export function MessageListView({
         networkError: backendErrorT("networkError"),
         serviceUnavailable: backendErrorT("serviceUnavailable"),
         requestFailed: backendErrorT("requestFailed"),
+        workspaceSwitching: backendErrorT("workspaceSwitching"),
+        contextTooLong: backendErrorT("contextTooLong"),
+        requestTooLarge: backendErrorT("requestTooLarge"),
+        contentRejected: backendErrorT("contentRejected"),
+        modelOverloaded: backendErrorT("modelOverloaded"),
+        sessionUnavailable: backendErrorT("sessionUnavailable"),
+        toolProtocolError: backendErrorT("toolProtocolError"),
+        outputLimitReached: backendErrorT("outputLimitReached"),
+        modelStreamInterrupted: backendErrorT("modelStreamInterrupted"),
+        imageDownloadFailed: backendErrorT("imageDownloadFailed"),
+        invalidRequest: backendErrorT("invalidRequest"),
       },
     }),
     [backendErrorT, sharedT]
   )
 
   const sessionSyncState = session?.syncState ?? "idle"
+  const turnCompletions = session?.turnCompletions
   const persistedSessionId =
     session?.externalId ?? session?.detail?.summary.external_id
 
@@ -841,14 +1001,17 @@ export function MessageListView({
       let group = groupCache.get(msg)
       const forkMessageId = allTurns[i].fork_message_id
       const forkSessionId = forkMessageId ? persistedSessionId : undefined
+      const completion = recordedTurnCompletion(turnCompletions, allTurns[i])
       if (
         !group ||
+        group.completion !== completion ||
         group.forkTarget?.messageId !==
           (forkSessionId ? forkMessageId : undefined) ||
         group.forkTarget?.sessionId !== forkSessionId
       ) {
         const metrics = getMessageOutputMetrics(timelineTurns[i].turn)
         group = {
+          completion,
           id: msg.id,
           sourceMessageIDs: [msg.id],
           forkTarget:
@@ -917,6 +1080,7 @@ export function MessageListView({
           item.previousUserIndex = lastUserIdx
           const user = lastUserIdx === null ? null : items[lastUserIdx]
           if (user?.kind === "turn") {
+            item.promptModel = user.group.model
             item.promptText = extractTextFromParts(user.group.parts)
             item.durationMs = resolveTurnDuration({
               duration_ms: item.group.duration_ms,
@@ -928,9 +1092,11 @@ export function MessageListView({
       }
     }
 
-    const lastPhase = timelineTurns[timelineTurns.length - 1]?.phase ?? null
+    const lastTimelineTurn = timelineTurns[timelineTurns.length - 1]
+    const lastPhase = lastTimelineTurn?.phase ?? null
     if (
       lastPhase === "optimistic" &&
+      !lastTimelineTurn?.pendingInput &&
       (connStatus === "prompting" || sessionSyncState === "awaiting_persist")
     ) {
       const sourceId =
@@ -942,9 +1108,6 @@ export function MessageListView({
       })
     }
 
-    if (hasEarlierHistory || (detailError && items.length > 0)) {
-      items.unshift({ key: "load-earlier-history", kind: "history" })
-    }
     return { threadItems: items }
   }, [
     adapterText,
@@ -954,9 +1117,8 @@ export function MessageListView({
     turnAdapter,
     groupCache,
     assistantGroupCache,
-    hasEarlierHistory,
-    detailError,
     persistedSessionId,
+    turnCompletions,
   ])
 
   const lastAssistantItem = useMemo(() => {
@@ -966,6 +1128,114 @@ export function MessageListView({
     }
     return null
   }, [threadItems])
+
+  const editT = useTranslations("ConversationFeatures")
+  const editablePrompts = useMemo(() => {
+    const prompts = new Map<string, EditablePrompt>()
+    if (!editMessage || !persistedSessionId) return prompts
+    const saved = session?.detail?.turns ?? []
+    const local = session?.localTurns ?? []
+    const add = (
+      turn: (typeof saved)[number],
+      options: {
+        first: boolean
+        live?: boolean
+        reply?: (typeof saved)[number]
+      }
+    ) => {
+      const { first, live, reply } = options
+      if (turn.role !== "user" || (first && agentType === "claude_code")) return
+      if (turn.blocks.some((b) => b.type !== "text" && b.type !== "image"))
+        return
+      const target = {
+        sessionId: persistedSessionId,
+        messageId: turn.fork_message_id ?? turn.id,
+      }
+      const dbId = session?.dbConversationId ?? conversationId
+      prompts.set(turn.id, {
+        target,
+        turnId: turn.id,
+        originalText: promptText(turn),
+        hasAttachments: turn.blocks.some((b) => b.type === "image"),
+        resolve:
+          live || (!turn.fork_message_id && agentType === "claude_code")
+            ? () =>
+                resolveEditHistory({
+                  conversationId: dbId,
+                  sessionId: persistedSessionId,
+                  turn,
+                  reply,
+                  unavailable: editT("editHistoryPending"),
+                })
+            : undefined,
+      })
+    }
+    for (const [index, turn] of saved.entries())
+      add(turn, { first: (historyStart ?? 0) + index === 0 })
+    for (const [index, turn] of local.entries()) {
+      if (prompts.has(turn.id)) continue
+      const next = local[index + 1]
+      add(turn, {
+        first: !historyStart && !saved.length && index === 0,
+        live: true,
+        reply: next,
+      })
+    }
+    return prompts
+  }, [
+    session?.detail?.turns,
+    session?.localTurns,
+    session?.dbConversationId,
+    conversationId,
+    historyStart,
+    persistedSessionId,
+    editMessage,
+    agentType,
+    editT,
+  ])
+
+  const checkEnabled = !!verificationEntries
+  const checkAnchors = useMemo(
+    () =>
+      checkEnabled
+        ? threadItems.map((item): ReplyAnchor | undefined => {
+            if (
+              item.kind !== "turn" ||
+              item.phase !== "persisted" ||
+              item.group.role !== "assistant"
+            )
+              return
+            const group = item.group
+            let fingerprint = replyTextKeys.get(group)
+            if (!fingerprint) {
+              fingerprint = replyFingerprint(extractTextFromParts(group.parts))
+              replyTextKeys.set(group, fingerprint)
+            }
+            const user =
+              item.previousUserIndex === null
+                ? undefined
+                : threadItems[item.previousUserIndex]
+            const start = Date.parse(
+              user?.kind === "turn" ? user.group.timestamp : group.timestamp
+            )
+            const end = Date.parse(group.completed_at ?? group.timestamp)
+            if (!Number.isFinite(start) || !Number.isFinite(end)) return
+            return {
+              messageId: group.id,
+              nativeId: group.forkTarget?.messageId,
+              promptId: user?.kind === "turn" ? user.group.id : undefined,
+              start,
+              end: Math.max(start, end),
+              fingerprint,
+            }
+          })
+        : [],
+    [checkEnabled, threadItems]
+  )
+  const checks = useMemo(
+    () => placeVerifications(checkAnchors, verificationEntries ?? noChecks),
+    [checkAnchors, verificationEntries]
+  )
 
   const renderThreadItem = useCallback(
     (item: ThreadRenderItem, index: number) => {
@@ -986,6 +1256,14 @@ export function MessageListView({
               >
                 <HistoricalMessageGroup
                   group={item.group}
+                  checkAnchor={checkAnchors[index]}
+                  completion={
+                    item.group.completion ??
+                    (item.key === lastAssistantItem?.key &&
+                    session?.detail?.summary.status === "cancelled"
+                      ? "stopped"
+                      : null)
+                  }
                   durationMs={item.durationMs}
                   liveMessage={
                     liveMessage &&
@@ -998,6 +1276,10 @@ export function MessageListView({
                   artifactConversationId={resolvedArtifactConversationId}
                   agentType={agentType}
                   modelOptions={modelOptions}
+                  gatewayModels={gatewayModels}
+                  promptModel={
+                    agentType === "claude_code" ? item.promptModel : null
+                  }
                   enableUserMemoryActions={enableUserMemoryActions}
                   dimmed={item.phase === "optimistic"}
                   showStats={
@@ -1019,6 +1301,17 @@ export function MessageListView({
                   collapseCompletedTurn={collapseCompletedTurn}
                   autoOpenErrors={autoOpenErrors}
                   isLatest={item.key === lastAssistantItem?.key}
+                  editAction={
+                    editMessage &&
+                    item.phase === "persisted" &&
+                    item.group.role === "user" ? (
+                      <EditSentMessage
+                        prompt={editablePrompts.get(item.group.id)}
+                        disabled={editDisabled}
+                        submit={editMessage}
+                      />
+                    ) : undefined
+                  }
                   actions={
                     item.phase === "persisted" &&
                     (item.group.forkTarget ||
@@ -1027,6 +1320,9 @@ export function MessageListView({
                       : undefined
                   }
                 />
+                {checks.has(index) && (
+                  <ReplyVerifications entries={checks.get(index)!} />
+                )}
               </div>
             </MessageEntrance>
           )
@@ -1048,35 +1344,6 @@ export function MessageListView({
               />
             </MessageEntrance>
           )
-        case "history":
-          return (
-            <div className="flex flex-col items-center gap-2">
-              {hasEarlierHistory && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={detailLoading}
-                  aria-busy={detailLoading}
-                  onClick={() => loadEarlierHistory(conversationId)}
-                >
-                  {detailLoading ? (
-                    <Loader2 className="me-1.5 h-4 w-4 animate-spin" />
-                  ) : (
-                    <ChevronDown className="me-1.5 h-4 w-4 rotate-180" />
-                  )}
-                  {t("loadEarlier")}
-                </Button>
-              )}
-              {detailError && (
-                <p
-                  role="alert"
-                  className="text-sm text-destructive break-words"
-                >
-                  {detailError}
-                </p>
-              )}
-            </div>
-          )
         default:
           return null
       }
@@ -1090,18 +1357,20 @@ export function MessageListView({
       animationEnabled,
       conversationId,
       resolvedArtifactConversationId,
-      detailLoading,
-      detailError,
-      hasEarlierHistory,
       enableUserMemoryActions,
       conversationDisplayMode,
       collapseCompletedTurn,
       autoOpenErrors,
       lastAssistantItem?.key,
-      loadEarlierHistory,
       modelOptions,
+      gatewayModels,
+      session?.detail?.summary.status,
       sessionActions,
-      t,
+      editablePrompts,
+      checks,
+      checkAnchors,
+      editMessage,
+      editDisabled,
     ]
   )
 
@@ -1275,6 +1544,22 @@ export function MessageListView({
       persistedConversationId={resolvedArtifactConversationId}
     >
       <BackgroundTaskStatusScope turns={timelineTurns}>
+        <ConversationHistoryControls
+          key={conversationId}
+          historyStart={historyStart}
+          canReload={
+            (resolvedArtifactConversationId ?? 0) > 0 && hasRenderableContent
+          }
+          loading={session?.detailLoading ?? false}
+          error={detailError}
+          onReload={() =>
+            refetchDetail(conversationId, {
+              preserveLive: !session?.detail || connStatus === "prompting",
+            })
+          }
+          onLoadEarlier={() => loadEarlierHistory(conversationId)}
+          scrollApiRef={scrollApiRef}
+        />
         <MessageThread
           className="flex-1 min-h-0 @container/message-thread"
           resize={shouldUseSmoothResize ? "smooth" : undefined}
@@ -1282,7 +1567,7 @@ export function MessageListView({
           <AutoScrollOnSend signal={sendSignal} />
           <VirtualizedMessageThread
             items={threadItems}
-            historyStart={session?.detail?.history_start}
+            historyStart={historyStart}
             getItemKey={getThreadItemKey}
             renderItem={renderThreadItem}
             emptyState={emptyState}

@@ -181,6 +181,13 @@ pub struct GetConversationContextPrimerParams {
     pub conversation_id: i32,
 }
 
+pub async fn get_conversation_verifications(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<GetConversationContextPrimerParams>,
+) -> Result<Json<Vec<serde_json::Value>>, AppCommandError> {
+    Ok(Json(crate::acp::side_transcript::verifications(&state.db.conn, params.conversation_id).await?))
+}
+
 pub async fn get_conversation_context_primer(
     Extension(state): Extension<Arc<AppState>>,
     Json(params): Json<GetConversationContextPrimerParams>,

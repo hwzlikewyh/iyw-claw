@@ -22,12 +22,83 @@ use super::helpers::set_thread_name;
 use super::helpers::sqlite_thread_name;
 use super::helpers::stored_thread_from_rollout_item;
 use super::thread_rollout_resolver;
+use crate::LoadThreadHistoryParams;
 use crate::ReadThreadParams;
 use crate::StoredThread;
 use crate::StoredThreadHistory;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 use crate::error::reject_paginated_history_mode;
+
+pub(super) async fn read_session_meta(
+    store: &LocalThreadStore,
+    params: LoadThreadHistoryParams,
+) -> ThreadStoreResult<SessionMeta> {
+    match session_meta_path(store, &params).await? {
+        (_, Some(meta)) => Ok(meta),
+        (path, None) => read_session_meta_from_path(store, params, &path).await,
+    }
+}
+
+async fn session_meta_path(
+    store: &LocalThreadStore,
+    params: &LoadThreadHistoryParams,
+) -> ThreadStoreResult<(std::path::PathBuf, Option<SessionMeta>)> {
+    if let Some(resolved) = thread_rollout_resolver::resolve_for_session_meta(store, params).await?
+    {
+        return Ok((resolved.path, resolved.session_meta));
+    }
+    let metadata = read_sqlite_metadata(store, params.thread_id).await.ok_or(
+        ThreadStoreError::ThreadNotFound {
+            thread_id: params.thread_id,
+        },
+    )?;
+    Ok((metadata.rollout_path, None))
+}
+
+pub(super) async fn read_session_meta_from_path(
+    store: &LocalThreadStore,
+    params: LoadThreadHistoryParams,
+    path: &std::path::Path,
+) -> ThreadStoreResult<SessionMeta> {
+    let mut path = path.to_path_buf();
+    let meta = match read_session_meta_line(&path).await {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // Archive moves precede SQLite updates; follow the selected immutable rollout.
+            path = match codex_rollout::rollout_id_from_path(&path) {
+                Some(rollout_id) => codex_rollout::find_rollout_path_by_rollout_id(
+                    store.config.codex_home.as_path(),
+                    rollout_id,
+                )
+                .await
+                .map_err(|err| ThreadStoreError::Internal {
+                    message: err.to_string(),
+                })?
+                .ok_or(ThreadStoreError::ThreadNotFound {
+                    thread_id: params.thread_id,
+                })?,
+                None => match session_meta_path(store, &params).await? {
+                    (_, Some(meta)) => return Ok(meta),
+                    (path, None) => path,
+                },
+            };
+            read_required_session_meta_line(&path).await?
+        }
+        result => result.map_err(|err| ThreadStoreError::Internal {
+            message: err.to_string(),
+        })?,
+    }
+    .meta;
+    if meta.id != params.thread_id
+        || (!params.include_archived
+            && rollout_path_is_archived(store.config.codex_home.as_path(), &path))
+    {
+        return Err(ThreadStoreError::ThreadNotFound {
+            thread_id: params.thread_id,
+        });
+    }
+    Ok(meta)
+}
 
 pub(super) async fn read_thread(
     store: &LocalThreadStore,
@@ -323,6 +394,8 @@ async fn read_thread_from_rollout_path(
     })?;
     thread.rollout_path = Some(codex_rollout::plain_rollout_path(path.as_path()));
     let meta_line = read_required_session_meta_line(path.as_path()).await?;
+    thread.creator_user_id = meta_line.meta.creator_user_id;
+    thread.creator_account_id = meta_line.meta.creator_account_id;
     thread.forked_from_id = meta_line.meta.forked_from_id;
     thread.parent_thread_id = meta_line.meta.parent_thread_id;
     thread.history_mode = meta_line.meta.history_mode;
@@ -411,6 +484,14 @@ async fn stored_thread_from_metadata(
         .unwrap_or(metadata.history_mode);
     let name = thread_name_from_metadata(store, &metadata, history_mode).await;
     let mut thread = stored_thread_from_state_metadata(store, metadata, parent_thread_id);
+    if let Some(meta) = &session_meta {
+        thread.creator_user_id = thread
+            .creator_user_id
+            .or_else(|| meta.creator_user_id.clone());
+        thread.creator_account_id = thread
+            .creator_account_id
+            .or_else(|| meta.creator_account_id.clone());
+    }
     thread.originator = thread.originator.or_else(|| {
         session_meta
             .map(|meta| meta.originator)
@@ -434,15 +515,17 @@ pub(super) fn stored_thread_from_state_metadata(
     let rollout_path = codex_rollout::plain_rollout_path(metadata.rollout_path.as_path());
     let preview = metadata
         .preview
-        .clone()
         .or_else(|| metadata.first_user_message.clone())
         .unwrap_or_default();
     let permission_profile =
         permission_profile_from_metadata_value(&metadata.sandbox_policy, metadata.cwd.as_path());
     StoredThread {
+        creator_user_id: metadata.creator_user_id,
+        creator_account_id: metadata.creator_account_id,
         thread_id: metadata.id,
         extra_config: None,
         rollout_path: Some(rollout_path),
+        attached_to_thread_id: metadata.attached_thread_parent_id,
         forked_from_id: None,
         parent_thread_id,
         preview,
@@ -543,9 +626,15 @@ fn stored_thread_from_meta_line(
         .unwrap_or(created_at);
     let rollout_path = codex_rollout::plain_rollout_path(path.as_path());
     StoredThread {
+        creator_user_id: meta_line.meta.creator_user_id,
+        creator_account_id: meta_line.meta.creator_account_id,
         thread_id: meta_line.meta.id,
         extra_config: None,
         rollout_path: Some(rollout_path),
+        attached_to_thread_id: meta_line
+            .meta
+            .forked_from_id
+            .filter(|_| meta_line.meta.attached_thread),
         forked_from_id: meta_line.meta.forked_from_id,
         parent_thread_id: meta_line.meta.parent_thread_id,
         preview: String::new(),

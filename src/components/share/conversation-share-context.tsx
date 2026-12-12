@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import type { AgentType } from "@/lib/types"
 import { useShareComposer } from "./use-share-composer"
 
@@ -35,7 +36,9 @@ export function ConversationShareProvider({
     id: number
     agent: AgentType
   } | null>(null)
+  const enabled = useBrandVisibility()("share")
   const active =
+    enabled &&
     session !== null &&
     session.id === conversationId &&
     session.agent === agentType
@@ -48,7 +51,7 @@ export function ConversationShareProvider({
   const reset = state.reset
   const value = useMemo(
     () =>
-      conversationId && conversationId > 0 && agentType
+      enabled && conversationId && conversationId > 0 && agentType
         ? {
             state: activeState,
             conversationId,
@@ -63,7 +66,7 @@ export function ConversationShareProvider({
             },
           }
         : null,
-    [conversationId, agentType, activeState, reset]
+    [enabled, conversationId, agentType, activeState, reset]
   )
   return <ShareContext.Provider value={value}>{children}</ShareContext.Provider>
 }

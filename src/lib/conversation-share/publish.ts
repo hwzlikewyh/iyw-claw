@@ -1,4 +1,9 @@
-import { shareAction, sharePageURL, validateShareBase } from "./client"
+import {
+  DEFAULT_SHARE_PAGE,
+  shareAction,
+  sharePageURL,
+  validateShareBase,
+} from "./client"
 import type {
   ShareCreated,
   ShareFileSpec,
@@ -20,8 +25,7 @@ async function shareConfiguration() {
     {}
   )
   const apiBase = validateShareBase(config.apiBase)
-  const webBase =
-    config.webBase?.trim() || `${apiBase}/conversation-shares/view`
+  const webBase = config.webBase?.trim() || DEFAULT_SHARE_PAGE
   try {
     sharePageURL({ token: "0".repeat(64), apiBase }, webBase)
   } catch {

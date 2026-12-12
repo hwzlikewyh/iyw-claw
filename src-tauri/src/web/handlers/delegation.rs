@@ -36,3 +36,10 @@ pub async fn set_delegation_settings(
             .await?;
     Ok(Json(saved))
 }
+
+#[derive(Deserialize)]
+pub struct ResumeParams { request: crate::commands::delegation::resume::Request }
+
+pub async fn resume_delegation(Extension(state): Extension<Arc<AppState>>, Json(params): Json<ResumeParams>) -> Result<Json<()>, AppCommandError> {
+    crate::commands::delegation::resume::run(&state.db, (&state.connection_manager, &state.delegation_broker), params.request).await.map(Json)
+}

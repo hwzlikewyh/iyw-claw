@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
-import { readPluginPanels, type PluginPanelChoice } from "@/lib/plugin-panel"
+import {
+  isRetiredPluginSlug,
+  readPluginPanels,
+  type PluginPanelChoice,
+} from "@/lib/plugin-panel"
 import { extractAppCommandError } from "@/lib/app-error"
 import type { getTransport } from "@/lib/transport"
 import { onSkillMarketInstallationsChanged } from "@/lib/skill-market-installation-events"
@@ -10,17 +14,15 @@ export function usePluginPanelChoices(
   transport: ReturnType<typeof getTransport>
 ) {
   const [choices, setChoices] = useState<PluginPanelChoice[]>([])
-  const [loading, setLoading] = useState(false),
+  const [loading, setLoading] = useState(true),
     [error, setError] = useState("")
   const [revision, setRevision] = useState(0)
   const { isOpen } = useAuxPanelContext()
   useEffect(() => {
     const refresh = () => setRevision((value) => value + 1)
-    window.addEventListener("focus", refresh)
     const unsubscribe = onSkillMarketInstallationsChanged(refresh)
     const disconnect = transport.onReconnect?.(refresh)
     return () => {
-      window.removeEventListener("focus", refresh)
       unsubscribe()
       disconnect?.()
     }
@@ -33,7 +35,10 @@ export function usePluginPanelChoices(
       setError("")
       void readPluginPanels(conversationId, transport)
         .then((value) => {
-          if (alive) setChoices(value)
+          if (alive)
+            setChoices(
+              value.filter((app) => !isRetiredPluginSlug(app.pluginSlug))
+            )
         })
         .catch((cause) => {
           if (alive) {

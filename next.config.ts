@@ -1,4 +1,5 @@
 import type { NextConfig } from "next"
+import { execFileSync } from "node:child_process"
 import createNextIntlPlugin from "next-intl/plugin"
 
 const isProd = process.env.NODE_ENV === "production"
@@ -17,6 +18,18 @@ const withNextIntl = createNextIntlPlugin({
 
 const nextConfig: NextConfig = {
   output: "export",
+  // 同一提交重试时复用前端资源身份，使桌面成品缓存能够命中。
+  generateBuildId: async () => {
+    try {
+      return execFileSync("git", ["rev-parse", "HEAD"], {
+        encoding: "utf8",
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim()
+    } catch {
+      return null
+    }
+  },
   // PDF.js 的 legacy viewer 仍含 Unicode sets 正则，须按 109 浏览器目标转译。
   transpilePackages: ["pdfjs-dist"],
   images: {

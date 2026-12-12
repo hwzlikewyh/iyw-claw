@@ -243,3 +243,7 @@ export function languageFromPath(path: string): string {
   const ext = basename.slice(dotIdx + 1)
   return EXTENSION_MAP[ext] ?? "plaintext"
 }
+
+export function isPlantUmlFile(path: string | null | undefined): boolean {
+  return !!path && /\.(?:plantuml|puml|pu)$/i.test(path)
+}

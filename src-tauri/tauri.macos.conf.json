@@ -3,7 +3,7 @@
     "externalBin": ["binaries/iyw-environment"],
     "targets": ["app", "dmg"],
     "macOS": {
-      "minimumSystemVersion": "13.5",
+      "minimumSystemVersion": "11.0",
       "signingIdentity": "-",
       "entitlements": "native-share/build/main.entitlements",
       "files": {

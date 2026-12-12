@@ -4,6 +4,8 @@
 //! The application-facing contract lives here so the upstream Codex protocol
 //! and runtime types do not leak into `src-tauri/src/acp`.
 
+#![recursion_limit = "256"]
+
 use std::fmt;
 
 #[cfg(feature = "upstream-acp")]

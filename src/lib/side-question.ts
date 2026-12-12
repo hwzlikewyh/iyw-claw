@@ -1,11 +1,28 @@
+export interface ReplyAnchor {
+  messageId: string
+  nativeId?: string
+  promptId?: string
+  fingerprint: string
+  start: number
+  end: number
+}
+
 export interface SideQuestionRequest {
   sessionId: string
   action: "capabilities" | "ask" | "cancel"
   requestId?: string
   question?: string
+  note?: {
+    question: string
+    purpose: "discussion" | "verification"
+    thread: string
+    source?: ReplyAnchor
+  }
 }
 
 export interface SideQuestionResult {
+  history?: SideQuestionEntry[]
+  saveFailed?: boolean
   supported?: boolean
   mode?: "native-context-only" | "native-read-only"
   response?: string
@@ -14,6 +31,10 @@ export interface SideQuestionResult {
 }
 
 export interface SideQuestionEntry {
+  saveFailed?: boolean
+  source?: ReplyAnchor
+  thread?: string
+  purpose?: "verification" | "discussion"
   id: string
   question: string
   answer?: string

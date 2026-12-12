@@ -26,6 +26,7 @@ pub(crate) struct ClaudeTailMetadata {
 pub(crate) struct ClaudeTailAccumulator {
     session_path: PathBuf,
     messages: Vec<UnifiedMessage>,
+    assistant_record: super::claude::AssistantRecord,
     pending_command: Option<(UnifiedMessage, Option<String>)>,
     lifecycle: BackgroundLifecycle,
     metadata: ClaudeTailMetadata,
@@ -38,6 +39,7 @@ impl ClaudeTailAccumulator {
         Self {
             session_path,
             messages: Vec::new(),
+            assistant_record: Default::default(),
             pending_command: None,
             lifecycle: BackgroundLifecycle::new(),
             metadata: ClaudeTailMetadata {

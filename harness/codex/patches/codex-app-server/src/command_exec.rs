@@ -22,7 +22,7 @@ use codex_core::config::StartedNetworkProxy;
 use codex_core::exec::ExecExpiration;
 use codex_core::exec::ExecExpirationOutcome;
 use codex_core::exec::IO_DRAIN_TIMEOUT_MS;
-use codex_core::sandboxing::ExecRequest;
+use codex_core::sandboxing::PreparedLocalExecRequest;
 use codex_protocol::exec_output::bytes_to_string_smart;
 use codex_sandboxing::SandboxType;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
@@ -88,7 +88,7 @@ pub(crate) struct StartCommandExecParams {
     pub(crate) outgoing: Arc<OutgoingMessageSender>,
     pub(crate) request_id: ConnectionRequestId,
     pub(crate) process_id: Option<String>,
-    pub(crate) exec_request: ExecRequest,
+    pub(crate) exec_request: PreparedLocalExecRequest,
     pub(crate) started_network_proxy: Option<StartedNetworkProxy>,
     pub(crate) tty: bool,
     pub(crate) stream_stdin: bool,
@@ -175,7 +175,7 @@ impl CommandExecManager {
             process_id: process_id.clone(),
         };
 
-        if matches!(exec_request.sandbox, SandboxType::WindowsRestrictedToken) {
+        if exec_request.as_ref().sandbox() == SandboxType::WindowsRestrictedToken {
             if tty || stream_stdin || stream_stdout_stderr {
                 return Err(invalid_request(
                     "streaming command/exec is not supported with windows sandbox",
@@ -202,8 +202,11 @@ impl CommandExecManager {
             let sessions = Arc::clone(&self.sessions);
             tokio::spawn(async move {
                 let _started_network_proxy = started_network_proxy;
-                match codex_core::sandboxing::execute_env(exec_request, /*stdout_stream*/ None)
-                    .await
+                match codex_core::sandboxing::execute_env(
+                    exec_request.into_exec_request(),
+                    /*stdout_stream*/ None,
+                )
+                .await
                 {
                     Ok(output) => {
                         outgoing
@@ -228,19 +231,18 @@ impl CommandExecManager {
             return Ok(());
         }
 
-        let ExecRequest {
-            command,
-            cwd,
-            env,
-            expiration,
-            sandbox: _sandbox,
-            arg0,
-            ..
-        } = exec_request;
+        let command = exec_request
+            .direct_command()
+            .ok_or_else(|| invalid_request("command must not be empty"))?;
+        let program = command.program;
         // TODO(anp): Keep PathUri through the local command launch boundary.
-        let cwd = cwd
+        let cwd = command
+            .cwd
             .to_abs_path()
             .map_err(|err| invalid_request(format!("invalid command cwd: {err}")))?;
+        let args = command.args;
+        let env = command.env;
+        let arg0 = command.arg0;
 
         let stream_stdin = tty || stream_stdin;
         let stream_stdout_stderr = tty || stream_stdout_stderr;
@@ -251,9 +253,6 @@ impl CommandExecManager {
         };
 
         let sessions = Arc::clone(&self.sessions);
-        let (program, args) = command
-            .split_first()
-            .ok_or_else(|| invalid_request("command must not be empty"))?;
         {
             let mut sessions = self.sessions.lock().await;
             if sessions.contains_key(&process_key) {
@@ -272,22 +271,21 @@ impl CommandExecManager {
                 program,
                 args,
                 cwd.as_path(),
-                &env,
-                &arg0,
+                env,
+                arg0,
                 size.unwrap_or_default(),
                 codex_utils_pty::ChildFds::Inherited(&[]),
             )
             .await
         } else if stream_stdin {
-            codex_utils_pty::spawn_pipe_process(program, args, cwd.as_path(), &env, &arg0, &[])
-                .await
+            codex_utils_pty::spawn_pipe_process(program, args, cwd.as_path(), env, arg0, &[]).await
         } else {
             codex_utils_pty::spawn_pipe_process_no_stdin(
                 program,
                 args,
                 cwd.as_path(),
-                &env,
-                &arg0,
+                env,
+                arg0,
                 &[],
             )
             .await
@@ -309,7 +307,7 @@ impl CommandExecManager {
                 control_rx,
                 stream_stdin,
                 stream_stdout_stderr,
-                expiration,
+                expiration: exec_request.into_exec_request().expiration,
                 output_bytes_cap,
             })
             .await;

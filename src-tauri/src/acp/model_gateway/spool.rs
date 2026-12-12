@@ -1,9 +1,11 @@
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
-use futures_util::StreamExt;
-use tokio::io::AsyncWriteExt;
+use futures_util::{stream, StreamExt};
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::Mutex;
 use tokio_util::io::ReaderStream;
 
 use super::error::GatewayError;
@@ -96,28 +98,18 @@ impl Spool {
             if image_marker(&carry) {
                 return Ok(true);
             }
-            let tail = carry.len().saturating_sub(8);
+            let tail = carry.len().saturating_sub(b"conversation-images".len() - 1);
             carry.drain(..tail);
         }
     }
 
-    pub fn into_body(self) -> Result<reqwest::Body, GatewayError> {
+    pub fn into_upload(self) -> UploadBody {
         match self {
-            Self::Memory(bytes, budget) => Ok(reqwest::Body::wrap_stream(
-                futures_util::stream::unfold((Some(bytes), budget), |(bytes, budget)| async move {
-                    bytes.map(|bytes| (Ok::<_, std::io::Error>(bytes), (None, budget)))
-                }),
-            )),
-            Self::File(mut file, _, budget) => {
-                file.seek(SeekFrom::Start(0))?;
-                let stream = ReaderStream::new(tokio::fs::File::from_std(file));
-                Ok(reqwest::Body::wrap_stream(futures_util::stream::unfold(
-                    (stream, budget),
-                    |(mut stream, budget)| async move {
-                        stream.next().await.map(|chunk| (chunk, (stream, budget)))
-                    },
-                )))
-            }
+            Self::Memory(bytes, budget) => UploadBody::Memory(bytes, budget),
+            Self::File(file, _, budget) => UploadBody::File(
+                Arc::new(Mutex::new(tokio::fs::File::from_std(file))),
+                budget,
+            ),
         }
     }
 
@@ -136,13 +128,57 @@ impl Spool {
     }
 }
 
+#[derive(Clone)]
+pub(super) enum UploadBody {
+    Memory(Bytes, Arc<SpoolBudget>),
+    File(Arc<Mutex<tokio::fs::File>>, Arc<SpoolBudget>),
+}
+
+impl UploadBody {
+    pub(super) async fn snapshot(&self) -> Result<Spool, GatewayError> {
+        match self {
+            Self::Memory(bytes, budget) => Ok(Spool::Memory(bytes.clone(), budget.clone())),
+            Self::File(file, budget) => {
+                // 等待前一次上传释放句柄后，再读取被拒绝的请求。
+                let file = file.lock().await;
+                let size = file.metadata().await?.len();
+                let copy = file.try_clone().await?.into_std().await;
+                Ok(Spool::File(copy, size, budget.clone()))
+            }
+        }
+    }
+
+    pub async fn open(&self) -> Result<reqwest::Body, GatewayError> {
+        let (chunks, budget) = match self {
+            Self::Memory(bytes, budget) => {
+                (stream::iter([Ok(bytes.clone())]).left_stream(), budget)
+            }
+            Self::File(file, budget) => {
+                // 上游可能在上传结束前返回错误。前一次上传释放文件后才允许回绕。
+                let mut file = file.clone().lock_owned().await;
+                file.rewind().await?;
+                (ReaderStream::new(Pin::new(file)).right_stream(), budget)
+            }
+        };
+        let guarded = stream::unfold(
+            (chunks, budget.clone()),
+            |(mut chunks, budget)| async move {
+                chunks.next().await.map(|chunk| (chunk, (chunks, budget)))
+            },
+        );
+        Ok(reqwest::Body::wrap_stream(guarded))
+    }
+}
+
 fn image_marker(bytes: &[u8]) -> bool {
     bytes.iter().enumerate().any(|(index, byte)| {
         let suffix = &bytes[index..];
         match byte {
+            b'c' => suffix.starts_with(b"conversation-images"),
             b'd' => suffix.starts_with(b"data:"),
             b'b' => suffix.starts_with(b"base64"),
-            b'i' => suffix.starts_with(b"iyw-image"),
+            b'f' => suffix.starts_with(b"file_data"),
+            b'i' => suffix.starts_with(b"iyw-image") || suffix.starts_with(b"input_audio"),
             b'\\' => suffix.starts_with(b"\\u00"),
             _ => false,
         }

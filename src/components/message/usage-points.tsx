@@ -26,17 +26,11 @@ export function UsagePointsValue({
   const locale = useLocale()
   const t = useTranslations("UsagePoints")
   const confirmed = points ?? consumption?.amount
-  const value = resolveUsagePoints(confirmed, estimate)
+  const value = resolveUsagePoints(confirmed, estimate, consumption?.state)
   return (
     <span
       className="tabular-nums"
-      title={
-        value == null
-          ? undefined
-          : fixedDecimals
-            ? formatTurnPoints(value, locale)
-            : String(value)
-      }
+      title={value == null ? undefined : String(value)}
     >
       {value != null ? (
         <>

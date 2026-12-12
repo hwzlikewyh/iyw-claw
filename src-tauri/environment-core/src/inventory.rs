@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -84,6 +85,8 @@ pub fn check_component(
     component: &InstalledComponent,
     full_check: bool,
 ) -> Result<()> {
+    crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version).map_err(anyhow::Error::msg)?;
+    crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT)).map_err(anyhow::Error::msg)?;
     let started = std::time::Instant::now();
     let mode = if full_check { "full" } else { "quick" };
     let result = check::component(layout, component, full_check);
@@ -202,9 +205,9 @@ fn add_entrypoint(
 ) {
     let file = lower.rsplit('/').next().unwrap_or(lower);
     let name = match component {
-        "node" if matches!(file, "node" | "node.exe") => Some("node"),
-        "node" if matches!(file, "npm" | "npm.cmd") => Some("npm"),
-        "node" if matches!(file, "npx" | "npx.cmd") => Some("npx"),
+        "node" if file == if cfg!(windows) { "node.exe" } else { "node" } => Some("node"),
+        "node" if file == if cfg!(windows) { "npm.cmd" } else { "npm" } => Some("npm"),
+        "node" if file == if cfg!(windows) { "npx.cmd" } else { "npx" } => Some("npx"),
         "git" if lower.ends_with("cmd/git.exe") || lower.ends_with("bin/git") => Some("git"),
         "uv" if matches!(file, "uv" | "uv.exe") => Some("uv"),
         "uv" if matches!(file, "uvx" | "uvx.exe") => Some("uvx"),
@@ -223,6 +226,13 @@ fn add_entrypoint(
     if let Some(name) = name {
         values
             .entry(name.to_string())
+            .and_modify(|current| {
+                if component == "node"
+                    && relative.matches('/').count() < current.matches('/').count()
+                {
+                    *current = relative.to_string();
+                }
+            })
             .or_insert_with(|| relative.to_string());
     }
 }
@@ -265,11 +275,13 @@ pub fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
         fs::create_dir_all(parent)
     })?;
     let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
-    let result = fs::write(&temporary, serde_json::to_vec_pretty(value)?)
-        .with_context(|| format!("write inventory: {}", temporary.display()))
-        .and_then(|_| {
-            crate::retry::file("publish inventory", path, || replace_file(&temporary, path))
-        });
+    let result = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(&serde_json::to_vec_pretty(value)?)?;
+        file.sync_all()
+    })()
+    .with_context(|| format!("write inventory: {}", temporary.display()))
+    .and_then(|_| crate::retry::file("publish inventory", path, || replace_file(&temporary, path)));
     if result.is_err() && temporary.exists() {
         if let Err(error) = fs::remove_file(&temporary) {
             eprintln!(

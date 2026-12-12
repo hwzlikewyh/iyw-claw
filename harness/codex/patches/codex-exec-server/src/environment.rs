@@ -99,8 +99,9 @@ pub enum ConnectionAttemptOutcome {
 ///
 /// Ordinary remote environments begin connecting when added to the manager.
 /// Provisioned remote environments connect only after they are selected for use;
-/// their deferred transport waits for provisioning to complete first. Filesystem
-/// and execution backends share the resulting startup and reconnect as needed.
+/// their Noise handshake can overlap provisioning. The exec-server session and
+/// its metadata are initialized after provisioning succeeds. Filesystem and
+/// execution backends share the resulting startup and reconnect as needed.
 #[derive(Debug)]
 pub struct EnvironmentManager {
     default_environment: Option<String>,
@@ -431,6 +432,16 @@ impl EnvironmentManager {
             .cloned()
     }
 
+    /// Removes a registration without invalidating existing handles or changing the default ID.
+    /// The caller must coordinate removal with use and registration. The returned environment
+    /// remains alive until its last handle is dropped, outside the registry lock.
+    pub fn remove_environment(&self, environment_id: &str) -> Option<Arc<Environment>> {
+        self.environments
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(environment_id)
+    }
+
     /// Records a Ready or Failed provisioning result for an environment.
     ///
     /// Ordinary environments are ignored. A provisioned environment keeps the same `Arc` from
@@ -440,7 +451,9 @@ impl EnvironmentManager {
     /// the first error until a Ready report arrives; a late failure cannot replace Ready. Invalid
     /// Ready information fails an existing Pending environment but does not create a missing one.
     ///
-    /// This only updates provisioning. The connection starts when the environment is selected.
+    /// The owner reports Ready when setup permits session initialization. The executor may
+    /// still be offline. Once selected, the client retries offline lookups for a bounded time
+    /// and checks the current executor identity before reusing an early connection.
     pub fn report_environment_provisioning_status(
         &self,
         environment_id: String,

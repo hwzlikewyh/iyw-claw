@@ -9,14 +9,14 @@ const WINDOW_HEIGHT: f64 = 760.0;
 const MIN_WINDOW_WIDTH: f64 = 640.0;
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
 
-pub(super) fn build_window(
+pub(crate) fn build_window(
     app: &AppHandle,
     label: &str,
     route_context: (String, Option<&str>),
 ) -> Result<(), AppCommandError> {
     let (route, remote_id) = route_context;
     let builder = WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(route.into()))
-        .title("原助理")
+        .title(crate::brand::name())
         .inner_size(WINDOW_WIDTH, WINDOW_HEIGHT)
         .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
         .visible(false)

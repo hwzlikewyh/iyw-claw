@@ -77,6 +77,8 @@ pub struct EventEnvelope {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AcpEvent {
+    /// 原生下一条建议，不写入对话正文或历史。
+    PromptSuggestion { session_id: String, text: Option<String> },
     RuntimeTasksChanged {
         revision: u64,
         persistent: bool,
@@ -156,10 +158,10 @@ pub enum AcpEvent {
     },
     /// User responded to (or the connection drained) a previously-pending
     /// permission request. The responder.respond() side of the SACP exchange
-    /// is RPC-only, so without this event downstream consumers (pet snapshot,
-    /// session_state for snapshot recovery) would have to wait until
+    /// is RPC-only, so without this event downstream consumers
+    /// (session_state for snapshot recovery) would have to wait until
     /// TurnComplete to learn that the permission is no longer outstanding —
-    /// keeping the pet pinned on `Waiting` through whatever work the agent
+    /// keeping the session pinned on `Waiting` through whatever work the agent
     /// does after the approval (which, for ExitPlanMode, is the entire
     /// implementation phase).
     PermissionResolved {
@@ -858,10 +860,13 @@ pub struct ForkProtocolResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkResultInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_send_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_send_blocks: Option<Vec<PromptInputBlock>>,
     pub forked_session_id: String,
     pub original_session_id: String,
-    /// DB id of the sibling conversation row that backend created to preserve
-    /// the pre-fork (S1) history. The current connection's conversation row
-    /// (still bound in `SessionState`) gets re-pointed to S2 in the same call.
-    pub sibling_conversation_id: i32,
+    /// 仅显式分叉时返回保存源历史的会话行 ID。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sibling_conversation_id: Option<i32>,
 }

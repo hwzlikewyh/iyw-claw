@@ -14,6 +14,9 @@ pub(crate) struct AgentOperationGate {
 }
 
 impl AgentOperationGate {
+    pub(crate) fn is_relaunching(&self) -> bool {
+        self.relaunch_claimed.load(Ordering::Acquire)
+    }
     pub(crate) async fn acquire_read(&self) -> Result<OwnedRwLockReadGuard<()>, AcpError> {
         if self.relaunch_claimed.load(Ordering::Acquire) {
             return Err(relaunching_error());
@@ -36,7 +39,18 @@ impl AgentOperationGate {
             .clone()
             .try_write_owned()
             .map_err(|_| active_operation_error())?;
-        self.relaunch_claimed.store(true, Ordering::Release);
+        self.claim(Some(guard))
+    }
+
+    #[cfg(feature = "tauri-runtime")]
+    pub(crate) fn claim_forced_relaunch(&self) -> Result<RelaunchClaim, AcpError> {
+        self.claim(None)
+    }
+
+    fn claim(&self, guard: Option<OwnedRwLockWriteGuard<()>>) -> Result<RelaunchClaim, AcpError> {
+        self.relaunch_claimed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| AcpError::protocol("Application restart is already scheduled"))?;
         Ok(RelaunchClaim {
             _guard: guard,
             claimed: self.relaunch_claimed.clone(),
@@ -45,7 +59,7 @@ impl AgentOperationGate {
 }
 
 pub(crate) struct RelaunchClaim {
-    _guard: OwnedRwLockWriteGuard<()>,
+    _guard: Option<OwnedRwLockWriteGuard<()>>,
     claimed: Arc<AtomicBool>,
 }
 

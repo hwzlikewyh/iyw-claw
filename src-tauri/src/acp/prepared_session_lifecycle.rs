@@ -163,7 +163,7 @@ impl ConnectionManager {
             .get(&entry.id)
             .map(|connection| connection.cleanup_completed.clone());
         if cleanup.is_some() {
-            let _ = self.disconnect(&entry.id).await;
+            let _ = self.disconnect_with_source(&entry.id, "prepared_session_cleanup").await;
         }
         if let Some(cleanup) = cleanup {
             while !cleanup.load(Ordering::Acquire) {

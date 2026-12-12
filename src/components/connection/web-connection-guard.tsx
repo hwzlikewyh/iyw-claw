@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useSyncExternalStore } from "react"
+import { usePathname } from "next/navigation"
 import { Loader2, ShieldAlert } from "lucide-react"
 import { useTranslations } from "next-intl"
 import {
@@ -39,6 +40,7 @@ const RECONNECT_DIALOG_GRACE_MS = 4_000
  * nothing there.
  */
 export function WebConnectionGuard() {
+  const pathname = usePathname()
   const t = useTranslations("WebConnection")
   const state = useSyncExternalStore(
     subscribeWebConnection,
@@ -89,7 +91,7 @@ export function WebConnectionGuard() {
   const showUnauthorized = state === "unauthorized"
   const open = showReconnecting || showUnauthorized
 
-  if (!open) return null
+  if (!open || pathname === "/login" || pathname === "/login/") return null
 
   return (
     <AlertDialog open onOpenChange={() => {}}>

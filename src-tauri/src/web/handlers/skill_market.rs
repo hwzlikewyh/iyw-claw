@@ -40,6 +40,20 @@ pub struct PublishParams {
 }
 
 #[derive(Deserialize)]
+pub struct PublishCheckParams {
+    request: skill_market::PublishCheckRequest,
+}
+
+pub async fn check_publication(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<PublishCheckParams>,
+) -> Result<Json<skill_market::PublishCheckResult>, AppCommandError> {
+    Ok(Json(
+        skill_market::check_publication_core(&state.db.conn, params.request).await?,
+    ))
+}
+
+#[derive(Deserialize)]
 pub struct AddVersionParams {
     request: SkillMarketAddVersionRequest,
 }
@@ -55,6 +69,7 @@ pub struct InstallParams {
     id: String,
     version: String,
     agent_types: Vec<AgentType>,
+    task_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -145,13 +160,17 @@ pub async fn install(
     Extension(state): Extension<Arc<AppState>>,
     Json(params): Json<InstallParams>,
 ) -> Result<Json<()>, AppCommandError> {
-    let result = skill_market::install_core(
+    let install = skill_market::install_core(
         &state.db.conn,
         params.id,
         params.version,
         params.agent_types,
-    )
-    .await;
+    );
+    let result = skill_market::install_progress::with_events(
+        params.task_id,
+        state.emitter.clone(),
+        install,
+    ).await;
     refresh_running_sessions(&state).await;
     result.map(Json)
 }

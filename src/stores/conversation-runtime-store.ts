@@ -47,6 +47,11 @@ import {
 } from "@/stores/turn-metadata"
 import { completeTurnTiming } from "@/lib/turn-duration"
 import {
+  mergeTurnCompletions,
+  recordTurnCompletion,
+  type TurnCompletionRecord,
+} from "@/lib/turn-completion"
+import {
   measuredTurnTimings,
   rememberTurnTimings,
 } from "@/lib/turn-performance"
@@ -88,6 +93,7 @@ export interface ConversationTimelineTurn {
   key: string
   turn: MessageTurn
   phase: ConversationTimelinePhase
+  pendingInput?: boolean
   // Tool call IDs whose results are still streaming (only set for streaming-phase items).
   // The adapter uses this to keep the tool in "running" state while exposing partial output.
   inProgressToolCallIds?: Set<string>
@@ -127,6 +133,7 @@ export interface ConversationRuntimeSession {
 
   // Active session accumulated turns (promoted optimistic + completed streaming)
   localTurns: MessageTurn[]
+  turnCompletions: TurnCompletionRecord[]
   backgroundTurns: BackgroundOverlayEntry[]
   pendingBackgroundSettlements: PendingBackgroundSettlement[]
 
@@ -350,6 +357,7 @@ function createEmptySession(
     detailError: null,
     acpLoadError: null,
     localTurns: [],
+    turnCompletions: [],
     backgroundTurns: [],
     pendingBackgroundSettlements: [],
     optimisticTurns: [],
@@ -1088,7 +1096,12 @@ export function buildStreamingTurnsFromLiveMessage(
 
   const timestamp = new Date(liveMessage.startedAt).toISOString()
   const turns = groups
-    .filter((group) => group.blocks.length > 0)
+    // 空回复也保留最后一个结束入口，避免异常退出后只剩用户消息。
+    .filter(
+      (group, index) =>
+        group.blocks.length > 0 ||
+        (liveMessage.completedAt != null && index === groups.length - 1)
+    )
     .map((group, i) => ({
       id:
         group.id ??
@@ -1165,7 +1178,11 @@ function userTurnContentKey(turn: MessageTurn): string {
         case "text":
           return { t: b.text }
         case "image":
-          return { i: b.mime_type, d: b.data }
+          return {
+            i: !b.data && b.uri ? "" : b.mime_type,
+            d: b.data,
+            u: b.data ? null : (b.uri ?? null),
+          }
         default:
           return b
       }
@@ -1459,6 +1476,11 @@ function reducer(
       return updateSessionInState(state, action.conversationId, () => ({
         ...current,
         localTurns: drained.turns,
+        turnCompletions: recordTurnCompletion(
+          current.turnCompletions,
+          sourceLiveMessage,
+          [...current.optimisticTurns, ...streamingTurns]
+        ),
         pendingBackgroundSettlements: drained.pending,
         optimisticTurns: [],
         liveMessage: null,
@@ -1652,6 +1674,24 @@ function reducer(
         session.syncState !== "awaiting_persist" &&
         (hasExistingTurns || session.detailLoading)
       ) {
+        // 先收到停止状态、后收到结束原因时，仅补齐结算信息，不重放已归档正文。
+        if (
+          action.liveMessage.stopReason &&
+          action.liveMessage.completedAt != null
+        ) {
+          const turns = buildStreamingTurnsFromLiveMessage(
+            action.conversationId,
+            action.liveMessage
+          ).turns
+          return updateSessionInState(state, action.conversationId, () => ({
+            ...session,
+            turnCompletions: recordTurnCompletion(
+              session.turnCompletions,
+              action.liveMessage,
+              turns
+            ),
+          }))
+        }
         return state
       }
 
@@ -1719,6 +1759,10 @@ function reducer(
         detailLoading: to.detailLoading || from.detailLoading,
         detailError: to.detailError ?? from.detailError,
         localTurns: [...from.localTurns, ...to.localTurns],
+        turnCompletions: mergeTurnCompletions(
+          from.turnCompletions,
+          to.turnCompletions
+        ),
         optimisticTurns: [...from.optimisticTurns, ...to.optimisticTurns],
         liveMessage: mergedLiveMessage,
         syncState: to.syncState !== "idle" ? to.syncState : from.syncState,
@@ -1760,7 +1804,7 @@ function reducer(
         const turn = patchedTurns[patch.index]
         if (!turn) continue
         const newUsage =
-          patch.usage?.confirmed_points != null ||
+          patch.usage?.confirmed_points !== undefined ||
           patch.usage?.estimated_points != null
             ? patch.usage
             : (turn.usage ?? patch.usage)
@@ -2088,9 +2132,8 @@ function computeTimeline(
   // is in hand: the live stream carries the full reply (the attach snapshot is
   // built atomically and includes it), so this only ever hides from render
   // what the live stream is concurrently showing — never dropping a reply we
-  // can't re-show. The moment the turn ends, `liveMessage` clears and the
-  // persisted copy (now complete) renders normally; the brief promote→refetch
-  // grace window can show a transient visible duplicate, never a hidden turn.
+  // can't re-show. A promoted reply with the same prompt receipt also covers
+  // its stale in-flight snapshot until a settled history refresh arrives.
   //
   // The in-flight prompt is identified authoritatively by the backend, which
   // reports the id of the persisted user turn it stamped as the in-flight one
@@ -2101,9 +2144,23 @@ function computeTimeline(
   // machines. When the new prompt isn't persisted yet the backend reports no
   // id, so an earlier completed round's reply is never mistaken for a partial.
   const inFlightPromptId = session.detail?.in_flight_user_turn_id ?? null
+  // 回合刚完成时，本地回复已从 liveMessage 移入 localTurns。
+  // 仍以同一已落盘用户回执界定旧快照，直到完整历史接管。
+  const localReplyOwnsSnapshot =
+    inFlightPromptId !== null &&
+    session.localTurns.some(
+      (turn, index, turns) =>
+        turn.role === "user" &&
+        turn.id === inFlightPromptId &&
+        turns[index + 1]?.role === "assistant"
+    )
+  const activePromptMatchesSnapshot =
+    session.liveMessage !== null &&
+    (!session.optimisticTurns.length ||
+      session.optimisticTurns.some((turn) => turn.id === inFlightPromptId))
   const inFlightPromptIdx =
     !hasLiveOrLocalReply &&
-    session.liveMessage !== null &&
+    (activePromptMatchesSnapshot || localReplyOwnsSnapshot) &&
     inFlightPromptId !== null
       ? persistedTurns.findIndex(
           (t) => t.role === "user" && t.id === inFlightPromptId
@@ -2158,13 +2215,34 @@ function computeTimeline(
   }
 
   // Phase 2: Locally completed turns (promoted optimistic + completed streaming)
-  const local: ConversationTimelineTurn[] = session.localTurns.map(
-    (turn, index) => ({
-      key: `local-${conversationId}-${turn.id}-${index}`,
-      turn,
-      phase: "persisted",
-    })
-  )
+  const completedHistoryPrompts = new Set<string>()
+  if (inFlightPromptId && session.localTurns.length) {
+    let promptId: string | undefined
+    for (const turn of persistedTurns) {
+      if (turn.role === "user") {
+        if (turn.id === inFlightPromptId) break
+        promptId = turn.id
+      } else if (promptId && turn.role === "assistant") {
+        completedHistoryPrompts.add(promptId)
+      }
+    }
+  }
+  let localPromptId: string | undefined
+  const visibleLocal = completedHistoryPrompts.size
+    ? session.localTurns.filter((turn) => {
+        if (turn.role === "user") localPromptId = turn.id
+        return (
+          turn.role !== "assistant" ||
+          !localPromptId ||
+          !completedHistoryPrompts.has(localPromptId)
+        )
+      })
+    : session.localTurns
+  const local: ConversationTimelineTurn[] = visibleLocal.map((turn, index) => ({
+    key: `local-${conversationId}-${turn.id}-${index}`,
+    turn,
+    phase: "persisted",
+  }))
   const background: ConversationTimelineTurn[] = session.backgroundTurns.map(
     (entry) => ({
       key: `background-${conversationId}-${entry.turn.id}`,
@@ -2276,33 +2354,28 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
   const fetchDetail = (conversationId: number): void => {
     const session = get().byConversationId.get(conversationId)
     if (session?.detail || session?.detailLoading) return
-
-    // Skip fetch if session has active data (ongoing conversation)
-    if (
-      session &&
-      (session.optimisticTurns.length > 0 ||
-        session.liveMessage !== null ||
-        session.localTurns.length > 0)
-    ) {
-      return
-    }
+    const fetchId = session?.dbConversationId ?? conversationId
+    if (!Number.isFinite(fetchId) || fetchId <= 0) return
 
     const generation = bumpFetchGeneration(conversationId)
     dispatch({ type: "FETCH_DETAIL_START", conversationId })
-    getFolderConversation(conversationId)
+    // 首次读取用于确定历史范围。请求期间到达的实时消息仍由当前会话持有。
+    const acceptDetail = (detail: DbConversationDetail) => {
+      if (!isLatestGeneration(conversationId, generation)) return
+      dispatch({
+        type: "FETCH_DETAIL_SUCCESS",
+        conversationId,
+        detail,
+        preserveLive: true,
+      })
+    }
+    getFolderConversation(fetchId, undefined, fetchId !== conversationId)
       .then((detail) => {
         if (!isLatestGeneration(conversationId, generation)) return
-        dispatch({ type: "FETCH_DETAIL_SUCCESS", conversationId, detail })
+        acceptDetail(detail)
         if (!detail.history_stale) return
-        getFolderConversation(conversationId, undefined, true)
-          .then((fresh) => {
-            if (!isLatestGeneration(conversationId, generation)) return
-            dispatch({
-              type: "FETCH_DETAIL_SUCCESS",
-              conversationId,
-              detail: fresh,
-            })
-          })
+        getFolderConversation(fetchId, undefined, true)
+          .then(acceptDetail)
           .catch(() => {})
       })
       .catch((error: unknown) => {
@@ -2442,6 +2515,18 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
               parsedAssistantTurns,
               persistedAssistantCount: cur.historyAssistantBaseline ?? 0,
               parsedAssistantTurnsBefore: parsed.history_assistant_turns_before,
+            })
+            const promptModels = new Map(
+              parsed.turns.flatMap((turn) =>
+                turn.role === "user" && turn.model
+                  ? [[turn.id, turn.model] as const]
+                  : []
+              )
+            )
+            cur.localTurns.forEach((turn, index) => {
+              const model =
+                turn.role === "user" && !turn.model && promptModels.get(turn.id)
+              if (model) patches.push({ index, model })
             })
             for (const index of localAssistantIndices) {
               const messageId = resolveForkMessageId(

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { useTranslations } from "next-intl"
 import { Loader2, MessageCircleQuestionMark, X } from "lucide-react"
 import type { useSideQuestion } from "@/hooks/use-side-question"
@@ -16,12 +16,40 @@ export function SideQuestionPanel({
   promoteDisabled?: boolean
 }) {
   const t = useTranslations("SideQuestion")
-  const [draft, setDraft] = useState("")
+  const features = useTranslations("ConversationFeatures")
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const threadKey = side.thread ?? ""
+  const draft = drafts[threadKey] ?? ""
+  const setDraft = (value: string) =>
+    setDrafts((current) => ({ ...current, [threadKey]: value }))
+  useEffect(() => {
+    if (side.open) inputRef.current?.focus()
+  }, [side.open, side.thread])
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    const question = side.quote
+      ? features("quotedQuestion", {
+          quote: side.quote,
+          question: draft.trim(),
+        })
+      : draft.trim()
+    if (
+      draft.trim() &&
+      side.ask(question, side.quote || side.thread ? "discussion" : undefined)
+    ) {
+      // 首轮侧问可能刚获得 thread id；清除实际提交的草稿。
+      setDraft("")
+      side.setQuote("")
+    }
+  }
+  const shownEntries = side.entries.filter(entry => !entry.source && (!side.thread || side.thread === entry.thread))
   if (!side.open) return null
   return (
     <aside
       aria-label={t("title")}
-      className="flex h-full min-h-0 w-80 max-w-[85vw] shrink-0 flex-col border-l bg-background"
+      className="flex h-full min-h-0 w-80 max-w-full shrink-0 flex-col border-l bg-background max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-md"
     >
       <header className="flex items-center justify-between border-b px-4 py-3">
         <div>
@@ -55,11 +83,18 @@ export function SideQuestionPanel({
             role="alert"
             className="mb-3 whitespace-pre-wrap break-words text-xs text-destructive"
           >
-            {side.error}
+            {side.error === "saveFailed" || side.error === "questionTooLong"
+              ? features(side.error)
+              : side.error}
           </p>
         )}
-        {side.entries.map((entry) => (
+        {shownEntries.map((entry) => (
           <section key={entry.id} className="mb-5 border-b pb-4">
+            <h3 className="mb-2 text-xs font-medium">
+              {features(
+                entry.purpose === "verification" ? "verification" : "discussion"
+              )}
+            </h3>
             <p className="rounded-lg bg-muted p-3 text-sm whitespace-pre-wrap break-words">
               {entry.question}
             </p>
@@ -83,6 +118,24 @@ export function SideQuestionPanel({
               )}
               {entry.answer}
             </div>
+            {entry.thread && entry.answer && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={side.running}
+                aria-pressed={side.thread === entry.thread}
+                onClick={() => {
+                  side.setQuote("")
+                  side.setThread(entry.thread!)
+                  inputRef.current?.focus()
+                }}
+              >
+                {features(
+                  side.thread === entry.thread ? "following" : "followThread"
+                )}
+              </Button>
+            )}
             {entry.answer && (
               <Button
                 variant="ghost"
@@ -105,14 +158,21 @@ export function SideQuestionPanel({
           </section>
         ))}
       </div>
-      <form
-        className="border-t p-3"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (draft.trim() && side.ask(draft.trim())) setDraft("")
-        }}
-      >
+      <form className="border-t p-3" onSubmit={submit}>
+        {side.quote && (
+          <blockquote className="mb-2 max-h-28 overflow-auto border-l-2 pl-2 text-xs">
+            {side.quote}
+            <button
+              type="button"
+              className="ml-2 underline"
+              onClick={() => side.setQuote("")}
+            >
+              {features("removeQuote")}
+            </button>
+          </blockquote>
+        )}
         <textarea
+          ref={inputRef}
           aria-label={t("question")}
           placeholder={t("placeholder")}
           value={draft}
@@ -121,7 +181,7 @@ export function SideQuestionPanel({
         />
         <div className="mt-2 flex items-center justify-between gap-2">
           <span className="text-[11px] text-muted-foreground">
-            {t("temporary")}
+            {features("retention")}
           </span>
           {side.running ? (
             <Button

@@ -21,11 +21,12 @@ import type {
   PendingQuestion,
 } from "@/contexts/acp-connections-context"
 import type { QueuedMessage } from "@/hooks/use-message-queue"
+import type { MessageQueueBehavior } from "@/hooks/use-message-queue-preference"
 import { Play, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AccountRequestsBanner } from "@/components/account/account-points-status"
 import { ChatInput } from "@/components/chat/chat-input"
-import { ModelNetworkStatus } from "@/components/chat/model-network-status"
+import { ConversationRequestStatus } from "@/components/chat/conversation-request-status"
 import { PermissionDialog } from "@/components/chat/permission-dialog"
 import { QuestionDialog } from "@/components/chat/question-dialog"
 import { AskQuestionCard } from "@/components/chat/ask-question-card"
@@ -37,6 +38,11 @@ import { ConversationPresentationProvider } from "./conversation-presentation-co
 import { ConversationActivityVisibility } from "@/components/message/conversation-activity-visibility"
 import { ConversationConnectionAlert } from "./conversation-connection-alert"
 import { RuntimeTaskDetailHost } from "./runtime-task-detail-host"
+import { PermissionHistory } from "./permission-history"
+import {
+  TranscriptSelection,
+  type SelectionAction,
+} from "./transcript-selection"
 import { ConversationTaskToolbar } from "./conversation-task-toolbar"
 import {
   ConversationShareProvider,
@@ -52,8 +58,10 @@ interface ConversationShellProps {
   conversationTitle?: string
   runtimeConnectionId?: string | null
   conversationId?: number | null
+  canManageChildren?: boolean
   shareConversationId?: number | null
   onReconnect?: () => Promise<void>
+  canResumeOffline?: boolean
   status: ConnectionStatus | null
   promptCapabilities: PromptCapabilitiesInfo
   defaultPath?: string
@@ -103,6 +111,7 @@ interface ConversationShellProps {
   usageStats?: SessionStats | null
   availableCommands?: AvailableCommandInfo[] | null
   attachmentTabId?: string | null
+  imageSessionId?: string
   stageAttachmentsInWorkingDir?: boolean
   draftStorageKey?: string | null
   onEphemeralDraftChange?: (hasEphemeralDraft: boolean) => void
@@ -125,6 +134,7 @@ interface ConversationShellProps {
     messageId: string,
     expectedPrefixIds: string[]
   ) => void
+  onSendAgentInputNow?: (messageId: string) => void
   isActive?: boolean
   /** Show the composer's flowing active-session border (tiled multi-session
    *  active tab only). Threaded straight through to the composer. */
@@ -132,17 +142,21 @@ interface ConversationShellProps {
   queue?: QueuedMessage[]
   onEnqueue?: (
     draft: PromptDraft,
-    modeId: string | null
+    modeId: string | null,
+    behavior: MessageQueueBehavior
   ) => boolean | void | Promise<boolean>
   onQueueReorder?: (items: QueuedMessage[]) => void
   onQueueEdit?: (id: string) => void
   onQueueDelete?: (id: string) => void
   onQueueRetry?: (id: string) => void
+  onQueueSendNow?: (id: string) => void
+  queueBehavior?: MessageQueueBehavior
+  onQueueBehaviorChange?: (behavior: MessageQueueBehavior) => void
   editingItemId?: string | null
   editingDraftText?: string | null
   editingDraftBlocks?: PromptInputBlock[] | null
   isEditingQueueItem?: boolean
-  onSaveQueueEdit?: (draft: PromptDraft) => void
+  onSaveQueueEdit?: (draft: PromptDraft) => void | Promise<boolean>
   onCancelQueueEdit?: () => void
   onForkSend?: (draft: PromptDraft, modeId?: string | null) => boolean | void
   /** Optional banner pinned to the top of the panel, above the message area
@@ -150,6 +164,7 @@ interface ConversationShellProps {
    *  omitted. */
   topBanner?: ReactNode
   persistentTask?: ReactNode
+  onSelectionAction?: SelectionAction
   sidePanel?: ReactNode
   onSideQuestion?: (question: string) => boolean
   sideInject?: ComposerInjectContent | null
@@ -167,11 +182,14 @@ export function ConversationShell(props: ConversationShellProps) {
     <AgentInputDeliveryProvider
       key={props.activityContextKey ?? props.conversationId}
       items={props.agentInputs}
+      localQueue={props.queue}
       status={props.status}
       onDelete={props.onDeleteAgentInput}
       onRetry={props.onRetryAgentInput}
       onReorder={props.onReorderAgentInputs}
       onForceThrough={props.onForceAgentInputsThrough}
+      onSendNow={props.onSendAgentInputNow}
+      onEdit={props.onQueueEdit}
     >
       <ConversationPresentationProvider
         contextKey={props.activityContextKey}
@@ -179,6 +197,7 @@ export function ConversationShell(props: ConversationShellProps) {
         conversationId={props.conversationId}
         status={props.status}
         awaitingInput={awaitingInput}
+        canManageChildren={props.canManageChildren}
       >
         <ConversationActivityVisibility
           key={props.activityContextKey ?? props.conversationId}
@@ -197,9 +216,12 @@ export function ConversationShell(props: ConversationShellProps) {
 }
 
 function ConversationShellContent({
+  shareConversationId,
+  runtimeConnectionId,
   activityContextKey,
   conversationTitle,
   onReconnect,
+  canResumeOffline,
   status,
   promptCapabilities,
   defaultPath,
@@ -232,6 +254,7 @@ function ConversationShellContent({
   usageStats,
   availableCommands,
   attachmentTabId,
+  imageSessionId,
   stageAttachmentsInWorkingDir,
   draftStorageKey,
   onEphemeralDraftChange,
@@ -248,6 +271,9 @@ function ConversationShellContent({
   onQueueEdit,
   onQueueDelete,
   onQueueRetry,
+  onQueueSendNow,
+  queueBehavior,
+  onQueueBehaviorChange,
   editingItemId,
   editingDraftText,
   editingDraftBlocks,
@@ -258,6 +284,7 @@ function ConversationShellContent({
   topBanner,
   persistentTask,
   sidePanel,
+  onSelectionAction,
   onSideQuestion,
   sideInject,
   onSideInjectConsumed,
@@ -266,12 +293,21 @@ function ConversationShellContent({
   const sharing = !!useConversationShare()?.state
 
   return (
-    <div className="flex h-full min-h-0 min-w-0">
+    <div className="relative flex h-full min-h-0 min-w-0">
       <div className="conversation-shell-main relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
         <ConversationTaskToolbar
           title={conversationTitle}
           task={persistentTask}
           onSideQuestion={onSideQuestion}
+          permissionHistory={
+            shareConversationId != null && shareConversationId > 0 ? (
+              <PermissionHistory
+                key={shareConversationId}
+                conversationId={shareConversationId}
+                connectionId={runtimeConnectionId}
+              />
+            ) : undefined
+          }
         />
         <div className="conversation-top-status shrink-0">{topBanner}</div>
         {!hideInput && (
@@ -281,7 +317,9 @@ function ConversationShellContent({
           />
         )}
         <AccountRequestsBanner />
-        <div className="min-h-24 flex-1 overflow-auto">{children}</div>
+        <TranscriptSelection onAction={onSelectionAction}>
+          {children}
+        </TranscriptSelection>
         <ConversationSharePanel />
 
         {/* 待处理卡片共享高度上限，为状态栏和输入框留出空间；输入框菜单可向上展开。 */}
@@ -367,11 +405,11 @@ function ConversationShellContent({
             <div className="mx-auto w-full max-w-4xl">
               {activityContextKey && (
                 <div className="px-4">
-                  <ModelNetworkStatus contextKey={activityContextKey} />
+                  <ConversationRequestStatus contextKey={activityContextKey} />
                 </div>
               )}
               <ChatInput
-                blockOfflineSend
+                blockOfflineSend={!canResumeOffline}
                 status={status}
                 promptCapabilities={promptCapabilities}
                 defaultPath={defaultPath}
@@ -391,6 +429,7 @@ function ConversationShellContent({
                 agentType={agentType}
                 availableCommands={availableCommands}
                 attachmentTabId={attachmentTabId}
+                imageSessionId={imageSessionId}
                 stageAttachmentsInWorkingDir={stageAttachmentsInWorkingDir}
                 draftStorageKey={draftStorageKey}
                 onEphemeralDraftChange={onEphemeralDraftChange}
@@ -402,13 +441,16 @@ function ConversationShellContent({
                 onQueueEdit={onQueueEdit}
                 onQueueDelete={onQueueDelete}
                 onQueueRetry={onQueueRetry}
+                onQueueSendNow={onQueueSendNow}
+                queueBehavior={queueBehavior}
+                onQueueBehaviorChange={onQueueBehaviorChange}
                 editingItemId={editingItemId}
                 editingDraftText={editingDraftText}
                 editingDraftBlocks={editingDraftBlocks}
                 isEditingQueueItem={isEditingQueueItem}
                 onSaveQueueEdit={onSaveQueueEdit}
                 onCancelQueueEdit={onCancelQueueEdit}
-                onForkSend={onForkSend}
+                onForkSend={canResumeOffline ? undefined : onForkSend}
                 onSideQuestion={onSideQuestion}
                 injectContent={sideInject}
                 onInjectConsumed={onSideInjectConsumed}

@@ -8,6 +8,20 @@ import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useConversationRuntimeStore } from "@/stores/conversation-runtime-store"
 import { firstLeafId } from "./tab-group-layout"
 import {
+  assertReturnCapacity,
+  restoreTab as appendRestoredTab,
+} from "./conversation-window-restoration"
+import {
+  captureConversationPanels,
+  saveConversationPanels,
+  seedConversationPanels,
+} from "./conversation-window-panels"
+import {
+  usePluginComposerContext,
+  selectComposerPlugin,
+  preparePluginDraft,
+} from "./plugin-composer-context"
+import {
   buildConversationDraftStorageKey,
   buildNewConversationDraftStorageKey,
 } from "./message-input-draft"
@@ -67,6 +81,14 @@ function capturePayload(tabId: string, connections: ConnectionStoreApi) {
     .allFolders.find((item) => item.id === tab.folderId)
   return {
     tab: { ...tab, workingDir: tab.workingDir ?? folder?.path, isPinned: true },
+    sidebar: {
+      isOpen: false,
+      width: 320,
+      activeTab: "home",
+      apps: [],
+      ...captureConversationPanels(tab.conversationId ?? null),
+      ...usePluginComposerContext.getState().entries[tabId],
+    },
     connection: connection?.status === "disconnected" ? null : connection,
     runtime,
     draft: captureConversationWindowDraft(
@@ -107,13 +129,19 @@ async function commitPreparedWindow(
   options.actions.setWindowConnectionViewer(options.tabId, true)
   await getShellTransport().call("commit_conversation_window", {
     label,
-    snapshot: { tab: latest.tab, runtime: latest.runtime, draft: latest.draft },
+    snapshot: {
+      tab: latest.tab,
+      runtime: latest.runtime,
+      draft: latest.draft,
+      sidebar: latest.sidebar,
+    },
   })
 }
 
 export async function moveConversationWindow(options: MoveOptions) {
   const { tabId, connections, actions } = options
   const payload = capturePayload(tabId, connections)
+  await saveConversationPanels(payload.sidebar ?? null)
   actions.touchActivity(tabId)
   let label: string | null = null
   let committed = false
@@ -175,13 +203,23 @@ function restoreTab(payload: ConversationWindowPayload) {
   useTabStore.getState().switchTab(tab.id)
 }
 
-function isTransferredConnectionReady(current: ConnectionState, expected: ConnectionState) {
-  const metadataReady = (!expected.sessionId || !!current.sessionId) &&
+function isTransferredConnectionReady(
+  current: ConnectionState,
+  expected: ConnectionState
+) {
+  const metadataReady =
+    (!expected.sessionId || !!current.sessionId) &&
     (!expected.selectorsReady || current.selectorsReady)
-  return metadataReady && (current.status === "connected" || current.status === "prompting")
+  return (
+    metadataReady &&
+    (current.status === "connected" || current.status === "prompting")
+  )
 }
 
-function waitForConnectionSnapshot(store: ConnectionStoreApi, expected: ConnectionState) {
+function waitForConnectionSnapshot(
+  store: ConnectionStoreApi,
+  expected: ConnectionState
+) {
   return new Promise<void>((resolve, reject) => {
     let unsubscribe = () => {}
     const finish = (error?: Error) => {
@@ -196,7 +234,11 @@ function waitForConnectionSnapshot(store: ConnectionStoreApi, expected: Connecti
     )
     const check = () => {
       const current = store.getConnection(expected.contextKey)
-      if (!current || current.connectionId !== expected.connectionId || current.status === "disconnected") {
+      if (
+        !current ||
+        current.connectionId !== expected.connectionId ||
+        current.status === "disconnected"
+      ) {
         finish(new Error("Conversation connection ended during transfer"))
       } else if (isTransferredConnectionReady(current, expected)) {
         finish()
@@ -210,10 +252,15 @@ function waitForConnectionSnapshot(store: ConnectionStoreApi, expected: Connecti
 export async function restoreConversationWindow(
   label: string,
   actions: AcpActionsValue,
-  connections: ConnectionStoreApi
+  target:
+    | ConnectionStoreApi
+    | { connections: ConnectionStoreApi; append?: boolean }
 ) {
+  const append = "connections" in target && target.append === true
+  const connections = "connections" in target ? target.connections : target
   const { payload } = await getWindowTransfer(label)
   if (!payload?.tab?.id) throw new Error("Conversation window state is missing")
+  if (append) assertReturnCapacity(payload)
   const workspace = useAppWorkspaceStore.getState()
   if (
     payload.tab.folderId > 0 &&
@@ -236,7 +283,13 @@ export async function restoreConversationWindow(
     restored.tab.id,
     !!(restored.connection?.isViewer || restored.connection?.isDelegationChild)
   )
-  restoreTab(restored)
+  if (append) appendRestoredTab(restored, true)
+  else restoreTab(restored)
+  seedConversationPanels(restored.sidebar ?? null)
+  if (restored.sidebar?.selected)
+    selectComposerPlugin(restored.tab.id, restored.sidebar.selected)
+  if (restored.sidebar?.preparedConversationId)
+    preparePluginDraft(restored.tab.id, restored.sidebar.preparedConversationId)
   markConversationWindowInitialized()
   await finishRestoration(label, restored.tab.id)
 }

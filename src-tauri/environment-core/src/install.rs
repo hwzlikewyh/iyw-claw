@@ -18,6 +18,16 @@ pub fn prepare(app_version: &str) -> Result<String> {
     prepare_selected(app_version, PrepareOptions::default())
 }
 
+pub fn prepare_defaults(app_version: &str) -> Result<String> {
+    prepare_selected(
+        app_version,
+        PrepareOptions {
+            initialize_defaults: true,
+            ..Default::default()
+        },
+    )
+}
+
 pub fn prepare_repair(app_version: &str, components: Option<&[String]>) -> Result<String> {
     prepare_selected(
         app_version,
@@ -43,6 +53,7 @@ pub fn prepare_computer_driver(app_version: &str) -> Result<String> {
 
 #[derive(Default)]
 struct PrepareOptions<'a> {
+    initialize_defaults: bool,
     full_check: bool,
     computer_driver: bool,
     repair: bool,
@@ -81,6 +92,7 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
     let layout = Layout::resolve()?;
     layout.ensure()?;
     let _lock = environment_lock(&layout)?;
+    crate::activation_journal::recover(&layout, None)?;
     crate::progress::phase("checking");
     let current = if options.repair {
         inventory::load_current_for_repair(&layout)?
@@ -93,6 +105,7 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
             value.pc_version != app_version || value.target != target || value.arch != arch
         });
     let request = ResolveRequest {
+        os_version: crate::system_compatibility::current_version().map_err(anyhow::Error::msg)?,
         schema_version: 1,
         installation_id: installation_id(&layout)?,
         client_version: app_version.to_string(),
@@ -105,12 +118,14 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
     };
     let client = FusionClient::new()?;
     let mut plan = client.resolve(&request)?;
-    crate::browser_selection::apply(
-        &mut plan,
-        &layout,
-        current.as_ref(),
-        options.repair_components,
-    )?;
+    if !options.initialize_defaults {
+        crate::browser_selection::apply(
+            &mut plan,
+            &layout,
+            current.as_ref(),
+            options.repair_components,
+        )?;
+    }
     options.validate_driver(&plan)?;
     crate::progress::phase("planning");
     validate_plan(&plan, app_version, &target, &arch)?;
@@ -129,6 +144,7 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
 }
 
 fn validate_action(action: &EnvironmentAction) -> Result<()> {
+    crate::system_compatibility::require_component(&action.component_id, &action.version, &action.artifact.min_os_version).map_err(anyhow::Error::msg)?;
     crate::paths::safe_segment(&action.component_id, "component")?;
     crate::paths::safe_segment(&action.version, "version")?;
     if !matches!(action.action.as_str(), "keep" | "install" | "update") {
@@ -185,7 +201,6 @@ fn validate_plan(
         || plan.pc_version != app_version
         || plan.target != target
         || plan.arch != arch
-        || plan.actions.is_empty()
     {
         bail!("Fusion environment plan does not match this installation")
     }
@@ -233,6 +248,10 @@ pub fn commit(transaction: Option<&str>) -> Result<()> {
             .map(|value| value.component.clone())
             .collect(),
     };
+    for entry in &state.components {
+        crate::system_compatibility::require_component(&entry.component.component_id, &entry.component.version, &entry.component.min_os_version).map_err(anyhow::Error::msg)?;
+        crate::system_compatibility::require_git_profile(&entry.component.component_id, entry.component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT)).map_err(anyhow::Error::msg)?;
+    }
     crate::maintenance::install(&layout, &state)?;
     activation::commit(&layout, &state, &snapshot)?;
     if let Err(error) = prepare_shared_python(&layout, &snapshot) {
@@ -243,6 +262,12 @@ pub fn commit(transaction: Option<&str>) -> Result<()> {
     }
     emit("environment", "committed", 0, 0);
     Ok(())
+}
+
+pub fn recover(transaction: Option<&str>) -> Result<()> {
+    let layout = Layout::resolve()?;
+    let _lock = environment_lock(&layout)?;
+    crate::activation_journal::recover(&layout, transaction)
 }
 
 fn prepare_shared_python(layout: &Layout, snapshot: &EnvironmentSnapshot) -> Result<()> {
