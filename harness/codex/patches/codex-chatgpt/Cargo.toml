@@ -1,6 +1,6 @@
 [package]
 name = "codex-chatgpt"
-version = "0.174.0"
+version = "0.177.4"
 edition = "2024"
 license = "Apache-2.0"
 autobins = false
@@ -14,49 +14,37 @@ doctest = false
 [dependencies.anyhow]
 version = "1"
 
-[dependencies.clap]
-version = "4"
-features = [ "derive",]
-
 [dependencies.codex-connectors]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-core]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-features]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-runtime-agent-instance]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
-
-[dependencies.codex-git-utils]
-git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-http-client]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-login]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-model-provider]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-plugin]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
-
-[dependencies.codex-utils-cli]
-git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.serde]
 version = "1"

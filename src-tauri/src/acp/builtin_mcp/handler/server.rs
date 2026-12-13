@@ -48,7 +48,8 @@ impl ServerHandler for BuiltinMcpHandler {
             ensure_active(&authority, &context.ct)?;
             let mut tools = gateway::tools()
                 .map_err(catalog_error)?
-                .into_iter()
+                .iter()
+                .cloned()
                 .map(|tool| attach_remote_overview(tool, &overview))
                 .filter_map(|tool| {
                     if tool.name == "manage_iyw_memory" {

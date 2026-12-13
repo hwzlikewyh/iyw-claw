@@ -1790,7 +1790,7 @@ impl ConnectionManager {
                 .await
                 .map_err(AcpError::from_capability_error)?;
         }
-        let (launch_context, ui_context) = {
+        let (turn_guard, launch_context, ui_context) = {
             let mut s = state_arc.write().await;
             if crate::commands::iyw_account::workspace_switching() {
                 return Err(AcpError::protocol("空间正在切换，请稍后再发起新请求"));
@@ -1844,7 +1844,8 @@ impl ConnectionManager {
                 combine_prompt_context(launch, combine_prompt_context(memory_context, reminder)),
             );
             let ui = ui_context.map(|context| context.for_launch(&mut s, &blocks));
-            (launch, ui)
+            // 代际变更到 Prompt 入队之间不释放写锁，否则另一线程的停止命令可能先到。
+            (s, launch, ui)
         };
         let ui_guide_mode = ui_context.as_ref().map_or("absent", |ui| ui.guide_mode);
         let ui_context_bytes = ui_context.as_ref().map_or(0, |ui| ui.text.len());
@@ -1861,7 +1862,8 @@ impl ConnectionManager {
             user_messages,
             accepted,
         });
-        let turn_generation = state_arc.read().await.turn_generation;
+        let turn_generation = turn_guard.turn_generation;
+        drop(turn_guard);
         tracing::info!(
             connection_id = conn_id,
             agent_type = %agent_type,
@@ -2790,23 +2792,28 @@ impl ConnectionManager {
                 conn.emitter.clone(),
             )
         };
-        cmd_tx
-            .send(ConnectionCommand::Cancel)
-            .await
-            .map_err(|_| AcpError::ProcessExited)?;
-
-        // Eagerly flip the row to `Cancelled` so the sidebar/tabs leave the
-        // "running" state immediately. The agent typically replies with
-        // `TurnComplete{cancelled}` which the lifecycle subscriber ignores,
-        // and stays connected (so `handle_terminal_event` doesn't fire either)
-        // — without this write the row would strand on `InProgress`.
-        // CAS-guarded so we don't overwrite a `PendingReview`/`Completed`
-        // status if the turn happened to end just before the user clicked.
-        let conversation_id = state_arc.read().await.conversation_id;
+        let (agent_type, generation, conversation_id) = {
+            let state = state_arc.read().await;
+            (state.agent_type, state.turn_generation, state.conversation_id)
+        };
+        if agent_type == AgentType::Codex {
+            if !super::connection::cancel::request_xinghe(&cmd_tx, &state_arc, generation).await? {
+                return Ok(());
+            }
+        } else {
+            cmd_tx
+                .send(ConnectionCommand::Cancel)
+                .await
+                .map_err(|_| AcpError::ProcessExited)?;
+        }
         if let Some(cid) = conversation_id {
             #[cfg(feature = "tauri-runtime")]
             crate::update::task_recovery::discard_user_cancelled(db, cid)
                 .await.map_err(AcpError::protocol)?;
+            // 星河由 TurnComplete 按代结算，避免迟到的取消写回覆盖新一轮 InProgress。
+            if agent_type == AgentType::Codex {
+                return Ok(());
+            }
             match conversation_service::update_status_if(
                 db,
                 cid,
@@ -3979,7 +3986,7 @@ impl ConnectionManager {
             &state,
             &emitter,
             AcpEvent::FeedbackSubmitted { item: item.clone() },
-            |s| s.turn_in_flight,
+            |s| s.turn_in_flight && !s.turn_completion_pending,
         )
         .await;
         if !applied {

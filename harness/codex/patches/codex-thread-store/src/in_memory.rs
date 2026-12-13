@@ -143,6 +143,16 @@ impl InMemoryThreadStore {
         self.state.lock().await.calls.clone()
     }
 
+    /// Returns the parameters used to create `thread_id`.
+    pub async fn created_thread_params(&self, thread_id: ThreadId) -> Option<CreateThreadParams> {
+        self.state
+            .lock()
+            .await
+            .created_threads
+            .get(&thread_id)
+            .cloned()
+    }
+
     /// Makes every thread-list page return the same cursor for public API error-path tests.
     pub async fn repeat_list_threads_cursor_for_testing(&self, cursor: impl Into<String>) {
         self.state.lock().await.repeated_list_threads_cursor = Some(cursor.into());

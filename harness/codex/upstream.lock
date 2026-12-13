@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/openai/codex.git",
-  "ref": "rust-v0.174.0",
-  "tagObject": "1aa9d8b4d3737552402b954ea6cd8a83e8307605",
-  "commit": "2d42293d1d32079068f1e4ed8aa70fdbf146ec01",
+  "ref": "rust-v0.177.4",
+  "tagObject": "14cc20e95e9a22439fdd9a5ae1a52a6b3269263e",
+  "commit": "50c90d2e9294930c2a5ee77eb106498f1e2a096e",
   "license": "Apache-2.0",
   "components": [
     "codex-rs/app-server",
@@ -12,7 +12,7 @@
   "cargoPatches": [
     {
       "repository": "https://github.com/openai-oss-forks/crossterm",
-      "commit": "37ca4a27a9424ec5dbe6451f48c339d7b45f8d63"
+      "commit": "dba8a0c326f197ff20ad2653cbecd736eb8374d0"
     },
     {
       "repository": "https://github.com/openai-oss-forks/tokio-tungstenite",

@@ -123,7 +123,8 @@ fn is_direct_user_session(state: &SessionState) -> bool {
 }
 
 fn has_blocking_work(state: &SessionState) -> bool {
-    state.pending_permission.is_some()
+    state.turn_completion_pending
+        || state.pending_permission.is_some()
         || state.pending_question.is_some()
         || state.pending_channel_confirmation.is_some()
         || !state.active_delegations.is_empty()

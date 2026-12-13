@@ -108,8 +108,7 @@ async fn interrupt_target<'a>(
         return None;
     }
     let session = state.read().await;
-    session
-        .turn_in_flight
+    (session.turn_in_flight && !session.turn_completion_pending)
         .then_some((connection_id, session.turn_generation))
 }
 
