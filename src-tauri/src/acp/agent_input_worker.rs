@@ -67,7 +67,7 @@ pub(crate) async fn run(
             tokio::time::sleep(OUTBOX_READ_RETRY_DELAY).await;
             continue;
         }
-        let Some((state, emitter)) = manager.get_state_and_emitter(conn_id).await else {
+        let Some((state, emitter)) = open_connection(manager, conn_id).await else {
             return;
         };
         let Some(snapshot) = worker_snapshot(&state).await else {
@@ -78,6 +78,11 @@ pub(crate) async fn run(
                 _ = snapshot.launch_ready => {}
                 _ = snapshot.wake => {}
             }
+            continue;
+        }
+        // 取消与结算期间不向旧回合追加，也不为下一条消息提前申请原生回执。
+        if snapshot.turn_completion_pending {
+            snapshot.wake.await;
             continue;
         }
         let work = match load_work(&db, snapshot.conversation_id, conn_id).await {
@@ -93,6 +98,10 @@ pub(crate) async fn run(
                 continue;
             }
         };
+        // 读取 SQLite 期间回合可能已经中断或切换，不能按旧快照认领新消息。
+        if !snapshot.is_current(&state).await {
+            continue;
+        }
         let context = WorkerContext {
             manager,
             db: &db,
@@ -108,6 +117,30 @@ pub(crate) async fn run(
             }
             PendingWork::Item(item) => tracking.process(&context, item, snapshot).await,
         }
+    }
+}
+
+async fn open_connection(
+    manager: &ConnectionManager,
+    id: &str,
+) -> Option<(Arc<tokio::sync::RwLock<SessionState>>, EventEmitter)> {
+    let connections = manager.connections.lock().await;
+    let connection = connections.get(id)?;
+    // 中断超时后旧通道会先关闭。保留未派发的消息，由替换连接恢复。
+    (!connection.cmd_tx.is_closed()).then(|| (connection.state.clone(), connection.emitter.clone()))
+}
+
+impl WorkerSnapshot {
+    async fn is_current(&self, state: &tokio::sync::RwLock<SessionState>) -> bool {
+        let current = state.read().await;
+        current.turn_generation == self.turn_generation
+            && current.turn_in_flight == self.turn_in_flight
+            && !current.turn_completion_pending
+            && current.conversation_id == Some(self.conversation_id)
+            && !matches!(
+                current.status,
+                ConnectionStatus::Disconnected | ConnectionStatus::Error
+            )
     }
 }
 
@@ -190,7 +223,7 @@ impl WorkerTracking {
             return;
         }
         if item.status == AgentInputStatus::Dispatching {
-            if snapshot.turn_in_flight || snapshot.turn_completion_pending {
+            if snapshot.turn_in_flight {
                 snapshot.wake.await;
             } else {
                 context.recover_stale_dispatch(&item).await;
@@ -199,6 +232,11 @@ impl WorkerTracking {
         }
         if item.payload.delivery != super::InputDelivery::Smart {
             use super::input_boundary::BoundaryResult;
+            // 普通排队只在宿主空闲后核对一次原生边界，避免旧回合留下悬挂请求。
+            if snapshot.turn_in_flight {
+                snapshot.wake.await;
+                return;
+            }
             match self.boundary.wait(context, &mut snapshot, false).await {
                 BoundaryResult::Changed => return,
                 BoundaryResult::Failed(error) => {
@@ -206,10 +244,6 @@ impl WorkerTracking {
                     return;
                 }
                 BoundaryResult::Ready | BoundaryResult::Unsupported => {}
-            }
-            if snapshot.turn_in_flight {
-                snapshot.wake.await;
-                return;
             }
         }
         if snapshot.turn_in_flight {
@@ -228,10 +262,6 @@ impl WorkerTracking {
                 return;
             }
             self.process_in_flight(context, &item, snapshot).await;
-            return;
-        }
-        if snapshot.turn_completion_pending {
-            snapshot.wake.await;
             return;
         }
         self.clear();
@@ -301,10 +331,6 @@ impl WorkerTracking {
                     ),
                 }
             }
-            snapshot.wake.await;
-            return;
-        }
-        if snapshot.turn_completion_pending {
             snapshot.wake.await;
             return;
         }

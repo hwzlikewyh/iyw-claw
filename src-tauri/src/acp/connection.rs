@@ -10,6 +10,8 @@ use std::sync::{
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures::FutureExt;
+#[path = "connection_cancel.rs"]
+pub(super) mod cancel;
 #[path = "prompt_wire_limit.rs"]
 mod prompt_wire_limit;
 use sacp::schema::{
@@ -7632,11 +7634,17 @@ async fn run_conversation_loop<'a>(
                                     }
                                 }
                                 Some(ConnectionCommand::Cancel) => {
-                                    // Send CancelNotification to agent to stop the current turn
-                                    let _ = cx.send_notification_to(
+                                    if let Err(error) = cx.send_notification_to(
                                         Agent,
                                         CancelNotification::new(sid.clone()),
-                                    );
+                                    ) {
+                                        tracing::warn!(
+                                            connection_id = conn_id,
+                                            prompt_generation,
+                                            error = %safe_error_detail(&error.to_string()),
+                                            "[ACP] failed to notify agent of user cancellation"
+                                        );
+                                    }
                                     // Also terminate any command runtimes created for this
                                     // session so cancellation does not hang on long-running
                                     // terminal tools.
@@ -7644,15 +7652,23 @@ async fn run_conversation_loop<'a>(
                                         .release_all_for_session(sid.0.as_ref())
                                         .await;
                                     tracked_terminal_tool_calls.clear();
+                                    // 星河先等原生中断回执，再开放下一轮。等待期间仍可写入持久队列。
+                                    if agent_type == AgentType::Codex {
+                                        PermissionRuntime::new(state, emitter, perms)
+                                            .drain("turn_cancel_requested")
+                                            .await;
+                                        disconnect_requested = !cancel::drained(
+                                            &mut prompt_response, &prompt_log, prompt_generation,
+                                        ).await;
+                                        if disconnect_requested {
+                                            cmd_rx.close();
+                                        }
+                                    }
                                     prompt_log.completed(
                                         "cancelled",
                                         output_probe.saw_agent_output(),
                                         tool_call_count,
                                     );
-                                    // Immediately emit TurnComplete so the frontend
-                                    // transitions out of "prompting" and the user can
-                                    // send new messages.  Don't wait for the agent --
-                                    // it may be slow to respond or not respond at all.
                                     PermissionRuntime::new(state, emitter, perms)
                                         .drain_then_emit(
                                             "turn_cancelled",
@@ -7666,24 +7682,10 @@ async fn run_conversation_loop<'a>(
                                     if let Some(inj) = delegation_injection {
                                         inj.broker.finish_parent_turn(conn_id).await;
                                     }
-                                    // Do not accept a new prompt while the cancelled
-                                    // request is still being drained. Reusing the ACP
-                                    // session before this response settles can mix a
-                                    // late old response into the next turn.
-                                    if tokio::time::timeout(
-                                        crate::acp::manager::STALLED_PROMPT_CANCEL_GRACE,
-                                        &mut prompt_response,
-                                    )
-                                    .await
-                                    .is_err()
-                                    {
-                                        let turn_generation = state.read().await.turn_generation;
-                                        tracing::error!(
-                                            connection_id = conn_id,
-                                            turn_generation,
-                                            "[ACP] cancelled prompt did not drain before reuse deadline; closing connection"
-                                        );
-                                        disconnect_requested = true;
+                                    if agent_type != AgentType::Codex {
+                                        disconnect_requested = !cancel::drained(
+                                            &mut prompt_response, &prompt_log, prompt_generation,
+                                        ).await;
                                     }
                                     break;
                                 }
@@ -7732,6 +7734,7 @@ async fn run_conversation_loop<'a>(
                                     let available = {
                                         let snapshot = state.read().await;
                                         snapshot.turn_generation == expected_turn_generation
+                                            && !snapshot.turn_completion_pending
                                             && snapshot.native_steering_available
                                     };
                                     let user_blocks = crate::acp::user_blocks_from_prompt(&blocks);
@@ -8014,6 +8017,7 @@ async fn run_conversation_loop<'a>(
                             .native_background_turn
                             .as_ref()
                             .is_some_and(|turn| turn.automatic)
+                        && !snapshot.turn_completion_pending
                         && snapshot.native_steering_available
                 };
                 let validation = match codex_image_validation {

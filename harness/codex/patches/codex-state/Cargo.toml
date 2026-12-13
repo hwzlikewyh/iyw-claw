@@ -1,6 +1,6 @@
 [package]
 name = "codex-state"
-version = "0.174.0"
+version = "0.177.4"
 edition = "2024"
 license = "Apache-2.0"
 autobins = false
@@ -18,23 +18,23 @@ version = "0.4.43"
 
 [dependencies.codex-file-system]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-history]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-model-facing-id]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.file-id]
 version = "0.2.3"
@@ -54,7 +54,7 @@ version = "1"
 features = [ "rc", "derive",]
 
 [dependencies.serde_json]
-version = "1"
+version = "1.0.157"
 
 [dependencies.sqlx]
 version = "=0.9.0"

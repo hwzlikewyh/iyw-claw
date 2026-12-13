@@ -449,9 +449,6 @@ pub(crate) async fn handle_event(
             // practice since `send_prompt_linked` runs before TurnComplete can
             // fire). Nothing to update.
             let Some(cid) = conversation_id else {
-                manager
-                    .finish_agent_input_turn_settlement(&envelope.connection_id, turn_generation)
-                    .await;
                 return Ok(());
             };
             let mut completion_error =
@@ -626,9 +623,6 @@ pub(crate) async fn handle_event(
                     );
                 }
             }
-            manager
-                .finish_agent_input_turn_settlement(&envelope.connection_id, turn_generation)
-                .await;
             completion_error.map_or(Ok(()), Err)
         }
         // Other events don't need cross-connection DB persistence today; extend
@@ -1182,6 +1176,10 @@ async fn connection_worker_loop(
             }
             AcpEvent::TurnComplete { .. } => {
                 finish_browser_turn(browser.as_ref(), &manager, &envelope.connection_id).await;
+                let Some(state) = manager.get_state(&connection_id).await else {
+                    continue;
+                };
+                let generation = state.read().await.turn_generation;
                 handle_event_with_retry(
                     &db,
                     &manager,
@@ -1191,6 +1189,10 @@ async fn connection_worker_loop(
                     harvest_service.as_ref(),
                 )
                 .await;
+                // 持久化重试也属于旧回合。全部结束后只释放一次，避免重试写入下一代。
+                manager
+                    .finish_agent_input_turn_settlement(&connection_id, generation)
+                    .await;
             }
             AcpEvent::ConversationStatusChanged {
                 status: ConversationStatus::Cancelled,

@@ -24,7 +24,7 @@ mod tasks;
 
 use tasks::spawn_tasks;
 
-pub(super) const SERVER_INSTRUCTIONS: &str = "Choose the call surface before constructing arguments. A directly advertised tool is called by its exact visible identity with its own schema; reading that definition needs no read_iyw_capability call. generate_iyw_image owns image production directly and has no image-generation capability_id. manage_iyw_memory includes complete schemas for recall, append, propose, retire and documents.read: call these directly without a metadata, Skill or policy read; the host performs policy preflight. manage_iyw_connectors has inline operation schemas for local connector and market management; use it directly. The host asks before installations, removals, global changes, publishing, and migration from Agent global MCP configuration. Never pass credentials or OAuth tokens through MCP. Catalog capability IDs are opaque values: copy them from this session's search result or the advertised manage_iyw_memory operation mapping, never derive them from tool names, descriptions, or naming patterns. Before invoke_iyw_capability or a memory maintenance operation without an inline schema, read that exact capability's full instructions/schema once and reuse the read; search summaries are insufficient. Use only declared business fields in the documented arguments or parameters object. The host does not record read history or add a read gate. Distinguish failures: capability_not_found is a rejected ID lookup; follow its evidence-based hint without guessing more IDs. A backend rejection or timeout is not a discovery error. After a confirmed failed safe read, check applicable candidates already returned before searching again; never replay writes or operations with uncertain outcomes through another tool. If the server cannot resolve the advertised gateway tool identity itself, stop using this server for the turn; do not try bare, prefixed, normalized, or foreign names. A lookup's execution_status=not_started says nothing about earlier business calls. Use only the host's actual callable namespace or registry.";
+pub(super) const SERVER_INSTRUCTIONS: &str = "Call advertised tools by their exact callable identity and schema. Direct tools need no catalog read. generate_iyw_image has no capability_id. Call manage_iyw_memory recall, append, propose, retire and documents.read directly without metadata, Skill or policy reads. The host runs policy preflight. Use manage_iyw_connectors inline schemas directly. The host confirms installation, removal, global changes, publishing and migration from Agent global MCP settings. Never pass credentials or OAuth tokens. Copy opaque capability IDs from current results or advertised memory mappings. For invoke_iyw_capability and maintenance without inline schemas, read full instructions and schema once and reuse them. Summaries never suffice. Use declared business fields in arguments or parameters. The host does not enforce read history. For capability_not_found follow the lookup hint. Backend rejection or timeout does not invalidate discovery. Check existing alternatives before repeating a safe read. If the server cannot resolve an advertised gateway tool, stop using that server for this turn. Never try name variants. A lookup's not_started status says nothing about earlier calls. Verify their actual outcomes before any replay.";
 
 #[derive(Clone)]
 pub struct BuiltinMcpClient {
@@ -202,10 +202,10 @@ fn gateway_tool_names() -> io::Result<Arc<[String]>> {
     let tools = super::gateway::tools()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let names = tools
-        .into_iter()
+        .iter()
         .map(|tool| tool.name.to_string())
         .collect::<Vec<_>>();
-    if names.len() != super::gateway_tools::values().len() {
+    if names.len() != super::gateway_tools::TOOL_COUNT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "HTTP MCP gateway tool identities are inconsistent",

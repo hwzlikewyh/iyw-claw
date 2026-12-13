@@ -91,7 +91,7 @@ impl RmcpClient {
         Ok(service)
     }
 
-    pub(super) async fn run_local_operation<T, F, Fut>(
+    pub(super) async fn run_local_operation<T, F, Fut, E>(
         &self,
         label: &str,
         timeout: Option<Duration>,
@@ -100,7 +100,8 @@ impl RmcpClient {
     ) -> Result<T>
     where
         F: Fn(Arc<LocalService>) -> Fut,
-        Fut: std::future::Future<Output = std::result::Result<T, ServiceError>>,
+        Fut: std::future::Future<Output = std::result::Result<T, E>>,
+        E: Into<ClientOperationError>,
     {
         let service = self.service_for_new_request().await?;
         let first = Self::run_service_operation_with_transient_retries(

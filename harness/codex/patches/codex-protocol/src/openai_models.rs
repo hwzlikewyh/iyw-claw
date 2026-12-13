@@ -35,6 +35,7 @@ use crate::config_types::Verbosity;
 use crate::protocol::MultiAgentVersion;
 
 mod access_programs;
+mod catalog_selection;
 mod incremental_tools;
 pub use incremental_tools::IncrementalToolMessages;
 #[path = "openai_models/memento_v2.rs"]
@@ -62,6 +63,8 @@ mod reasoning_effort;
 pub use access_programs::DaybreakAvailability;
 pub use access_programs::ModelAccessPrograms;
 pub use access_programs::SavedDaybreakChoice;
+pub use catalog_selection::ensure_reasoning_effort_supported;
+pub use catalog_selection::find_model;
 pub use guardian_v2::AsyncClassifierMode;
 pub use guardian_v2::GuardianV2ModelConfig;
 pub use guardian_v2::GuardianV2TranscriptModelConfig;
@@ -489,6 +492,9 @@ pub struct ModelInfo {
     pub input_modalities: Vec<InputModality>,
     #[serde(default)]
     pub supports_search_tool: bool,
+    /// Opt in to the message_user namespace and tool search for asynchronous messaging.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deferred_message_user_tools: bool,
     /// Whether experimental context management may be activated at session startup.
     #[serde(default)]
     pub supports_experimental_context: bool,
@@ -525,6 +531,12 @@ pub struct ModelInfo {
     /// When absent, preserve the runtime's `multi_agent_v2.non_code_mode_only` setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_tools_in_code_mode: Option<bool>,
+    /// Select structured ALL_TOOLS entries; when absent, preserve the runtime feature setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode_all_tools_schema: Option<bool>,
+    /// Abbreviate host skill paths when enabled. If absent, use the runtime feature setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compress_skill_paths: Option<bool>,
 }
 
 /// Where model metadata was obtained during local catalog resolution.
@@ -592,6 +604,9 @@ impl ModelInfo {
 /// retained for model catalog compatibility.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct ModelMessages {
+    /// Optional time budget for each root Persistent turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent_turn_budget: Option<PersistentTurnBudget>,
     /// Model-owned Apps usage guidance, subject to existing Apps availability and authorization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps: Option<AppsMessages>,
@@ -621,6 +636,26 @@ pub struct ModelMessages {
     /// Replacement confirmation-policy documents forwarded in actor MCP request metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation_policies: Option<ConfirmationPolicies>,
+}
+
+/// Instructions and duration for one root Persistent turn.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
+pub struct PersistentTurnBudget {
+    /// Body enclosed in `<developer_instructions>` for this turn.
+    pub instructions: CodexCachedStr,
+    /// Text following the tagged instructions. `{{ deadline }}` expands to a UTC timestamp.
+    pub deadline_template: CodexCachedStr,
+    pub budget_seconds: u32,
+    /// Renew the deadline on the first model request at least this many seconds after
+    /// the turn started or last renewed. Missing, null, or zero keeps the deadline fixed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_interval_seconds: Option<u32>,
+}
+
+impl PersistentTurnBudget {
+    pub fn effective_refresh_interval_seconds(&self) -> Option<u32> {
+        self.refresh_interval_seconds.filter(|seconds| *seconds > 0)
+    }
 }
 
 /// Literal model-owned Apps guidance inside the existing developer fragment markers.
@@ -678,6 +713,10 @@ pub struct ToolMessages {
     pub indirect_description_prefixes: Option<IndirectDescriptionPrefixes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_user_message_async: Option<ToolMessage>,
+    /// Freeform async messages. The legacy send_user_message_async key configures
+    /// request_user_input_async.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_message_to_user_async: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent: Option<MultiAgentToolMessages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -715,8 +754,8 @@ pub struct ToolMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<CodexCachedStr>,
     /// Complete JSON Schema encoded as a string. Consumed by Multi-Agent V2 tools, Code Mode wait,
-    /// request_user_input_async (the send_user_message_async catalog key), MCP resource helpers,
-    /// and Memento V2 tools.
+    /// request_user_input_async (the send_user_message_async catalog key),
+    /// send_message_to_user_async, MCP resource helpers, and Memento V2 tools.
     /// Uses the harness's supported schema subset; unrecognized keywords are ignored.
     /// Missing, null, invalid or unsupported structures, or a root without `type: "object"`
     /// retains the harness parameters. Schema semantics must remain API-compatible.
@@ -889,6 +928,9 @@ pub struct CollaborationModeMessages {
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct AutoReviewMessages {
+    /// When set, synchronous reviews deny at or above this probability (0–10,000 basis points).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_threshold_basis_points: Option<u16>,
     pub policy: Option<CodexCachedStr>,
     pub policy_template: Option<CodexCachedStr>,
     /// Extra developer policy for `node_repl` and `cua_repl` reviews.

@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
-use crate::UpstreamClient;
+use crate::{UpstreamClient, UpstreamError};
 
 type Reply = oneshot::Sender<Result<Value, String>>;
 
@@ -31,9 +31,15 @@ impl InputBoundary {
             return;
         };
         if interrupt && !turn.cancelling {
-            if let Err(error) = upstream.interrupt_bound_turn(thread, &turn.turn_id).await {
-                let _ = reply.send(Err(error.to_string()));
-                return;
+            match upstream.interrupt_bound_turn(thread, &turn.turn_id).await {
+                Ok(_) => {}
+                // 回合可能恰好结束。保留等待者，直到对应的完成通知释放它。
+                Err(UpstreamError::Rpc { code: -32600, message })
+                    if message == "no active turn to interrupt" => {}
+                Err(error) => {
+                    let _ = reply.send(Err(error.to_string()));
+                    return;
+                }
             }
         }
         self.pending.push((thread.to_owned(), reply));
