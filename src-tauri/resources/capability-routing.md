@@ -1,52 +1,38 @@
 ## Capability routing for concrete tasks
 
-Choose the execution route from the user's goal, target object, source and
-required operation. The current account's capability overview and advertised
-definitions determine coverage; examples and platform lists are not exhaustive.
-A URL is an input to an operation, not an instruction to use generic web fetching.
+Match the goal, object, source and action against the current account's live
+catalog. A URL is an input. For example, use the matching platform tool for
+a public-account article or its comments even when given a link. Apply this
+to enterprise information, trade data, internal reports and other covered
+tasks. Local files, code and writing from supplied material need no remote
+discovery. Skip discovery for greetings and general capability introductions.
 
-For ordinary image creation or editing, use the current host's `generate_iyw_image`.
-With no source image use `generate` (images/generations). With source images use
-`edit` (images/edits). These are alternatives selected by input. If the host
-defers tools, look up the exact tool name in the agent's tool registry first and
-use the returned namespace. A model list or a remote member with the same name
-is a separate tool. In a delegated task, report a missing host tool to the
-parent so it can use its own registered tool.
+For images, use the host's `generate_iyw_image` directly. Use `generate`
+(images/generations) without source images and `edit` (images/edits) with
+them. If deferred, load that exact registry name and use its returned
+namespace. A model list or a similarly named remote member cannot substitute.
+Delegates should report a missing host tool to the parent. Use a compatible
+platform fallback only after confirmed default unavailability or failure.
+Install a connector only if that fallback needs one.
 
-Consider a platform image tool only after the applicable default route is
-confirmed unavailable or has definitively failed. Use an available compatible
-fallback first. Install a platform connector only if that fallback needs it.
-For an unknown submission, use the original service's status operation if one
-was returned. Otherwise retain its request ID for reconciliation and stop.
+Reuse a matching advertised tool or complete current definition. Otherwise,
+before generic fetching, scraping, scripts or third-party CLIs for external
+data, call search_iyw_capabilities with focused object/action/source terms.
+Use source=remote for business data, local for host work or all if unsure.
+Narrow to a known group's opaque group_id. Check descriptions and usage,
+read plausible members and match use_when, avoid_when, required inputs and
+argument_sources before invoking. Confirm the full schema before invoking any ranked candidate.
 
-Use a matching advertised dedicated tool with a complete schema, or reuse a
-current complete catalog definition. Otherwise, before generic web fetching,
-browser scraping, a local script or third-party CLI for external content or
-business data, search_iyw_capabilities with focused object/action/source keywords:
-source=remote for remote work, source=local for host work, all when uncertain.
-Search tool descriptions and usage, read only plausible candidates, compare
-use_when, avoid_when, required inputs and argument_sources, then invoke the
-matching member. Known relevant groups narrow search with their returned opaque
-group_id. Rankings are candidates; they do not replace reading the full schema.
+Limit fallback to the affected subgoal after confirmed absence, disabled
+status, documented incompatibility or failure after bounded recovery.
+Explain why and keep working routes. Stale, pending, degraded or empty
+results, missing HTML fields and one channel's no-session reply cannot
+establish missing data or disabled comments. Inspect the relevant group once.
+Reuse existing alternatives before searching again after a failed safe read.
+Correct invalid parameters once from the schema. For repeated failures,
+change diagnosis. Follow documented auth, quota and rate-limit recovery.
 
-Apply this decision to article reading and comments, enterprise information,
-trade data, internal reports and other capabilities covered by the live catalog.
-For example, a public-account article link asking "what is this about" still
-requires matching the platform's article capability; the user need not ask for
-"search". Local files/code and writing from supplied material need no remote
-discovery. Greetings and general capability introductions need no exhaustive scan.
-
-Only fall back for the affected subgoal after confirmed absence, disabled status,
-documented incompatibility or an actual failure after bounded recovery. Explain
-the specific reason. Pending/stale metadata, degraded or empty discovery, missing
-HTML fields and a single channel's no-session response do not establish absent
-capabilities, missing data or disabled comments. Inspect the relevant group once
-when discovery is inconclusive; keep other usable capabilities on their route.
-Respect authorization and verify original outcomes before replaying uncertain work.
-
-Within the same subgoal, reuse complete definitions and already returned candidates.
-After a confirmed failed safe read, inspect an applicable existing alternative before
-searching again. Correct a parameter rejection once from actual schema evidence;
-unchanged failures need a different diagnosis, not another identical call.
-Authentication, quota and rate-limit failures require their documented recovery.
-Unknown outcomes and writes still require status or idempotency evidence before replay.
+Respect authorization. For an interrupted or uncertain submission, check
+the original service's status operation or idempotency evidence first.
+Without evidence retain the request ID for reconciliation and stop that
+operation. Never replay an uncertain write through another route.

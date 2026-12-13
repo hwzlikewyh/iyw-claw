@@ -29,10 +29,6 @@ impl RequestBudget {
         Instant::now() >= self.deadline
     }
 
-    pub(crate) fn retry_delay(&self, delay: Duration) -> Duration {
-        delay.min(self.deadline.saturating_duration_since(Instant::now()))
-    }
-
     pub(crate) async fn run<T>(
         &self,
         request: impl Future<Output = CodexResult<T>>,

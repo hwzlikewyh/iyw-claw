@@ -1,6 +1,6 @@
 [package]
 name = "codex-rmcp-client"
-version = "0.174.0"
+version = "0.177.4"
 edition = "2024"
 license = "Apache-2.0"
 autobins = false
@@ -25,55 +25,55 @@ version = "0.22.1"
 
 [dependencies.codex-api]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-config]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-exec-server]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-http-client]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-http-headers-helper]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-keyring-store]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-network-proxy]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-otel]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-secrets]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-path-uri]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-pty]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-home-dir]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.bytes]
 version = "1.10.1"
@@ -109,7 +109,7 @@ version = "1"
 features = [ "rc", "derive",]
 
 [dependencies.serde_json]
-version = "1"
+version = "1.0.157"
 
 [dependencies.sha2]
 version = "0.10"
@@ -177,7 +177,7 @@ features = [ "v4",]
 
 [target."cfg(target_os = \"windows\")".dependencies.windows-sys]
 version = "0.61.2"
-features = [ "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem",]
+features = [ "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Kernel", "Win32_System_Pipes", "Win32_System_Threading",]
 
 [target."cfg(any(target_os = \"freebsd\", target_os = \"openbsd\"))".dependencies.keyring]
 version = "3.6"

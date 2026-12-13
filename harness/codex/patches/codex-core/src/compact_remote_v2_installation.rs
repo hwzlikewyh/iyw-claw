@@ -185,9 +185,10 @@ async fn build_and_install_compaction(
                     Ok(attempt) => (attempt, fallback_turn_context),
                     Err(fallback_error) if fallback_budget.is_exhausted() => return Err(fallback_error),
                     Err(fallback_error)
-                        if crate::responses_retry::is_terminal_sampling_outcome(
-                            &fallback_error,
-                        ) =>
+                        if crate::tasks::ends_turn_as_interrupted(&fallback_error)
+                            || crate::responses_retry::is_terminal_sampling_outcome(
+                                &fallback_error,
+                            ) =>
                     {
                         return Err(fallback_error);
                     }
@@ -215,8 +216,8 @@ async fn build_and_install_compaction(
     }
     let image_ids = crate::client::image_references::collect_image_ids(prompt_input.iter(), true);
     let (compacted_history, _) = build_v2_compacted_history(
-        prompt_input,
-        prompt_input_metadata,
+        &ActiveInputContext::from_history(&sess.clone_history().await),
+        (prompt_input, prompt_input_metadata),
         compaction_output,
         sess.services.model_client.quotes_guardian_replies(),
         sess.features().get(),

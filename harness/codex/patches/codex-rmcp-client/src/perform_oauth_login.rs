@@ -33,6 +33,7 @@ use crate::enterprise_oauth_login::enterprise_callback_settings;
 use crate::enterprise_oauth_login::resolve_enterprise_authorization_manager;
 use crate::http_client_adapter::StreamableHttpRedirectMode;
 use crate::oauth::compute_expires_at_millis;
+use crate::oauth::ensure_oauth_storage_enabled;
 use crate::oauth::validate_authorization_server_endpoints;
 use crate::oauth_callback::McpOAuthCallbackMode;
 use crate::oauth_callback::append_callback_id_to_redirect_uri;
@@ -559,6 +560,8 @@ impl OauthLoginFlow {
         timeout_secs: Option<i64>,
     ) -> Result<Self> {
         const DEFAULT_OAUTH_TIMEOUT_SECS: i64 = 300;
+
+        ensure_oauth_storage_enabled(store_mode)?;
 
         let credentials = OAuthClientCredentials::resolve(oauth_config)?;
         let oauth_client_id = credentials.client_id.as_deref();

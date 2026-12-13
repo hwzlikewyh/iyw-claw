@@ -73,7 +73,7 @@ pub(super) fn map_spawn_result(
     Ok(mapped)
 }
 
-pub(super) fn catalog_error(error: serde_json::Error) -> ErrorData {
+pub(super) fn catalog_error(error: &serde_json::Error) -> ErrorData {
     tracing::error!(
         target: "builtin_mcp",
         error = %error,

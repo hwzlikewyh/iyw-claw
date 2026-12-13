@@ -1,4 +1,4 @@
-use rmcp::model::{CallToolResult, JsonObject, Tool};
+use rmcp::model::{CallToolResult, JsonObject};
 use rmcp::ErrorData;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -14,6 +14,7 @@ use crate::plugin_runtime::types::{PluginCallContext, PluginToolCall};
 use super::capability::{CapabilityCatalog, ResolveError, ResolvedCapability};
 use super::features::FeatureSnapshot;
 use super::gateway_tools;
+pub(super) use super::gateway_tools::tools;
 use super::plugin_catalog::PluginCapabilityRegistry;
 use super::plugin_control::{self, PluginControlRequest};
 use super::search_params::SearchParams;
@@ -65,13 +66,6 @@ pub(super) struct GatewaySession<'a> {
     pub authority_cancel: tokio_util::sync::CancellationToken,
     pub memory_policy_loaded_nonce: Arc<AtomicU64>,
     pub memory_turn_tracker: Arc<MemoryTurnTracker>,
-}
-
-pub(super) fn tools() -> Result<Vec<Tool>, serde_json::Error> {
-    gateway_tools::values()
-        .into_iter()
-        .map(serde_json::from_value)
-        .collect()
 }
 
 pub(super) fn dispatch(

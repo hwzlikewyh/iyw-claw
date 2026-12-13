@@ -529,17 +529,20 @@ async fn handle_command(
             if session_id.as_deref() != Some(thread_id) {
                 return Ok(());
             }
-            authority.settings_update.cancel_prompt();
             let automatic = pending_prompt.is_none() && authority.automatic.awaiting_prompt.is_none();
-            if let Some(BridgeCommand::Prompt { responder, .. }) = authority.automatic.deferred_prompt.take() {
-                let _ = responder.respond(json!({ "stopReason": "cancelled" }));
-            }
             let has_active_turn = upstream.active_turn_for(thread_id).await.is_some();
             authority.interactions.cancel_session(cx, thread_id)?;
             upstream
                 .cancel_main_turn(thread_id)
                 .await
                 .map_err(to_sacp_error)?;
+            // 延迟到设置确认或自动回合结束的输入也要等原生中断收尾，再交还会话。
+            authority.settings_update.cancel_prompt();
+            if let Some(BridgeCommand::Prompt { responder, .. }) =
+                authority.automatic.deferred_prompt.take()
+            {
+                let _ = responder.respond(json!({ "stopReason": "cancelled" }));
+            }
             if let Some(pending) = pending_prompt.take() {
                 if pending.thread_id == thread_id {
                     let _ = pending
