@@ -25,7 +25,11 @@ import type { MessageQueueBehavior } from "@/hooks/use-message-queue-preference"
 import { Play, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AccountRequestsBanner } from "@/components/account/account-points-status"
-import { ChatInput } from "@/components/chat/chat-input"
+import {
+  ConversationBotsProvider,
+  type ConversationBotOptions,
+} from "@/components/bot-groups/conversation-bots-context"
+import { ConversationChatInput } from "@/components/bot-groups/conversation-chat-input"
 import { ConversationRequestStatus } from "@/components/chat/conversation-request-status"
 import { PermissionDialog } from "@/components/chat/permission-dialog"
 import { QuestionDialog } from "@/components/chat/question-dialog"
@@ -54,6 +58,7 @@ import "./conversation-execution.css"
 import "./conversation-timeline.css"
 
 interface ConversationShellProps {
+  bots: ConversationBotOptions
   activityContextKey?: string
   conversationTitle?: string
   runtimeConnectionId?: string | null
@@ -206,7 +211,9 @@ export function ConversationShell(props: ConversationShellProps) {
             conversationId={props.shareConversationId}
             agentType={props.agentType}
           >
-            <ConversationShellContent {...props} />
+            <ConversationBotsProvider {...props.bots}>
+              <ConversationShellContent {...props} />
+            </ConversationBotsProvider>
           </ConversationShareProvider>
           <RuntimeTaskDetailHost active={props.isActive !== false} />
         </ConversationActivityVisibility>
@@ -408,7 +415,7 @@ function ConversationShellContent({
                   <ConversationRequestStatus contextKey={activityContextKey} />
                 </div>
               )}
-              <ChatInput
+              <ConversationChatInput
                 blockOfflineSend={!canResumeOffline}
                 status={status}
                 promptCapabilities={promptCapabilities}

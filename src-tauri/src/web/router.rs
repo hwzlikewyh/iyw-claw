@@ -186,6 +186,26 @@ pub fn build_router(
             "/list_all_conversations",
             post(handlers::conversations::list_all_conversations),
         )
+        .route("/list_bot_profiles", post(handlers::bot_groups::list_bot_profiles))
+        .route("/create_bot_profile", post(handlers::bot_groups::create_bot_profile))
+        .route("/update_bot_profile", post(handlers::bot_groups::update_bot_profile))
+        .route("/list_bot_groups", post(handlers::bot_groups::list_bot_groups))
+        .route("/get_conversation_bot_group", post(handlers::bot_groups::get_conversation_bot_group))
+        .route("/add_conversation_bot", post(handlers::bot_groups::add_conversation_bot))
+        .route("/create_bot_group", post(handlers::bot_groups::create_bot_group))
+        .route("/update_bot_group", post(handlers::bot_groups::update_bot_group))
+        .route("/add_bot_group_member", post(handlers::bot_groups::add_bot_group_member))
+        .route("/remove_bot_group_member", post(handlers::bot_groups::remove_bot_group_member))
+        .route("/create_bot_group_topic", post(handlers::bot_groups::create_bot_group_topic))
+        .route("/list_bot_group_messages", post(handlers::bot_groups::list_bot_group_messages))
+        .route(
+            "/bot_group_start_run",
+            post(handlers::bot_groups::start_run)
+                .layer(DefaultBodyLimit::max(crate::commands::bot_groups::MAX_REQUEST_BYTES)),
+        )
+        .route("/bot_group_get_active_runs", post(handlers::bot_groups::active_runs))
+        .route("/bot_group_get_run_history", post(handlers::bot_groups::run_history))
+        .route("/bot_group_stop_run", post(handlers::bot_groups::stop_run))
         .route(
             "/list_conversations_page",
             post(handlers::conversations::list_conversations_page),

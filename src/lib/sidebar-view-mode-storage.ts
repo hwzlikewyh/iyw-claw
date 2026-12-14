@@ -17,6 +17,7 @@ export type SidebarSectionOrder = "folders-first" | "chats-first"
 /** Collapsed state of the two top-level sidebar sections. Absent key = expanded
  *  (the default), so a fresh user sees both sections open. */
 export interface SidebarSectionCollapsed {
+  botGroups?: boolean
   pinned?: boolean
   folders?: boolean
   chats?: boolean
@@ -150,6 +151,7 @@ export function loadSectionCollapsed(): SidebarSectionCollapsed {
     if (!parsed || typeof parsed !== "object") return {}
     const obj = parsed as Record<string, unknown>
     const result: SidebarSectionCollapsed = {}
+    if (typeof obj.botGroups === "boolean") result.botGroups = obj.botGroups
     if (typeof obj.pinned === "boolean") result.pinned = obj.pinned
     if (typeof obj.folders === "boolean") result.folders = obj.folders
     if (typeof obj.chats === "boolean") result.chats = obj.chats

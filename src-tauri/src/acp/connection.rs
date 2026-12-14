@@ -791,6 +791,7 @@ struct InternalWorkerLaunch<'a> {
 }
 
 struct AgentRebuildSpec {
+    bot_session: bool,
     connection_id: String,
     agent_type: AgentType,
     dedicated_worker: bool,
@@ -1427,6 +1428,7 @@ pub(crate) async fn spawn_agent_connection(
     session_id: Option<String>,
     database_conversation_id: Option<i32>,
     database_folder_id: Option<i32>,
+    bot: Option<crate::db::service::bot_group_service::BotCapabilityCeiling>,
     runtime_env: BTreeMap<String, String>,
     owner_window_label: String,
     emitter: EventEmitter,
@@ -1450,8 +1452,12 @@ pub(crate) async fn spawn_agent_connection(
     let spawn_gate = connection_tasks.begin_spawn().await?;
     let mut preferred_config_values = preferred_config_values;
     let mut runtime_env = runtime_env;
-    crate::plugin_runtime::session_env::project(version_center_db.as_ref(), database_conversation_id, &mut runtime_env).await;
-    if crate::internal_xinghe_worker::is_desktop_agent(agent_type) {
+    if bot.is_none_or(|ceiling| ceiling.mcp) {
+        crate::plugin_runtime::session_env::project(version_center_db.as_ref(), database_conversation_id, &mut runtime_env).await;
+    }
+    if bot.is_some_and(|ceiling| !ceiling.mcp) {
+        crate::commands::mcp_conversation_runtime::disable_for_bot(agent_type, &mut runtime_env).await?;
+    } else if crate::internal_xinghe_worker::is_desktop_agent(agent_type) {
         if let Some(conn) = version_center_db.as_ref() {
             crate::commands::mcp_conversation_runtime::project_xinghe(conn, database_conversation_id, &mut runtime_env).await?;
         }
@@ -1518,6 +1524,7 @@ pub(crate) async fn spawn_agent_connection(
     // 已持久化的会话在 ACP 握手完成前就绑定，冷启动期间进入 durable
     // Agent Input 队列的 Prompt 才能立即解析到正确的会话与目录。
     initial_state.conversation_id = database_conversation_id;
+    initial_state.bot_capabilities = bot;
     initial_state.requested_external_id = session_id.clone();
     initial_state.current_model = preferred_config_values
         .get("model")
@@ -1626,7 +1633,7 @@ pub(crate) async fn spawn_agent_connection(
         };
         let stderr_tail = stderr_tail_for_runtime_host(
             agent_type,
-            shared_runtime_host_enabled(agent_type) && !dedicated_worker,
+            shared_runtime_host_enabled(agent_type) && !dedicated_worker && bot.is_none(),
         );
         let mut process_fingerprint = crate::commands::acp::fingerprint_config(
             agent_type,
@@ -1636,12 +1643,15 @@ pub(crate) async fn spawn_agent_connection(
             process_fingerprint.push_str(":forced:");
             process_fingerprint.push_str(&uuid::Uuid::new_v4().simple().to_string());
         }
-        let process_cwd = if dedicated_worker {
+        let process_cwd = if dedicated_worker || bot.is_some() {
             launch_cwd.clone()
         } else {
             runtime_host_process_cwd(agent_type, &storage, &launch_cwd).to_path_buf()
         };
-        if dedicated_worker || !shared_runtime_host_enabled(agent_type) {
+        if bot.is_some() {
+            process_fingerprint.push_str(&format!(":bot:{}", connection_id));
+        }
+        if dedicated_worker || bot.is_some() || !shared_runtime_host_enabled(agent_type) {
             process_fingerprint = prewarm::owned_fingerprint(
                 process_fingerprint, prewarm::OwnedRuntimeScope {
                     cwd: &process_cwd, session_id: session_id.as_deref(), environment: &prepared.environment,
@@ -1724,6 +1734,7 @@ pub(crate) async fn spawn_agent_connection(
         openclaw,
     } = prepared_prompt;
     let agent_rebuild = AgentRebuildSpec {
+        bot_session: bot.is_some(),
         connection_id: connection_id.clone(),
         agent_type,
         dedicated_worker,
@@ -1804,6 +1815,12 @@ pub(crate) async fn spawn_agent_connection(
     let (task_registered_tx, task_registered_rx) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
         let _context_window_lease = context_window_lease;
+        let _bot_policy = match (bot, database_conversation_id) {
+            (Some(ceiling), Some(id)) => Some(crate::acp::capability_policy::monitor_bot(
+                (agent_type, id), ceiling, cancellation.clone(),
+            )),
+            _ => None,
+        };
         let _parent_cancellation_guard = cancellation.clone().drop_guard();
         let connection_started_at = std::time::Instant::now();
         let _completion = ConnectionTaskCompletion {
@@ -1989,13 +2006,14 @@ async fn runtime_host_key(
     agent_type: AgentType,
     process_fingerprint: String,
     dedicated_worker: bool,
+    conversation_id: Option<i32>,
 ) -> Result<crate::acp::runtime_host::RuntimeHostKey, AcpError> {
     let identity = crate::acp::trusted_agents::runtime_identity(agent_type).ok_or_else(|| {
         AcpError::protocol(format!(
             "ACP runtime Host identity is not trusted for {agent_type}"
         ))
     })?;
-    let policy = crate::acp::runtime_host_policy::resolve(agent_type).await;
+    let policy = crate::acp::runtime_host_policy::resolve(agent_type, conversation_id).await;
     Ok(crate::acp::runtime_host::RuntimeHostKey::new(
         agent_type,
         process_fingerprint,
@@ -2978,6 +2996,7 @@ struct CompanionLaunchContext<'a> {
     connection_id: &'a str,
     working_dir: &'a Path,
     agent_type: AgentType,
+    conversation_id: Option<i32>,
     backend_allows_builtin_mcp: bool,
     state: &'a Arc<RwLock<SessionState>>,
     agent_http_capable: bool,
@@ -2993,6 +3012,7 @@ fn http_session_authority(
     crate::acp::builtin_mcp::SessionAuthority::new(
         crate::acp::builtin_mcp::SessionIdentity::new(
             context.connection_id.to_string(),
+            context.conversation_id,
             context.working_dir.to_path_buf(),
             context.agent_type,
             server_name.to_string(),
@@ -3017,8 +3037,18 @@ async fn prepare_http_companion(
 ) -> Result<CompanionLaunchPreparation, crate::acp::builtin_mcp::BuiltinMcpIssueError> {
     let health = in_process_companion_health(client);
     let memory_access = project_memory_launch_access(context.state, &health, true).await;
-    let resolved =
-        resolve_companion_features(injection, client.capability_tools(), &memory_access).await;
+    let tools = client.capability_tools();
+    let scoped_tools;
+    let tools = if context.state.read().await.bot_capabilities.is_some() {
+        // 群内接力由群聊调度，不能借助普通会话委派或读取其他会话。
+        scoped_tools = tools.iter().filter(|name| !matches!(name.as_str(),
+            "delegate_to_agent" | "get_delegation_status" | "cancel_delegation" | "get_session_info"
+        )).cloned().collect::<Vec<_>>();
+        scoped_tools.as_slice()
+    } else {
+        tools
+    };
+    let resolved = resolve_companion_features(injection, tools, &memory_access).await;
     let server_name = context.namespace.to_string();
     let authority = http_session_authority(context, &resolved, &memory_access, &server_name);
     let tools_ready = authority.tools_ready();
@@ -3096,15 +3126,30 @@ async fn companion_policy_monitor(
             ));
         }
     };
-    match enforcer
-        .monitor_existing_agent(
-            context.agent_type,
-            Capability::Mcp,
-            true,
-            Some(context.parent_cancellation.clone()),
-        )
-        .await
-    {
+    let monitor = match context.conversation_id {
+        Some(conversation_id) => {
+            enforcer
+                .monitor_existing_agent_for_conversation(
+                    context.agent_type,
+                    conversation_id,
+                    Capability::Mcp,
+                    true,
+                    Some(context.parent_cancellation.clone()),
+                )
+                .await
+        }
+        None => {
+            enforcer
+                .monitor_existing_agent(
+                    context.agent_type,
+                    Capability::Mcp,
+                    true,
+                    Some(context.parent_cancellation.clone()),
+                )
+                .await
+        }
+    };
+    match monitor {
         Ok(monitor) => Ok(Some(monitor)),
         Err(error) => {
             tracing::warn!(
@@ -3445,15 +3490,16 @@ async fn run_connection(
                 .with_default_cwd(Some(cwd.clone())),
         );
         let cwd_string = cwd.to_string_lossy().to_string();
-        let mut file_system_roots = agent_rebuild.additional_file_system_roots.clone();
-        file_system_roots.extend([
-            crate::paths::iyw_claw_user_dir().join("skills"),
-            crate::shared_runtime::envs_dir(),
-        ]);
-        let file_system_runtime = Arc::new(FileSystemRuntime::with_additional_roots(
-            cwd.clone(),
-            file_system_roots,
-        ));
+        let file_system_runtime = Arc::new(if agent_rebuild.bot_session {
+            FileSystemRuntime::new(cwd.clone())
+        } else {
+            let mut roots = agent_rebuild.additional_file_system_roots.clone();
+            roots.extend([
+                crate::paths::iyw_claw_user_dir().join("skills"),
+                crate::shared_runtime::envs_dir(),
+            ]);
+            FileSystemRuntime::with_additional_roots(cwd.clone(), roots)
+        });
 
         let conn_id = connection_id.clone();
         let emitter_clone = emitter.clone();
@@ -3469,9 +3515,9 @@ async fn run_connection(
             Arc::clone(&prompt_ledger),
         );
 
-        let shared_host = shared_runtime_host_enabled(agent_type) && !dedicated_worker;
+        let shared_host = shared_runtime_host_enabled(agent_type) && !dedicated_worker && !agent_rebuild.bot_session;
         let host_key =
-            runtime_host_key(agent_type, process_fingerprint.clone(), dedicated_worker).await?;
+            runtime_host_key(agent_type, process_fingerprint.clone(), dedicated_worker, database_conversation_id).await?;
         let host_started = std::time::Instant::now();
         let startup_trace = state.read().await.startup_trace.clone();
         let host_stage = startup_trace
@@ -3692,7 +3738,8 @@ async fn run_connection(
             // so neither may receive user-configured or built-in wire MCP entries.
             // This chokepoint feeds new/load/resume and the load-to-new fallback.
             let agent_supports_mcp = registry::get_agent_meta(agent_type).supports_mcp
-                && agent_delivers_wire_mcp(agent_type);
+                && agent_delivers_wire_mcp(agent_type)
+                && host_capabilities.contains(Capability::Mcp);
 
             // Load MCP servers configured for this agent and filter by the
             // capabilities the agent just declared. Stdio is mandatory per
@@ -3746,7 +3793,8 @@ async fn run_connection(
                     connection_id: &conn_id,
                     working_dir: &cwd,
                     agent_type,
-                    backend_allows_builtin_mcp: true,
+                    conversation_id: database_conversation_id,
+                    backend_allows_builtin_mcp: host_capabilities.contains(Capability::Mcp),
                     state: &state,
                     agent_http_capable: builtin_http_capability_available(
                         agent_type,

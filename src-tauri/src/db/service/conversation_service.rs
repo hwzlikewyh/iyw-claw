@@ -55,6 +55,24 @@ pub async fn create_chat(
     .await
 }
 
+pub async fn create_bot_group_session<C: ConnectionTrait>(
+    conn: &C,
+    folder_id: i32,
+    agent_type: AgentType,
+    title: Option<String>,
+) -> Result<conversation::Model, DbError> {
+    create_inner(
+        conn,
+        folder_id,
+        agent_type,
+        title,
+        None,
+        None,
+        ConversationKind::BotGroup,
+    )
+    .await
+}
+
 /// Mirror of [`create`] plus optional delegation linkage. Used by the
 /// multi-agent broker when spawning a child sub-session — populates
 /// `parent_id` / `parent_tool_use_id` / `delegation_call_id` so the lifecycle
@@ -336,13 +354,18 @@ pub async fn update_model(
 
 pub async fn soft_delete(conn: &DatabaseConnection, conversation_id: i32) -> Result<(), DbError> {
     use sea_orm::sea_query::Expr;
+    let txn = crate::db::begin_sqlite_write(conn).await?;
+    super::bot_group_service::stop_for_parent(&txn, conversation_id).await?;
     let result = conversation::Entity::update_many()
         .col_expr(conversation::Column::DeletedAt, Expr::value(Utc::now()))
         .filter(conversation::Column::Id.eq(conversation_id))
         .filter(conversation::Column::DeletedAt.is_null())
-        .exec(conn)
+        .exec(&txn)
         .await?;
-    require_updated(result.rows_affected, conversation_id)
+    require_updated(result.rows_affected, conversation_id)?;
+    txn.commit().await?;
+    crate::acp::capability_policy::notify_runtime_policy_change();
+    Ok(())
 }
 
 fn require_updated(rows: u64, conversation_id: i32) -> Result<(), DbError> {
@@ -640,6 +663,7 @@ pub async fn list_by_folder(
 ) -> Result<Vec<DbConversationSummary>, DbError> {
     let mut query = conversation::Entity::find()
         .filter(conversation::Column::FolderId.eq(folder_id))
+        .filter(conversation::Column::Kind.ne(ConversationKind::BotGroup))
         .filter(conversation::Column::DeletedAt.is_null());
 
     // Keep automation-owned run conversations out of every ordinary history
@@ -694,7 +718,7 @@ pub async fn list_by_folder(
 /// `false` (the default for the top-level list), rows whose `parent_id` is
 /// non-null are filtered out — they belong to their parent's tool-call view,
 /// not the workspace conversation list. Rows with `kind = 'loop'` are always
-/// excluded — they belong to the loops workbench.
+/// excluded — they belong to their owning workbench rather than the chat list.
 pub async fn list_all(
     conn: &DatabaseConnection,
     folder_ids: Option<Vec<i32>>,

@@ -1290,6 +1290,9 @@ pub(crate) async fn emit_conversation_upsert(
     }
     match conversation_service::get_by_id(conn, conversation_id).await {
         Ok(summary) => {
+            if summary.kind == conversation::ConversationKind::BotGroup {
+                return;
+            }
             // Broadcast EVERY conversation, root or delegation child. The
             // sidebar's root list still drops children (the frontend keeps
             // `parent_id != null` out of its root array via `applyConversationUpsert`);

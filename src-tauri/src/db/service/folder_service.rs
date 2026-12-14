@@ -321,6 +321,7 @@ pub async fn list_all_folder_details(
     conn: &DatabaseConnection,
 ) -> Result<Vec<FolderDetail>, DbError> {
     let rows = folder::Entity::find()
+        .filter(folder::Column::Kind.ne(FolderKind::BotGroup))
         .filter(folder::Column::DeletedAt.is_null())
         .order_by_asc(folder::Column::SortOrder)
         .order_by_desc(folder::Column::LastOpenedAt)

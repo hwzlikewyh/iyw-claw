@@ -4,6 +4,34 @@ use crate::acp::error::AcpError;
 use crate::models::AgentType;
 use sea_orm::DatabaseConnection;
 
+pub(crate) async fn disable_for_bot(
+    agent: AgentType,
+    runtime_env: &mut BTreeMap<String, String>,
+) -> Result<(), AcpError> {
+    if crate::internal_xinghe_worker::is_desktop_agent(agent) {
+        let raw = runtime_env
+            .get_mut("CODEX_CONFIG")
+            .ok_or_else(|| AcpError::protocol("Missing managed Bot configuration"))?;
+        let mut config: serde_json::Map<String, serde_json::Value> = serde_json::from_str(raw)
+            .map_err(|_| AcpError::protocol("Invalid managed Bot configuration"))?;
+        config.insert("mcp_servers".into(), serde_json::json!({}));
+        *raw = serde_json::Value::Object(config).to_string();
+        return Ok(());
+    }
+    // 无独立会话配置的适配器会主动读取已保存的连接器，不能改写用户的全局配置。
+    let configured =
+        tokio::task::spawn_blocking(move || super::mcp::read_servers_for_agent_type(agent))
+            .await
+            .map_err(|error| AcpError::protocol(error.to_string()))?
+            .map_err(|error| AcpError::protocol(error.message))?;
+    if !configured.is_empty() {
+        return Err(AcpError::protocol(
+            "此智能体会读取已配置的 MCP。请为禁用 MCP 的 Bot 选择独立配置的智能体。",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn project_xinghe(
     conn: &DatabaseConnection,
     conversation_id: Option<i32>,

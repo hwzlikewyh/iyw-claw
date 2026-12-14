@@ -1252,6 +1252,11 @@ mod tauri_app {
                     effective_data_dir.clone(),
                 ) {
                     tauri::async_runtime::spawn(crate::automation::run_automation_engine(engine));
+                    tauri::async_runtime::spawn(crate::commands::bot_groups::run_worker(
+                        app.state::<db::AppDatabase>().conn.clone(),
+                        app.state::<ConnectionManager>().clone_ref(),
+                        (web::event_bridge::EventEmitter::Tauri(app.handle().clone()), effective_data_dir.clone()),
+                    ));
                 }
 
                 // Single-window workspace: ensure the main window exists.
@@ -1534,6 +1539,22 @@ mod tauri_app {
                 conversations::create_conversation,
                 conversations::create_chat_conversation,
                 conversations::create_chat_dir,
+                crate::commands::bot_groups::list_bot_profiles,
+                crate::commands::bot_groups::create_bot_profile,
+                crate::commands::bot_groups::update_bot_profile,
+                crate::commands::bot_groups::list_bot_groups,
+                crate::commands::bot_groups::get_conversation_bot_group,
+                crate::commands::bot_groups::add_conversation_bot,
+                crate::commands::bot_groups::create_bot_group,
+                crate::commands::bot_groups::update_bot_group,
+                crate::commands::bot_groups::add_bot_group_member,
+                crate::commands::bot_groups::remove_bot_group_member,
+                crate::commands::bot_groups::create_bot_group_topic,
+                crate::commands::bot_groups::list_bot_group_messages,
+                crate::commands::bot_groups::bot_group_start_run,
+                crate::commands::bot_groups::bot_group_get_active_runs,
+                crate::commands::bot_groups::bot_group_get_run_history,
+                crate::commands::bot_groups::bot_group_stop_run,
                 chat_attachment_commands::stage_chat_attachment,
                 crate::commands::native_share::native_share_list,
                 crate::commands::native_share::native_share_prepare,

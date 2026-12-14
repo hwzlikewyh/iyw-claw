@@ -79,7 +79,12 @@ import { useFeedbackEnabled } from "@/hooks/use-feedback-enabled"
 import { useSessionFeedback } from "@/hooks/use-session-feedback"
 import { EditSendError, useSessionFork } from "@/hooks/use-session-fork"
 import { AgentSelector } from "@/components/chat/agent-selector"
-import { ChatInput } from "@/components/chat/chat-input"
+import { ConversationChatInput } from "@/components/bot-groups/conversation-chat-input"
+import {
+  captureConversationWindowDraft,
+  seedConversationWindowDraft,
+} from "@/lib/conversation-window-draft"
+import { stripEmbeddedReferences } from "@/lib/composer-draft-sanitize"
 import { WelcomeHero } from "@/components/chat/welcome-hero"
 import {
   pluginDraftVisible,
@@ -100,6 +105,7 @@ import {
   acpGetAgentStatus,
   createChatConversation,
   createConversation,
+  updateConversationStatus,
   deleteAgentInput,
   forceAgentInputsThrough,
   getConversationContextPrimer,
@@ -354,7 +360,9 @@ import {
   buildConversationDraftStorageKey,
   buildNewConversationDraftStorageKey,
   clearMessageInputDraft,
+  moveMessageInputDraft,
   saveMessageInputDraft,
+  saveMessageInputDraftV2,
   subscribeMessageInputDraftPresence,
 } from "@/lib/message-input-draft"
 import { computeRects, leafIds, type GroupRect } from "@/lib/tab-group-layout"
@@ -453,6 +461,7 @@ const ConversationTabView = memo(function ConversationTabView({
   const [catalogVersion, setCatalogVersion] = useState(0)
   const t = useTranslations("Folder.conversation")
   const tWelcome = useTranslations("Folder.chat.welcomeInputPanel")
+  const tBots = useTranslations("BotGroups")
   const tAgentInput = useTranslations("Folder.chat.agentInput")
   const tRuntimeTasks = useTranslations("RuntimeTasks")
   const tAutoContinuation = useTranslations(
@@ -2580,6 +2589,87 @@ const ConversationTabView = memo(function ConversationTabView({
     ]
   )
 
+  // 首次发送和邀请 Bot 共用同一套对话创建、目录绑定和运行时标识。
+  const createAndBind = useCallback(
+    async (title: string, preserveDraft = false) => {
+      const snapshot = preserveDraft
+        ? captureConversationWindowDraft(tabId, draftStorageKey)
+        : null
+      const chat = ownTab?.isChat
+        ? await createChatConversation(selectedAgent, title, ownTab.workingDir)
+        : null
+      const id =
+        chat?.conversationId ??
+        (await createConversation(folderId, selectedAgent, title))
+      dbConvIdRef.current = id
+      setExternalId(effectiveConversationId, sessionIdRef.current ?? null)
+      setDbConversationId(effectiveConversationId, id)
+      if (!mountedRef.current) {
+        setPendingCleanup(effectiveConversationId, true)
+        void refreshConversations()
+        return null
+      }
+      if (chat) upsertFolder(chat.folder)
+      if (preserveDraft) {
+        const key = buildConversationDraftStorageKey(id)
+        moveMessageInputDraft(draftStorageKey, key)
+        if (snapshot?.doc)
+          saveMessageInputDraftV2(key, stripEmbeddedReferences(snapshot.doc))
+        seedConversationWindowDraft(tabId, snapshot)
+      }
+      setCreatedConversationId(id)
+      bindConversationTab(
+        tabId,
+        id,
+        selectedAgent,
+        title,
+        effectiveConversationId,
+        chat?.folderId,
+        chat?.folder.path
+      )
+      if (!preserveDraft) clearMessageInputDraft(draftStorageKey)
+      void refreshConversations()
+      return { id, folderId: chat?.folderId ?? folderId }
+    },
+    [
+      tabId,
+      draftStorageKey,
+      ownTab,
+      selectedAgent,
+      folderId,
+      effectiveConversationId,
+      setExternalId,
+      setDbConversationId,
+      setPendingCleanup,
+      refreshConversations,
+      upsertFolder,
+      bindConversationTab,
+    ]
+  )
+
+  const ensureBotConversation = async (name: string) => {
+    if (dbConvIdRef.current) return dbConvIdRef.current
+    if (
+      createConversationPendingRef.current ||
+      hasSentMessage ||
+      (!ownTab?.isChat && folderId <= 0)
+    ) {
+      throw new Error(tBots("conversationBusy"))
+    }
+    createConversationPendingRef.current = true
+    try {
+      const saved = await createAndBind(
+        tBots("conversationTitle", { name }),
+        true
+      )
+      if (!saved) throw new Error(tBots("inviteFailed"))
+      await updateConversationStatus(saved.id, "pending_review")
+      return saved.id
+    } finally {
+      createConversationPendingRef.current = false
+    }
+  }
+
   const handleSend = useCallback(
     (
       draft: PromptDraft,
@@ -2690,11 +2780,6 @@ const ConversationTabView = memo(function ConversationTabView({
         }
         return prepareAndContinue()
       }
-      // Capture the tab's chat-draft state + eager scratch dir synchronously.
-      // The user may submit before the Agent connects; that branch queues below
-      // and the existing flush effect resumes this same handler once ready.
-      const sendOwnTab = ownTab
-
       if (
         shouldBlockUnboundSend(
           hasPersistedConversation,
@@ -2951,77 +3036,11 @@ const ConversationTabView = memo(function ConversationTabView({
         draft,
         sharedT("attachedResources")
       ).slice(0, 80)
-      const chatSend = sendOwnTab?.isChat === true
-      const chatExistingDir = sendOwnTab?.workingDir
-
       const createAndSend = async (): Promise<boolean> => {
         try {
-          let newConversationId: number
-          // The send's folderId defaults to the active folder; a chat send
-          // overrides it with the backend-created hidden chat folder.
-          let sendFolderId = folderId
-          if (chatSend) {
-            const res = await createChatConversation(
-              selectedAgent,
-              title,
-              chatExistingDir
-            )
-            newConversationId = res.conversationId
-            sendFolderId = res.folderId
-            dbConvIdRef.current = newConversationId
-            setExternalId(effectiveConversationId, sessionIdRef.current ?? null)
-            setDbConversationId(effectiveConversationId, newConversationId)
-            if (!mountedRef.current) {
-              setPendingCleanup(effectiveConversationId, true)
-              refreshConversations()
-              return false
-            }
-            // Seed allFolders with the hidden chat folder so the tab's new
-            // folderId resolves (cwd / active-folder) on the next render. bind
-            // reuses the eager scratch dir as workingDir, so the connection's
-            // cwd does not move and no reconnect is triggered.
-            upsertFolder(res.folder)
-            setCreatedConversationId(newConversationId)
-            bindConversationTab(
-              tabId,
-              newConversationId,
-              selectedAgent,
-              title,
-              effectiveConversationId,
-              res.folderId,
-              res.folder.path
-            )
-          } else {
-            newConversationId = await createConversation(
-              folderId,
-              selectedAgent,
-              title
-            )
-            dbConvIdRef.current = newConversationId
-            // Set external ID on the stable virtual session (no migration needed —
-            // effectiveConversationId never changes, so the session stays in place).
-            // DB persistence of external_id is now backend-driven from
-            // send_prompt_linked once the row is linked, so no explicit DB write here.
-            setExternalId(effectiveConversationId, sessionIdRef.current ?? null)
-            setDbConversationId(effectiveConversationId, newConversationId)
-            if (!mountedRef.current) {
-              // Component unmounted while creating — mark for deferred cleanup
-              // so the background turn_complete handler can clean up later.
-              setPendingCleanup(effectiveConversationId, true)
-              refreshConversations()
-              return false
-            }
-            setCreatedConversationId(newConversationId)
-            bindConversationTab(
-              tabId,
-              newConversationId,
-              selectedAgent,
-              title,
-              effectiveConversationId
-            )
-          }
-          clearMessageInputDraft(draftStorageKey)
-          refreshConversations()
+          const saved = await createAndBind(title)
+          if (!saved) return false
+          const { id: newConversationId, folderId: sendFolderId } = saved
           const confirmedModel = conn.configOptions?.find(isModelConfigOption)
           if (confirmedModel?.kind.type === "select") {
             await persistConfirmedModel(
@@ -3094,7 +3113,7 @@ const ConversationTabView = memo(function ConversationTabView({
       conn.isViewer,
       mqRequeueItemFront,
       mqGetQueueLength,
-      bindConversationTab,
+      createAndBind,
       agentsLoaded,
       promptConnectionReady,
       effectiveConversationId,
@@ -3113,18 +3132,13 @@ const ConversationTabView = memo(function ConversationTabView({
       lifecycleSend,
       rememberSubmittedDraft,
       pinTab,
-      refreshConversations,
       selectedAgent,
-      setDbConversationId,
-      setExternalId,
-      setPendingCleanup,
       setSyncState,
       sharedT,
       ownTab,
       tWelcome,
       tAgentInput,
       tabId,
-      upsertFolder,
       usableAgentCount,
       conn.connectionId,
       conn.configOptions,
@@ -3939,8 +3953,28 @@ const ConversationTabView = memo(function ConversationTabView({
     return <div className="h-full" aria-hidden="true" />
   }
 
+  const kind = detail?.summary.kind
+  const supportsBots =
+    brandFeatures("bot-groups") &&
+    (!kind || kind === "regular" || kind === "chat")
   return (
     <ConversationShell
+      bots={{
+        enabled: supportsBots,
+        visible: isVisible && isDocumentVisible,
+        readOnly:
+          !!conn.isViewer ||
+          mqEditingItemId != null ||
+          Boolean(acpLoadError) ||
+          pluginPreparedDraft,
+        conversationId: dbConversationId,
+        ensureConversation: ensureBotConversation,
+        onSent: () => {
+          pinTab(tabId)
+          setSendSignal((prev) => prev + 1)
+          void refreshConversations()
+        },
+      }}
       activityContextKey={tabId}
       conversationTitle={isWelcomeMode ? undefined : ownTab?.title}
       runtimeConnectionId={conn.connectionId}
@@ -4066,7 +4100,7 @@ const ConversationTabView = memo(function ConversationTabView({
               disabled={hasSentMessage || dbConversationId != null}
             />
             <ConversationRequestStatus contextKey={tabId} />
-            <ChatInput
+            <ConversationChatInput
               // composerConnStatus (not connStatus): a chat draft mid-reconnect
               // reads "connecting" until the connection's cwd matches, while
               // submissions continue entering this tab's queue.

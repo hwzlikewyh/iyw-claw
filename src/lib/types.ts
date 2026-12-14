@@ -403,6 +403,106 @@ export interface FolderDetail {
   kind: FolderKind
 }
 
+export type BotGroupReplyMode = "selected" | "all" | "mention"
+
+export interface BotCapabilityCeiling {
+  hostRead: boolean
+  hostWrite: boolean
+  terminal: boolean
+  mcp: boolean
+}
+
+export interface BotProfile {
+  id: number
+  name: string
+  description: string
+  agentType: AgentType
+  persona: string
+  enabled: boolean
+  capabilities: BotCapabilityCeiling
+}
+
+export interface BotWorkspace {
+  folderId: number
+  path: string
+  branch: string | null
+}
+
+export interface BotGroupMember {
+  bot: BotProfile
+  sortOrder: number
+  workspace: BotWorkspace | null
+}
+
+export interface BotGroupTopic {
+  id: number
+  groupId: number
+  title: string
+  updatedAt: string
+}
+
+export interface BotGroup {
+  id: number
+  conversationId?: number | null
+  name: string
+  folderId: number
+  folderPath: string
+  replyMode: BotGroupReplyMode
+  selectedBotId: number | null
+  members: BotGroupMember[]
+  topics: BotGroupTopic[]
+}
+
+export interface BotGroupMessage {
+  id: number
+  topicId: number
+  runId: number | null
+  runStepId: number | null
+  clientMessageId: string | null
+  senderKind: "user" | "bot" | "system"
+  botId: number | null
+  botName: string | null
+  content: string
+  createdAt: string
+}
+
+export interface BotGroupRunStep {
+  id: number
+  runId: number
+  bot: BotProfile
+  workspace: BotWorkspace | null
+  conversationId: number
+  parentStepId: number | null
+  handoffDepth: number
+  status:
+    | "queued"
+    | "starting"
+    | "running"
+    | "waiting"
+    | "completed"
+    | "failed"
+    | "stopped"
+  baselineTurnCount: number
+  connectionId: string | null
+  claimedAt: string | null
+  error: string | null
+  createdAt: string
+  updatedAt: string
+  completedAt: string | null
+}
+
+export interface BotGroupRun {
+  id: number
+  topicId: number
+  rootMessageId: number
+  state: "running" | "waiting" | "completed" | "stopped" | "failed"
+  createdAt: string
+  updatedAt: string
+  completedAt: string | null
+  failure: string | null
+  steps: BotGroupRunStep[]
+}
+
 /**
  * Result of `createChatConversation`: the new conversation id plus the hidden
  * chat folder backing it, so the caller can drop the folder straight into
@@ -590,12 +690,18 @@ export type ConversationStatus =
 
 /** Mirrors Rust `ConversationKind` (src-tauri/src/db/entities/conversation.rs).
  *  `loop` rows belong to the Loop Engineering workbench and never appear in
- *  the sidebar list; `delegate` rows nest under their parent's tool-call view. */
-export type ConversationKind = "regular" | "chat" | "loop" | "delegate"
+ *  the sidebar list; `bot_group` rows are private member sessions; `delegate`
+ *  rows nest under their parent's tool-call view. */
+export type ConversationKind =
+  | "regular"
+  | "chat"
+  | "loop"
+  | "bot_group"
+  | "delegate"
 
 /** Mirrors Rust `FolderKind` (src-tauri/src/db/entities/folder.rs).
  *  `loop_worktree` is reserved for M2+ — add it here when the variant lands. */
-export type FolderKind = "regular" | "chat"
+export type FolderKind = "regular" | "chat" | "bot_group"
 
 export const STATUS_ORDER: ConversationStatus[] = [
   "in_progress",
