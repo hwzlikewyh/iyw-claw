@@ -122,13 +122,42 @@ pub(super) async fn collect_alias<C: ConnectionTrait>(
     query: RecallQuery<'_>,
     out: &mut BTreeMap<String, Candidate>,
 ) -> Result<LaneCollection, AppCommandError> {
-    let validity = valid_at_sql("i");
-    let alias_scope = query.scope.predicate("a");
-    let item_scope = query.scope.predicate("i");
     let mut aliases = vec![normalize_alias(query.query)];
     if let Some(intent) = super::index_types::semantic_intent_key(query.query) {
         aliases.push(intent.into());
     }
+    alias_rows(db, query, out, aliases).await
+}
+
+pub(super) async fn collect_preference<C: ConnectionTrait>(
+    db: &C,
+    query: RecallQuery<'_>,
+    out: &mut BTreeMap<String, Candidate>,
+) -> Result<(), AppCommandError> {
+    let Some(topic) = super::preference_signals::query_alias(query.query) else {
+        return Ok(());
+    };
+    let mut hints = BTreeMap::new();
+    alias_rows(db, query, &mut hints, vec![normalize_alias(&topic)]).await?;
+    // 同类偏好不唯一时放弃推断，不让历史倾向压过当前任务。
+    if hints.len() == 1 {
+        if let Some((id, _)) = hints.pop_first() {
+            out.entry(id)
+                .or_insert_with(super::recall_rank::preference_hint);
+        }
+    }
+    Ok(())
+}
+
+async fn alias_rows<C: ConnectionTrait>(
+    db: &C,
+    query: RecallQuery<'_>,
+    out: &mut BTreeMap<String, Candidate>,
+    mut aliases: Vec<String>,
+) -> Result<LaneCollection, AppCommandError> {
+    let validity = valid_at_sql("i");
+    let alias_scope = query.scope.predicate("a");
+    let item_scope = query.scope.predicate("i");
     aliases.sort();
     aliases.dedup();
     let placeholders = std::iter::repeat_n("?", aliases.len())

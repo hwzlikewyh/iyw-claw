@@ -73,6 +73,7 @@ function Topic({ workspace, group, topic }: TopicProps) {
   return (
     <>
       <BotGroupHeader
+        messages={runner.messages}
         group={group}
         topic={topic}
         workspace={workspace}
@@ -152,7 +153,12 @@ function TopicMessages({ runner, workspace }: TopicMessagesProps) {
         {messages.map((message) => {
           const outcome = outcomes.get(message.id)
           return (
-            <div key={message.id} className="min-w-0">
+            <div
+              id={`topic-message-${message.id}`}
+              tabIndex={-1}
+              key={message.id}
+              className="min-w-0 rounded-md focus:bg-primary/5 focus:outline-2 focus:outline-offset-2 focus:outline-primary"
+            >
               <BotGroupMessageRow
                 members={workspace.group?.members}
                 message={message}

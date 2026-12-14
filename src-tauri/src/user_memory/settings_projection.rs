@@ -1,3 +1,4 @@
+use super::UserMemoryUpdateRequest;
 use crate::app_error::AppCommandError;
 use crate::models::agent::AgentType;
 
@@ -91,7 +92,7 @@ fn settings_capability_inputs(
         service_available: true,
         policy: UserMemoryPolicyAccess {
             enabled: snapshot.enabled,
-            agent_enabled: true,
+            agent_enabled: snapshot.per_agent.get(&agent_type).copied().unwrap_or(true),
             inheritance_allowed: snapshot.inherit_to_subagents,
             agent_write_enabled: snapshot.agent_write_enabled,
             enabled_documents,
@@ -105,4 +106,36 @@ fn settings_capability_inputs(
         companion_health: health,
         host_bridge_available,
     }
+}
+
+pub(super) fn normalize_agent_policy(policy: &mut UserMemoryPolicy) {
+    for agent in USER_MEMORY_AGENT_TYPES {
+        policy.per_agent.entry(agent).or_insert(true);
+    }
+    for document in UserMemoryDocumentId::ALL {
+        policy.documents.entry(document).or_insert(true);
+    }
+}
+
+pub(super) fn apply_policy_patch(policy: &mut UserMemoryPolicy, request: &UserMemoryUpdateRequest) {
+    if let Some(value) = request.enabled {
+        policy.enabled = value;
+    }
+    if let Some(value) = request.agent_write_enabled {
+        policy.agent_write_enabled = value;
+    }
+    if let Some(value) = request.inherit_to_subagents {
+        policy.inherit_to_subagents = value;
+    }
+    if let Some(values) = &request.per_agent {
+        policy
+            .per_agent
+            .extend(values.iter().map(|(key, value)| (*key, *value)));
+    }
+    for (id, patch) in &request.documents {
+        if let Some(enabled) = patch.enabled {
+            policy.documents.insert(*id, enabled);
+        }
+    }
+    normalize_agent_policy(policy);
 }

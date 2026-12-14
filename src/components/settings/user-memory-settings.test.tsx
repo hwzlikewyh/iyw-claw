@@ -28,54 +28,51 @@ vi.mock("@/lib/api", () => ({
   updateUserMemorySettings,
 }))
 
+vi.mock("@/lib/transport", () => ({
+  getTransport: () => ({
+    call: async (command: string) => {
+      if (command === "get_memory_effectiveness")
+        return { reviewed: 0, used: 0 }
+      if (command === "list_user_memory_entries")
+        return { entries: [], total: 0 }
+      if (command === "get_user_memory_reconciliation")
+        return { files: [], recoverySources: [], mode: "healthy", warnings: [] }
+      throw new Error(command)
+    },
+  }),
+}))
+
+function documentSnapshot(id: string, content: string) {
+  const fileName = "user-" + id + ".md"
+  return {
+    id,
+    fileName,
+    path: "D:\\iyw-data\\" + fileName,
+    content,
+    etag: id + "-etag",
+    enabled: true,
+    readonly: false,
+    readable: true,
+  }
+}
+
 const settingsSnapshot = {
   enabled: true,
   agentWriteEnabled: true,
   inheritToSubagents: true,
-  perAgent: {
-    claude_code: true,
-    codex: true,
-    open_code: true,
-    gemini: true,
-    open_claw: true,
-    cline: true,
-    hermes: true,
-    code_buddy: true,
-    kimi_code: true,
-    pi: true,
-    grok: true,
-  },
+  perAgent: { claude_code: true, codex: true },
   documents: {
-    memory: {
-      id: "memory",
-      fileName: "user-memory.md",
-      path: "D:\\iyw-data\\user-memory.md",
-      content: "Durable preference",
-      etag: "memory-etag",
-      enabled: true,
-      readonly: false,
-    },
-    profile: {
-      id: "profile",
-      fileName: "user-profile.md",
-      path: "D:\\iyw-data\\user-profile.md",
-      content: "User profile",
-      etag: "profile-etag",
-      enabled: true,
-      readonly: false,
-    },
-    soul: {
-      id: "soul",
-      fileName: "user-soul.md",
-      path: "D:\\iyw-data\\user-soul.md",
-      content: "User values",
-      etag: "soul-etag",
-      enabled: true,
-      readonly: false,
-    },
+    memory: documentSnapshot("memory", "Durable preference"),
+    profile: documentSnapshot("profile", "User profile"),
+    soul: documentSnapshot("soul", "User values"),
   },
   revision: "revision-1",
   staleRunningSessions: 0,
+}
+
+async function openSource() {
+  render(<UserMemorySettings />)
+  fireEvent.click(await screen.findByRole("button", { name: "map.sourceView" }))
 }
 
 describe("UserMemorySettings", () => {
@@ -101,7 +98,7 @@ describe("UserMemorySettings", () => {
   })
 
   it("loads document content and resolved paths from the settings snapshot", async () => {
-    render(<UserMemorySettings />)
+    await openSource()
 
     expect(await screen.findByDisplayValue("Durable preference")).toBeVisible()
     expect(screen.getByText(/D:\\iyw-data\\user-memory\.md/)).toBeVisible()
@@ -136,7 +133,7 @@ describe("UserMemorySettings", () => {
   })
 
   it("saves a changed document with revision and etag guards", async () => {
-    render(<UserMemorySettings />)
+    await openSource()
 
     const editor = await screen.findByDisplayValue("Durable preference")
     fireEvent.change(editor, { target: { value: "Updated preference" } })
@@ -160,62 +157,35 @@ describe("UserMemorySettings", () => {
 
   it("preserves unsaved drafts while switching documents", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false)
-    render(<UserMemorySettings />)
+    await openSource()
 
     const memoryEditor = await screen.findByDisplayValue("Durable preference")
     fireEvent.change(memoryEditor, {
       target: { value: "Unsaved memory draft" },
     })
-    fireEvent.click(
-      screen.getByRole("button", { name: /documents\.profile\.label/ })
+    fireEvent.mouseDown(
+      screen.getByRole("tab", { name: /documents\.profile\.label/ })
     )
 
     expect(await screen.findByDisplayValue("User profile")).toBeVisible()
-    fireEvent.click(
-      screen.getByRole("button", { name: /documents\.memory\.label/ })
+    fireEvent.mouseDown(
+      screen.getByRole("tab", { name: /documents\.memory\.label/ })
     )
     expect(screen.getByDisplayValue("Unsaved memory draft")).toBeVisible()
     expect(confirm).not.toHaveBeenCalled()
   })
 
   it("saves only changed policy, document, and agent switches", async () => {
-    updateUserMemorySettings.mockResolvedValueOnce({
-      settings: {
-        ...settingsSnapshot,
-        enabled: false,
-        agentWriteEnabled: false,
-        inheritToSubagents: false,
-        perAgent: { ...settingsSnapshot.perAgent, codex: false },
-        documents: {
-          ...settingsSnapshot.documents,
-          profile: {
-            ...settingsSnapshot.documents.profile,
-            enabled: false,
-          },
-        },
-        revision: "revision-2",
-        staleRunningSessions: 1,
-      },
-      affectedRunningSessions: 1,
-    })
     render(<UserMemorySettings />)
-
-    await screen.findByDisplayValue("Durable preference")
-    fireEvent.click(
-      screen.getByRole("switch", { name: "policy.agentWriteEnabled" })
-    )
-    fireEvent.click(
-      screen.getByRole("switch", { name: "policy.inheritToSubagents" })
-    )
-    fireEvent.click(
-      screen.getByRole("switch", {
-        name: /policy\.documentToggle.*documents\.profile\.label/,
-      })
-    )
-    fireEvent.click(
-      screen.getByRole("switch", { name: /policy\.agentToggle.*星河/ })
-    )
-    fireEvent.click(screen.getByRole("switch", { name: "policy.enabled" }))
+    fireEvent.click(await screen.findByText("policy.access"))
+    for (const name of [
+      "policy.agentWriteEnabled",
+      "policy.inheritToSubagents",
+      /policy\.documentToggle.*documents\.profile\.label/,
+      /policy\.agentToggle.*星河/,
+      "policy.enabled",
+    ])
+      fireEvent.click(screen.getByRole("switch", { name }))
     fireEvent.click(screen.getByRole("button", { name: "save" }))
 
     await waitFor(() =>
@@ -237,7 +207,7 @@ describe("UserMemorySettings", () => {
       code: "conflict",
       message: "User memory settings changed; reload before saving",
     })
-    render(<UserMemorySettings />)
+    await openSource()
 
     const editor = await screen.findByDisplayValue("Durable preference")
     fireEvent.change(editor, { target: { value: "Keep this local draft" } })
@@ -249,7 +219,7 @@ describe("UserMemorySettings", () => {
 
   it("does not reload over an unsaved draft without confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false)
-    render(<UserMemorySettings />)
+    await openSource()
 
     const editor = await screen.findByDisplayValue("Durable preference")
     fireEvent.change(editor, { target: { value: "Keep before reload" } })
@@ -274,7 +244,7 @@ describe("UserMemorySettings", () => {
       },
     })
 
-    render(<UserMemorySettings />)
+    await openSource()
 
     expect(await screen.findByText("markerProtectedHint")).toBeVisible()
     expect(screen.getByText("markerProtected")).toBeVisible()
@@ -282,7 +252,7 @@ describe("UserMemorySettings", () => {
   })
 
   it("keeps the editor unlocked for documents without entry markers", async () => {
-    render(<UserMemorySettings />)
+    await openSource()
 
     const editor = await screen.findByDisplayValue("Durable preference")
     expect(editor).toBeEnabled()

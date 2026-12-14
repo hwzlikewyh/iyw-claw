@@ -22,6 +22,9 @@ impl UserMemoryService {
         if result.result_state == UserMemoryRecallState::Unavailable {
             return result;
         }
+        if super::recall_temporal::is_recent_inventory(&result.query) {
+            return self.validate_augmented_recall(result, (scope, limit)).await;
+        }
         let query = result.query.clone();
         let timeout = if prefetch {
             PREFETCH_QUERY_TIMEOUT

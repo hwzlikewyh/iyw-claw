@@ -7,40 +7,14 @@ use crate::app_error::{AppCommandError, AppErrorCode};
 use crate::models::agent::AgentType;
 
 use super::context::{USER_CONTEXT_END, USER_CONTEXT_START};
+pub(super) use super::settings_projection::{apply_policy_patch, normalize_agent_policy};
 use super::{
-    UserMemoryDocumentId, UserMemoryDocumentSnapshot, UserMemoryPolicy, UserMemoryUpdateRequest,
-    USER_MEMORY_AGENT_TYPES, USER_MEMORY_MAX_APPEND_CHARS, USER_MEMORY_MAX_DOCUMENT_CHARS,
+    UserMemoryDocumentId, UserMemoryDocumentSnapshot, UserMemoryPolicy,
+    USER_MEMORY_MAX_APPEND_CHARS, USER_MEMORY_MAX_DOCUMENT_CHARS,
 };
 
 pub(super) fn agent_memory_label(agent: AgentType) -> String {
     crate::acp::registry::get_agent_meta(agent).name.to_string()
-}
-
-pub(super) fn normalize_agent_policy(policy: &mut UserMemoryPolicy) {
-    for agent in USER_MEMORY_AGENT_TYPES {
-        policy.per_agent.insert(agent, true);
-    }
-    for document in UserMemoryDocumentId::ALL {
-        policy.documents.insert(document, true);
-    }
-}
-
-pub(super) fn apply_policy_patch(policy: &mut UserMemoryPolicy, request: &UserMemoryUpdateRequest) {
-    if let Some(value) = request.enabled {
-        policy.enabled = value;
-    }
-    if let Some(value) = request.agent_write_enabled {
-        policy.agent_write_enabled = value;
-    }
-    if let Some(value) = request.inherit_to_subagents {
-        policy.inherit_to_subagents = value;
-    }
-    if let Some(values) = &request.per_agent {
-        policy
-            .per_agent
-            .extend(values.iter().map(|(key, value)| (*key, *value)));
-    }
-    normalize_agent_policy(policy);
 }
 
 pub(super) fn settings_revision(
@@ -249,6 +223,7 @@ pub(super) fn ensure_agent_write_allowed(
             .get(&UserMemoryDocumentId::Memory)
             .copied()
             .unwrap_or(true)
+        && policy.per_agent.get(&agent).copied().unwrap_or(true)
         && supports_memory_tool(agent);
     if allowed {
         Ok(())

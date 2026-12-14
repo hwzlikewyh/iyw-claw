@@ -44,7 +44,7 @@ impl UserMemoryService {
             .db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
-                "SELECT c.id FROM conversation c WHERE c.id = ? AND c.parent_id IS NULL AND c.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM automation_run a WHERE a.conversation_id = c.id)",
+                "SELECT c.id FROM conversation c WHERE c.id = ? AND c.kind IN ('regular','chat') AND c.parent_id IS NULL AND c.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM automation_run a WHERE a.conversation_id = c.id)",
                 [id.into()],
             ))
             .await

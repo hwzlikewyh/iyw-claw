@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Code, FileText, List } from "lucide-react"
+import { Code, List, Network } from "lucide-react"
 import { useTranslations } from "next-intl"
 
 import { Textarea } from "@/components/ui/textarea"
@@ -16,7 +16,6 @@ import {
   type UserMemorySettingsSnapshot,
 } from "@/lib/user-memory-documents"
 import { UserMemoryEntriesPanel } from "./user-memory-entries-panel"
-import { UserMemoryClearDialog } from "./user-memory-clear-dialog"
 
 interface UserMemoryDocumentEditorProps {
   activeDocumentId: UserMemoryDocumentId
@@ -44,24 +43,12 @@ function DocumentEditorHeader({
   const t = useTranslations("UserMemorySettings")
   return (
     <div className="border-b px-4 py-3">
-      <div className="flex items-start gap-2">
-        <FileText
-          className="mt-0.5 h-4 w-4 text-muted-foreground"
-          aria-hidden
-        />
-        <div>
-          <h2 className="text-sm font-semibold">{t("manual.title")}</h2>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            {t("manual.description")}
-          </p>
-        </div>
-      </div>
       <Tabs
         value={activeDocumentId}
         onValueChange={(value) =>
           onDocumentChange(value as UserMemoryDocumentId)
         }
-        className="mt-3"
+        aria-label={t("manual.title")}
       >
         <TabsList className="grid w-full grid-cols-3">
           {USER_MEMORY_DOCUMENTS.map((item) => (
@@ -149,8 +136,10 @@ function DocumentEditorBody(view: EditorView) {
   )
 }
 
+type View = "entries" | "map" | "source"
+
 export function UserMemoryDocumentEditor(props: UserMemoryDocumentEditorProps) {
-  const [view, setView] = useState<"entries" | "source">("entries")
+  const [view, setView] = useState<View>("entries")
   const editor: EditorView = {
     ...props,
     document: getUserMemoryDocument(props.activeDocumentId),
@@ -170,11 +159,11 @@ export function UserMemoryDocumentEditor(props: UserMemoryDocumentEditorProps) {
         onChange={setView}
         saving={props.saving}
         dirty={props.dirty}
-        onUpdated={props.onEntryUpdated}
       />
-      {view === "entries" ? (
+      {view !== "source" ? (
         <UserMemoryEntriesPanel
           key={`${props.activeDocumentId}:${props.settings.revision}`}
+          showMap={view === "map"}
           document={props.activeDocumentId}
           disabled={props.saving || props.dirty}
           onUpdated={props.onEntryUpdated}
@@ -191,45 +180,38 @@ function EditorViewButtons({
   onChange,
   saving,
   dirty,
-  onUpdated,
 }: {
-  view: "entries" | "source"
-  onChange: (value: "entries" | "source") => void
+  view: View
+  onChange: (value: View) => void
   saving: boolean
   dirty: boolean
-  onUpdated: () => void
 }) {
-  const t = useTranslations("UserMemorySettings.entries")
+  const t = useTranslations("UserMemorySettings")
+  const modes = [
+    ["entries", List, t("map.list")],
+    ["map", Network, t("map.title")],
+    ["source", Code, t("map.sourceView")],
+  ] as const
   return (
-    <div className="flex flex-wrap items-center gap-1 border-b px-4 py-1">
-      <div className="mr-auto">
-        <UserMemoryClearDialog
+    <div
+      className="flex flex-wrap items-center gap-1 border-b px-3 py-2"
+      role="group"
+      aria-label={t("manual.title")}
+    >
+      {modes.map(([mode, Icon, label]) => (
+        <Button
+          type="button"
+          size="sm"
+          key={mode}
           disabled={saving || dirty}
-          onUpdated={onUpdated}
-        />
-      </div>
-      <Button
-        size="icon"
-        variant={view === "entries" ? "secondary" : "ghost"}
-        title={t("listView")}
-        aria-label={t("listView")}
-        aria-pressed={view === "entries"}
-        disabled={saving || dirty}
-        onClick={() => onChange("entries")}
-      >
-        <List className="size-4" />
-      </Button>
-      <Button
-        size="icon"
-        variant={view === "source" ? "secondary" : "ghost"}
-        title={t("sourceView")}
-        aria-label={t("sourceView")}
-        aria-pressed={view === "source"}
-        disabled={saving}
-        onClick={() => onChange("source")}
-      >
-        <Code className="size-4" />
-      </Button>
+          variant={view === mode ? "secondary" : "ghost"}
+          aria-pressed={view === mode}
+          onClick={() => onChange(mode)}
+        >
+          <Icon className="size-4" aria-hidden />
+          {label}
+        </Button>
+      ))}
     </div>
   )
 }

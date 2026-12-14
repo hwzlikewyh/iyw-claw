@@ -140,25 +140,24 @@ impl UserMemoryService {
         request: &MemoryHarvestRequest,
     ) -> Result<Vec<String>, AppCommandError> {
         let config = self.learning_config().await?;
-        if !config.enabled
-            || !matches!(
-                request.stop_reason.as_deref(),
-                Some("end_turn" | "recovered_user_input")
-            )
-        {
-            return Ok(Vec::new());
-        }
-        let Some(input) = request
-            .user_input_ref
-            .as_deref()
-            .filter(|text| super::background_learning_prefilter::worth_extracting(text))
+        let Some(input) =
+            super::background_learning_prefilter::eligible_input(request, config.enabled)
         else {
             return Ok(Vec::new());
         };
-        if !self.is_user_conversation(&request.conversation).await? {
+        let extraction = if let Some(quote) = super::preference_signals::feedback(input) {
+            Extraction {
+                facts: vec![ExtractedFact {
+                    quote: quote.into(),
+                    signal: UserMemoryCandidateSignal::Preference,
+                    durability: ExtractedDurability::Durable,
+                }],
+            }
+        } else if super::background_learning_prefilter::worth_extracting(input) {
+            self.extract_user_facts(input, &config.model).await?
+        } else {
             return Ok(Vec::new());
-        }
-        let extraction = self.extract_user_facts(input, &config.model).await?;
+        };
         self.persist_extracted_facts(request, input, extraction)
             .await
     }

@@ -2926,6 +2926,19 @@
     "privateWorkspace": "新添加的目录仅供群聊使用，不会出现在项目列表。",
     "invalidFolder": "无法访问工作区，请重新选择可用的文件夹。",
     "restoreFolder": "无法访问工作区 {path}。请恢复目录后重试，或用其他工作区新建群聊。",
+    "memory": {
+      "empty": "暂无匹配的消息",
+      "title": "话题记忆",
+      "hint": "仅查看当前话题最近 40 条消息。每轮最多选用 8 条，点击可定位原文。群消息不会写入个人偏好。",
+      "author": "按发言人筛选",
+      "all": "全部发言",
+      "user": "用户",
+      "system": "系统",
+      "bot": "机器人",
+      "style": "这个 Bot 的长期偏好",
+      "scope": "随角色保存，适用于使用此 Bot 的所有话题。请勿填写私人信息。",
+      "long": "角色说明和偏好合计过长，请缩短后保存。"
+    },
     "invite": "加入 Bot",
     "inviteMention": "加入并提及",
     "joining": "正在加入 Bot…",
@@ -7350,9 +7363,55 @@
     }
   },
   "UserMemorySettings": {
+    "map": {
+      "used": "有用",
+      "irrelevant": "无关",
+      "outdated": "过期并停用",
+      "list": "列表",
+      "sourceView": "原文",
+      "sources": "{count} 个来源",
+      "deliveries": "近期提供给助理 {count} 次",
+      "reviews": "反馈有用 {used} / {reviewed} 次",
+      "unknown": "还没有使用反馈",
+      "noChat": "暂无可打开的来源会话",
+      "title": "记忆图谱",
+      "hint": "选择一条记忆，查看它来自哪里、和哪些条目相关，以及收到的反馈。",
+      "recent": "最近工作",
+      "empty": "暂时没有可继续的会话",
+      "retry": "重试",
+      "memory": "记忆",
+      "relation": "关联记录",
+      "unavailable": "没有可显示的关联内容",
+      "back": "返回上一级",
+      "next": "查看关联",
+      "active": "进行中",
+      "review": "待查看",
+      "done": "已完成",
+      "cancelled": "已取消",
+      "scope": "适用范围",
+      "shared": "共同来源",
+      "more": "查看历史与反馈",
+      "bot": "Bot 偏好单独保存在角色中，群聊历史按话题隔离。"
+    },
+    "overview": {
+      "advanced": "高级设置、诊断与维护",
+      "all": "全部",
+      "preferences": "偏好相关",
+      "global": "全局",
+      "workspace": "工作区",
+      "generated": "自动归纳",
+      "filter": "按记录时间从新到旧排列，可在当前页筛选。",
+      "heuristic": "仅按本页关键词筛选，结果可能包含普通备注。",
+      "graph": "这条记忆的关联图",
+      "sources": "来源会话",
+      "versions": "历史版本",
+      "receipts": "交付记录",
+      "helpful": "反馈有用",
+      "graphHint": "仅统计可访问的来源会话和已加载的记录。点击节点查看明细。"
+    },
     "loading": "正在加载用户记忆...",
     "title": "用户记忆",
-    "description": "Agent 自动管理持久化上下文，用户内容按任务可读。",
+    "description": "查看原助理记住了什么，管理偏好与使用范围。",
     "reload": "重新加载",
     "save": "保存",
     "saving": "保存中...",
@@ -7446,7 +7505,10 @@
       "applied": "旧记忆已更新（停用 / 恢复）"
     },
     "effectiveness": {
-      "title": "记忆效果证据",
+      "failed": "加载失败，展开重试",
+      "noReview": "还没有使用反馈",
+      "adoption": "已反馈中有用 {rate}%（{used}/{reviewed}）",
+      "title": "使用反馈",
       "refresh": "刷新记忆效果证据",
       "deliveries": "交付条目",
       "reviewed": "已复核",
@@ -7454,7 +7516,7 @@
       "irrelevant": "无关",
       "outdated": "已过期",
       "unreviewed": "是否采用未知",
-      "boundary": "交给 Agent 不等于被采用。请在条目的版本历史中标记召回回执，积累真实效果证据。"
+      "boundary": "在「版本与来源」中标注是否有用。比例只统计已反馈的记录。"
     },
     "semantic": {
       "title": "语义检索",
@@ -7565,10 +7627,11 @@
     },
     "markerProtectedSaveBlocked": "系统管理的条目标记发生变化，已阻止保存",
     "manual": {
-      "title": "用户维护内容",
-      "description": "单独保存长期信息；Agent 按当前任务自主决定何时读取。"
+      "title": "记忆与偏好",
+      "description": "搜索或更正记忆，打开历史记录查看关联图与使用反馈。"
     },
     "policy": {
+      "access": "可读取的内容与智能体",
       "title": "自动管理",
       "description": "关键能力默认开启，Agent 自主决定记录、更新、跳过和读取。",
       "enabled": "启用记忆能力",

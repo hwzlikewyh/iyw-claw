@@ -2926,6 +2926,19 @@
     "privateWorkspace": "New folders stay out of Projects.",
     "invalidFolder": "The workspace is unavailable. Select another folder.",
     "restoreFolder": "Restore access to {path} and retry, or create a group with another workspace.",
+    "memory": {
+      "empty": "No matching messages",
+      "title": "Topic memory",
+      "hint": "Browse the last 40 posts in this topic. Up to 8 are selected per turn. Select a message to jump to it. Group posts stay out of personal preferences.",
+      "author": "Filter by author",
+      "all": "All authors",
+      "user": "User",
+      "system": "System",
+      "bot": "Bot",
+      "style": "Preferences for this Bot",
+      "scope": "Saved with the role across every topic using this Bot. Leave out personal information.",
+      "long": "Shorten the combined role and preferences before saving."
+    },
     "invite": "Add Bot",
     "inviteMention": "Add and mention",
     "joining": "Adding Bot…",
@@ -7350,9 +7363,55 @@
     }
   },
   "UserMemorySettings": {
+    "map": {
+      "used": "Useful",
+      "irrelevant": "Irrelevant",
+      "outdated": "Retire outdated memory",
+      "list": "List",
+      "sourceView": "Source",
+      "sources": "Sources · {count}",
+      "deliveries": "Recent deliveries · {count}",
+      "reviews": "Useful · {used} / {reviewed} reviews",
+      "unknown": "No ratings yet",
+      "noChat": "No available source chats",
+      "title": "Memory map",
+      "hint": "Select a memory to explore its sources, related entries and feedback.",
+      "recent": "Recent work",
+      "empty": "No recent conversations",
+      "retry": "Retry",
+      "memory": "Memory",
+      "relation": "Related records",
+      "unavailable": "No visible related content",
+      "back": "Back",
+      "next": "Explore",
+      "active": "In progress",
+      "review": "Pending review",
+      "done": "Completed",
+      "cancelled": "Cancelled",
+      "scope": "Scope",
+      "shared": "Same source",
+      "more": "History and feedback",
+      "bot": "Bot preferences stay with each role. Group history stays in its topic."
+    },
+    "overview": {
+      "advanced": "Advanced settings, diagnostics and maintenance",
+      "all": "All",
+      "preferences": "Preferences",
+      "global": "Global",
+      "workspace": "Workspace",
+      "generated": "Generated",
+      "filter": "Newest dated entries first. Filters apply to this page.",
+      "heuristic": "Keyword matches on this page may include ordinary notes.",
+      "graph": "Memory connections",
+      "sources": "Source chats",
+      "versions": "Versions",
+      "receipts": "Deliveries",
+      "helpful": "Useful",
+      "graphHint": "Only available chats and loaded records are counted. Select a node for details."
+    },
     "loading": "Loading user memory...",
     "title": "User Memory",
-    "description": "Agents manage persistent context automatically; user content is available by task.",
+    "description": "Review what your assistant remembers and manage your preferences.",
     "reload": "Reload",
     "save": "Save",
     "saving": "Saving...",
@@ -7446,7 +7505,10 @@
       "applied": "Legacy memory updated (stopped / recovered)"
     },
     "effectiveness": {
-      "title": "Memory effect evidence",
+      "failed": "Unavailable. Expand to retry.",
+      "noReview": "No feedback yet",
+      "adoption": "Rated useful in {rate}% of reviews ({used}/{reviewed})",
+      "title": "Feedback",
       "refresh": "Refresh memory effect evidence",
       "deliveries": "Delivered items",
       "reviewed": "Reviewed",
@@ -7454,7 +7516,7 @@
       "irrelevant": "Irrelevant",
       "outdated": "Outdated",
       "unreviewed": "Use unknown",
-      "boundary": "Delivery is not adoption. Mark receipts in an entry's version history to build real effectiveness evidence."
+      "boundary": "Review deliveries in History. Only rated deliveries count toward the percentage."
     },
     "semantic": {
       "title": "Semantic search",
@@ -7565,10 +7627,11 @@
     },
     "markerProtectedSaveBlocked": "Saving was blocked because system-managed entry markers changed",
     "manual": {
-      "title": "User-maintained content",
-      "description": "Save durable information directly; Agents decide when it is relevant to the current task."
+      "title": "Memories and preferences",
+      "description": "Search or correct memories. Open history to see connections and feedback."
     },
     "policy": {
+      "access": "Documents and agent access",
       "title": "Automatic management",
       "description": "Key capabilities are on by default; Agents decide when to record, update, skip, and read.",
       "enabled": "Enable memory capability",

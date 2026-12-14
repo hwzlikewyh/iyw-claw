@@ -1,5 +1,7 @@
 "use client"
 
+import { MemoryMap } from "./user-memory-map"
+import { useState } from "react"
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,6 +14,7 @@ import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import type { UserMemoryDocumentId } from "@/lib/user-memory-documents"
+import { MemoryFacets, matchesFacet, type Facet } from "./user-memory-facets"
 import { UserMemoryEntryRow } from "./user-memory-entry-row"
 import {
   MEMORY_ENTRY_PAGE_SIZE,
@@ -23,9 +26,11 @@ import {
 
 export function UserMemoryEntriesPanel({
   document,
+  showMap,
   disabled,
   onUpdated,
 }: {
+  showMap: boolean
   document: UserMemoryDocumentId
   disabled: boolean
   onUpdated: () => void
@@ -37,7 +42,7 @@ export function UserMemoryEntriesPanel({
     return success
   }
   return (
-    <div className="space-y-3 p-4">
+    <div className="min-w-0 space-y-3 p-3 sm:p-4">
       <EntryToolbar state={state} disabled={disabled} />
       {state.error && (
         <p role="alert" className="break-words text-sm text-destructive">
@@ -45,6 +50,8 @@ export function UserMemoryEntriesPanel({
         </p>
       )}
       <EntryListContent
+        showMap={showMap}
+        key={JSON.stringify([state.query, state.offset, state.includeInactive])}
         state={state}
         disabled={disabled}
         changed={changed}
@@ -57,17 +64,20 @@ export function UserMemoryEntriesPanel({
 type EntryState = ReturnType<typeof useUserMemoryEntries>
 
 function EntryListContent({
+  showMap,
   state,
   disabled,
   changed,
   onUpdated,
 }: {
+  showMap: boolean
   state: EntryState
   disabled: boolean
   changed: (action: Promise<boolean>) => Promise<boolean>
   onUpdated: () => void
 }) {
   const t = useTranslations("UserMemorySettings.entries")
+  const [facet, setFacet] = useState<Facet>("all")
   if (state.loading)
     return (
       <div
@@ -79,15 +89,28 @@ function EntryListContent({
       </div>
     )
   if (!state.page) return null
+  const entries = state.page.entries.filter((entry) =>
+    matchesFacet(entry, facet)
+  )
   return (
     <>
-      {state.page.entries.length === 0 ? (
+      {state.page.entries.length > 0 && (
+        <MemoryFacets
+          entries={state.page.entries}
+          facet={facet}
+          onChange={setFacet}
+          disabled={disabled || state.busy}
+        />
+      )}
+      {entries.length === 0 ? (
         <p className="py-6 text-sm text-muted-foreground">
-          {t(state.query ? "noMatches" : "empty")}
+          {t(state.query || facet !== "all" ? "noMatches" : "empty")}
         </p>
+      ) : showMap ? (
+        <MemoryMap entries={entries} />
       ) : (
         <ul>
-          {state.page.entries.map((entry) => (
+          {entries.map((entry) => (
             <UserMemoryEntryRow
               key={`${entry.id}:${entry.sourceRevision}:${entry.active}`}
               entry={entry}
@@ -109,7 +132,7 @@ function EntryListContent({
           ))}
         </ul>
       )}
-      <EntryPagination state={state} />
+      <EntryPagination state={state} count={entries.length} />
     </>
   )
 }
@@ -159,41 +182,53 @@ function EntryToolbar({
   )
 }
 
-function EntryPagination({ state }: { state: EntryState }) {
+function EntryPagination({
+  state,
+  count,
+}: {
+  state: EntryState
+  count: number
+}) {
   const t = useTranslations("UserMemorySettings.entries")
   if (!state.page) return null
   return (
     <div className="flex items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
       <span>
-        {state.page.total} {t("count")}
+        {count} / {state.page.total} {t("count")}
       </span>
-      <div className="flex gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          title={t("previous")}
-          aria-label={t("previous")}
-          disabled={state.busy || state.offset === 0}
-          onClick={() =>
-            state.setOffset(Math.max(0, state.offset - MEMORY_ENTRY_PAGE_SIZE))
-          }
-        >
-          <ChevronLeft className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          title={t("next")}
-          aria-label={t("next")}
-          disabled={
-            state.busy ||
-            state.offset + MEMORY_ENTRY_PAGE_SIZE >= state.page.total
-          }
-          onClick={() => state.setOffset(state.offset + MEMORY_ENTRY_PAGE_SIZE)}
-        >
-          <ChevronRight className="size-4" />
-        </Button>
-      </div>
+      {state.page.total > MEMORY_ENTRY_PAGE_SIZE && (
+        <div className="flex gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            title={t("previous")}
+            aria-label={t("previous")}
+            disabled={state.busy || state.offset === 0}
+            onClick={() =>
+              state.setOffset(
+                Math.max(0, state.offset - MEMORY_ENTRY_PAGE_SIZE)
+              )
+            }
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            title={t("next")}
+            aria-label={t("next")}
+            disabled={
+              state.busy ||
+              state.offset + MEMORY_ENTRY_PAGE_SIZE >= state.page.total
+            }
+            onClick={() =>
+              state.setOffset(state.offset + MEMORY_ENTRY_PAGE_SIZE)
+            }
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

@@ -5,8 +5,11 @@ use crate::db::entities::bot_group::{message, profile, run, run_step, topic};
 use crate::db::error::DbError;
 use crate::db::service::bot_group_service::{get_group, is_scheduled, BotGroupInfo};
 
-const HISTORY_MESSAGES: u64 = 20;
-const HISTORY_LINE_CHARS: usize = 2000;
+const HISTORY_MESSAGES: u64 = 40;
+const HISTORY_LINE_CHARS: usize = 600;
+const HISTORY_TOTAL_CHARS: usize = 3200;
+const RECENT_MESSAGES: usize = 4;
+const MAX_CONTEXT_MESSAGES: usize = 8;
 
 pub(super) async fn render(
     conn: &DatabaseConnection,
@@ -81,18 +84,52 @@ async fn history(
         .limit(HISTORY_MESSAGES)
         .all(conn)
         .await?;
-    let entries = rows
-        .iter()
-        .rev()
-        .map(|line| {
-            attributed(
-                line,
-                group,
-                line.content.chars().take(HISTORY_LINE_CHARS).collect(),
-            )
-        })
+    Ok(quoted_history(&rows, group, &root.content))
+}
+
+// 最近几条保持连续，余量用于本话题内的用户纠正和相关线索。
+fn quoted_history(rows: &[message::Model], group: &BotGroupInfo, query: &str) -> String {
+    let words = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() >= 2)
+        .take(12)
         .collect::<Vec<_>>();
-    Ok(json!(entries).to_string().replace('<', "\\u003c"))
+    let mut ranked = rows.iter().enumerate().collect::<Vec<_>>();
+    ranked.sort_by_key(|(index, line)| {
+        let priority = line.sender_kind == "user"
+            && ["以后", "改为", "不要", "偏好", "默认", "prefer", "instead"]
+                .iter()
+                .any(|marker| line.content.contains(marker));
+        let related = words.iter().any(|word| line.content.contains(*word));
+        (*index >= RECENT_MESSAGES, !priority, !related, *index)
+    });
+    let mut entries = Vec::new();
+    // 按最终转义后的 JSON 计量，保留数组分隔符的空间。
+    let mut remaining = HISTORY_TOTAL_CHARS - "[]".len();
+    for (_, line) in ranked.into_iter().take(MAX_CONTEXT_MESSAGES) {
+        let mut content = line
+            .content
+            .chars()
+            .take(HISTORY_LINE_CHARS)
+            .collect::<String>();
+        if content.len() < line.content.len() {
+            content.push('…');
+        }
+        let value = attributed(line, group, content)
+            .to_string()
+            .replace('<', "\\u003c");
+        let size = value.chars().count() + usize::from(!entries.is_empty());
+        if size <= remaining {
+            remaining -= size;
+            entries.push((line.id, value));
+        }
+    }
+    entries.sort_by_key(|(id, _)| *id);
+    let values = entries
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect::<Vec<_>>();
+    format!("[{}]", values.join(","))
 }
 
 async fn handoff(

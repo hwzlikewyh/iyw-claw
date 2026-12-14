@@ -27,9 +27,9 @@ export function UserMemoryEntryRow(props: EntryRowProps) {
     if (await props.onSave(content)) setEditing(false)
   }
   return (
-    <li className="space-y-2 border-b py-3 last:border-b-0">
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
+    <li className="space-y-1 border-b py-3 last:border-b-0">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-2">
+        <div className="min-w-0 sm:flex-1">
           {editing ? (
             <Textarea
               aria-label={t("edit")}
@@ -39,7 +39,7 @@ export function UserMemoryEntryRow(props: EntryRowProps) {
               className="min-h-24 text-sm"
             />
           ) : (
-            <p className="whitespace-pre-wrap break-words text-sm leading-6">
+            <p className="whitespace-pre-wrap text-sm leading-6 [overflow-wrap:anywhere]">
               {props.entry.content}
             </p>
           )}
@@ -115,7 +115,7 @@ function EntryActions({
   const label = t(entry.active ? "disable" : "restore")
   return (
     <div className="flex shrink-0 gap-1">
-      <MemoryHistoryButton id={entry.id} />
+      <MemoryHistoryButton id={entry.id} content={entry.content} />
       <Button
         variant="ghost"
         size="icon"
@@ -148,7 +148,7 @@ function EntryActions({
 function EntryMetadata({ entry }: { entry: UserMemoryEntry }) {
   const t = useTranslations("UserMemorySettings.entries")
   return (
-    <div className="space-y-1 text-xs text-muted-foreground">
+    <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 text-xs text-muted-foreground">
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         {entry.generated && <span>{t("generated")}</span>}
         <span
@@ -165,8 +165,8 @@ function EntryMetadata({ entry }: { entry: UserMemoryEntry }) {
         </span>
       </div>
       {entry.sources.length > 0 && (
-        <details>
-          <summary className="flex w-fit cursor-pointer items-center gap-1 py-1">
+        <details className="min-w-0 max-w-full">
+          <summary className="flex w-fit cursor-pointer items-center gap-1">
             <ChevronDown className="size-3" />
             {t("sources")}
           </summary>

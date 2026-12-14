@@ -49,7 +49,7 @@ impl UserMemoryService {
 
     pub(super) fn scoped_source_digest(&self, source: &str) -> String {
         hash_parts(&[
-            b"memory-scope-v1",
+            b"memory-scope-v2",
             source.as_bytes(),
             self.managed_chat_root
                 .as_deref()

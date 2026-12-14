@@ -3,6 +3,7 @@
 import { BotAvatar, avatars } from "./bot-avatar"
 import { BotModel } from "./bot-model"
 import { useMemo, useState, type FormEvent } from "react"
+import { BotStyleField, useBotStyle, PERSONA_LIMIT } from "./bot-style-field"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { AgentSelectorTabs } from "@/components/chat/agent-selector-tabs"
@@ -57,7 +58,9 @@ export function BotProfileDialog({
   )
   const [name, setName] = useState(profile?.name ?? "")
   const [description, setDescription] = useState(profile?.description ?? "")
-  const [persona, setPersona] = useState(profile?.persona ?? "")
+  const { role, setRole, style, setStyle, persona, tooLong } = useBotStyle(
+    profile?.persona ?? ""
+  )
   const [chosenAgent, setAgentType] = useState<BotProfile["agentType"] | null>(
     profile?.agentType ?? null
   )
@@ -71,7 +74,7 @@ export function BotProfileDialog({
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!agentType) return
+    if (!agentType || tooLong) return
     setSaving(true)
     setError(null)
     try {
@@ -139,6 +142,7 @@ export function BotProfileDialog({
               required
             />
           </div>
+          <BotStyleField style={style} setStyle={setStyle} tooLong={tooLong} />
           <fieldset className="grid min-w-0 gap-2">
             <legend className="mb-2 text-sm font-medium">{t("agent")}</legend>
             <AgentSelectorTabs
@@ -185,10 +189,10 @@ export function BotProfileDialog({
             <Label htmlFor="bot-persona">{t("roleInstructions")}</Label>
             <textarea
               id="bot-persona"
-              value={persona}
-              maxLength={4000}
+              value={role}
+              maxLength={PERSONA_LIMIT}
               rows={5}
-              onChange={(event) => setPersona(event.target.value)}
+              onChange={(event) => setRole(event.target.value)}
               className="w-full resize-y rounded-md border bg-background px-3 py-2 text-sm"
             />
           </div>
@@ -251,7 +255,7 @@ export function BotProfileDialog({
             >
               {t("cancel")}
             </Button>
-            <Button type="submit" disabled={saving || !agentType}>
+            <Button type="submit" disabled={saving || !agentType || tooLong}>
               {saving ? t("saving") : t("save")}
             </Button>
           </DialogFooter>

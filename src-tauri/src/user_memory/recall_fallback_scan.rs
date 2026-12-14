@@ -4,7 +4,9 @@ use chrono::{DateTime, Utc};
 
 use super::index_types::{normalize_alias, IndexItem, IndexSnapshot};
 use super::recall_scope::UserMemoryRecallScope;
-use super::recall_temporal::{temporal_key, MAX_TEMPORAL_CANDIDATES};
+use super::recall_temporal::{
+    is_recent_inventory, recent_range, temporal_key, MAX_TEMPORAL_CANDIDATES,
+};
 use super::recall_types::{
     bounded_recall_content, UserMemoryRecallItem, MAX_RECALL_ITEM_CHARS, MAX_RECALL_TOTAL_CHARS,
 };
@@ -49,11 +51,7 @@ struct FallbackMatchContext<'a> {
 
 pub(super) fn scan_snapshot(context: FallbackScanContext<'_>) -> FallbackScan {
     let normalized = normalize_alias(context.query);
-    let temporal_key = temporal_key(context.query);
-    let temporal_hits = temporal_key
-        .as_deref()
-        .map(|key| newest_temporal_hits(context.snapshot, key, context.query_at, context.scope))
-        .unwrap_or_default();
+    let temporal_hits = newest_temporal_hits(&context);
     let conflicting_ids = conflicting_item_ids(context.snapshot);
     let unresolved_ids = unresolved_conflict_ids(context.snapshot, context.query_at, context.scope);
     let mut seen_ids = BTreeSet::new();
@@ -73,6 +71,9 @@ pub(super) fn scan_snapshot(context: FallbackScanContext<'_>) -> FallbackScan {
         })
         .filter_map(|item| classify_item(item, &match_context))
         .collect::<Vec<_>>();
+    if is_recent_inventory(context.query) {
+        hits.retain(|hit| hit.temporal_observed_at.is_some());
+    }
     let unresolved_conflict_count = hits
         .iter()
         .filter(|hit| unresolved_ids.contains(hit.item.id.as_str()))
@@ -138,28 +139,41 @@ fn conflicting_item_ids(snapshot: &IndexSnapshot) -> BTreeSet<&str> {
     conflicts
 }
 
-fn newest_temporal_hits(
-    snapshot: &IndexSnapshot,
-    key: &str,
-    query_at: Option<&DateTime<Utc>>,
-    scope: &UserMemoryRecallScope,
-) -> BTreeMap<String, DateTime<Utc>> {
-    let mut hits = snapshot
+fn newest_temporal_hits(context: &FallbackScanContext<'_>) -> BTreeMap<String, DateTime<Utc>> {
+    let key = temporal_key(context.query);
+    let range = context
+        .query_at
+        .filter(|_| is_recent_inventory(context.query))
+        .and_then(|now| recent_range(context.query, &now.to_rfc3339()));
+    if key.is_none() && range.is_none() {
+        return BTreeMap::new();
+    }
+    let matches = |timestamp: &str| {
+        key.as_ref().is_some_and(|value| timestamp.contains(value))
+            || range
+                .as_ref()
+                .is_some_and(|r| timestamp >= r.start.as_str() && timestamp < r.end.as_str())
+    };
+    let mut hits = context
+        .snapshot
         .items
         .iter()
-        .filter(|item| eligible_item(item, query_at, scope))
-        .filter_map(|item| newest_matching_evidence(item, key).map(|at| (item.id.clone(), at)))
+        .filter(|item| eligible_item(item, context.query_at, context.scope))
+        .filter_map(|item| newest_matching_evidence(item, matches).map(|at| (item.id.clone(), at)))
         .collect::<Vec<_>>();
     hits.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     hits.truncate(MAX_TEMPORAL_CANDIDATES);
     hits.into_iter().collect()
 }
 
-fn newest_matching_evidence(item: &IndexItem, key: &str) -> Option<DateTime<Utc>> {
+fn newest_matching_evidence(
+    item: &IndexItem,
+    matches: impl Fn(&str) -> bool,
+) -> Option<DateTime<Utc>> {
     item.evidence
         .iter()
-        .filter(|evidence| evidence.observed_at.contains(key))
-        .filter_map(|evidence| DateTime::parse_from_rfc3339(&evidence.observed_at).ok())
+        .filter(|ev| matches(&ev.observed_at))
+        .filter_map(|ev| DateTime::parse_from_rfc3339(&ev.observed_at).ok())
         .map(|value| value.with_timezone(&Utc))
         .max()
 }

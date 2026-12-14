@@ -1,5 +1,9 @@
 "use client"
 
+import { useState } from "react"
+import { MemoryFeedbackContext } from "./user-memory-evidence"
+import { UserMemoryClearDialog } from "./user-memory-clear-dialog"
+import { RecentWork } from "./user-memory-recent-work"
 import { Brain, Loader2, RefreshCw, Save } from "lucide-react"
 import { useTranslations } from "next-intl"
 
@@ -169,6 +173,11 @@ type LoadedState = ReturnType<typeof useUserMemorySettingsState> & {
 type LoadedProps = { state: LoadedState; health: MemoryHealth }
 
 function LoadedMemorySettings({ state, health }: LoadedProps) {
+  const [advanced, showAdvanced] = useState(false)
+  const [version, refresh] = useState(0)
+  const update = () => {
+    if (!state.dirty) void state.load()
+  }
   const t = useTranslations("UserMemorySettings")
   return (
     <SettingsPageLayout>
@@ -182,54 +191,76 @@ function LoadedMemorySettings({ state, health }: LoadedProps) {
         <ErrorNotice message={health.detail ?? t("status.unavailable")} />
       )}
       {state.error && <ErrorNotice message={state.error} />}
+      {state.staleRunningSessions > 0 && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("status.newConversationRequired", {
+            count: state.staleRunningSessions,
+          })}
+        </p>
+      )}
+      <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2">
+        <RecentWork />
+        <UserMemoryEffectivenessPanel key={version} />
+      </div>
+      <MemoryFeedbackContext.Provider
+        value={{
+          version,
+          refresh: () => refresh((v) => v + 1),
+          reload: update,
+        }}
+      >
+        <UserMemoryDocumentEditor
+          activeDocumentId={state.activeDocumentId}
+          settings={state.settings}
+          draft={state.draft}
+          markerProtected={state.markerProtected}
+          dirty={state.dirty}
+          saving={state.saving}
+          onDocumentChange={state.setActiveDocumentId}
+          onDraftChange={state.setDraft}
+          onEntryUpdated={() => void state.load()}
+        />
+      </MemoryFeedbackContext.Provider>
       <UserMemoryPolicyPanel
         draft={state.draft}
         disabled={state.saving}
         onChange={state.setDraft}
       />
-      <UserMemoryDiagnosticsPanel
-        settings={state.settings}
-        busy={state.saving}
-        onMemoryChanged={() => {
-          if (!state.dirty) void state.load()
+      <details
+        className="group border-b"
+        onToggle={(event) => {
+          if (event.currentTarget.open) showAdvanced(true)
         }}
-      />
-      <UserMemorySemanticPanel />
-      <UserMemoryAuthorityPanel
-        disabled={state.dirty || state.saving}
-        onUpdated={() => {
-          if (!state.dirty) void state.load()
-        }}
-      />
-      <UserMemoryLearningPanel onUpdated={() => void state.load()} />
-      <UserMemoryReconciliationPanel
-        onUpdated={() => {
-          if (!state.dirty) void state.load()
-        }}
-      />
-      <UserMemoryGovernancePanel
-        disabled={state.dirty || state.saving}
-        onUpdated={() => {
-          if (!state.dirty) void state.load()
-        }}
-      />
-      <UserMemoryEffectivenessPanel />
-      <UserMemoryMaintenancePanel
-        onUpdated={() => {
-          if (!state.dirty) void state.load()
-        }}
-      />
-      <UserMemoryDocumentEditor
-        activeDocumentId={state.activeDocumentId}
-        settings={state.settings}
-        draft={state.draft}
-        markerProtected={state.markerProtected}
-        dirty={state.dirty}
-        saving={state.saving}
-        onDocumentChange={state.setActiveDocumentId}
-        onDraftChange={state.setDraft}
-        onEntryUpdated={() => void state.load()}
-      />
+      >
+        <summary className="cursor-pointer py-4 text-sm font-medium">
+          {t("overview.advanced")}
+        </summary>
+        {advanced && (
+          <>
+            <UserMemoryDiagnosticsPanel
+              settings={state.settings}
+              busy={state.saving}
+              onMemoryChanged={update}
+            />
+            <UserMemorySemanticPanel />
+            <UserMemoryAuthorityPanel
+              disabled={state.dirty || state.saving}
+              onUpdated={update}
+            />
+            <UserMemoryLearningPanel onUpdated={update} />
+            <UserMemoryReconciliationPanel onUpdated={update} />
+            <UserMemoryGovernancePanel
+              disabled={state.dirty || state.saving}
+              onUpdated={update}
+            />
+            <UserMemoryMaintenancePanel onUpdated={update} />
+            <UserMemoryClearDialog
+              disabled={state.saving || state.dirty}
+              onUpdated={update}
+            />
+          </>
+        )}
+      </details>
     </SettingsPageLayout>
   )
 }

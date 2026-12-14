@@ -188,8 +188,17 @@ fn matching_entries(
 ) -> Vec<UserMemoryEntry> {
     let query = request.query.trim().to_lowercase();
     let now = Utc::now();
-    snapshot
-        .items
+    let mut items = snapshot.items;
+    // 分页之前按最新有效来源时间排序，缺少时间的手写条目保留相对顺序。
+    items.sort_by_cached_key(|item| {
+        std::cmp::Reverse(
+            item.evidence
+                .iter()
+                .filter_map(|source| chrono::DateTime::parse_from_rfc3339(&source.observed_at).ok())
+                .max(),
+        )
+    });
+    items
         .into_iter()
         .filter_map(|item| {
             if item.kind != document_kind(request.document) || item.sensitive {

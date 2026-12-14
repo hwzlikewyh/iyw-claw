@@ -12,6 +12,7 @@ import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { BotAvatar } from "./bot-avatar"
 import { useBotMentionComponents } from "./bot-message-mentions"
+import { TopicMemory } from "./topic-memory"
 import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useIsMobile } from "@/hooks/use-mobile"
 import {
@@ -32,6 +33,7 @@ import type { BotGroup, BotGroupMessage, BotGroupTopic } from "@/lib/types"
 import type { BotGroupsWorkspace } from "./use-bot-groups-workspace"
 
 interface HeaderProps {
+  messages: BotGroupMessage[]
   group: BotGroup
   topic: BotGroupTopic
   workspace: BotGroupsWorkspace
@@ -70,6 +72,12 @@ export function BotGroupHeader(props: HeaderProps) {
           {topic.title}
         </span>
       </h1>
+      <TopicMemory
+        key={topic.id}
+        topic={topic}
+        group={group}
+        messages={props.messages}
+      />
       <MemberMenu {...props} />
       <Button
         variant="ghost"

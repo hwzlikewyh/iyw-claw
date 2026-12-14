@@ -434,8 +434,16 @@ impl UserMemoryService {
         if !harvest_store::claim(&self.db, &key).await? {
             return Ok(());
         }
-        let _ = super::task_history_store::project(&self.db, &request).await;
-        let outcome = self.extract_lessons(&request).await;
+        let outcome = match self.is_user_conversation(&request.conversation).await {
+            Ok(true) => {
+                if let Err(error) = super::task_history_store::project(&self.db, &request).await {
+                    tracing::warn!(code=?error.code,"[memory] task projection unavailable");
+                }
+                self.extract_lessons(&request).await
+            }
+            Ok(false) => Ok(ExtractionOutcome::Noop("isolated conversation".into())),
+            Err(error) => Err(error),
+        };
         let elapsed = started.elapsed().as_millis() as u64;
         let outcome = match outcome {
             Ok(ExtractionOutcome::Proposed {

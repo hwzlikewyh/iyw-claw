@@ -69,19 +69,17 @@ pub(super) async fn execute_index_recall<C: ConnectionTrait>(
     context: &ReadyRecall,
 ) -> Result<IndexRecallOutcome, IndexRecallFailure> {
     let mut recall = RecallAccumulator::new(context.attempt.started_at);
-    if let Err(reason) = collect_required_lanes(conn, context, &mut recall).await {
-        return Err(recall.failure(reason));
-    }
-    collect_temporal_lane(conn, context, &mut recall).await;
-    if fts_is_redundant(context, &recall) {
-        record_fts_skipped(&mut recall, "strong_lane_satisfied");
-    } else if let Err(reason) = collect_fts_lanes(conn, context, &mut recall).await {
+    let inventory = super::recall_temporal::is_recent_inventory(&context.attempt.query);
+    if inventory {
+        // 清单只取窗口内的证据，避免近似文本或关系扩展混入无日期内容。
+        collect_temporal_lane(conn, context, &mut recall).await;
+    } else if let Err(reason) = collect_task_lanes(conn, context, &mut recall).await {
         return Err(recall.failure(reason));
     }
     if let Err(reason) = filter_conflict_seeds(conn, context, &mut recall).await {
         return Err(recall.failure(reason));
     }
-    let relation_added = collect_relation_lane(conn, context, &mut recall).await;
+    let relation_added = !inventory && collect_relation_lane(conn, context, &mut recall).await;
     finish_index_recall(
         conn,
         FinishRecall {
@@ -91,6 +89,39 @@ pub(super) async fn execute_index_recall<C: ConnectionTrait>(
         },
     )
     .await
+}
+
+async fn collect_task_lanes<C: ConnectionTrait>(
+    conn: &C,
+    context: &ReadyRecall,
+    recall: &mut RecallAccumulator,
+) -> Result<(), &'static str> {
+    collect_required_lanes(conn, context, recall).await?;
+    let explicit_date = super::recall_temporal::temporal_key(&context.attempt.query).is_some();
+    if explicit_date {
+        collect_temporal_lane(conn, context, recall).await;
+    }
+    if fts_is_redundant(context, recall) {
+        record_fts_skipped(recall, "strong_lane_satisfied");
+    } else {
+        collect_fts_lanes(conn, context, recall).await?;
+    }
+    if !explicit_date {
+        collect_temporal_lane(conn, context, recall).await;
+    }
+    if !explicit_date && recall.candidates.len() < context.attempt.limit {
+        let q = RecallQuery::new(
+            &context.attempt.query,
+            &context.attempt.query_at,
+            &context.attempt.scope,
+        );
+        if let Err(error) =
+            super::recall_query::collect_preference(conn, q, &mut recall.candidates).await
+        {
+            tracing::debug!(code=?error.code,"[memory] optional preference unavailable");
+        }
+    }
+    Ok(())
 }
 
 async fn collect_required_lanes<C: ConnectionTrait>(
