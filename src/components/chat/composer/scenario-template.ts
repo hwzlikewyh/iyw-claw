@@ -74,6 +74,14 @@ export function scenarioTemplateToDoc(
   template: string,
   variables: ScenarioVariable[]
 ): JSONContent {
+  const content = scenarioTemplateToInlineContent(template, variables)
+  return { type: "doc", content: [{ type: "paragraph", content }] }
+}
+
+export function scenarioTemplateToInlineContent(
+  template: string,
+  variables: ScenarioVariable[]
+): JSONContent[] {
   const lookup = new Map(
     variables.map((variable) => [variable.key.toLowerCase(), variable])
   )
@@ -83,7 +91,7 @@ export function scenarioTemplateToDoc(
     if (index > 0) content.push({ type: "hardBreak" })
     content.push(...lineContent(line, lookup))
   })
-  return { type: "doc", content: [{ type: "paragraph", content }] }
+  return content
 }
 
 /** Preserve a usable editor when an older catalog has no variable metadata. */

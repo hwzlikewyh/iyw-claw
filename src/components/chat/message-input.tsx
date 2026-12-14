@@ -284,6 +284,7 @@ import {
   ProjectReferenceDialog,
   type ProjectReferenceSelection,
 } from "@/components/chat/project-reference-dialog"
+import { QuickCreateMenu } from "@/components/chat/quick-create-menu"
 import {
   TaskCommandMenu,
   TaskModeRail,
@@ -4994,6 +4995,9 @@ export function MessageInput({
                           )}
                         </DropdownMenuSubContent>
                       </DropdownMenuSub>
+                      <QuickCreateMenu
+                        editor={composerHydrated ? composerEditor : null}
+                      />
                       <TaskCommandMenu
                         commands={slashCommands}
                         skills={visibleEnabledSkills}
