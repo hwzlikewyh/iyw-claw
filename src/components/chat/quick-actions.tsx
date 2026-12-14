@@ -31,6 +31,7 @@ import type { ComposerInjectContent } from "@/components/chat/message-input"
 import { cn } from "@/lib/utils"
 import { useScenarioPreferences } from "./scenario-preferences"
 import { scenarioContent } from "./scenario-content"
+import { BUILTIN_CATEGORY, withBuiltinScenarios } from "./builtin-scenarios"
 import { ScenarioCases } from "./scenario-cases"
 import { ScenarioCardIcon } from "./scenario-card-icon"
 import cardStyles from "./scenario-card.module.css"
@@ -102,7 +103,8 @@ export function QuickActions(props: QuickActionsProps) {
 }
 
 function ScenarioActions({ onSelect, refreshKey }: QuickActionsProps) {
-  const { catalog, error } = useScenarioCatalog(refreshKey)
+  const { catalog: remote, error } = useScenarioCatalog(refreshKey)
+  const catalog = useMemo(() => withBuiltinScenarios(remote), [remote])
   const { preferences } = useScenarioPreferences()
   const [categoryKey, setCategoryKey] = useState<string | null>(null)
   const categories = catalog?.categories ?? []
@@ -129,12 +131,6 @@ function ScenarioActions({ onSelect, refreshKey }: QuickActionsProps) {
         ),
     [activeCategory, catalog?.scenarios, preferences]
   )
-  if (error)
-    return <EmptyScenario text="场景暂时不可用，请直接输入任务。" />
-  if (!catalog)
-    return <div className="h-28 animate-pulse rounded-lg bg-muted/30" />
-  if (categories.length === 0)
-    return <EmptyScenario text="暂无可用场景，请直接输入任务。" />
   return (
     <section className={layoutStyles.actions} aria-label="场景目录">
       <div className={layoutStyles.categories}>
@@ -175,12 +171,19 @@ function ScenarioActions({ onSelect, refreshKey }: QuickActionsProps) {
           <EmptyScenario text="当前分类暂无可用场景，请切换分类。" />
         )}
       </div>
-      <ScenarioCases
-        category={categories.find((item) => item.key === activeCategory)}
-        preferences={preferences}
-        refreshKey={refreshKey}
-        onSelect={onSelect}
-      />
+      {error && (
+        <p role="status" className="text-xs text-muted-foreground">
+          在线场景暂时不可用，可继续使用快捷创建。
+        </p>
+      )}
+      {activeCategory !== BUILTIN_CATEGORY && (
+        <ScenarioCases
+          category={categories.find((item) => item.key === activeCategory)}
+          preferences={preferences}
+          refreshKey={refreshKey}
+          onSelect={onSelect}
+        />
+      )}
     </section>
   )
 }

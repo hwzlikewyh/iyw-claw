@@ -1,18 +1,14 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { FileStack, Globe2, MonitorCog } from "lucide-react"
+import { FileStack, MonitorCog } from "lucide-react"
 import { useTranslations } from "next-intl"
 
 import { ComputerUseSettings } from "@/components/settings/computer-use-settings"
-import { InternetToolsSettings } from "@/components/settings/internet-tools-settings"
 import { OfficeToolsSettings } from "@/components/settings/office-tools-settings"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
-export type SkillPackCategory =
-  | "office-tools"
-  | "internet-tools"
-  | "computer-use"
+export type SkillPackCategory = "office-tools" | "computer-use"
 
 interface SkillPacksSettingsProps {
   initialCategory?: SkillPackCategory
@@ -41,10 +37,6 @@ export function SkillPacksSettings({
             <FileStack aria-hidden="true" />
             {t("tabs.officeTools")}
           </TabsTrigger>
-          <TabsTrigger value="internet-tools" className="flex-none">
-            <Globe2 aria-hidden="true" />
-            {t("tabs.internetTools")}
-          </TabsTrigger>
           <TabsTrigger value="computer-use" className="flex-none">
             <MonitorCog aria-hidden="true" />
             {t("tabs.computerUse")}
@@ -54,7 +46,6 @@ export function SkillPacksSettings({
 
       <div className="min-h-0 w-full min-w-0 flex-1 overflow-hidden">
         {activeCategory === "office-tools" && <OfficeToolsSettings />}
-        {activeCategory === "internet-tools" && <InternetToolsSettings />}
         {activeCategory === "computer-use" && <ComputerUseSettings />}
       </div>
     </Tabs>

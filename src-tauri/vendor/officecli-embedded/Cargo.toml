@@ -1,6 +1,6 @@
 [package]
 name = "iyw-office-engine"
-version = "0.1.32"
+version = "0.1.36"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -8,16 +8,16 @@ license = "Apache-2.0"
 path = "src/lib.rs"
 
 [dependencies]
-canvas-core = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-office-engine = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-handler-common = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-oxml = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-docx-handler = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-xlsx-handler = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-pptx-handler = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-pdf-handler = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-hcd-core = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-hcd-formats = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
+canvas-core = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+office-engine = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+handler-common = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+oxml = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+docx-handler = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+xlsx-handler = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+pptx-handler = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+pdf-handler = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+hcd-core = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+hcd-formats = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
 clap = { version = "4", features = ["derive", "string"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }

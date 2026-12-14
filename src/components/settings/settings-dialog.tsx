@@ -51,7 +51,7 @@ function SettingsDialogBody({ section, agentType }: SettingsDialogState) {
     case "office-tools":
       return <SkillPacksSettings initialCategory="office-tools" />
     case "internet-tools":
-      return <SkillPacksSettings initialCategory="internet-tools" />
+      return <SkillPacksSettings />
     case "computer-use":
       return <SkillPacksSettings initialCategory="computer-use" />
     case "codex-native":

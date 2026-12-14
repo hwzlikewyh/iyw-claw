@@ -1,6 +1,6 @@
 [bundle]
 schema_version = 1
-version = "0.0.19"
+version = "0.0.20"
 min_app_version = "0.1.122"
 
 [[expert]]
@@ -70,8 +70,8 @@ en = "IYW Capability Gateway"
 "zh-CN" = "爱原物能力网关"
 
 [expert.description]
-en = "Primary router for concrete iyw-claw host state or actions; complete gateway discovery is authoritative, while explicit direct tools and owning domain Skills remain valid routes."
-"zh-CN" = "具体爱原物宿主状态与动作的主路由；网关发现结果是权威依据，但明确的直接工具和业务 Skill 仍可作为有效路径。"
+en = "Routes IYW and host actions, reuses available tools and verifies results before retrying."
+"zh-CN" = "优先调用可用工具，按需查找业务能力，核验结果并避免重复提交。"
 
 [[expert]]
 id = "agent-browser"
@@ -84,8 +84,8 @@ en = "Agent Browser"
 "zh-CN" = "Agent 浏览器"
 
 [expert.description]
-en = "Uses the unified browser broker, preferring OpenCLI for the user's connected Chrome and handing off to the iyw-claw managed browser only for classified human-only steps."
-"zh-CN" = "使用统一浏览器路由：优先通过 OpenCLI 复用用户已连接的 Chrome，仅在明确需要人工操作时切换到 iyw-claw 内置浏览器。"
+en = "Uses the unified browser broker for web pages and public web data: OpenCLI first for the user's connected Chrome, with managed-browser handoff only for human-only steps."
+"zh-CN" = "网页与公开数据任务使用统一浏览器代理：优先连接用户 Chrome 的 OpenCLI，仅在人工作业步骤切换到内置浏览器。"
 
 [[expert]]
 id = "wecom-unified"
@@ -144,43 +144,29 @@ en = "Installs Agent skills from curated or repository sources."
 "zh-CN" = "从精选来源或代码仓库安装 Agent 技能。"
 
 [[expert]]
-id = "lixiao-workflows"
-category = "workflow"
-icon = "Building2"
-sort_order = 410
-
-[expert.display_name]
-en = "Lixiao Workflows"
-"zh-CN" = "励销工作流"
-
-[expert.description]
-en = "Runs captured Lixiao enterprise search and account workflows."
-"zh-CN" = "执行励销企业搜索和账号工作流。"
-
-[[expert]]
-id = "iyw-copyright-registration"
-category = "workflow"
-icon = "Copyright"
-sort_order = 415
-
-[expert.display_name]
-en = "IYW Copyright Registration"
-"zh-CN" = "爱原物版权登记"
-
-[expert.description]
-en = "Prepares, validates, and submits IYW copyright registrations."
-"zh-CN" = "准备、检查并提交爱原物版权登记申请。"
-
-[[expert]]
-id = "open-computer-use"
+id = "computer-use"
 category = "computer_use"
 icon = "MonitorCog"
 sort_order = 500
 
 [expert.display_name]
-en = "Open Computer Use"
+en = "Computer Use"
 "zh-CN" = "电脑操作"
 
 [expert.description]
-en = "Lets an Agent configure and operate the optional Open Computer Use MCP service."
+en = "Operates explicitly shared desktop windows through the native Computer Use tools."
 "zh-CN" = "让 Agent 配置和使用可选的 Open Computer Use MCP 服务。"
+
+[[expert]]
+id = "ui-render"
+category = "workflow"
+icon = "LayoutDashboard"
+sort_order = 230
+
+[expert.display_name]
+en = "Intelligent UI"
+"zh-CN" = "智能交互界面"
+
+[expert.description]
+en = "Renders interactive results, forms, charts and sandboxed illustrations in chat when enabled."
+"zh-CN" = "开启后在对话中呈现交互结果、表单、图表和隔离图解。"

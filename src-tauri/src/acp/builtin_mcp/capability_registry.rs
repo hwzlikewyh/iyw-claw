@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const CAPABILITY_BINDINGS: [(&str, &str); 80] = [
+pub(super) const CAPABILITY_BINDINGS: [(&str, &str); 79] = [
     ("computer_list_apps", "iyw.computer.list.apps.v1"),
     ("computer_list_windows", "iyw.computer.list.windows.v1"),
     ("computer_launch_app", "iyw.computer.launch.app.v1"),
@@ -21,10 +21,6 @@ pub(super) const CAPABILITY_BINDINGS: [(&str, &str); 80] = [
     ("computer_clipboard_write", "iyw.computer.clipboard.write.v1"),
     ("get_user_memory_maintenance", "iyw.memory.maintenance.read.v1"),
     ("resolve_user_memory_review", "iyw.memory.review.resolve.v1"),
-    (
-        "get_agent_reach_status",
-        "iyw.internet.agent_reach.status.v1",
-    ),
     (
         "list_scheduled_task_projects",
         "iyw.automation.projects.list.v1",

@@ -1,7 +1,7 @@
 {
   "repository": "RainLib/Foldly",
-  "version": "0.1.32",
-  "commit": "1846fb35fcca4b5dcc49525089d1030578c3b8e0",
+  "version": "0.1.36",
+  "commit": "c4d062c62d353caf3574287b0c74968825a7d5d4",
   "changes": [
     "Capability-aware asset URLs",
     "Sandbox-compatible shadow document viewport",
