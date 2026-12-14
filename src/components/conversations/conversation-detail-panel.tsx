@@ -1815,16 +1815,18 @@ const ConversationTabView = memo(function ConversationTabView({
     }
     if (connStatus === "prompting") return
     if (!live || live.kind.type !== "select") return
-    if (live.kind.options.some((option) => option.value === target)) {
-      if (live.kind.current_value === target) {
-        clearRequestedModel(target)
-        if (modelReapplyAttempt?.target === target) {
-          setModelReapplyAttempt(null)
-        }
-        return
+    if (live.kind.current_value === target) {
+      clearRequestedModel(target)
+      if (modelReapplyAttempt?.target === target) {
+        setModelReapplyAttempt(null)
       }
-      if (!restartForModel) return
+      return
     }
+    if (
+      !restartForModel &&
+      live.kind.options.some((option) => option.value === target)
+    )
+      return
     if (modelReapplyAttempt || conn.replacementPending) return
 
     const sourceConnectionId = conn.connectionId
@@ -1919,12 +1921,7 @@ const ConversationTabView = memo(function ConversationTabView({
       handleModelSwitchFailure(modelReapplyAttempt.target)
       return
     }
-    if (
-      live.kind.options.some(
-        (option) => option.value === modelReapplyAttempt.target
-      ) &&
-      live.kind.current_value === modelReapplyAttempt.target
-    ) {
+    if (live.kind.current_value === modelReapplyAttempt.target) {
       setModelReapplyAttempt(null)
       clearRequestedModel(modelReapplyAttempt.target)
       setFailedModel(null)
@@ -1966,6 +1963,8 @@ const ConversationTabView = memo(function ConversationTabView({
   const ensureSelectedModelReady = useCallback(() => {
     if (contextWindowPending || conn.replacementPending || modelReapplyAttempt)
       return false
+    // 重连初期的配置可能来自其他会话的缓存，不能据此确认本次选择。
+    if (requestedModel && !conn.selectorsReady) return false
     const target = draftConfigValues.model
     if (
       dbConversationId == null &&
@@ -2015,20 +2014,23 @@ const ConversationTabView = memo(function ConversationTabView({
   useEffect(() => {
     selectedModelReadyRef.current = selectedModelReady
   }, [selectedModelReady])
+  const modelSelectionFailed = Boolean(
+    failedModel &&
+    failedModel === draftConfigValues.model &&
+    !selectedModelReady
+  )
+  // 模型未确认只暂停当前队列。重选成功后保留原顺序，其他发送失败仍需手动重试。
+  const queueForDisplay = useMemo(() => {
+    if (!modelSelectionFailed || !msgQueue.length || msgQueue[0].blocked)
+      return msgQueue
+    return [{ ...msgQueue[0], blocked: true }, ...msgQueue.slice(1)]
+  }, [modelSelectionFailed, msgQueue])
   useEffect(() => {
-    if (
-      (!contextFailed &&
-        (!failedModel || failedModel !== draftConfigValues.model)) ||
-      msgQueueLength === 0 ||
-      msgQueueHeadBlocked
-    )
-      return
+    if (!contextFailed || msgQueueLength === 0 || msgQueueHeadBlocked) return
     const next = mqDequeue()
     if (next) mqRequeueItemFront({ ...next, blocked: true })
   }, [
     contextFailed,
-    failedModel,
-    draftConfigValues.model,
     msgQueueLength,
     msgQueueHeadBlocked,
     mqDequeue,
@@ -2210,6 +2212,7 @@ const ConversationTabView = memo(function ConversationTabView({
     isActive &&
     msgQueueLength > 0 &&
     !msgQueueHeadBlocked &&
+    !modelSelectionFailed &&
     mqEditingItemId == null &&
     connStatus !== "prompting" &&
     (!promptConnectionReady || !selectedModelReady)
@@ -2618,10 +2621,9 @@ const ConversationTabView = memo(function ConversationTabView({
       }
       if (!ensureSelectedModelReady()) {
         reportSendEvent("config_wait", dbConvIdRef.current ?? undefined)
-        const modelFailed =
-          failedModel === draftConfigValues.model || draftModelUnavailable
+        const modelFailed = modelSelectionFailed || draftModelUnavailable
         if (fromQueueFlush && opts?.queuedMessage) {
-          mqRequeueItemFront({ ...opts.queuedMessage, blocked: modelFailed })
+          mqRequeueItemFront(opts.queuedMessage)
         } else if (!modelFailed) {
           // 配置准备期间先接收草稿，确认完成后由现有 FIFO 队列自动发送。
           mqEnqueue(draft, selectedModeIdArg ?? null)
@@ -3101,9 +3103,8 @@ const ConversationTabView = memo(function ConversationTabView({
       ensureConnected,
       ensureSelectedModelReady,
       contextWindowPending,
-      draftConfigValues.model,
       draftModelUnavailable,
-      failedModel,
+      modelSelectionFailed,
       forkPendingRef,
       draftStorageKey,
       folderId,
@@ -3247,11 +3248,27 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const handleQueueRetry = useCallback(
     (messageId: string) => {
+      if (
+        modelSelectionFailed &&
+        failedModel &&
+        msgQueue[0]?.id === messageId
+      ) {
+        setFailedModel(null)
+        updateRequestedModel(failedModel)
+      }
+      retryContextWindow()
       const item = msgQueue.find((candidate) => candidate.id === messageId)
       if (!item?.blocked) return
       mqUpdateItem(messageId, item.draft)
     },
-    [mqUpdateItem, msgQueue]
+    [
+      failedModel,
+      modelSelectionFailed,
+      mqUpdateItem,
+      msgQueue,
+      retryContextWindow,
+      updateRequestedModel,
+    ]
   )
 
   const handleReorderAgentInputs = useCallback(
@@ -4011,7 +4028,7 @@ const ConversationTabView = memo(function ConversationTabView({
       onSendAgentInputNow={conn.isViewer ? undefined : handleSendAgentInputNow}
       isActive={isActive}
       showActiveFlow={showActiveFlow}
-      queue={msgQueue}
+      queue={queueForDisplay}
       onEnqueue={handlePromptingSubmit}
       onQueueReorder={mqReorder}
       onQueueEdit={handleQueueEdit}
@@ -4077,7 +4094,7 @@ const ConversationTabView = memo(function ConversationTabView({
               onEphemeralDraftChange={setHasEphemeralDraft}
               isActive={isActive}
               showActiveFlow={showActiveFlow}
-              queue={msgQueue}
+              queue={queueForDisplay}
               onEnqueue={handlePromptingSubmit}
               onQueueSendNow={handleQueueSendNow}
               queueBehavior={queueBehavior}
