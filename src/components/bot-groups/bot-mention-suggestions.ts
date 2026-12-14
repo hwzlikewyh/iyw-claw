@@ -21,7 +21,11 @@ export function botSuggestion(bot: BotProfile): SuggestionItem {
       id: `group-member-${bot.id}`,
       label: bot.name,
       uri: null,
-      meta: { agentType: bot.agentType, available: true },
+      meta: {
+        agentType: bot.agentType,
+        available: true,
+        botAvatar: bot.avatar ?? 0,
+      },
     },
     detail: agent,
     keywords: `Bot ${agent} ${bot.description}`,

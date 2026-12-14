@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ScheduledTaskOperation {
     ListProjects,
+    ListBots,
+    CreateBot,
+    CreateBotGroup,
     List,
     Create,
     Update,
@@ -41,6 +44,7 @@ pub(crate) struct ListInput {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateInput {
+    pub bot_target: Option<crate::automation::bot_target::Target>,
     pub name: String,
     pub project: Option<String>,
     pub project_id: Option<i32>,
@@ -69,6 +73,7 @@ pub(crate) struct DeleteInput {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ScheduledTaskPatch {
+    pub bot_target: Option<crate::automation::bot_target::Target>,
     pub name: Option<String>,
     pub project: Option<String>,
     pub project_id: Option<i32>,
@@ -81,7 +86,8 @@ pub(crate) struct ScheduledTaskPatch {
 
 impl ScheduledTaskPatch {
     pub(crate) fn is_empty(&self) -> bool {
-        self.name.is_none()
+        self.bot_target.is_none()
+            && self.name.is_none()
             && self.project.is_none()
             && self.project_id.is_none()
             && self.prompt.is_none()
@@ -94,6 +100,8 @@ impl ScheduledTaskPatch {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ScheduledTaskView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_target: Option<serde_json::Value>,
     pub id: i32,
     pub name: String,
     pub enabled: bool,

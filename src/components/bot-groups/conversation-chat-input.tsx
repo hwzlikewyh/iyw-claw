@@ -4,7 +4,7 @@ import { useMemo, useState, type ComponentProps } from "react"
 import { Plus } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
-import { AgentIcon } from "@/components/agent-icon"
+import { BotAvatar } from "./bot-avatar"
 import { ChatInput } from "@/components/chat/chat-input"
 import { GroupComposerContext } from "@/components/chat/composer/group-composer-context"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
@@ -97,7 +97,7 @@ function ParticipantStrip(props: ParticipantStripProps) {
               bot?.id === item.id && "bg-primary/10 text-primary"
             )}
           >
-            <AgentIcon agentType={item.agentType} className="size-3.5" />
+            <BotAvatar index={item.avatar} />
             <span className="max-w-32 truncate">@{item.name}</span>
           </button>
         )

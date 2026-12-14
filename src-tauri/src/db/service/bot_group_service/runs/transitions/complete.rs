@@ -48,6 +48,9 @@ pub async fn complete_step(
     let targets = if context.group.conversation_id.is_some() {
         super::super::super::groups::conversation::touch_parent(&txn, &context.group).await?;
         Vec::new()
+    } else if output.contains('@') && super::super::scheduled::is_scheduled(&txn, run_id).await? {
+        // 指定 Bot 的定时任务只投递给该成员，回复中引用其他人不触发接力。
+        Vec::new()
     } else {
         super::super::super::audience::for_reply(&txn, &context.group, &output).await?
     };

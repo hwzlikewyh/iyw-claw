@@ -1,6 +1,7 @@
 mod delivery;
 mod prompt;
 mod request;
+pub(crate) use request::MemberPreferences;
 mod runtime;
 pub(crate) use request::MAX_REQUEST_BYTES;
 
@@ -21,6 +22,7 @@ pub use bot_group_service::{
     BotCapabilityCeiling, BotGroupInfo, BotGroupMessageInfo, BotGroupReplyMode, BotGroupRunInfo,
     BotGroupTopicInfo, BotProfileInfo,
 };
+pub(crate) use runtime::start_targeted;
 pub use runtime::{
     bot_group_get_active_runs_core, bot_group_get_run_history_core, bot_group_start_run_core,
     bot_group_stop_run_core, run_worker,
@@ -32,6 +34,8 @@ pub struct BotProfileInput {
     pub name: String,
     pub description: String,
     pub agent_type: AgentType,
+    pub model_id: Option<String>,
+    pub avatar: Option<i32>,
     pub persona: String,
     #[serde(default = "BotCapabilityCeiling::full_access")]
     pub capabilities: BotCapabilityCeiling,
@@ -44,6 +48,8 @@ pub struct BotProfileUpdateInput {
     pub name: String,
     pub description: String,
     pub agent_type: AgentType,
+    pub model_id: Option<String>,
+    pub avatar: Option<i32>,
     pub persona: String,
     pub enabled: bool,
     pub capabilities: Option<BotCapabilityCeiling>,
@@ -53,7 +59,8 @@ pub struct BotProfileUpdateInput {
 #[serde(rename_all = "camelCase")]
 pub struct BotGroupCreateInput {
     pub name: String,
-    pub folder_id: i32,
+    pub folder_id: Option<i32>,
+    pub folder_path: Option<String>,
     pub bot_ids: Vec<i32>,
     pub reply_mode: BotGroupReplyMode,
     pub selected_bot_id: Option<i32>,
@@ -122,6 +129,7 @@ pub async fn create_bot_profile_core(
         input.description,
         input.agent_type,
         input.persona,
+        (input.model_id, input.avatar),
         input.capabilities,
     )
     .await
@@ -142,6 +150,7 @@ pub async fn update_bot_profile_core(
         input.description,
         input.agent_type,
         input.persona,
+        (input.model_id, input.avatar),
         input.enabled,
         input.capabilities,
     )
@@ -181,7 +190,7 @@ pub async fn create_bot_group_core(
     let group = bot_group_service::create_group(
         &db.conn,
         input.name,
-        input.folder_id,
+        (input.folder_id, input.folder_path),
         input.bot_ids,
         input.reply_mode,
         input.selected_bot_id,

@@ -1,11 +1,41 @@
 use serde_json::{json, Value};
 
-use crate::db::entities::automation::TriggerKind;
+use crate::db::entities::automation::{IsolationMode, TriggerKind};
 use crate::db::entities::folder::FolderKind;
 use crate::models::agent::AgentType;
 use crate::models::{AutomationConfig, AutomationDraft, AutomationInfo, FolderDetail};
 
-use super::types::{ScheduledTaskPatch, ScheduledTaskView};
+use super::types::{CreateInput, ScheduledTaskPatch, ScheduledTaskView};
+
+pub(super) fn create_draft(
+    input: CreateInput,
+    caller_agent_type: Option<String>,
+    folder_id: Option<i32>,
+) -> Result<AutomationDraft, String> {
+    require_text(&input.name, "name")?;
+    require_text(&input.prompt, "prompt")?;
+    require_text(&input.cron, "cron")?;
+    let raw_agent = input.agent_type.or(caller_agent_type).ok_or(
+        "agent_type is required when the current Agent identity is unavailable".to_string(),
+    )?;
+    let mut config = prompt_config(input.prompt)?;
+    if let Some(target) = input.bot_target {
+        config["bot_target"] = json!(target);
+    }
+    Ok(AutomationDraft {
+        name: input.name,
+        enabled: input.enabled,
+        trigger_kind: TriggerKind::Schedule,
+        cron: Some(input.cron),
+        timezone: input.timezone,
+        agent_type: normalize_agent_type(&raw_agent)?,
+        root_folder_id: folder_id,
+        isolation: IsolationMode::SharedInRoot,
+        branch: None,
+        is_remote_branch: false,
+        config,
+    })
+}
 
 pub(super) fn merge_patch(
     folders: &[FolderDetail],
@@ -17,10 +47,29 @@ pub(super) fn merge_patch(
     let selected_project =
         resolve_project_selection(folders, patch.project.as_deref(), patch.project_id)?;
     let root_folder_id = selected_project.or(current.root_folder_id);
-    let config = match patch.prompt {
+    if (patch.bot_target.is_some() || current.config.get("bot_target").is_some())
+        && (project_changed || patch.agent_type.is_some())
+    {
+        return Err("A Bot target already selects the workspace and agent".into());
+    }
+    let mut config = match patch.prompt {
+        Some(prompt) if current.config.is_object() => {
+            let mut config = current.config.clone();
+            let updated = prompt_config(prompt)?;
+            for key in ["display_text", "prompt_blocks"] {
+                config[key] = updated[key].clone();
+            }
+            config
+        }
         Some(prompt) => prompt_config(prompt)?,
         None => current.config.clone(),
     };
+    if let Some(target) = patch.bot_target {
+        if !config.is_object() {
+            return Err("Invalid automation config".into());
+        }
+        config["bot_target"] = json!(target);
+    }
     Ok(AutomationDraft {
         name: patch.name.unwrap_or_else(|| current.name.clone()),
         enabled: patch.enabled.unwrap_or(current.enabled),
@@ -113,6 +162,7 @@ pub(super) fn task_view(task: AutomationInfo, folders: &[FolderDetail]) -> Sched
         .map(prompt_text)
         .unwrap_or_default();
     ScheduledTaskView {
+        bot_target: task.config.get("bot_target").cloned(),
         id: task.id,
         name: task.name,
         enabled: task.enabled,

@@ -33,6 +33,8 @@ export interface ReferenceMeta {
    * conversation glyph regardless.
    */
   agentType?: AgentType
+  /** Bot 提及在候选列表与输入框中共用的头像。 */
+  botAvatar?: number
   /** agent: whether the agent is currently available. */
   available?: boolean
   /** session: conversation status snapshot (not rendered — the inline badge has no status dot). */

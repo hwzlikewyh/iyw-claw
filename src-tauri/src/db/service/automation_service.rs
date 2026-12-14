@@ -72,6 +72,8 @@ fn to_info(mut m: automation::Model) -> AutomationInfo {
 pub(super) fn run_to_info(m: automation_run::Model) -> AutomationRunInfo {
     AutomationRunInfo {
         id: m.id,
+        bot_target: m.bot_target.and_then(|value| serde_json::from_str(&value).ok()),
+        bot_group_run_id: m.bot_group_run_id,
         automation_id: m.automation_id,
         status: m.status,
         trigger: m.trigger,
@@ -307,8 +309,11 @@ pub async fn create(
     conn: &DatabaseConnection,
     draft: AutomationDraft,
 ) -> Result<AutomationInfo, DbError> {
-    let draft = normalize_draft(draft);
+    let mut draft = normalize_draft(draft);
     validate_draft(&draft)?;
+    crate::automation::bot_target::bind(conn, &mut draft)
+        .await
+        .map_err(DbError::Validation)?;
     super::automation_notification_service::validate_channel(conn, &draft.config).await?;
     let now = Utc::now();
     let next_run_at = next_run_for(&draft, now)?;
@@ -345,8 +350,11 @@ pub async fn update(
     id: i32,
     draft: AutomationDraft,
 ) -> Result<AutomationInfo, DbError> {
-    let draft = normalize_draft(draft);
+    let mut draft = normalize_draft(draft);
     validate_draft(&draft)?;
+    crate::automation::bot_target::bind(conn, &mut draft)
+        .await
+        .map_err(DbError::Validation)?;
     super::automation_notification_service::validate_channel(conn, &draft.config).await?;
     let row = find_active(conn, id).await?;
     let now = Utc::now();
@@ -403,6 +411,13 @@ pub async fn set_enabled(
     let row = find_active(conn, id).await?;
     let now = Utc::now();
     let next_run_at = if enabled && row.trigger_kind == TriggerKind::Schedule {
+        let config: serde_json::Value = serde_json::from_str(&row.config)
+            .map_err(|_| DbError::Validation("Invalid automation config".into()))?;
+        if let Some(target) = config.get("bot_target") {
+            crate::automation::bot_target::resolve(conn, target)
+                .await
+                .map_err(DbError::Validation)?;
+        }
         compute_next_run(row.cron.as_deref().unwrap_or(""), &row.timezone, now)?
     } else {
         None
@@ -473,6 +488,7 @@ pub async fn start_run(
         id: NotSet,
         automation_id: Set(automation_id),
         status: Set(AutomationRunStatus::Running),
+        bot_target: Set(auto.config.get("bot_target").map(|value| value.to_string())),
         trigger: Set(launch.trigger),
         scheduled_for: Set(launch.scheduled_for),
         retry_of_run_id: Set(launch.retry_of_run_id),
@@ -660,9 +676,7 @@ pub async fn list_active_runs(
     Ok(rows.into_iter().map(run_to_info).collect())
 }
 
-/// On boot no ACP connections survive, so every still-`running` run is an
-/// interruption. Fail them (never fake success, never re-fire — the automation
-/// re-fires naturally on its next schedule). Returns how many were reconciled.
+/// 启动时结束失去连接的普通任务，群聊执行记录交由群聊工作线程恢复。
 pub async fn boot_reconcile_interrupted(conn: &DatabaseConnection) -> Result<u64, DbError> {
     crate::db::retry_sqlite_maintenance("automation.boot_reconcile_interrupted", || {
         boot_reconcile_interrupted_once(conn)
@@ -674,6 +688,10 @@ async fn boot_reconcile_interrupted_once(conn: &DatabaseConnection) -> Result<u6
     let active = list_active_runs(conn).await?;
     let mut n = 0;
     for r in active {
+        // 已交给群聊的任务由群聊工作线程恢复，沿用原执行记录，避免重发。
+        if r.bot_group_run_id.is_some() {
+            continue;
+        }
         if settle_run(
             conn,
             r.id,

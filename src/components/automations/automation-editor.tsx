@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { BotTargetPicker } from "./bot-target-picker"
 import { AgentConfigSection } from "./agent-config-section"
 import { automaticAgentMode } from "./automatic-agent-mode"
 import { ComposerInvocationsPopup } from "./composer-invocations"
@@ -28,6 +29,9 @@ export function AutomationEditor(props: AutomationEditorProps) {
     t,
     name,
     setName,
+    botTarget,
+    targetInvalid,
+    setBotTarget,
     agentType,
     setAgentType,
     setPrompt,
@@ -79,18 +83,20 @@ export function AutomationEditor(props: AutomationEditorProps) {
 
         {/* Agent pill — above the composer box, as on the new-conversation screen */}
         <div className="flex">
-          <AgentSelector
-            defaultAgentType={agentType}
-            onSelect={(a) => {
-              // Switching agents changes the option universe — reset overrides.
-              userChoseAgentRef.current = true
-              setAgentType(a)
-              setConfigValues({})
-            }}
-            // A system substitution (saved agent unavailable) updates the type but
-            // must NOT be treated as a user choice that wipes the saved config.
-            onFallback={setAgentType}
-          />
+          {!botTarget && (
+            <AgentSelector
+              defaultAgentType={agentType}
+              onSelect={(a) => {
+                // Switching agents changes the option universe — reset overrides.
+                userChoseAgentRef.current = true
+                setAgentType(a)
+                setConfigValues({})
+              }}
+              // A system substitution (saved agent unavailable) updates the type but
+              // must NOT be treated as a user choice that wipes the saved config.
+              onFallback={setAgentType}
+            />
+          )}
         </div>
 
         {/* The real conversation composer (rich text + @-mentions) plus an inline
@@ -126,25 +132,27 @@ export function AutomationEditor(props: AutomationEditorProps) {
             className="max-h-[18rem] min-h-[7.5rem]"
           />
           <div className="px-2 pb-2 pt-1">
-            <AgentConfigSection
-              snapshot={agentOptions.snapshot}
-              loading={agentOptions.loading}
-              error={agentOptions.error}
-              onReload={agentOptions.reload}
-              modeId={automaticAgentMode(agentType)?.id ?? null}
-              configValues={configValues}
-              layout="inline"
-              hideMode
-              onModeChange={() => undefined}
-              onConfigChange={(optionId, valueId) =>
-                setConfigValues((prev) => {
-                  const next = { ...prev }
-                  if (valueId === null) delete next[optionId]
-                  else next[optionId] = valueId
-                  return next
-                })
-              }
-            />
+            {!botTarget && (
+              <AgentConfigSection
+                snapshot={agentOptions.snapshot}
+                loading={agentOptions.loading}
+                error={agentOptions.error}
+                onReload={agentOptions.reload}
+                modeId={automaticAgentMode(agentType)?.id ?? null}
+                configValues={configValues}
+                layout="inline"
+                hideMode
+                onModeChange={() => undefined}
+                onConfigChange={(optionId, valueId) =>
+                  setConfigValues((prev) => {
+                    const next = { ...prev }
+                    if (valueId === null) delete next[optionId]
+                    else next[optionId] = valueId
+                    return next
+                  })
+                }
+              />
+            )}
           </div>
         </div>
 
@@ -153,39 +161,46 @@ export function AutomationEditor(props: AutomationEditorProps) {
           <h3 className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
             {t("sectionTarget")}
           </h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={folderId != null ? String(folderId) : DEFAULT_FOLDER_VALUE}
-              onValueChange={(v) =>
-                setFolderId(v === DEFAULT_FOLDER_VALUE ? null : Number(v))
-              }
-            >
-              <SelectTrigger size="sm" className="h-7 gap-1.5 text-xs">
-                <Folder
-                  className="size-3.5 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <SelectValue placeholder={t("folderPlaceholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={DEFAULT_FOLDER_VALUE}>
-                  {t("folderDefault")}
-                </SelectItem>
-                {folders.map((f) => (
-                  <SelectItem key={f.id} value={String(f.id)}>
-                    {f.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {/* Explain whether this task receives a managed folder or shares an
+          <BotTargetPicker value={botTarget} change={setBotTarget} />
+          {!botTarget && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={
+                    folderId != null ? String(folderId) : DEFAULT_FOLDER_VALUE
+                  }
+                  onValueChange={(v) =>
+                    setFolderId(v === DEFAULT_FOLDER_VALUE ? null : Number(v))
+                  }
+                >
+                  <SelectTrigger size="sm" className="h-7 gap-1.5 text-xs">
+                    <Folder
+                      className="size-3.5 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <SelectValue placeholder={t("folderPlaceholder")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={DEFAULT_FOLDER_VALUE}>
+                      {t("folderDefault")}
+                    </SelectItem>
+                    {folders.map((f) => (
+                      <SelectItem key={f.id} value={String(f.id)}>
+                        {f.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {/* Explain whether this task receives a managed folder or shares an
             explicit workspace's working tree. */}
-          <p className="text-xs text-muted-foreground">
-            {folderId == null
-              ? t("folderDefaultHint")
-              : t("isolationSharedCaveat")}
-          </p>
+              <p className="text-xs text-muted-foreground">
+                {folderId == null
+                  ? t("folderDefaultHint")
+                  : t("isolationSharedCaveat")}
+              </p>
+            </>
+          )}
         </div>
       </section>
       <section className="flex min-w-0 flex-col gap-5">
@@ -227,7 +242,9 @@ export function AutomationEditor(props: AutomationEditorProps) {
         <Button
           type="button"
           onClick={submit}
-          disabled={saving || folderPathResolving}
+          disabled={
+            saving || targetInvalid || (!botTarget && folderPathResolving)
+          }
         >
           {t("save")}
         </Button>

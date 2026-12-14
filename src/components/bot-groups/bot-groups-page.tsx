@@ -64,6 +64,7 @@ interface TopicProps {
 }
 
 function Topic({ workspace, group, topic }: TopicProps) {
+  const t = useTranslations("BotGroups")
   const runner = useBotGroupRunner(topic.id)
   const [mention, setMention] = useState<{
     text: string
@@ -82,7 +83,12 @@ function Topic({ workspace, group, topic }: TopicProps) {
         <BotGroupRunPanel
           runs={runner.activeRuns}
           snapshots={runner.snapshots}
-          error={runner.error}
+          error={
+            runner.error &&
+            /(?:group folder|workspace root) is unavailable/i.test(runner.error)
+              ? t("restoreFolder", { path: group.folderPath })
+              : runner.error
+          }
           onStop={runner.stop}
           onPermission={runner.respondPermission}
           onQuestion={runner.answerQuestion}
@@ -130,7 +136,7 @@ function TopicMessages({ runner, workspace }: TopicMessagesProps) {
       onScroll={({ currentTarget: el }) => {
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
       }}
-      className="min-h-0 flex-1 overflow-y-auto px-4 py-5"
+      className="min-h-0 flex-1 overflow-y-auto py-5"
     >
       {loading && (
         <p role="status" className="text-center text-xs text-muted-foreground">
@@ -141,14 +147,19 @@ function TopicMessages({ runner, workspace }: TopicMessagesProps) {
       <div
         role="log"
         aria-live="polite"
-        className="mx-auto flex w-full max-w-4xl flex-col gap-5"
+        className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4"
       >
         {messages.map((message) => {
           const outcome = outcomes.get(message.id)
           return (
             <div key={message.id} className="min-w-0">
               <BotGroupMessageRow
+                members={workspace.group?.members}
                 message={message}
+                avatar={
+                  workspace.bots.find((item) => item.id === message.botId)
+                    ?.avatar
+                }
                 onEditBot={(id) => {
                   const bot = workspace.bots.find((item) => item.id === id)
                   if (bot) workspace.openDialog("profile", bot)

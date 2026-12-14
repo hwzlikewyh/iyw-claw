@@ -30,6 +30,147 @@
     }
   },
   {
+    "name": "list_bot_profiles",
+    "description": "List Bots. Set includeGroups to discover group, topic and enabled member IDs for a scheduled task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "includeGroups": { "type": "boolean" }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_bot_profile",
+    "description": "Create a Bot only when requested. Use empty strings for optional description and persona. No local permissions by default.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "agentType": {
+          "type": "string",
+          "enum": [
+            "claude_code",
+            "codex",
+            "open_code",
+            "gemini",
+            "open_claw",
+            "cline",
+            "hermes",
+            "code_buddy",
+            "kimi_code",
+            "pi",
+            "grok",
+            "cursor",
+            "deepseek",
+            "custom:agoragentic-acp",
+            "custom:amp-acp",
+            "custom:auggie",
+            "custom:autohand",
+            "custom:cortex-code",
+            "custom:corust-agent",
+            "custom:crow-cli",
+            "custom:deepagents",
+            "custom:devin",
+            "custom:dimcode",
+            "custom:dirac",
+            "custom:factory-droid",
+            "custom:fast-agent",
+            "custom:github-copilot-cli",
+            "custom:glm-acp-agent",
+            "custom:goose",
+            "custom:harn",
+            "custom:junie",
+            "custom:kilo",
+            "custom:minion-code",
+            "custom:mistral-vibe",
+            "custom:nova",
+            "custom:poolside",
+            "custom:qoder",
+            "custom:qwen-code",
+            "custom:sigit",
+            "custom:stakpak",
+            "custom:vtcode"
+          ],
+          "description": "Optional executor Agent filter."
+        },
+        "description": {
+          "type": "string"
+        },
+        "persona": {
+          "type": "string"
+        },
+        "avatar": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 11
+        },
+        "modelId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "agentType",
+        "description",
+        "persona"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_bot_group",
+    "description": "Create a Bot group and its first topic on request. Select folderId from list_scheduled_task_projects and enabled botIds from list_bot_profiles.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "folderId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "botIds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "replyMode": {
+          "type": "string",
+          "enum": [
+            "all",
+            "selected",
+            "mention"
+          ]
+        },
+        "firstTopicTitle": {
+          "type": "string"
+        },
+        "selectedBotId": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "name",
+        "folderId",
+        "botIds",
+        "replyMode",
+        "firstTopicTitle"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "list_scheduled_task_projects",
     "description": "List projects that can be selected for iyw-claw scheduled tasks. Returns safe project ids and names without local paths. This is a read-only operation.",
     "inputSchema": {
@@ -119,6 +260,17 @@
       "type": "object",
       "required": ["name", "prompt", "cron"],
       "properties": {
+        "bot_target": {
+          "type": "object",
+          "description": "Use IDs from list_bot_profiles with includeGroups. The Bot uses its group workspace and model. Omit project, project_id and agent_type.",
+          "required": ["groupId", "topicId", "botId"],
+          "properties": {
+            "groupId": { "type": "integer", "minimum": 1 },
+            "topicId": { "type": "integer", "minimum": 1 },
+            "botId": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
         "name": {
           "type": "string",
           "minLength": 1,
@@ -220,6 +372,17 @@
           "type": "object",
           "minProperties": 1,
           "properties": {
+            "bot_target": {
+              "type": "object",
+              "description": "Use IDs from list_bot_profiles with includeGroups. The Bot uses its group workspace and model. Omit project, project_id and agent_type.",
+              "required": ["groupId", "topicId", "botId"],
+              "properties": {
+                "groupId": { "type": "integer", "minimum": 1 },
+                "topicId": { "type": "integer", "minimum": 1 },
+                "botId": { "type": "integer", "minimum": 1 }
+              },
+              "additionalProperties": false
+            },
             "name": { "type": "string", "minLength": 1 },
             "project": {
               "type": "string",

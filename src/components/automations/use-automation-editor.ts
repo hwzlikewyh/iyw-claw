@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
+import { useBotGroups } from "@/contexts/bot-groups-context"
+import { findBotTopic } from "./bot-target-picker"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import type { RichComposerHandle } from "@/components/chat/composer/rich-composer"
 import {
@@ -60,6 +62,16 @@ export function useAutomationEditor({
   // Mirrors the composer's plain text for live validation; the authoritative
   // value is read from the editor ref at submit (so a prefilled edit validates
   // even before the user types — defaultText applies without firing onChange).
+  const [botTarget, setBotTarget] = useState(automation?.config?.bot_target)
+  const catalog = useBotGroups()
+  const group = findBotTopic(catalog.groups, botTarget)
+  const member = group?.members.find(
+    (member) => member.bot.enabled && member.bot.id === botTarget?.botId
+  )
+  const bot = member?.bot
+  const targetInvalid = botTarget
+    ? !bot || !catalog.enabled || !!catalog.error
+    : false
   const [prompt, setPrompt] = useState(automation?.config?.display_text ?? "")
   const [folderId, setFolderId] = useState<number | null>(
     automation?.root_folder_id ?? null
@@ -86,8 +98,11 @@ export function useAutomationEditor({
   const userChoseAgentRef = useRef(false)
 
   const folderPath = useMemo(
-    () => folders.find((f) => f.id === folderId)?.path ?? null,
-    [folders, folderId]
+    () =>
+      botTarget
+        ? (member?.workspace?.path ?? group?.folderPath ?? null)
+        : (folders.find((f) => f.id === folderId)?.path ?? null),
+    [botTarget, group, member, folders, folderId]
   )
 
   // A folder is selected but its path has not resolved yet (the folder list is
@@ -125,20 +140,21 @@ export function useAutomationEditor({
 
   // The product-owned catalog feeds the config selectors and any fixed slash
   // commands. `$` Codex skills load separately from the filesystem.
-  const agentOptions = useAgentOptions(agentType, folderPath, configValues)
+  const effectiveAgent = bot?.agentType ?? agentType
+  const agentOptions = useAgentOptions(effectiveAgent, folderPath, configValues)
   const invocations = useComposerInvocations({
     editorRef,
-    agentType,
+    agentType: effectiveAgent,
     folderPath,
     availableCommands: agentOptions.snapshot?.available_commands ?? [],
   })
 
   useEffect(() => {
-    if (!agentOptions.authoritative) return
+    if (botTarget || !agentOptions.authoritative) return
     setConfigValues((current) =>
       reconcileModelConfigValues(agentOptions.snapshot, current)
     )
-  }, [agentOptions.authoritative, agentOptions.snapshot])
+  }, [agentOptions.authoritative, agentOptions.snapshot, botTarget])
 
   // Authoritative "next run" preview — same backend evaluator the scheduler
   // uses, so the previewed time can never diverge from the actual fire.
@@ -172,14 +188,43 @@ export function useAutomationEditor({
     if (!cron.trim()) return setError(t("errorCron"))
     // The Save button is disabled while the selected folder path resolves; this
     // is a race-safety net for a submit triggered during that transition.
-    if (folderPathResolving) return
+    if (targetInvalid || (!botTarget && folderPathResolving)) return
 
     const blocks: PromptInputBlock[] = editor
       ? docToPromptBlocks(editor)
       : [{ type: "text", text: displayText }]
 
+    const common = {
+      name: name.trim(),
+      enabled: automation?.enabled ?? true,
+      trigger_kind: "schedule",
+      cron: cron.trim(),
+      timezone,
+      isolation: "shared_in_root",
+      branch: null,
+      is_remote_branch: false,
+    } as const
+    const promptConfig = {
+      prompt_blocks: blocks,
+      display_text: displayText,
+      notification_channel_id: notificationChannelId,
+    }
     setSaving(true)
     try {
+      if (botTarget && bot) {
+        await onSubmit({
+          ...common,
+          agent_type: bot.agentType,
+          root_folder_id: null,
+          config: {
+            ...promptConfig,
+            bot_target: botTarget,
+            config_values: {},
+            mode_id: null,
+          },
+        })
+        return
+      }
       // Resolve the local catalog and pin exactly what the inline config bar
       // shows. An untouched selector displays the catalog's current value (no
       // "inherit" here), so persist it instead of a future default.
@@ -205,13 +250,16 @@ export function useAutomationEditor({
       const fellBackToSubstitute =
         !userChoseAgentRef.current &&
         !!automation &&
+        !automation.config?.bot_target &&
         automation.agent_type !== agentType
       const persistedAgentType = fellBackToSubstitute
         ? automation.agent_type
         : agentType
       const automaticMode = automaticAgentMode(
         persistedAgentType,
-        automation?.agent_type === persistedAgentType ? automation.config?.mode_id : null
+        automation?.agent_type === persistedAgentType
+          ? automation.config?.mode_id
+          : null
       )
       const label_snapshot = {
         agent_label: getAgentDisplayName(agentType),
@@ -221,25 +269,12 @@ export function useAutomationEditor({
       }
 
       const draft: AutomationDraft = {
-        name: name.trim(),
-        // Enable/disable lives on the detail header + row menu now; preserve an
-        // existing automation's state and default new ones to enabled.
-        enabled: automation?.enabled ?? true,
-        trigger_kind: "schedule",
-        cron: cron.trim(),
-        timezone,
+        ...common,
         agent_type: persistedAgentType,
         root_folder_id: folderId,
-        isolation: "shared_in_root",
-        branch: null,
-        is_remote_branch: false,
         config: fellBackToSubstitute
           ? {
-              // Preserve the original agent's saved config verbatim; only the
-              // user-editable prompt is refreshed.
-              prompt_blocks: blocks,
-              notification_channel_id: notificationChannelId,
-              display_text: displayText,
+              ...promptConfig,
               mode_id: automaticMode?.id ?? null,
               config_values: automation.config?.config_values ?? {},
               label_snapshot: {
@@ -248,9 +283,7 @@ export function useAutomationEditor({
               },
             }
           : {
-              prompt_blocks: blocks,
-              notification_channel_id: notificationChannelId,
-              display_text: displayText,
+              ...promptConfig,
               mode_id: automaticMode?.id ?? null,
               config_values,
               label_snapshot,
@@ -265,6 +298,9 @@ export function useAutomationEditor({
   }
 
   return {
+    botTarget,
+    targetInvalid,
+    setBotTarget,
     t,
     name,
     setName,

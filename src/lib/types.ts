@@ -417,6 +417,8 @@ export interface BotProfile {
   name: string
   description: string
   agentType: AgentType
+  modelId?: string | null
+  avatar?: number
   persona: string
   enabled: boolean
   capabilities: BotCapabilityCeiling
@@ -1348,6 +1350,7 @@ export type AutomationRunStatus =
 /** Display-only cache so the editor can render a value the live agent no longer
  *  offers (marked unavailable) instead of silently dropping it. */
 export interface AutomationLabelSnapshot {
+  bot_avatar?: number
   agent_label?: string
   mode_label?: string
   config_labels?: Record<string, string>
@@ -1359,6 +1362,7 @@ export interface AutomationLabelSnapshot {
  *  `config_values` are exactly AgentDelegationDefaults; the model rides inside
  *  `config_values["model"]`, never as its own field. */
 export interface AutomationConfig {
+  bot_target?: { groupId: number; topicId: number; botId: number }
   notification_channel_id?: number | null
   prompt_blocks: PromptInputBlock[]
   display_text: string
@@ -1392,6 +1396,7 @@ export interface Automation {
 }
 
 export interface AutomationRun {
+  bot_target?: AutomationConfig["bot_target"] | null
   retry_of_run_id: number | null
   retry_run_id: number | null
   notification_channel_id: number | null

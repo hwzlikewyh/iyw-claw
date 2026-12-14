@@ -18,14 +18,32 @@ pub async fn list_profiles(conn: &DatabaseConnection) -> Result<Vec<BotProfileIn
     rows.into_iter().map(profile_info).collect()
 }
 
+const AVATAR_COUNT: i32 = 12;
+
+fn validate_preferences(
+    (model, avatar): (Option<String>, Option<i32>),
+) -> Result<(Option<String>, Option<i32>), DbError> {
+    let model = model.map(|id| id.trim().to_owned());
+    if model
+        .as_ref()
+        .is_some_and(|id| id.len() > 256 || id.chars().any(char::is_control))
+        || avatar.is_some_and(|index| !(0..AVATAR_COUNT).contains(&index))
+    {
+        return Err(DbError::Validation("Invalid Bot model or avatar".into()));
+    }
+    Ok((model, avatar))
+}
+
 pub async fn create_profile(
     conn: &DatabaseConnection,
     name: String,
     description: String,
     agent_type: AgentType,
     persona: String,
+    preferences: (Option<String>, Option<i32>),
     capabilities: BotCapabilityCeiling,
 ) -> Result<BotProfileInfo, DbError> {
+    let (model_id, avatar) = validate_preferences(preferences)?;
     let (name, description, persona) = validate_profile(name, description, persona)?;
     let now = Utc::now();
     let row = profile::ActiveModel {
@@ -33,6 +51,10 @@ pub async fn create_profile(
         name: Set(name),
         description: Set(description),
         agent_type: Set(agent_type.as_wire().into_owned()),
+        model_id: Set(model_id.filter(|id| !id.is_empty())),
+        avatar: Set(
+            avatar.unwrap_or_else(|| i32::from(uuid::Uuid::new_v4().as_bytes()[0]) % AVATAR_COUNT)
+        ),
         persona: Set(persona),
         enabled: Set(true),
         allow_host_read: Set(capabilities.host_read),
@@ -54,9 +76,11 @@ pub async fn update_profile(
     description: String,
     agent_type: AgentType,
     persona: String,
+    preferences: (Option<String>, Option<i32>),
     enabled: bool,
     capabilities: Option<BotCapabilityCeiling>,
 ) -> Result<BotProfileInfo, DbError> {
+    let (model_id, avatar) = validate_preferences(preferences)?;
     let (name, description, persona) = validate_profile(name, description, persona)?;
     let txn = crate::db::begin_sqlite_write(conn).await?;
     if !enabled {
@@ -76,7 +100,8 @@ pub async fn update_profile(
         .await?
         .ok_or_else(|| DbError::NotFound(format!("Bot profile {id}")))?;
     let agent_wire = agent_type.as_wire();
-    if row.agent_type != agent_wire.as_ref() {
+    let agent_changed = row.agent_type != agent_wire.as_ref();
+    if agent_changed {
         let session_count = member_session::Entity::find()
             .filter(member_session::Column::BotId.eq(id))
             .count(&txn)
@@ -95,6 +120,14 @@ pub async fn update_profile(
     active.name = Set(name);
     active.description = Set(description);
     active.agent_type = Set(agent_wire.into_owned());
+    if let Some(id) = model_id {
+        active.model_id = Set((!id.is_empty()).then_some(id));
+    } else if agent_changed {
+        active.model_id = Set(None);
+    }
+    if let Some(index) = avatar {
+        active.avatar = Set(index);
+    }
     active.persona = Set(persona);
     active.enabled = Set(enabled);
     active.allow_host_read = Set(capabilities.host_read);
@@ -118,6 +151,8 @@ pub(super) fn profile_info(row: profile::Model) -> Result<BotProfileInfo, DbErro
         name: row.name,
         description: row.description,
         agent_type,
+        model_id: row.model_id,
+        avatar: row.avatar,
         persona: row.persona,
         enabled: row.enabled,
         capabilities,
