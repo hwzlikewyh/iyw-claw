@@ -11,7 +11,7 @@ build = "build.rs"
 edition = "2024"
 license = "Apache-2.0"
 name = "codex-windows-sandbox"
-version = "0.174.0"
+version = "0.177.4"
 
 [lib]
 name = "codex_windows_sandbox"
@@ -23,7 +23,7 @@ bundled-host = []
 
 [dependencies.codex-utils-process]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.anyhow]
 version = "1.0"
@@ -38,15 +38,15 @@ features = [ "clock", "std",]
 
 [dependencies.codex-utils-pty]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-string]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.dunce]
 version = "1.0"
@@ -80,7 +80,7 @@ features = [ "Win32_Foundation", "Win32_NetworkManagement_WindowsFirewall", "Win
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.rand]
 default-features = false
@@ -96,4 +96,4 @@ features = [ "Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_Securi
 
 [target."cfg(windows)".dependencies.codex-otel]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"

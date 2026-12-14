@@ -46,25 +46,34 @@ pub(super) async fn dispatch(
     mut reply: Reply,
 ) {
     let current = state.read().await;
-    let interrupt = interrupt && current.turn_in_flight && current.turn_generation == generation;
-    drop(current);
+    if reply.is_closed() {
+        return;
+    }
+    let interrupt = interrupt
+        && current.turn_in_flight
+        && !current.turn_completion_pending
+        && current.turn_generation == generation;
     let params = json!({ "sessionId": session, "interrupt": interrupt });
+    let message = match UntypedMessage::new("_iyw/input_boundary", params) {
+        Ok(message) => message,
+        Err(error) => {
+            let _ = reply.send(Err(AcpError::protocol(error.to_string())));
+            return;
+        }
+    };
+    // 在当前代内按命令顺序投递，只有等待回执放到后台，避免中断误投给后一轮。
+    let request = connection.send_request_to(Agent, message);
+    drop(current);
     tokio::spawn(async move {
-        let result = tokio::select! {
+        let response = tokio::select! {
             _ = reply.closed() => return,
-            result = request(&connection, params) => result,
+            result = request.block_task() => result,
         };
-        let _ = reply.send(result);
+        let _ = reply.send(parse_receipt(response));
     });
 }
 
-async fn request(connection: &ConnectionTo<Agent>, params: Value) -> Result<bool, AcpError> {
-    let message = UntypedMessage::new("_iyw/input_boundary", params)
-        .map_err(|e| AcpError::protocol(e.to_string()))?;
-    let response: Result<Value, _> = connection
-        .send_request_to(Agent, message)
-        .block_task()
-        .await;
+fn parse_receipt(response: Result<Value, sacp::Error>) -> Result<bool, AcpError> {
     match response {
         Ok(value) if value["ready"] == true => Ok(true),
         Ok(value) if value["supported"] == false => Ok(false),
@@ -121,6 +130,9 @@ impl NativeBoundary {
                 .await
             {
                 Ok(receipt) => self.state = Some((generation, interrupt, receipt)),
+                Err(AcpError::ConnectionNotFound(_) | AcpError::ProcessExited) => {
+                    return BoundaryResult::Changed;
+                }
                 Err(e) => return BoundaryResult::Failed(e),
             }
         }
@@ -139,6 +151,8 @@ impl NativeBoundary {
                 self.unsupported = true;
                 BoundaryResult::Unsupported
             }
+            // 此时只发出了回合边界查询，用户输入尚未派发。让队列复查连接归属。
+            Err(AcpError::ProcessExited) => BoundaryResult::Changed,
             Err(e) => BoundaryResult::Failed(e),
         }
     }

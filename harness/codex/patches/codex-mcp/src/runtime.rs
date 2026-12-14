@@ -515,6 +515,12 @@ impl McpRuntime {
             .catalog_publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.ema_auth.get().is_some() {
+            self.current
+                .load()
+                .connections
+                .revoke_retired_ema(&connections);
+        }
         self.current.store(Arc::new(PublishedMcpRuntime {
             connections,
             config: Some(config),
@@ -1323,9 +1329,23 @@ impl McpRuntimeContext {
         server_name: &str,
         config: &codex_config::McpServerConfig,
     ) -> Result<Option<Arc<Environment>>, String> {
-        // Resolve `"local"` through the shared registry when available. Local
-        // HTTP is the one current exception: it can use the ambient HTTP client
-        // even when no local Environment is configured.
+        // Ambient HTTP and dynamically attached executors do not grant permission
+        // to run a headers helper on the host.
+        if config.is_local_environment()
+            && matches!(
+                config.transport,
+                codex_config::McpServerTransportConfig::StreamableHttp {
+                    http_headers_helper: Some(_),
+                    ..
+                }
+            )
+            && !self.environment_manager.has_local_runtime()
+        {
+            return Err(format!(
+                "HTTP headers helper for MCP server `{server_name}` requires a local runtime"
+            ));
+        }
+
         if let Some(environment) = self
             .ready_environments
             .get(&config.environment_id)
@@ -1338,6 +1358,7 @@ impl McpRuntimeContext {
             return Ok(Some(environment));
         }
 
+        // HTTP can use the ambient client without a registered local executor.
         if config.is_local_environment() {
             return match config.transport {
                 codex_config::McpServerTransportConfig::Stdio { .. } => Err(format!(

@@ -1,5 +1,8 @@
+use crate::outgoing_message::ClientRequestResult;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::ConnectionRequestId;
+use crate::outgoing_message::ThreadScopedOutgoingMessageSender;
+use crate::thread_status::ThreadWatchActiveGuard;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadGoal;
 use codex_app_server_protocol::ThreadHistoryBuilder;
@@ -330,6 +333,29 @@ impl ThreadState {
         self.last_thread_settings = Some(thread_settings);
         changed
     }
+}
+
+pub(crate) async fn finish_prompt(
+    outgoing: &ThreadScopedOutgoingMessageSender,
+    withdrawn: impl Future<Output = ()>,
+    request_id: RequestId,
+    receiver: oneshot::Receiver<ClientRequestResult>,
+    thread_state: &Arc<Mutex<ThreadState>>,
+    guard: ThreadWatchActiveGuard,
+) -> Option<Result<ClientRequestResult, oneshot::error::RecvError>> {
+    let result = tokio::select! {
+        biased;
+        () = withdrawn => {
+            // Retire replay even if the listener went away. A client response
+            // already removes the callback before it reaches the receiver.
+            outgoing.withdraw_prompt(&request_id).await;
+            None
+        }
+        result = receiver => Some(result),
+    };
+    resolve_server_request_on_thread_listener(thread_state, request_id).await;
+    drop(guard);
+    result
 }
 
 pub(crate) async fn resolve_server_request_on_thread_listener(

@@ -552,9 +552,8 @@ pub struct SessionState {
     pub turn_generation: i64,
     /// Bounded, content-free shadow telemetry for the active turn.
     pub(crate) context_plan_receipt: Option<crate::context_governor::ContextPlanReceiptSeed>,
-    /// True after `TurnComplete` applies until the lifecycle worker finishes
-    /// ordered DB settlement for that generation. New prompts wait so an old
-    /// `PendingReview` write cannot land after the next turn's `InProgress`.
+    /// 星河手动停止时从取消请求入队开始，其他情况从 TurnComplete 开始。
+    /// 等旧请求退出且该代的持久化结算完成后，再允许提交或追加新消息。
     pub turn_completion_pending: bool,
     /// Wakes the durable input worker on turn/tool/input lifecycle changes.
     pub(crate) agent_input_notify: Arc<tokio::sync::Notify>,
@@ -625,7 +624,8 @@ impl SessionState {
 
     pub fn mark_launch_finalized(&mut self) {
         self.launch_finalized = true;
-        self.launch_ready.notify_one();
+        // 直接发送和持久队列可能同时等待；两者均在读锁内注册等待。
+        self.launch_ready.notify_waiters();
     }
 
     pub(crate) fn mark_user_context_already_present(&mut self) {

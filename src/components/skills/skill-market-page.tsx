@@ -12,6 +12,7 @@ import {
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { cn } from "@/lib/utils"
 import { CapabilityCatalogView } from "./market/capability-catalog-view"
+import { MarketConversationReferenceProvider } from "./market/market-conversation-reference"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -48,16 +49,18 @@ export function SkillMarketPage(props: MarketProps = {}) {
     []
   )
   return (
-    <SkillMarketContent
-      {...props}
-      key={JSON.stringify([
-        profile?.user_id,
-        profile?.org_code,
-        profile?.workspace_pending,
-        status,
-        transportRevision,
-      ])}
-    />
+    <MarketConversationReferenceProvider>
+      <SkillMarketContent
+        {...props}
+        key={JSON.stringify([
+          profile?.user_id,
+          profile?.org_code,
+          profile?.workspace_pending,
+          status,
+          transportRevision,
+        ])}
+      />
+    </MarketConversationReferenceProvider>
   )
 }
 

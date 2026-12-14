@@ -1,6 +1,6 @@
 [package]
 name = "codex-app-server-protocol"
-version = "0.174.0"
+version = "0.177.4"
 edition = "2024"
 license = "Apache-2.0"
 autobins = false
@@ -20,54 +20,54 @@ version = "0.22.1"
 
 [dependencies.codex-experimental-api-macros]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-app-server-protocol-noop-macros]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-extension-items]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-history]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-rollout]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-secrets]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-shell-command]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-path-uri]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.codex-utils-redacted-string]
 git = "https://github.com/openai/codex.git"
-rev = "2d42293d1d32079068f1e4ed8aa70fdbf146ec01"
+rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
 
 [dependencies.serde]
 version = "1"
 features = [ "rc", "derive",]
 
 [dependencies.serde_json]
-version = "1"
+version = "1.0.157"
 
 [dependencies.serde_with]
 version = "3.17"

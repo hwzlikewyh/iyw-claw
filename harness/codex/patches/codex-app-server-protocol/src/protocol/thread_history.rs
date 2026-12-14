@@ -71,13 +71,6 @@ use std::collections::HashMap;
 use tracing::warn;
 use uuid::Uuid;
 
-
-
-
-
-
-
-
 /// Convert persisted [`RolloutItem`] entries into a sequence of [`Turn`] values.
 ///
 /// When available, this uses `TurnContext.turn_id` as the canonical turn id so
@@ -143,6 +136,8 @@ pub struct ThreadHistoryItemChange {
 pub struct ThreadHistoryTurnMetadata {
     pub turn_id: String,
     pub root_turn_id: Option<String>,
+    /// Opaque identifier supplied by the caller when starting this turn.
+    pub client_turn_id: Option<String>,
     pub status: TurnStatus,
     pub error: Option<TurnError>,
     pub started_at: Option<i64>,
@@ -171,6 +166,7 @@ impl From<ThreadHistoryTurnMetadata> for Turn {
     fn from(value: ThreadHistoryTurnMetadata) -> Self {
         Self {
             id: value.turn_id,
+            client_turn_id: value.client_turn_id,
             root_turn_id: value.root_turn_id,
             items: Vec::new(),
             items_view: TurnItemsView::NotLoaded,
@@ -188,6 +184,7 @@ impl ThreadHistoryTurnMetadata {
         Self {
             turn_id: turn.id.clone(),
             root_turn_id: turn.root_turn_id.clone(),
+            client_turn_id: turn.client_turn_id.clone(),
             status: turn.status.clone(),
             error: turn.error.clone(),
             started_at: turn.started_at,
@@ -1259,6 +1256,21 @@ impl ThreadHistoryBuilder {
         &mut self,
         payload: &codex_protocol::protocol::CollabWaitingEndEvent,
     ) {
+        // The compatibility event can omit rejected targets from the completed wait.
+        if let Some(turn) = &mut self.current_turn
+            && let Some(index) = turn.item_index.position(&turn.items, &payload.call_id)
+            && matches!(
+                &turn.items[index],
+                ThreadItemPayload::CollabAgentToolCall {
+                    tool: CollabAgentTool::Wait,
+                    status: CollabAgentToolCallStatus::Completed
+                        | CollabAgentToolCallStatus::Failed,
+                    ..
+                }
+            )
+        {
+            return;
+        }
         let status = if payload
             .statuses
             .values()
@@ -1504,6 +1516,7 @@ impl ThreadHistoryBuilder {
             .with_started_at(payload.started_at)
             .opened_explicitly();
         turn.root_turn_id = payload.root_turn_id.clone();
+        turn.client_turn_id = payload.client_turn_id.clone();
         self.record_changed_pending_turn(&turn);
         self.current_turn = Some(turn);
     }
@@ -1617,6 +1630,7 @@ impl ThreadHistoryBuilder {
             id,
             has_generated_id,
             root_turn_id: None,
+            client_turn_id: None,
             items: Vec::new(),
             item_index: TurnItemIndex::default(),
             evictable_agent_item: None,
@@ -1950,6 +1964,7 @@ struct PendingTurn {
     id: String,
     has_generated_id: bool,
     root_turn_id: Option<String>,
+    client_turn_id: Option<String>,
     items: Vec<ThreadItemPayload>,
     item_index: TurnItemIndex,
     evictable_agent_item: Option<usize>,
@@ -1999,6 +2014,7 @@ impl PendingTurn {
         let items = items_view.project_items(&self.items);
         Turn {
             id: self.id.clone(),
+            client_turn_id: self.client_turn_id.clone(),
             root_turn_id: self.root_turn_id.clone(),
             items: history_items_with_times(items, &self.item_times),
             items_view,
@@ -2015,6 +2031,7 @@ impl From<PendingTurn> for Turn {
     fn from(value: PendingTurn) -> Self {
         Self {
             id: value.id,
+            client_turn_id: value.client_turn_id,
             root_turn_id: value.root_turn_id,
             items: history_items_with_times(value.items, &value.item_times),
             items_view: TurnItemsView::Full,

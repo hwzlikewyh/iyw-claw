@@ -178,10 +178,12 @@ import {
   ATTACH_IMAGE_TO_SESSION_EVENT,
   APPEND_TEXT_TO_SESSION_EVENT,
   INSERT_REFERENCE_TO_SESSION_EVENT,
+  INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
   type AttachFileToSessionDetail,
   type AttachImageToSessionDetail,
   type AppendTextToSessionDetail,
   type InsertReferenceToSessionDetail,
+  type InsertPluginReferenceToSessionDetail,
 } from "@/lib/session-attachment-events"
 import {
   ConversationFolderBranchPicker,
@@ -3292,6 +3294,34 @@ export function MessageInput({
         handleInsertReference
       )
   }, [attachmentTabId])
+
+  useEffect(() => {
+    if (!attachmentTabId) return
+    const handleInsertPluginReference = (event: Event) => {
+      if (event.defaultPrevented) return
+      const detail = (
+        event as CustomEvent<InsertPluginReferenceToSessionDetail>
+      ).detail
+      if (detail?.tabId !== attachmentTabId || disabledRef.current) return
+      const editor = editorRef.current?.getEditor()
+      if (!editor) return
+      insertPluginReferences(editor, {
+        plugin: detail.plugin,
+        prefix: skillPrefix,
+        instruction: detail.instruction,
+      })
+      event.preventDefault()
+    }
+    window.addEventListener(
+      INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
+      handleInsertPluginReference
+    )
+    return () =>
+      window.removeEventListener(
+        INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
+        handleInsertPluginReference
+      )
+  }, [attachmentTabId, skillPrefix])
 
   useEffect(() => {
     let cancelled = false

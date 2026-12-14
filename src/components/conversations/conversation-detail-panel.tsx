@@ -859,7 +859,7 @@ const ConversationTabView = memo(function ConversationTabView({
     handleFocus: handleLifecycleFocus,
     handleSend: lifecycleSend,
     handleSetConfigOption,
-    handleCancel,
+    handleCancel: cancelCurrentTurn,
     handleRespondPermission,
   } = useConnectionLifecycle({
     contextKey: tabId,
@@ -899,7 +899,34 @@ const ConversationTabView = memo(function ConversationTabView({
   const handleFocus = useCallback(() => {
     if (!retryChatDirectory()) handleLifecycleFocus()
   }, [retryChatDirectory, handleLifecycleFocus])
-  const { status: connStatus, sessionId: connSessionId } = conn
+  const {
+    status: connStatus,
+    sessionId: connSessionId,
+    cancel: stopPrompt,
+  } = conn
+  const stoppingConnection = useRef<{ id: string } | null>(null)
+  const handleCancel = useCallback(() => {
+    const id = conn.connectionId
+    if (!id || conn.agentType !== "codex" || connStatus !== "prompting") {
+      cancelCurrentTurn()
+      return
+    }
+    // Web 下新输入可能比停止请求更早到达宿主。此时只能排到下一轮。
+    if (stoppingConnection.current?.id === id) return
+    const stop = { id }
+    stoppingConnection.current = stop
+    void stopPrompt().catch((error: unknown) => {
+      if (stoppingConnection.current !== stop) return
+      stoppingConnection.current = null
+      toast.error(toErrorMessage(error))
+    })
+  }, [
+    cancelCurrentTurn,
+    conn.agentType,
+    conn.connectionId,
+    connStatus,
+    stopPrompt,
+  ])
   const canResumeOffline = Boolean(
     dbConversationId &&
     externalId &&
@@ -1057,6 +1084,7 @@ const ConversationTabView = memo(function ConversationTabView({
       const pending = pendingPromptRecoveryRef.current
 
       if (envelope.type === "turn_complete") {
+        stoppingConnection.current = null
         // React 可将短回合的 prompting 和 connected 合并为一次渲染。
         // 结束事件必须释放本地发送门闩，即使状态边沿没有单独渲染。
         if (
@@ -1074,6 +1102,7 @@ const ConversationTabView = memo(function ConversationTabView({
         envelope.type === "status_changed" &&
         envelope.status === "disconnected"
       ) {
+        stoppingConnection.current = null
         pendingPromptRecoveryRef.current = null
         return
       }
@@ -2485,8 +2514,10 @@ const ConversationTabView = memo(function ConversationTabView({
     async (
       draft: PromptDraft,
       modeId: string | null,
-      delivery: InputDelivery
+      requestedDelivery: InputDelivery
     ) => {
+      const stopping = stoppingConnection.current?.id === conn.connectionId
+      const delivery: InputDelivery = stopping ? "queue" : requestedDelivery
       const id = `agent-input-${randomUUID()}`
       const conversationId = dbConvIdRef.current
       if (conversationId == null) {
@@ -2501,8 +2532,9 @@ const ConversationTabView = memo(function ConversationTabView({
           mode_id: modeId,
           delivery,
         }
+        // 停止超时会替换连接，按会话持久化可让新连接继续投递同一个消息 ID。
         const accepted =
-          conn.connectionId && connStatus === "prompting"
+          !stopping && conn.connectionId && connStatus === "prompting"
             ? await submitAgentInput(
                 conn.connectionId,
                 conversationId,

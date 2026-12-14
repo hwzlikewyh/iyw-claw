@@ -5,6 +5,8 @@ import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { DownloadProgress } from "./download-progress"
 import { requestAppUpdateDialog } from "@/components/layout/sidebar-update-event"
+import { MarketReferenceButton } from "./market-conversation-reference"
+import type { MarketReferenceTarget } from "./market-reference-actions"
 import {
   formatSkillBytes,
   type SkillMarketInstallSession,
@@ -87,10 +89,12 @@ export function BusyPanel({ session }: { session: SkillMarketInstallSession }) {
 
 export function InstallSuccess({
   includesConnectors,
+  referenceTarget,
   onClose,
   onOpenConnectors,
 }: {
   includesConnectors: boolean
+  referenceTarget?: MarketReferenceTarget | null
   onClose: () => void
   onOpenConnectors: () => void
 }) {
@@ -106,6 +110,9 @@ export function InstallSuccess({
             <PlugZap className="size-3.5" />
             {t("install.openConnectors")}
           </Button>
+        ) : null}
+        {referenceTarget ? (
+          <MarketReferenceButton target={referenceTarget} showLabel />
         ) : null}
         <Button size="sm" onClick={onClose}>
           {t("install.doneClose")}

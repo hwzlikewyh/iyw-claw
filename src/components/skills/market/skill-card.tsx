@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl"
 import type { SkillMarketV2Item } from "@/lib/skill-market"
 import { CapabilityCard } from "./capability-card"
 import { capabilityStatus } from "./capability-status"
+import { marketItemReferenceTarget } from "./market-conversation-reference"
 
 export function marketCardClass(selected: boolean): string {
   return (
@@ -37,6 +38,9 @@ export function SkillCard({
       version={item.installedVersion || item.currentVersion.version}
       icon={item.iconUrl}
       installed={item.installedVersion != null}
+      referenceTarget={
+        item.installedVersion != null ? marketItemReferenceTarget(item) : null
+      }
       status={status ? t(`status.${status}`) : undefined}
       onOpen={() => onSelect(item)}
     />

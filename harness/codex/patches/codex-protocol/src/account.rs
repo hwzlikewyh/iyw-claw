@@ -26,6 +26,11 @@ pub enum PlanType {
     SelfServeBusinessUsageBased,
     Business,
     Ent26,
+    #[serde(rename = "hc_consumption")]
+    #[ts(rename = "hc_consumption")]
+    HcConsumption,
+    Law,
+    FinServ,
     #[serde(rename = "enterprise_cbp_automation")]
     #[ts(rename = "enterprise_cbp_automation")]
     EnterpriseCbpAutomation,
@@ -63,6 +68,21 @@ pub enum ProviderAccount {
 }
 
 impl PlanType {
+    pub fn supports_thread_usage(self) -> bool {
+        self.has_native_usd_thread_usage()
+            || matches!(
+                self,
+                Self::Business | Self::EnterpriseCbpUsageBased | Self::EnterpriseCbpAutomation
+            )
+    }
+
+    pub fn has_native_usd_thread_usage(self) -> bool {
+        matches!(
+            self,
+            Self::Ent26 | Self::HcConsumption | Self::Law | Self::FinServ
+        )
+    }
+
     pub fn is_team_like(self) -> bool {
         matches!(
             self,
@@ -75,6 +95,9 @@ impl PlanType {
             self,
             Self::Business
                 | Self::Ent26
+                | Self::HcConsumption
+                | Self::Law
+                | Self::FinServ
                 | Self::EnterpriseCbpAutomation
                 | Self::EnterpriseCbpUsageBased
         )
@@ -116,6 +139,9 @@ impl From<KnownPlan> for PlanType {
             KnownPlan::SelfServeBusinessUsageBased => Self::SelfServeBusinessUsageBased,
             KnownPlan::Business => Self::Business,
             KnownPlan::Ent26 => Self::Ent26,
+            KnownPlan::HcConsumption => Self::HcConsumption,
+            KnownPlan::Law => Self::Law,
+            KnownPlan::FinServ => Self::FinServ,
             KnownPlan::EnterpriseCbpAutomation => Self::EnterpriseCbpAutomation,
             KnownPlan::EnterpriseCbpUsageBased => Self::EnterpriseCbpUsageBased,
             KnownPlan::Enterprise => Self::Enterprise,

@@ -197,16 +197,16 @@ fn parse_completed(
                                 kind: HookOutputEntryKind::Error,
                                 text: invalid_block_reason,
                             });
-                        } else if parsed.should_block {
-                            status = HookRunStatus::Blocked;
-                            should_stop = true;
-                            stop_reason = parsed.reason.clone();
-                            if let Some(reason) = parsed.reason {
-                                entries.push(HookOutputEntry {
-                                    kind: HookOutputEntryKind::Feedback,
-                                    text: reason,
-                                });
+                        } else if let Some(reason) = parsed.reason {
+                            if parsed.should_block {
+                                status = HookRunStatus::Blocked;
+                                should_stop = true;
+                                stop_reason = Some(reason.clone());
                             }
+                            entries.push(HookOutputEntry {
+                                kind: HookOutputEntryKind::Feedback,
+                                text: reason,
+                            });
                         }
                     }
                 } else if output_parser::looks_like_json(&run_result.stdout) {

@@ -4,6 +4,8 @@ import { ArrowRight, Check } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { MarketItemIcon } from "./market-item-icon"
+import { MarketReferenceButton } from "./market-conversation-reference"
+import type { MarketReferenceTarget } from "./market-reference-actions"
 
 export const CAPABILITY_GRID_CLASS =
   "grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-3"
@@ -18,6 +20,7 @@ export interface CapabilityCardProps {
   version: string | null
   icon?: string | null
   installed: boolean
+  referenceTarget?: MarketReferenceTarget | null
   status?: string
   onOpen: () => void
 }
@@ -81,15 +84,20 @@ function CardFooter(props: CapabilityCardProps) {
           })}
         </span>
       </span>
-      <Button
-        variant="outline"
-        size="sm"
-        className="min-h-8 shrink-0 rounded-md px-2 text-xs max-sm:min-h-11"
-        onClick={props.onOpen}
-      >
-        {t(props.installed ? "manage" : "details")}
-        <ArrowRight className="size-3.5" />
-      </Button>
+      <div className="flex shrink-0 items-center gap-1">
+        {props.installed && props.referenceTarget ? (
+          <MarketReferenceButton target={props.referenceTarget} />
+        ) : null}
+        <Button
+          variant="outline"
+          size="sm"
+          className="min-h-8 shrink-0 rounded-md px-2 text-xs max-sm:min-h-11"
+          onClick={props.onOpen}
+        >
+          {t(props.installed ? "manage" : "details")}
+          <ArrowRight className="size-3.5" />
+        </Button>
+      </div>
     </footer>
   )
 }

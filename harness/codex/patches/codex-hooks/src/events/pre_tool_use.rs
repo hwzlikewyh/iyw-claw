@@ -30,13 +30,16 @@ pub struct PreToolUseRequest {
     /// Local tool cwd for hook stdin. Remote commands leave this unset to retain
     /// the host cwd. The hook process still runs in `cwd`.
     pub tool_cwd: Option<PathUri>,
+    pub tool_target_is_remote: Option<bool>,
     pub transcript_path: Option<PathBuf>,
     pub model: String,
     pub permission_mode: String,
     pub tool_name: String,
     pub matcher_aliases: Vec<String>,
     pub tool_use_id: String,
+    pub parent_tool_use_id: Option<String>,
     pub tool_input: Value,
+    pub review_only: bool,
 }
 
 #[derive(Debug)]
@@ -56,33 +59,39 @@ struct PreToolUseHandlerData {
     updated_input: Option<Value>,
 }
 
+fn select_handlers<'a>(
+    handlers: &'a [ConfiguredHandler],
+    request: &PreToolUseRequest,
+) -> Vec<&'a ConfiguredHandler> {
+    let matcher_inputs = common::matcher_inputs(&request.tool_name, &request.matcher_aliases);
+    dispatcher::matching_handlers(handlers, HookEventName::PreToolUse, &matcher_inputs)
+        .filter(|handler| !request.review_only || handler.can_apply_control_effects())
+        .collect()
+}
+
 pub(crate) fn preview(
     handlers: &[ConfiguredHandler],
     request: &PreToolUseRequest,
 ) -> Vec<HookRunSummary> {
-    let matcher_inputs = common::matcher_inputs(&request.tool_name, &request.matcher_aliases);
-    dispatcher::select_handlers_for_matcher_inputs(
-        handlers,
-        HookEventName::PreToolUse,
-        &matcher_inputs,
-    )
-    .into_iter()
-    .map(|handler| {
-        common::hook_run_for_tool_use(dispatcher::running_summary(&handler), &request.tool_use_id)
-    })
-    .collect()
+    select_handlers(handlers, request)
+        .into_iter()
+        .map(|handler| {
+            common::hook_run_for_tool_use(
+                dispatcher::running_summary(handler),
+                &request.tool_use_id,
+            )
+        })
+        .collect()
 }
 
 pub(crate) async fn run(
     engine: &ClaudeHooksEngine,
     request: PreToolUseRequest,
 ) -> PreToolUseOutcome {
-    let matcher_inputs = common::matcher_inputs(&request.tool_name, &request.matcher_aliases);
-    let matched = dispatcher::select_handlers_for_matcher_inputs(
-        &engine.handlers,
-        HookEventName::PreToolUse,
-        &matcher_inputs,
-    );
+    let matched: Vec<_> = select_handlers(&engine.handlers, &request)
+        .into_iter()
+        .cloned()
+        .collect();
     if matched.is_empty() {
         return PreToolUseOutcome {
             hook_events: Vec::new(),
@@ -187,12 +196,19 @@ fn command_input(request: &PreToolUseRequest) -> Result<Value, serde_json::Error
         agent_type: subagent.agent_type,
         transcript_path: crate::schema::NullableString::from_path(request.transcript_path.clone()),
         cwd: common::command_input_cwd(request.cwd.as_ref(), request.tool_cwd.as_ref()),
+        tool_target_is_remote: request.tool_target_is_remote,
         hook_event_name: "PreToolUse".to_string(),
         model: request.model.clone(),
         permission_mode: request.permission_mode.clone(),
         tool_name: request.tool_name.clone(),
         tool_input: request.tool_input.clone(),
         tool_use_id: request.tool_use_id.clone(),
+        parent_tool_use_id: request.parent_tool_use_id.clone(),
+        workspace_cwd: request
+            .parent_tool_use_id
+            .as_ref()
+            .map(|_| request.cwd.display().to_string()),
+        review_only: request.review_only,
     })
 }
 

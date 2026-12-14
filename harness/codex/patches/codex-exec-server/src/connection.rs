@@ -283,6 +283,14 @@ impl JsonRpcConnection {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
+        Self::from_stdio_with_disconnect(reader, writer, connection_label).0
+    }
+
+    pub(crate) fn from_stdio_with_disconnect(
+        reader: impl AsyncRead + Unpin + Send + 'static,
+        writer: impl AsyncWrite + Unpin + Send + 'static,
+        connection_label: String,
+    ) -> (Self, watch::Sender<bool>) {
         Self::from_stdio_with_max_message_len(
             reader,
             writer,
@@ -304,6 +312,7 @@ impl JsonRpcConnection {
             MAX_STDIO_JSONRPC_MESSAGE_LEN,
             Some(MAX_CLIENT_INBOUND_REQUEST_LEN),
         )
+        .0
     }
 
     fn from_stdio_with_max_message_len<R, W>(
@@ -312,7 +321,7 @@ impl JsonRpcConnection {
         connection_label: String,
         max_message_len: usize,
         max_inbound_request_len: Option<usize>,
-    ) -> Self
+    ) -> (Self, watch::Sender<bool>)
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
@@ -438,10 +447,13 @@ impl JsonRpcConnection {
             }
         });
 
+        let disconnect = disconnected_tx.clone();
         let writer_task = tokio::spawn(async move {
             let mut writer = BufWriter::new(writer);
             while let Some(message) = outgoing_rx.recv().await {
                 if let Err(err) = write_jsonrpc_line_message(&mut writer, &message).await {
+                    // Unblock response senders before enqueueing disconnect on a full input queue.
+                    outgoing_rx.close();
                     send_disconnected(
                         &incoming_tx,
                         &disconnected_tx,
@@ -455,13 +467,14 @@ impl JsonRpcConnection {
             }
         });
 
-        Self {
+        let connection = Self {
             outgoing_tx,
             incoming_rx,
             disconnected_rx,
             task_handles: vec![reader_task, writer_task],
             transport: JsonRpcTransport::Plain,
-        }
+        };
+        (connection, disconnect)
     }
 
     pub(crate) fn from_websocket<T, E>(stream: T, connection_label: String) -> Self

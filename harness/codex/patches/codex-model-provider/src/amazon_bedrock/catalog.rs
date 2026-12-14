@@ -6,10 +6,12 @@ use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_1_SOL_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_1_TERRA_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_2_ASTRA_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_2_SOL_MODEL_ID;
+use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_3_ASTRA_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_ASTRA_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_LUNA_MODEL_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_GPT_6_SOL_MODEL_ID;
 use codex_models_manager::bundled_models_response;
+use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::ModelVisibility;
@@ -17,6 +19,7 @@ use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::WebSearchToolType;
 
 use super::BedrockEndpoint;
+use crate::capabilities::remove_persistent_effort;
 
 const GPT_5_BEDROCK_CONTEXT_WINDOW: i64 = 272_000;
 const GPT_5_6_SOL_OPENAI_MODEL_ID: &str = "gpt-5.6-sol";
@@ -26,6 +29,7 @@ const GPT_6_1_SOL_OPENAI_MODEL_ID: &str = "gpt-6.1-sol";
 const GPT_6_1_TERRA_OPENAI_MODEL_ID: &str = "gpt-6.1-terra";
 const GPT_6_2_ASTRA_OPENAI_MODEL_ID: &str = "gpt-6.2-astra";
 const GPT_6_2_SOL_OPENAI_MODEL_ID: &str = "gpt-6.2-sol";
+const GPT_6_3_ASTRA_OPENAI_MODEL_ID: &str = "gpt-6.3-astra";
 const GPT_6_SOL_OPENAI_MODEL_ID: &str = "gpt-6-sol";
 const GPT_6_LUNA_OPENAI_MODEL_ID: &str = "gpt-6-luna";
 const GPT_6_ASTRA_OPENAI_MODEL_ID: &str = "gpt-6-astra";
@@ -35,70 +39,78 @@ pub(crate) fn static_model_catalog() -> ModelsResponse {
     let catalog = ModelsResponse {
         models: vec![
             bedrock_model(
+                bundled_openai_model(GPT_6_3_ASTRA_OPENAI_MODEL_ID),
+                AMAZON_BEDROCK_GPT_6_3_ASTRA_MODEL_ID,
+                "GPT-6.3 Astra",
+                /*priority*/ 0,
+            ),
+            bedrock_model(
                 bundled_openai_model(GPT_6_2_SOL_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_6_2_SOL_MODEL_ID,
                 "GPT-6.2 Sol",
-                /*priority*/ 0,
+                /*priority*/ 1,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_6_2_ASTRA_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_6_2_ASTRA_MODEL_ID,
                 "GPT-6.2 Astra",
-                /*priority*/ 1,
+                /*priority*/ 2,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_6_1_TERRA_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_6_1_TERRA_MODEL_ID,
                 "GPT-6.1 Terra",
-                /*priority*/ 2,
+                /*priority*/ 3,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_6_1_SOL_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_6_1_SOL_MODEL_ID,
                 "GPT-6.1 Sol",
-                /*priority*/ 3,
+                /*priority*/ 4,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_6_ASTRA_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_6_ASTRA_MODEL_ID,
                 "GPT-6-Astra",
-                /*priority*/ 4,
+                /*priority*/ 5,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_6_SOL_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_6_SOL_MODEL_ID,
                 "GPT-6 Sol",
-                /*priority*/ 5,
+                /*priority*/ 6,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_6_LUNA_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_6_LUNA_MODEL_ID,
                 "GPT-6 Luna",
-                /*priority*/ 6,
+                /*priority*/ 7,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_5_6_SOL_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_5_6_SOL_MODEL_ID,
                 "GPT-5.6 Sol",
-                /*priority*/ 7,
+                /*priority*/ 8,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_5_6_TERRA_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_5_6_TERRA_MODEL_ID,
                 "GPT-5.6 Terra",
-                /*priority*/ 8,
+                /*priority*/ 9,
             ),
             bedrock_model(
                 bundled_openai_model(GPT_5_6_LUNA_OPENAI_MODEL_ID),
                 AMAZON_BEDROCK_GPT_5_6_LUNA_MODEL_ID,
                 "GPT-5.6 Luna",
-                /*priority*/ 9,
+                /*priority*/ 10,
             ),
+            // GPT-5.5 has no bundled tool mode. Inherit that unset value so
+            // the user's Code Mode settings determine how tools are exposed.
             gpt_5_bedrock_model(
                 GPT_5_5_OPENAI_MODEL_ID,
                 AMAZON_BEDROCK_GPT_5_5_MODEL_ID,
                 "GPT-5.5",
-                /*priority*/ 10,
+                /*priority*/ 11,
             ),
         ],
     };
@@ -113,6 +125,9 @@ pub(super) fn static_gov_model_catalog() -> ModelsResponse {
             AMAZON_BEDROCK_GPT_5_6_TERRA_MODEL_ID | AMAZON_BEDROCK_GPT_5_6_LUNA_MODEL_ID
         )
     });
+    for model in &mut catalog.models {
+        model.tool_mode = None;
+    }
     catalog
 }
 
@@ -156,6 +171,19 @@ pub(super) fn normalize_bundled_bedrock_catalog(
 pub(super) fn normalize_bedrock_catalog(mut catalog: ModelsResponse) -> ModelsResponse {
     // Custom catalogs own their tier definitions; only normalize wire compatibility here.
     for model in &mut catalog.models {
+        remove_persistent_effort(model);
+        // Configured catalogs can use the base slug or a routed Bedrock ID.
+        if matches!(
+            model.slug.as_str(),
+            GPT_6_3_ASTRA_OPENAI_MODEL_ID
+                | AMAZON_BEDROCK_GPT_6_3_ASTRA_MODEL_ID
+                | "global.openai.gpt-6.3-astra"
+                | "us.openai.gpt-6.3-astra"
+        ) {
+            model
+                .input_modalities
+                .retain(|modality| *modality != InputModality::Audio);
+        }
         // Bedrock rejects the `search_content_types` field used by multimodal search.
         model.web_search_tool_type = WebSearchToolType::Text;
     }
@@ -192,8 +220,8 @@ fn bedrock_model(
     model.visibility = ModelVisibility::List;
     model.availability_nux = None;
     model.upgrade = None;
+    // Codex omits hosted tools in Lite, including Mantle's cached web search.
     model.use_responses_lite = false;
-    model.tool_mode = None;
     model
 }
 

@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+
+use rmcp::model::Tool;
 use serde_json::{json, Value};
 
 use super::tool_identity::{
@@ -28,7 +31,16 @@ pub(super) const MEMORY_CAPABILITIES: [(&str, &str); 17] = [
     ("documents.correct", "iyw.memory.documents.correct.v1"),
 ];
 
-pub(super) fn values() -> [Value; 13] {
+pub(super) const TOOL_COUNT: usize = 13;
+
+// 只缓存编译时内置的定义。账号、会话授权和模型适配由每次 tools/list 单独投影。
+pub(super) fn tools() -> Result<&'static [Tool], &'static serde_json::Error> {
+    static TOOLS: LazyLock<Result<Vec<Tool>, serde_json::Error>> =
+        LazyLock::new(|| values().into_iter().map(serde_json::from_value).collect());
+    TOOLS.as_deref()
+}
+
+fn values() -> [Value; TOOL_COUNT] {
     [
         super::interaction_tools::embedded_tool(super::interaction_tools::ASK_TOOL),
         super::interaction_tools::html_tool(),
@@ -107,7 +119,7 @@ fn search_tool() -> Value {
     let mut tool = json!({
         "name": SEARCH_TOOL,
         "annotations": {"readOnlyHint": true, "destructiveHint": false, "openWorldHint": true},
-        "description": "Discover local host and signed-in remote capabilities. The attached remote overview and top-level tools come from the live server and refresh every 15 minutes; capability categories are not fixed. For a general capability introduction answer from the attached overview and visible local/direct tools without search, browse or schema reads. Report pending/stale/unavailable metadata honestly. Browse only for an explicitly requested complete current list or a relevant group's members: source=remote, mode=browse, omit query and follow next_cursor within that requested scope. Listing needs no member schema reads. To browse a group's members pass its returned capability_id as group_id; keep it unchanged while paging. For a concrete task use mode=search with focused query keywords: source=local for host work, remote for remote business, all when unsure. Prefer an advertised direct tool with a complete matching schema. Results are metadata, not business data: read a plausible capability_id and invoke a member, never a group. Large groups return paged summaries, schema_loaded=false, counts and capability_facets. Focus search with source=remote, group_id=the returned group capability_id and query; optionally copy capability_family from the facets. Read only selected members. Reuse full member schemas and usage already returned by a small group. Remote unavailable/degraded or empty search does not prove absence; browse needs no semantic index. Do not discover tools for greetings or unrelated local work. Never guess IDs or callable namespaces.",
+        "description": "Discover local host and signed-in remote capabilities. The live account overview refreshes every 15 minutes. Use it and visible tools for introductions without discovery. Report pending, stale or unavailable status honestly. For a requested complete list or group use source=remote, mode=browse, omit query and follow next_cursor within scope. Listings need no member reads. For tasks, prefer complete direct tools. Otherwise search by intent and read plausible members. For large groups narrow by group_id and optional capability_family from capability_facets. Read a selected member if schema_loaded=false. Reuse complete schemas and usage. Invoke members only. Results describe tools, not business data. Empty or degraded search cannot establish absence. Browse works without a semantic index. Never guess IDs or namespaces.",
         "inputSchema": {
             "type": "object",
             "properties": {

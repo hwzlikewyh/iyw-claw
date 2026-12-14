@@ -4,6 +4,7 @@ mod precomputed_exports;
 
 mod protocol;
 pub mod rpc;
+mod turn_metadata_extractors;
 
 
 
@@ -44,6 +45,8 @@ pub use protocol::v1::Tools;
 pub use protocol::v1::UserSavedConfig;
 pub use protocol::v2::*;
 pub use rpc::*;
+pub use turn_metadata_extractors::FORMAT as TURN_METADATA_FORMAT;
+pub use turn_metadata_extractors::extract as extract_turn_metadata;
 
 
 

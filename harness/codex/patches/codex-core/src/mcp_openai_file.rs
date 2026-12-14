@@ -3,7 +3,7 @@
 //! Strategy:
 //! - Inspect `_meta["openai/fileParams"]` to discover which tool arguments are
 //!   file inputs.
-//! - At tool execution time, read those files from the primary environment,
+//! - At tool execution time, read those files from the sole selected environment,
 //!   upload them to OpenAI file storage,
 //!   and rewrite only the declared arguments into the provided-file payload
 //!   shape expected by the downstream Apps tool.
@@ -152,11 +152,16 @@ async fn build_uploaded_argument_value(
         return Err("ChatGPT auth is required to upload files for Codex Apps tools".to_string());
     }
     let turn_context = &step_context.turn;
-    let Some(turn_environment) = step_context.environments.primary() else {
-        return Err(contextualize_error(
-            "no primary turn environment is available".to_string(),
-        ));
-    };
+    // TODO(anp): Let MCP uploads name a source environment when several are selected.
+    let turn_environment = step_context
+        .environments
+        .resolve_env(/*target*/ None)
+        .map_err(|error| match error {
+            crate::environment_selection::ResolveEnvError::TargetRequired => contextualize_error(
+                "MCP file uploads require a single selected environment".to_string(),
+            ),
+            error => contextualize_error(error.to_string()),
+        })?;
     let path_uri = turn_environment
         .cwd()
         .join(file_path)

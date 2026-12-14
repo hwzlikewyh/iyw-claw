@@ -163,6 +163,10 @@ fn auth_status_before_discovery(
         return Ok(AuthStatusCheck::Complete(McpAuthState::BearerToken));
     }
 
+    if store_mode == OAuthCredentialsStoreMode::Disabled {
+        return Ok(AuthStatusCheck::Complete(McpAuthState::Unsupported));
+    }
+
     match oauth_token_status(server_name, url, store_mode, keyring_backend_kind)? {
         StoredOAuthTokenStatus::Usable => {
             return Ok(AuthStatusCheck::Complete(McpAuthState::OAuth));
