@@ -5,7 +5,7 @@
 
 ## 接入范围
 
-- 固定上游 v0.2.7 对应提交 `0ecc41770da5c5300227dd83a15bfa1e5100d5d4`，启用原生渲染。
+- 固定上游 v0.2.9 对应提交 `96b49561f5682443c560bd602829360d81b7b25f`，启用原生渲染。
 - `tauri-runtime` 启用内嵌依赖；Win7 和 32 位目标不链接引擎，继续使用原浏览器。
 - 服务端维持当前不支持本机浏览器的行为，本轮不扩展服务端浏览器接口。
 - 原有 `browser` 及兼容工具进入同一 BrowserSessionManager；不增加 Agent 配置项。
@@ -56,5 +56,5 @@
 语法和静态一致性检查已完成。发布环境仍须验证各目标平台编译、公开网页与 SPA、点击与输入、截图、
 故障回退、人工登录和并发隔离；完成前不宣称已通过运行验收。
 
-官方参考：[Rust 嵌入](https://github.com/h4ckf0r0day/obscura/blob/v0.2.7/docs/Use-as-a-Rust-library.md)、
-[源码接口](https://github.com/h4ckf0r0day/obscura/tree/v0.2.7/crates/obscura-cdp)。
+官方参考：[Rust 嵌入](https://github.com/h4ckf0r0day/obscura/blob/v0.2.9/docs/Use-as-a-Rust-library.md)、
+[源码接口](https://github.com/h4ckf0r0day/obscura/tree/v0.2.9/crates/obscura-cdp)。

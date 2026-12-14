@@ -17,7 +17,7 @@ node scripts/office-preview/build.mjs
 
 Word/PPT 通过上游 HCD 语义/固定几何视图显示，不承诺与 Microsoft Office 像素一致。人工编辑继续经 Agent 的 OfficeCLI-rust 工具修改原文件，文件稳定后应用重新解析并主动通知视图更新。
 
-当前固定Foldly v0.1.32，document-viewer.js在同一沙箱的Shadow DOM中渲染Word/PPT。构建替换点有精确计数校验；Excel适配器补充活动工作表与销毁状态约束，保留只读内容栏。入口仍使用grid.ts.in模板，升级时对替换后的源码单独执行严格类型检查。
+当前固定Foldly v0.1.36，document-viewer.js在同一沙箱的Shadow DOM中渲染Word/PPT。构建替换点有精确计数校验；Excel适配器补充活动工作表与销毁状态约束，保留只读内容栏。入口仍使用grid.ts.in模板，升级时对替换后的源码单独执行严格类型检查。
 
 Word 和 PPT 每个分片只扫描一次带有 HCD ID 的节点，分批校验文字和图片后再显示。PPT 读取第一张幻灯片的尺寸后，按文稿比例为后续页面预留空间。新加载的页面只计算自身尺寸，视口宽度变化时才重算所有已显示页面。
 

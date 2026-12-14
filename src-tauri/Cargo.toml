@@ -83,8 +83,8 @@ tauri-build = { version = "2", features = [], optional = true }
 sha2 = "0.10"
 
 [dependencies]
-hcd-core = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
-hcd-formats = { git = "https://github.com/RainLib/Foldly", rev = "1846fb35fcca4b5dcc49525089d1030578c3b8e0" }
+hcd-core = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
+hcd-formats = { git = "https://github.com/RainLib/Foldly", rev = "c4d062c62d353caf3574287b0c74968825a7d5d4" }
 iyw-office-engine = { path = "vendor/officecli-embedded" }
 iyw-share-core = { path = "share-core", optional = true }
 tauri = { version = "=2.10.2", features = ["devtools", "macos-private-api", "tray-icon", "unstable"], optional = true }
@@ -212,7 +212,7 @@ qdrant-edge = { version = "=0.8.0", optional = true }
 
 # Obscura 直接链接到桌面主程序；Win7 和 32 位目标沿用系统 WebView。
 [target.'cfg(all(target_pointer_width = "64", not(target_vendor = "win7")))'.dependencies]
-obscura-cdp = { git = "https://github.com/h4ckf0r0day/obscura", rev = "0ecc41770da5c5300227dd83a15bfa1e5100d5d4", features = ["render"], optional = true }
+obscura-cdp = { git = "https://github.com/h4ckf0r0day/obscura", rev = "96b49561f5682443c560bd602829360d81b7b25f", features = ["render"], optional = true }
 
 # This crate is built repeatedly with several feature sets. Full debug info plus
 # incremental caches grows into tens of gigabytes per feature/worktree on

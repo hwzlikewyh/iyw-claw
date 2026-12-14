@@ -30,7 +30,6 @@ const COMPONENTS: Record<string, string> = {
   chromix: "Chromix",
   "agent-browser": "agent-browser",
   officecli: "OfficeCLI",
-  "agent-reach": "Agent Reach",
   "open-computer-use": "Open Computer Use",
 }
 

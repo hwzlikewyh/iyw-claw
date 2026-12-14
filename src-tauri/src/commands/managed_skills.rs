@@ -52,10 +52,9 @@ pub enum ManagedSkillFamily {
     ComputerUse,
 }
 
-const MANAGED_SKILL_FAMILIES: [ManagedSkillFamily; 5] = [
+const MANAGED_SKILL_FAMILIES: [ManagedSkillFamily; 4] = [
     ManagedSkillFamily::Experts,
     ManagedSkillFamily::OfficeTools,
-    ManagedSkillFamily::InternetTools,
     ManagedSkillFamily::CodexNative,
     ManagedSkillFamily::ComputerUse,
 ];
@@ -89,9 +88,7 @@ fn family_default_enabled(family: ManagedSkillFamily) -> bool {
 fn family_is_user_configurable(family: ManagedSkillFamily) -> bool {
     matches!(
         family,
-        ManagedSkillFamily::OfficeTools
-            | ManagedSkillFamily::InternetTools
-            | ManagedSkillFamily::ComputerUse
+        ManagedSkillFamily::OfficeTools | ManagedSkillFamily::ComputerUse
     )
 }
 
@@ -308,9 +305,7 @@ async fn load_global_state(
         office_tools_enabled: load_policy(conn, OFFICE_TOOLS_POLICY_KEY)
             .await?
             .unwrap_or(family_default_enabled(ManagedSkillFamily::OfficeTools)),
-        internet_tools_enabled: load_policy(conn, INTERNET_TOOLS_POLICY_KEY)
-            .await?
-            .unwrap_or(family_default_enabled(ManagedSkillFamily::InternetTools)),
+        internet_tools_enabled: false,
         codex_native_enabled: true,
     })
 }

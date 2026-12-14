@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { wordPagination } from "./word-pagination.mjs"
 
 const root = dirname(fileURLToPath(import.meta.url))
-const commit = "1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+const commit = "c4d062c62d353caf3574287b0c74968825a7d5d4"
 const upstream = "https://raw.githubusercontent.com/RainLib/Foldly/" + commit
 const local = process.argv[2]
 const output = resolve(root, "../../src-tauri/resources/office-preview")
@@ -147,7 +147,7 @@ try {
   await writeFile(join(output, "viewer.js"), compiled.code)
   await writeFile(join(output, "LICENSE-OfficeCLI.txt"), await source("LICENSE"))
   await writeFile(join(output, "upstream.json"), JSON.stringify({
-    repository: "RainLib/Foldly", version: "0.1.32", commit,
+    repository: "RainLib/Foldly", version: "0.1.36", commit,
     changes: ["Capability-aware asset URLs", "Sandbox-compatible shadow document viewport", "Word page geometry, measured line spacing, table row continuation and keep-next headings", "Fit slide width and reserve matching space for unloaded slides and speaker notes", "Restore source picture cropping and spreadsheet shrink-to-fit", "Index chunk nodes once and verify hashes in bounded batches", "Cancelled stale document requests", "Ignore inactive worksheet eviction and disposed grid callbacks", "Host-driven reload and viewport restoration", "Read-only embedded grid entry"],
     sources: hashes,
   }, null, 2) + "\n")
