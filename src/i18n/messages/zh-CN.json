@@ -4459,6 +4459,58 @@
         "folderReferenceInvalid": "请输入 Agent 可访问的绝对目录路径。",
         "folderReferenceFailed": "引用文件夹失败。",
         "quickMessages": "快捷消息",
+        "quickCreate": {
+          "title": "快捷创建",
+          "template": "{request}需求为 {goal}。请直接生成并检查本地成果，返回路径和使用方法。未经授权不上传、发布或启用。",
+          "create-skill": {
+            "title": "创建技能",
+            "summary": "将重复工作整理成可复用的技能",
+            "field": "工作流程和预期结果",
+            "request": "请用 skill-creator 创建本地技能，写好触发条件、执行步骤和输入输出示例，校验 SKILL.md 和资源引用。"
+          },
+          "create-plugin": {
+            "title": "创建插件",
+            "summary": "组合技能、工具和配置，生成插件包",
+            "field": "插件功能与目标平台",
+            "request": "请用 plugin-creator 创建本地插件，落实所需功能，校验清单、依赖和入口，附安装与使用说明。"
+          },
+          "create-connector": {
+            "title": "创建连接器",
+            "summary": "接入已有服务或开发 MCP 工具",
+            "field": "服务、接口文档与所需操作",
+            "request": "请按原助理能力网关的本地创建流程生成 MCP 连接器，核对官方协议与最小权限，提供配置示例、启动方式和只读验证结果。"
+          },
+          "review": {
+            "title": "工作汇报",
+            "summary": "根据工作记录制作进度汇报",
+            "field": "周期、受众及工作记录",
+            "request": "请制作可编辑的工作汇报 PPT，核对目标、进度、风险和下一步。"
+          },
+          "training": {
+            "title": "培训课件",
+            "summary": "设计分步演示、练习和答案",
+            "field": "主题、学员和时长",
+            "request": "请制作可编辑的培训课件 PPT，包括案例、操作演示和练习答案。"
+          },
+          "proposal": {
+            "title": "方案对比",
+            "summary": "比较成本、风险和实施条件",
+            "field": "方案与决策标准",
+            "request": "请制作方案对比 PPT，按统一标准比较选项，标出假设、风险和建议。"
+          },
+          "minutes": {
+            "title": "会议纪要",
+            "summary": "整理决议、负责人和截止日期",
+            "field": "会议记录或转写稿",
+            "request": "请生成 Word 会议纪要，区分提议和决议，列出行动项并标明未确定的信息。"
+          },
+          "tracker": {
+            "title": "项目跟踪表",
+            "summary": "汇总任务进度和逾期提醒",
+            "field": "任务、日期和负责人",
+            "request": "请制作 Excel 项目跟踪表，设置逾期判断和进度汇总，并核对公式。"
+          }
+        },
         "quickMessagesEmpty": "暂无快捷消息",
         "quickMessagesLoading": "加载中...",
         "pasteAsPlainText": "粘贴为纯文本",

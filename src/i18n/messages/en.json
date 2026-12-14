@@ -4459,6 +4459,58 @@
         "folderReferenceInvalid": "Enter an absolute folder path available to the agent.",
         "folderReferenceFailed": "Failed to reference the folder.",
         "quickMessages": "Quick messages",
+        "quickCreate": {
+          "title": "Quick create",
+          "template": "{request} Requirements — {goal}. Create and verify local files, then provide their paths and usage instructions. Ask before uploading, publishing or enabling anything unless already authorized.",
+          "create-skill": {
+            "title": "Create a skill",
+            "summary": "Turn a repeated workflow into a reusable skill",
+            "field": "Workflow and expected results",
+            "request": "Use skill-creator to create a local skill. Include triggers, steps, input and output examples. Validate SKILL.md and all resource links."
+          },
+          "create-plugin": {
+            "title": "Create a plugin",
+            "summary": "Bundle skills, tools and configuration",
+            "field": "Plugin features and target platform",
+            "request": "Use plugin-creator to implement a local plugin. Check its manifest, dependencies and entry point and provide setup instructions."
+          },
+          "create-connector": {
+            "title": "Create a connector",
+            "summary": "Connect a service or develop an MCP tool",
+            "field": "Service, API docs and required actions",
+            "request": "Follow the IYW gateway local creation workflow to build an MCP connector. Check the official protocol and minimum permissions. Include a sample configuration, launch instructions and read-only verification results."
+          },
+          "review": {
+            "title": "Progress review",
+            "summary": "Summarize goals, progress and next steps",
+            "field": "Reporting period, audience and notes",
+            "request": "Create an editable PowerPoint progress review covering goals, progress, risks and next steps."
+          },
+          "training": {
+            "title": "Training slides",
+            "summary": "Build a walkthrough with practice questions",
+            "field": "Topic, audience and duration",
+            "request": "Create editable PowerPoint training materials with a case study, walkthrough, exercises and answers."
+          },
+          "proposal": {
+            "title": "Proposal comparison",
+            "summary": "Compare costs, risks and rollout options",
+            "field": "Options and decision criteria",
+            "request": "Create a PowerPoint comparison using consistent criteria. State assumptions, risks and recommendations."
+          },
+          "minutes": {
+            "title": "Meeting minutes",
+            "summary": "Capture decisions, owners and deadlines",
+            "field": "Notes or transcript",
+            "request": "Create Word meeting minutes. Separate proposals from decisions and list action items and open questions."
+          },
+          "tracker": {
+            "title": "Project tracker",
+            "summary": "Track progress and overdue tasks",
+            "field": "Tasks, dates and owners",
+            "request": "Create an Excel project tracker with overdue flags and a progress summary. Verify the formulas."
+          }
+        },
         "quickMessagesEmpty": "No quick messages yet",
         "quickMessagesLoading": "Loading...",
         "pasteAsPlainText": "Paste as plain text",
