@@ -42,6 +42,7 @@ use crate::acp::types::{
 use crate::chat_channel::manager::ChatChannelManager;
 use crate::commands::conversation_title::{self, ConversationTitleContext};
 use crate::db::entities::conversation::{self, ConversationKind, ConversationStatus};
+use crate::db::service::bot_group_service;
 use crate::db::service::conversation_service;
 use crate::db::AppDatabase;
 
@@ -941,28 +942,6 @@ impl ConnectionManager {
             None
         };
 
-        if !force_host_restart {
-            if let Some(existing) = self
-                .find_connection_for_reuse(
-                    agent_type,
-                    working_dir_path.as_ref(),
-                    session_id.as_deref(),
-                )
-                .await
-            {
-                startup_trace.bind_connection(existing.clone());
-                startup_trace.record("connection_reuse", "reused", Duration::ZERO);
-                tracing::info!(
-                    connection_id = existing,
-                    session_id = session_id.as_deref().unwrap_or(""),
-                    agent = %agent_type,
-                    origin = ?user_memory_origin,
-                    "[ACP] connection reused"
-                );
-                return Ok(existing);
-            }
-        }
-
         let verification_stage = startup_trace.stage("local_runtime_verify");
 
         let Some(version_center_db) = self.version_center_db.get() else {
@@ -1020,6 +999,42 @@ impl ConnectionManager {
                 None => None,
             },
         };
+        let bot = bot_group_service::resolve_session(
+            version_center_db,
+            (database_conversation_id, resolved_conversation_id),
+            (agent_type, session_id.as_deref(), working_dir.as_deref()),
+        )
+        .await
+        .map_err(|error| AcpError::protocol(error.to_string()))?;
+        if !force_host_restart {
+            if let Some(existing) = self
+                .find_connection_for_reuse(
+                    agent_type,
+                    working_dir_path.as_ref(),
+                    session_id.as_deref(),
+                )
+                .await
+            {
+                let state = self.get_state(&existing).await.ok_or(AcpError::ProcessExited)?;
+                let state = state.read().await;
+                if (bot.is_some() || state.bot_capabilities.is_some())
+                    && (state.conversation_id != resolved_conversation_id || state.bot_capabilities != bot)
+                {
+                    return Err(AcpError::protocol("Bot session changed. Reconnect the member."));
+                }
+                startup_trace.bind_connection(existing.clone());
+                startup_trace.record("connection_reuse", "reused", Duration::ZERO);
+                tracing::info!(
+                    connection_id = existing,
+                    session_id = session_id.as_deref().unwrap_or(""),
+                    agent = %agent_type,
+                    origin = ?user_memory_origin,
+                    "[ACP] connection reused"
+                );
+                return Ok(existing);
+            }
+        }
+
         let resolved_folder_id = match resolved_conversation_id {
             Some(conversation_id) => {
                 match crate::db::service::conversation_service::find_folder_id(
@@ -1080,9 +1095,11 @@ impl ConnectionManager {
             }
         }
 
-        let user_memory_context = self
-            .user_memory_context_for(agent_type, user_memory_origin)
-            .await;
+        let user_memory_context = if bot.is_some() {
+            crate::user_memory::UserMemoryContextSnapshot::pending(user_memory_origin)
+        } else {
+            self.user_memory_context_for(agent_type, user_memory_origin).await
+        };
 
         let connection_id = preparation
             .as_ref()
@@ -1155,6 +1172,7 @@ impl ConnectionManager {
             session_id,
             resolved_conversation_id,
             resolved_folder_id,
+            bot,
             runtime_env,
             owner_window_label,
             emitter,
@@ -1744,7 +1762,19 @@ impl ConnectionManager {
             .map_err(AcpError::from_capability_error)?;
         let (cmd_tx, state_arc) = self.wait_for_connection_launch(conn_id).await?;
         let connection_wait_ms = preparation_started.elapsed().as_millis();
-        let agent_type = state_arc.read().await.agent_type;
+        let (agent_type, bot, conversation) = {
+            let state = state_arc.read().await;
+            (state.agent_type, state.bot_capabilities, state.conversation_id)
+        };
+        if let Some(ceiling) = bot {
+            let enforcer = crate::acp::capability_policy::runtime_enforcer()
+                .map_err(AcpError::from_capability_error)?;
+            if enforcer.bot_capability_ceiling(agent_type, conversation).await
+                .map_err(AcpError::from_capability_error)? != Some(ceiling)
+            {
+                return Err(AcpError::protocol("Bot permissions changed. Reconnect the member."));
+            }
+        }
         self.require_agent_launch_policy(agent_type, true).await?;
         self.validate_agent_image_inputs(agent_type, &state_arc, &blocks)
             .await?;
@@ -1819,6 +1849,9 @@ impl ConnectionManager {
             )
             .map_err(AcpError::protocol)?;
             s.turn_in_flight = true;
+            if s.bot_capabilities.is_some() {
+                s.last_assistant_text = None;
+            }
             s.turn_generation = s.turn_generation.saturating_add(1);
             let turn_nonce = s.memory_turn_tracker.begin_accepted_turn();
             s.begin_context_plan_receipt(turn_nonce, hermes_shared_home_connections);
@@ -2243,6 +2276,11 @@ impl ConnectionManager {
             match (conversation_id, folder_id) {
                 // Branch A: caller already owns a row — adopt it. No DB write.
                 (Some(caller_conv_id), Some(caller_folder_id)) => {
+                    if bot_group_service::member_access(&db.conn, caller_conv_id)
+                        .await.map_err(|error| AcpError::protocol(error.to_string()))?.is_some()
+                    {
+                        return Err(AcpError::protocol("A Bot session must be bound at launch"));
+                    }
                     emit_with_state(
                         &state_arc,
                         &emitter,
@@ -2911,6 +2949,16 @@ impl ConnectionManager {
         // A resumed historical session is row-linked only when its first prompt
         // is sent. Fork-send happens before that prompt, so adopt the caller's
         // existing row while holding the same lock used by prompt linkage.
+        if state_arc.read().await.bot_capabilities.is_some() {
+            return Err(AcpError::protocol("Bot group sessions cannot be forked"));
+        }
+        if let Some(id) = link_conversation_id {
+            if bot_group_service::member_access(&db.conn, id)
+                .await.map_err(|error| AcpError::protocol(error.to_string()))?.is_some()
+            {
+                return Err(AcpError::protocol("Bot group sessions cannot be forked"));
+            }
+        }
         if let Some(target) = target.as_ref().filter(|t| t.edit.is_some()) {
             let cid = link_conversation_id.ok_or_else(|| AcpError::protocol("缺少待编辑会话"))?;
             let row = conversation_service::get_by_id(&db.conn, cid).await.map_err(|e| AcpError::protocol(e.to_string()))?;

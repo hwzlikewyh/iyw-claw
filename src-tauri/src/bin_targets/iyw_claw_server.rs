@@ -782,6 +782,11 @@ async fn async_main() -> ExitCode {
         state.data_dir.clone(),
     ) {
         tokio::spawn(iyw_claw_lib::automation::run_automation_engine(engine));
+        tokio::spawn(iyw_claw_lib::commands::bot_groups::run_worker(
+            state.db.conn.clone(),
+            state.connection_manager.clone_ref(),
+            (state.emitter.clone(), state.data_dir.clone()),
+        ));
     }
 
     // Sweep abandoned upload staging files from any prior run before

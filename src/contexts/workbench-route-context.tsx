@@ -3,12 +3,12 @@
 import { brandVisible, useBrandVisibility } from "@/lib/brand-visibility"
 import {
   createContext,
-  useEffect,
   useCallback,
   useContext,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react"
 
@@ -27,6 +27,7 @@ export type WorkbenchRouteId =
   | "skills"
   | "resources"
   | "library"
+  | "bot-groups"
 
 export interface SkillMarketNavigationTarget {
   packageType?: "skill" | "plugin"
@@ -59,15 +60,28 @@ const WorkbenchRouteContext = createContext<WorkbenchRouteContextValue | null>(
   null
 )
 
+const BOT_GROUP_ROUTE_KEY = "iyw-claw.workbench-route"
+
+// 仅用上次选择恢复首屏，其他窗口的导航不切换本窗口。
+const subscribeToInitialRoute = () => () => {}
+
+function getStoredBotGroupRoute(): boolean {
+  if (typeof window === "undefined") return false
+  try {
+    return window.localStorage.getItem(BOT_GROUP_ROUTE_KEY) === "bot-groups"
+  } catch {
+    return false
+  }
+}
+
 /**
  * Drives which view fills the main content region. This mirrors the codebase's
  * lifted-state idiom (search-dialog-context): the trigger lives in the sidebar
  * (which unmounts when collapsed) while the content swap is owned by
  * WorkspaceContent — both read this single source of truth.
  *
- * State is in-memory only: a reload lands back on the conversation workspace.
- * That is deliberate; static export rules out URL route segments, and the
- * established pattern here is in-memory context rather than query params.
+ * Workbench route state is in-memory except for Bot groups, which restores its
+ * route and selected workspace after a reload so active runs can be resumed.
  */
 export function useWorkbenchRoute() {
   const ctx = useContext(WorkbenchRouteContext)
@@ -81,24 +95,39 @@ export function useWorkbenchRoute() {
 
 export function WorkbenchRouteProvider({ children }: { children: ReactNode }) {
   const visible = useBrandVisibility()
-  const [selectedRoute, setRouteId] = useState<WorkbenchRouteId>("conversations")
-  const routeId = visible(selectedRoute) ? selectedRoute : "conversations"
-  useEffect(() => {
-    if (routeId !== selectedRoute) setRouteId("conversations")
-  }, [selectedRoute, routeId])
+  const [selectedRoute, setRouteId] = useState<WorkbenchRouteId | null>(null)
+  const restoreBotGroupsRoute = useSyncExternalStore(
+    subscribeToInitialRoute,
+    getStoredBotGroupRoute,
+    () => false
+  )
+  const selected =
+    selectedRoute ?? (restoreBotGroupsRoute ? "bot-groups" : "conversations")
+  const routeId = visible(selected) ? selected : "conversations"
   const [skillMarketTarget, setSkillMarketTarget] =
     useState<SkillMarketNavigationTarget | null>(null)
   const skillMarketRequestIdRef = useRef(0)
   const [connectorMarketRequested, setConnectorMarketRequested] =
     useState(false)
   const [pluginMarketRequested, setPluginMarketRequested] = useState(false)
+  const changeRoute = useCallback((id: WorkbenchRouteId) => {
+    if (!brandVisible(id)) return
+    setRouteId(id)
+    try {
+      if (id === "bot-groups")
+        window.localStorage.setItem(BOT_GROUP_ROUTE_KEY, id)
+      else window.localStorage.removeItem(BOT_GROUP_ROUTE_KEY)
+    } catch {
+      // Route persistence is optional.
+    }
+  }, [])
   const openPluginMarket = useCallback(() => {
     if (!brandVisible("skills")) return
     setPluginMarketRequested(true)
     setConnectorMarketRequested(false)
     setSkillMarketTarget(null)
-    setRouteId("skills")
-  }, [])
+    changeRoute("skills")
+  }, [changeRoute])
   const consumePluginMarket = useCallback(
     () => setPluginMarketRequested(false),
     []
@@ -108,15 +137,18 @@ export function WorkbenchRouteProvider({ children }: { children: ReactNode }) {
     setConnectorMarketRequested(true)
     setPluginMarketRequested(false)
     setSkillMarketTarget(null)
-    setRouteId("skills")
-  }, [])
+    changeRoute("skills")
+  }, [changeRoute])
   const consumeConnectorMarket = useCallback(
     () => setConnectorMarketRequested(false),
     []
   )
 
-  const setRoute = useCallback((id: WorkbenchRouteId) => { if (brandVisible(id)) setRouteId(id) }, [])
-  const openConversations = useCallback(() => setRouteId("conversations"), [])
+  const setRoute = changeRoute
+  const openConversations = useCallback(
+    () => changeRoute("conversations"),
+    [changeRoute]
+  )
   const openSkillMarket = useCallback(
     (skillId: string, packageType: "skill" | "expert" | "plugin" = "skill") => {
       const normalized = skillId.trim()
@@ -125,13 +157,13 @@ export function WorkbenchRouteProvider({ children }: { children: ReactNode }) {
       setConnectorMarketRequested(false)
       skillMarketRequestIdRef.current += 1
       setSkillMarketTarget({
-        packageType: packageType === "plugin" ? "plugin" : "skill",
         requestId: skillMarketRequestIdRef.current,
         skillId: normalized,
+        packageType: packageType === "plugin" ? "plugin" : "skill",
       })
-      setRouteId("skills")
+      changeRoute("skills")
     },
-    []
+    [changeRoute]
   )
   const consumeSkillMarketTarget = useCallback((requestId: number) => {
     setSkillMarketTarget((current) =>

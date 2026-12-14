@@ -53,6 +53,10 @@ mod m20260921_000001_chat_channel_outbox;
 mod m20261014_000001_intelligent_ui;
 mod m20261016_000001_automation_delivery;
 mod m20261022_000001_chat_channel_delivery_states;
+mod m20261211_000001_bot_groups;
+mod m20261213_000001_bot_group_workspaces;
+mod m20261213_000002_bot_group_requests;
+mod m20261213_000003_conversation_bots;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -112,6 +116,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20261014_000001_intelligent_ui::Migration),
             Box::new(m20261016_000001_automation_delivery::Migration),
             Box::new(m20261022_000001_chat_channel_delivery_states::Migration),
+            Box::new(m20261211_000001_bot_groups::Migration),
+            Box::new(m20261213_000001_bot_group_workspaces::Migration),
+            Box::new(m20261213_000002_bot_group_requests::Migration),
+            Box::new(m20261213_000003_conversation_bots::Migration),
         ]
     }
 }

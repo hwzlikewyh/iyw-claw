@@ -14,6 +14,7 @@ const MEMORY_POLICY_UNLOADED: u64 = 0;
 #[derive(Debug)]
 pub struct SessionIdentity {
     connection_id: String,
+    conversation_id: Option<i32>,
     cwd: PathBuf,
     agent_type: AgentType,
     gateway_server_name: String,
@@ -22,12 +23,14 @@ pub struct SessionIdentity {
 impl SessionIdentity {
     pub fn new(
         connection_id: String,
+        conversation_id: Option<i32>,
         cwd: PathBuf,
         agent_type: AgentType,
         gateway_server_name: String,
     ) -> Self {
         Self {
             connection_id,
+            conversation_id,
             cwd,
             agent_type,
             gateway_server_name,
@@ -72,6 +75,10 @@ impl SessionAuthority {
 
     pub fn connection_id(&self) -> &str {
         &self.identity.connection_id
+    }
+
+    pub fn conversation_id(&self) -> Option<i32> {
+        self.identity.conversation_id
     }
 
     pub(crate) fn tools_ready(&self) -> super::readiness::ToolReadiness {

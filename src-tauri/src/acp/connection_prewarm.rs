@@ -146,7 +146,7 @@ async fn prepare_host(
         stderr_tail: &stderr_tail,
     })
     .await?;
-    let key = runtime_host_key(agent_type, fingerprint, dedicated).await?;
+    let key = runtime_host_key(agent_type, fingerprint, dedicated, None).await?;
     Ok(PreparedHost {
         key,
         agent,

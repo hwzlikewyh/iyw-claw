@@ -2,6 +2,12 @@
 
 import "./conversation-presentation.css"
 import { EditSentMessage, type EditablePrompt } from "./edit-sent-message"
+import {
+  ConversationBotTurn,
+  mergeBotThread,
+  useBotThreadItems,
+  type ConversationBotItem,
+} from "@/components/bot-groups/conversation-bot-thread"
 
 import {
   memo,
@@ -283,7 +289,8 @@ interface ResolvedMessageGroup {
   completed_at?: string | null
 }
 
-type ThreadRenderItem =
+type ThreadRenderItem = NativeThreadItem | ConversationBotItem
+type NativeThreadItem =
   | {
       key: string
       kind: "turn"
@@ -972,6 +979,7 @@ export function MessageListView({
     createMessageGroupCache<ResolvedMessageGroup>()
   )
 
+  const botItems = useBotThreadItems(artifactConversationId)
   const { threadItems } = useMemo(() => {
     const allTurns = timelineTurns.map((item) => item.turn)
     const streamingIndices = new Set<number>()
@@ -995,7 +1003,7 @@ export function MessageListView({
 
     // Map each adapted message directly to a render item (1:1).
     // Backend group_into_turns() already ensures each turn is a complete unit.
-    const rawItems: ThreadRenderItem[] = allAdapted.map((msg, i) => {
+    const rawItems: NativeThreadItem[] = allAdapted.map((msg, i) => {
       const phase = timelineTurns[i].phase
       const role = msg.role === "tool" ? "assistant" : msg.role
       let group = groupCache.get(msg)
@@ -1050,7 +1058,10 @@ export function MessageListView({
 
     // Collapse consecutive assistant turn render items into a single rendered
     // turn, so tool-groups straddling a turn boundary fold into one collapsible.
-    const items = mergeConsecutiveAssistantTurns(rawItems, assistantGroupCache)
+    const items = mergeConsecutiveAssistantTurns(
+      mergeBotThread(rawItems, botItems),
+      assistantGroupCache
+    )
 
     // Compute showStats, isRoleTransition, and previousUserIndex for each turn.
     // previousUserIndex points at the closest preceding user turn (used by the
@@ -1110,6 +1121,7 @@ export function MessageListView({
 
     return { threadItems: items }
   }, [
+    botItems,
     adapterText,
     connStatus,
     sessionSyncState,
@@ -1240,6 +1252,8 @@ export function MessageListView({
   const renderThreadItem = useCallback(
     (item: ThreadRenderItem, index: number) => {
       switch (item.kind) {
+        case "bot-message":
+          return <ConversationBotTurn item={item} />
         case "turn": {
           const pt = item.isRoleTransition ? 16 : 0
           return (
