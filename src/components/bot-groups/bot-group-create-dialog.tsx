@@ -12,6 +12,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { BotAvatar } from "./bot-avatar"
+import { openFileDialog } from "@/lib/platform"
+import { getTransport } from "@/lib/transport"
 import { BotProfileDialog } from "./bot-profile-dialog"
 import { useAcpAgents } from "@/hooks/use-acp-agents"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
@@ -49,7 +52,24 @@ export function BotGroupCreateDialog({
   const [addingBot, setAddingBot] = useState(false)
   const [name, setName] = useState("")
   const [chosenFolder, setFolderId] = useState<number | null>(null)
-  const folderId = chosenFolder ?? folders[0]?.id ?? null
+  const [picked, setPicked] = useState("")
+  const folderId = picked ? null : (chosenFolder ?? folders[0]?.id ?? null)
+  const pickWorkspace = async () => {
+    const backend = getTransport()
+    try {
+      const result = await openFileDialog({
+        directory: true,
+        multiple: false,
+        title: t("addWorkspace"),
+      })
+      const path = Array.isArray(result) ? result[0] : result
+      if (!path || backend !== getTransport()) return
+      setPicked(path)
+      setError(null)
+    } catch (cause) {
+      setError(toErrorMessage(cause))
+    }
+  }
   const [botIds, setBotIds] = useState(() =>
     availableBots.slice(0, 1).map((bot) => bot.id)
   )
@@ -77,13 +97,14 @@ export function BotGroupCreateDialog({
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (folderId === null || botIds.length === 0) return
+    if ((!picked && folderId === null) || botIds.length === 0) return
     setSaving(true)
     setError(null)
     try {
       const created = await createBotGroup({
         name,
         folderId,
+        folderPath: picked || undefined,
         botIds,
         replyMode,
         selectedBotId: replyMode === "selected" ? selectedBotId : null,
@@ -92,7 +113,12 @@ export function BotGroupCreateDialog({
       onCreated(created)
       onOpenChange(false)
     } catch (cause) {
-      setError(toErrorMessage(cause))
+      const reason = toErrorMessage(cause)
+      setError(
+        /folder is unavailable|folder is removed/i.test(reason)
+          ? t("invalidFolder")
+          : reason
+      )
     } finally {
       setSaving(false)
     }
@@ -117,27 +143,40 @@ export function BotGroupCreateDialog({
           </div>
           <div className="grid gap-2">
             <Label htmlFor="group-folder">{t("workingFolder")}</Label>
-            <select
-              id="group-folder"
-              value={folderId ?? ""}
-              onChange={(event) => setFolderId(Number(event.target.value))}
-              className="h-9 rounded-md border bg-background px-2 text-sm"
-              required
+            {(folders.length > 0 || picked) && (
+              <select
+                id="group-folder"
+                value={picked ? "picked" : (folderId ?? "")}
+                onChange={(event) => {
+                  setPicked("")
+                  setFolderId(Number(event.target.value))
+                  setError(null)
+                }}
+                className="h-9 rounded-md border bg-background px-2 text-sm"
+                required
+              >
+                {picked && <option value="picked">{picked}</option>}
+                {folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.name} · {folder.path}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={pickWorkspace}
             >
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folder.name} · {folder.path}
-                </option>
-              ))}
-            </select>
+              {t("addWorkspace")}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              {t("privateWorkspace")}
+            </p>
             <p className="text-xs text-muted-foreground">
               {t("workingFolderIsolationHint")}
             </p>
-            {folders.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {t("noFoldersAvailable")}
-              </p>
-            ) : null}
           </div>
           <fieldset className="grid gap-2">
             <legend className="w-full text-sm font-medium">
@@ -165,6 +204,7 @@ export function BotGroupCreateDialog({
                     checked={botIds.includes(bot.id)}
                     onChange={() => toggleBot(bot.id)}
                   />
+                  <BotAvatar index={bot.avatar} />
                   <span className="truncate">{bot.name}</span>
                   <span className="ml-auto text-xs text-muted-foreground">
                     {getAgentDisplayName(bot.agentType)}
@@ -239,7 +279,9 @@ export function BotGroupCreateDialog({
             </Button>
             <Button
               type="submit"
-              disabled={saving || folders.length === 0 || botIds.length === 0}
+              disabled={
+                saving || (!picked && folderId === null) || botIds.length === 0
+              }
             >
               {saving ? t("saving") : t("create")}
             </Button>

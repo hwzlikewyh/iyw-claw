@@ -10,10 +10,15 @@ import {
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
-import { AgentIcon } from "@/components/agent-icon"
+import { BotAvatar } from "./bot-avatar"
+import { useBotMentionComponents } from "./bot-message-mentions"
 import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { MessageResponse } from "@/components/ai-elements/message"
+import {
+  Message,
+  MessageContent,
+  MessageResponse,
+} from "@/components/ai-elements/message"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -105,7 +110,7 @@ function MemberMenu({ group, workspace, onMention }: HeaderProps) {
                 title={bot.name}
                 className="grid size-6 place-items-center rounded-full border bg-background"
               >
-                <AgentIcon className="size-4" agentType={bot.agentType} />
+                <BotAvatar index={bot.avatar} />
               </span>
             ))}
           </span>
@@ -124,7 +129,7 @@ function MemberMenu({ group, workspace, onMention }: HeaderProps) {
             disabled={!bot.enabled}
             onSelect={() => onMention(bot.name)}
           >
-            <AgentIcon className="size-4 shrink-0" agentType={bot.agentType} />
+            <BotAvatar index={bot.avatar} />
             <span className="min-w-0 truncate">@{bot.name}</span>
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">
               {getAgentDisplayName(bot.agentType)}
@@ -138,6 +143,7 @@ function MemberMenu({ group, workspace, onMention }: HeaderProps) {
             key={bot.id}
             onSelect={() => workspace.openDialog("profile", bot)}
           >
+            <BotAvatar index={bot.avatar} />
             <span className="truncate">{bot.name}</span>
           </DropdownMenuItem>
         ))}
@@ -152,19 +158,27 @@ function MemberMenu({ group, workspace, onMention }: HeaderProps) {
 
 export function BotGroupMessageRow({
   message,
+  members,
+  avatar,
   onEditBot,
 }: {
+  avatar?: number
+  members?: BotGroup["members"]
   message: BotGroupMessage
   onEditBot?: (botId: number) => void
 }) {
   const t = useTranslations("BotGroups")
+  const components = useBotMentionComponents(members)
   const user = message.senderKind === "user"
   const botId = message.botId
   return (
-    <article className={user ? "ml-auto w-fit max-w-[85%]" : "min-w-0"}>
+    <Message from={user ? "user" : "assistant"}>
       <div
         className={`mb-1.5 flex items-center gap-2 text-xs text-muted-foreground ${user ? "justify-end" : ""}`}
       >
+        {botId != null && (
+          <BotAvatar index={avatar} className="size-7 text-lg" />
+        )}
         {botId !== null && onEditBot ? (
           <button
             className="font-medium text-foreground hover:underline"
@@ -180,15 +194,19 @@ export function BotGroupMessageRow({
         </time>
       </div>
       {user ? (
-        <div className="rounded-2xl bg-muted px-4 py-2.5 text-sm whitespace-pre-wrap wrap-anywhere">
-          {message.content}
-        </div>
+        <MessageContent>
+          <MessageResponse components={components} softBreaks>
+            {message.content}
+          </MessageResponse>
+        </MessageContent>
       ) : (
-        <MessageResponse readOnly className="text-sm leading-7 wrap-anywhere">
-          {message.content}
-        </MessageResponse>
+        <MessageContent className="overflow-visible">
+          <MessageResponse components={components}>
+            {message.content}
+          </MessageResponse>
+        </MessageContent>
       )}
-    </article>
+    </Message>
   )
 }
 

@@ -20,6 +20,7 @@ import type { ReactNode } from "react"
 
 import { ComposerSkillIcon } from "../../composer-skill-icon"
 import { ComposerSourceChip } from "../../composer-source-chip"
+import { BotAvatar } from "@/components/bot-groups/bot-avatar"
 import { AgentIcon } from "@/components/agent-icon"
 import { isAgentType } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -103,6 +104,13 @@ export function ReferenceIcon({
         )
       break
     case "agent": {
+      if (
+        data.id.startsWith("group-member-") &&
+        typeof meta?.botAvatar === "number"
+      ) {
+        icon = <BotAvatar index={meta.botAvatar} />
+        break
+      }
       const agentType =
         meta?.agentType ?? (isAgentType(data.id) ? data.id : null)
       icon = agentType ? (

@@ -2918,6 +2918,17 @@
     "applyRightNonConflicting": "应用远程"
   },
   "BotGroups": {
+    "individualTask": "独立对话",
+    "missingTarget": "请重新选择可用的话题和 Bot",
+    "taskHint": "任务触发后，指定的 Bot 将使用自己的工作区和模型，在此话题中回复。",
+    "avatar": "头像",
+    "defaultModel": "默认模型",
+    "inheritModel": "跟随智能体设置",
+    "retryModels": "重新加载模型",
+    "addWorkspace": "添加工作区",
+    "privateWorkspace": "新添加的目录仅供群聊使用，不会出现在项目列表。",
+    "invalidFolder": "无法访问工作区，请重新选择可用的文件夹。",
+    "restoreFolder": "无法访问工作区 {path}。请恢复目录后重试，或用其他工作区新建群聊。",
     "invite": "加入 Bot",
     "inviteMention": "加入并提及",
     "joining": "正在加入 Bot…",
@@ -2970,7 +2981,7 @@
     "agentUnavailable": "不可用",
     "description": "描述",
     "roleInstructions": "角色指令",
-    "agentSettingsNote": "沿用所选智能体的模式和模型设置，实际权限还受下方限制。",
+    "agentSettingsNote": "默认沿用智能体设置，也可以为这个 Bot 指定模型。实际权限受下方设置限制。",
     "permissionCeiling": "Bot 权限上限",
     "permissionCeilingHint": "这些限制与智能体和平台的权限设置同时生效。终端命令仍使用本机操作系统权限。",
     "capabilities": {
@@ -4451,6 +4462,58 @@
         "folderReferenceInvalid": "请输入 Agent 可访问的绝对目录路径。",
         "folderReferenceFailed": "引用文件夹失败。",
         "quickMessages": "快捷消息",
+        "quickCreate": {
+          "title": "快捷创建",
+          "template": "{request}需求为 {goal}。请直接生成并检查本地成果，返回路径和使用方法。未经授权不上传、发布或启用。",
+          "create-skill": {
+            "title": "创建技能",
+            "summary": "将重复工作整理成可复用的技能",
+            "field": "工作流程和预期结果",
+            "request": "请用 skill-creator 创建本地技能，写好触发条件、执行步骤和输入输出示例，校验 SKILL.md 和资源引用。"
+          },
+          "create-plugin": {
+            "title": "创建插件",
+            "summary": "组合技能、工具和配置，生成插件包",
+            "field": "插件功能与目标平台",
+            "request": "请用 plugin-creator 创建本地插件，落实所需功能，校验清单、依赖和入口，附安装与使用说明。"
+          },
+          "create-connector": {
+            "title": "创建连接器",
+            "summary": "接入已有服务或开发 MCP 工具",
+            "field": "服务、接口文档与所需操作",
+            "request": "请按原助理能力网关的本地创建流程生成 MCP 连接器，核对官方协议与最小权限，提供配置示例、启动方式和只读验证结果。"
+          },
+          "review": {
+            "title": "工作汇报",
+            "summary": "根据工作记录制作进度汇报",
+            "field": "周期、受众及工作记录",
+            "request": "请制作可编辑的工作汇报 PPT，核对目标、进度、风险和下一步。"
+          },
+          "training": {
+            "title": "培训课件",
+            "summary": "设计分步演示、练习和答案",
+            "field": "主题、学员和时长",
+            "request": "请制作可编辑的培训课件 PPT，包括案例、操作演示和练习答案。"
+          },
+          "proposal": {
+            "title": "方案对比",
+            "summary": "比较成本、风险和实施条件",
+            "field": "方案与决策标准",
+            "request": "请制作方案对比 PPT，按统一标准比较选项，标出假设、风险和建议。"
+          },
+          "minutes": {
+            "title": "会议纪要",
+            "summary": "整理决议、负责人和截止日期",
+            "field": "会议记录或转写稿",
+            "request": "请生成 Word 会议纪要，区分提议和决议，列出行动项并标明未确定的信息。"
+          },
+          "tracker": {
+            "title": "项目跟踪表",
+            "summary": "汇总任务进度和逾期提醒",
+            "field": "任务、日期和负责人",
+            "request": "请制作 Excel 项目跟踪表，设置逾期判断和进度汇总，并核对公式。"
+          }
+        },
         "quickMessagesEmpty": "暂无快捷消息",
         "quickMessagesLoading": "加载中...",
         "pasteAsPlainText": "粘贴为纯文本",
@@ -4730,27 +4793,27 @@
           "wordDesc": "报告、信函和备忘录",
           "ppt": "演示文稿",
           "pptDesc": "专业设计的幻灯片",
-          "pitchDeck": "融资路演",
-          "pitchDeckDesc": "含关键指标的路演 PPT",
-          "morph": "Morph 动画",
-          "morphDesc": "电影级幻灯片转场",
-          "morph3d": "3D Morph",
-          "morph3dDesc": "3D 模型与镜头运动",
-          "academic": "学术论文",
-          "academicDesc": "含引用与结构的研究论文",
-          "financial": "财务模型",
-          "financialDesc": "报表、DCF 与预测",
+          "review": "工作汇报",
+          "reviewDesc": "周报、月报、目标进度与下阶段计划",
+          "training": "培训课件",
+          "trainingDesc": "操作演示、入职培训与练习题",
+          "proposal": "方案对比",
+          "proposalDesc": "比较选项、成本、风险与实施路径",
+          "minutes": "会议纪要",
+          "minutesDesc": "从笔记或转写提取决定和待办",
+          "tracker": "项目跟踪表",
+          "trackerDesc": "任务分工、截止日期、进度与逾期提醒",
           "dashboard": "数据仪表盘",
           "dashboardDesc": "从数据生成 KPI 与分析",
           "prompts": {
             "excel": "创建一个 Excel 工作簿，要求如下：\n\n[在此描述你的数据、表格、公式和图表]",
             "word": "创建一个 Word 文档，要求如下：\n\n[在此描述文档内容、结构和排版]",
             "ppt": "创建一个 PowerPoint 演示文稿，要求如下：\n\n[在此描述幻灯片、内容和设计]",
-            "pitchDeck": "创建一个融资路演 PPT，要求如下：\n\n[在此描述公司、融资轮次和关键指标]",
-            "morph": "创建一个带 Morph 转场动画的演示文稿：\n\n[在此描述演示主题和期望的视觉效果]",
-            "morph3d": "创建一个带 GLB 模型和镜头运动的 3D Morph 演示文稿：\n\n[在此描述主题和 3D 视觉构想]",
-            "academic": "用 Word 写一篇学术论文，要求如下：\n\n[在此描述研究主题、方法和主要发现]",
-            "financial": "用 Excel 创建一个财务模型，要求如下：\n\n[在此描述财务报表、预测和分析]",
+            "review": "请制作工作汇报。按周期和目标整理进度，区分已交付、进行中和阻塞。每个结果注明依据、目标与实际值，标出需要决策的事项。末页写下一步、负责人和日期。\n\n[粘贴资料、受众和要求]",
+            "training": "请制作培训课件。先定义学员起点和可观察的学习目标。围绕一个真实案例分步演示，每步说明输入、操作、预期结果与常见错误。最后给出独立练习和可核对的答案。\n\n[粘贴资料、受众和要求]",
+            "proposal": "请制作方案对比。明确要做的决定和约束。按同一组指标对比备选方案，区分一次性和持续成本，列出关键假设与风险。说明推荐理由、适用边界、实施里程碑和退出条件。\n\n[粘贴资料、受众和要求]",
+            "minutes": "请制作会议纪要。按议题整理已定结论、分歧与待确认事项。为行动项列出任务、负责人、期限和验收标准，并保留原文时间点。提议不能当作决议，未指派的责任人标为待定。\n\n[粘贴资料]",
+            "tracker": "请制作项目跟踪表。每行一项任务，含唯一编号、负责人、状态、起止日期、依赖和阻塞原因。日期用日期类型。逾期公式排除空日期与已完成任务。按负责人汇总未完成数并与明细核对。\n\n[粘贴资料]",
             "dashboard": "用 Excel 创建一个数据仪表盘，要求如下：\n\n[在此描述数据来源、KPI 和图表]"
           },
           "tabs": {
@@ -6052,6 +6115,7 @@
         "disconnected": "已断开",
         "error": "连接异常"
       },
+      "disabled": "已停用",
       "toggleChannel": "启用或停用渠道",
       "moreActions": "更多操作",
       "keepDraft": "退出并保留草稿",

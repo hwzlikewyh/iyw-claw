@@ -285,7 +285,7 @@ fn merge_agent_env(
     // even when iyw-claw installed the binary outside the user's shell PATH — the
     // Windows self-managed dir, or `~/.local/bin` under a GUI launch.
     prepend_officecli_path(&mut merged);
-    prepend_internet_tools_path(&mut merged);
+    prepend_runtime_path(&mut merged);
     crate::wecom_ai::reapply_runtime_path(&mut merged);
 
     merged.into_iter().collect()
@@ -401,14 +401,7 @@ fn prepend_officecli_path(env: &mut BTreeMap<String, String>) {
     }
 }
 
-fn prepend_internet_tools_path(env: &mut BTreeMap<String, String>) {
-    let fallback = std::env::var("PATH").unwrap_or_default();
-    for dir in crate::commands::internet_tools::private_tool_bin_dirs() {
-        prepend_dir_to_path_env(env, &dir.to_string_lossy(), &fallback, cfg!(windows));
-    }
-    for (key, value) in crate::commands::internet_tools::private_tool_environment() {
-        env.insert(key.to_string(), value.to_string_lossy().to_string());
-    }
+fn prepend_runtime_path(env: &mut BTreeMap<String, String>) {
     crate::acp::runtime_context::prepend_tool_dirs(AgentStoragePaths::active().as_ref(), env);
 }
 
@@ -1766,7 +1759,7 @@ pub(crate) async fn spawn_agent_connection(
     // child of the agent process, so the agent-env injection alone wouldn't reach
     // them right after install (before install.ps1's User-PATH change lands).
     prepend_officecli_path(&mut terminal_base_env);
-    prepend_internet_tools_path(&mut terminal_base_env);
+    prepend_runtime_path(&mut terminal_base_env);
     crate::wecom_ai::inherit_terminal_environment(&runtime_env, &mut terminal_base_env);
     terminal_environment_stage.finish("ok");
 

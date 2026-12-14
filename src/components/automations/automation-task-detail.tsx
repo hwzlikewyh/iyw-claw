@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { AgentIcon } from "@/components/agent-icon"
+import { BotAvatar } from "@/components/bot-groups/bot-avatar"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
 import type { Automation } from "@/lib/types"
 import { ScheduleLabel } from "./schedule-label"
@@ -52,7 +53,14 @@ export function AutomationTaskDetail({
       </Button>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
-          <AgentIcon agentType={task.agent_type} className="size-7" />
+          {task.config?.bot_target ? (
+            <BotAvatar
+              index={task.config.label_snapshot?.bot_avatar}
+              className="size-7"
+            />
+          ) : (
+            <AgentIcon agentType={task.agent_type} className="size-7" />
+          )}
           <h1 className="truncate text-xl font-semibold">{task.name}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -98,7 +106,10 @@ export function AutomationTaskDetail({
             <Folder className="size-3" />
             {folder}
           </span>
-          <span>{getAgentDisplayName(task.agent_type)}</span>
+          <span>
+            {task.config?.label_snapshot?.agent_label ||
+              getAgentDisplayName(task.agent_type)}
+          </span>
           <span className="ml-auto">
             {t("nextRun")} ·{" "}
             {task.enabled

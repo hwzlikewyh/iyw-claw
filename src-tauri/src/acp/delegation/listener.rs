@@ -675,7 +675,9 @@ fn browser_operation_mutates(tool: &str, input: &Value) -> bool {
 fn automation_operation_mutates(operation: ScheduledTaskOperation) -> bool {
     matches!(
         operation,
-        ScheduledTaskOperation::Create
+        ScheduledTaskOperation::CreateBot
+            | ScheduledTaskOperation::CreateBotGroup
+            | ScheduledTaskOperation::Create
             | ScheduledTaskOperation::Update
             | ScheduledTaskOperation::Delete
     )
@@ -1346,6 +1348,18 @@ impl DelegationListener {
     }
 
     async fn process_automation(&self, mut req: ScheduledTaskRequest) -> Value {
+        if req.session_token.is_none()
+            && (matches!(
+                req.operation,
+                ScheduledTaskOperation::ListBots
+                    | ScheduledTaskOperation::CreateBot
+                    | ScheduledTaskOperation::CreateBotGroup
+            ) || req.input.get("bot_target").is_some()
+                || req.input.pointer("/patch/bot_target").is_some())
+        {
+            return serde_json::json!({ "error": "INVALID_SESSION" });
+        }
+        let has_session = req.session_token.is_some();
         let _mutation = match req.session_token.take() {
             Some(token) => {
                 let Some(entry) = self.tokens.lookup(&token).await else {
@@ -1363,7 +1377,7 @@ impl DelegationListener {
             None => None,
         };
         self.automation
-            .execute(req)
+            .execute(req, has_session)
             .await
             .unwrap_or_else(|error| serde_json::json!({ "error": error }))
     }

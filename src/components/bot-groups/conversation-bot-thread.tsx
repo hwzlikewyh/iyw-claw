@@ -67,12 +67,19 @@ export function mergeBotThread<T extends NativeItem>(
 }
 
 export function ConversationBotTurn({ item }: { item: ConversationBotItem }) {
+  const members = useConversationBots()?.group?.members
+  const avatar = members?.find(({ bot }) => bot.id === item.message.botId)?.bot
+    .avatar
   return (
     <div
       className="mx-auto w-full min-w-0 max-w-4xl py-2"
       data-conversation-bot-message={item.message.id}
     >
-      <BotGroupMessageRow message={item.message} />
+      <BotGroupMessageRow
+        members={members}
+        avatar={avatar}
+        message={item.message}
+      />
       {item.outcome && <RunOutcome run={item.outcome} />}
     </div>
   )

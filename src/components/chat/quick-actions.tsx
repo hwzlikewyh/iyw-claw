@@ -143,8 +143,7 @@ function ScenarioActions({ onSelect, refreshKey }: QuickActionsProps) {
         ),
     [activeCategory, catalog?.scenarios, preferences]
   )
-  if (error)
-    return <EmptyScenario text="场景暂时不可用，请直接输入任务。" />
+  if (error) return <EmptyScenario text="场景暂时不可用，请直接输入任务。" />
   if (!catalog)
     return <div className="h-28 animate-pulse rounded-lg bg-muted/30" />
   if (categories.length === 0)

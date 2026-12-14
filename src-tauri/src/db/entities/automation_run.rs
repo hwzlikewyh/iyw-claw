@@ -26,6 +26,8 @@ pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
     pub automation_id: i32,
+    pub bot_target: Option<String>,
+    pub bot_group_run_id: Option<i32>,
     pub status: AutomationRunStatus,
     /// 'schedule' | 'manual' — provenance of this run.
     pub trigger: String,

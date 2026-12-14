@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 import { useLocale, useTranslations } from "next-intl"
 import { AgentIcon } from "@/components/agent-icon"
+import { BotAvatar } from "@/components/bot-groups/bot-avatar"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
@@ -63,7 +64,11 @@ export function AutomationTaskCard({
     >
       <div className={styles.cardTop}>
         <span className={styles.agentIcon}>
-          <AgentIcon agentType={task.agent_type} className="size-5" />
+          {task.config?.bot_target ? (
+            <BotAvatar index={task.config.label_snapshot?.bot_avatar} />
+          ) : (
+            <AgentIcon agentType={task.agent_type} className="size-5" />
+          )}
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold">{task.name}</h2>

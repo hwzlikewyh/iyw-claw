@@ -110,13 +110,13 @@ const OFFICE_FONT_POLICY: &str = include_str!("../../resources/office-typography
 fn office_font_policy(skill_id: &str) -> Option<&'static str> {
     match skill_id {
         "officecli-pptx"
-        | "officecli-pitch-deck"
-        | "morph-ppt"
-        | "morph-ppt-3d"
+        | "officecli-work-review"
+        | "officecli-training"
+        | "officecli-proposal"
         | "officecli-docx"
-        | "officecli-academic-paper"
+        | "officecli-minutes"
         | "officecli-xlsx"
-        | "officecli-financial-model"
+        | "officecli-tracker"
         | "officecli-data-dashboard" => Some(OFFICE_FONT_POLICY),
         _ => None,
     }
@@ -160,10 +160,7 @@ struct SkillDef {
     /// name (`/<id>`). Matches the SKILL.md frontmatter `name:` so the
     /// directory and the skill's self-declared name agree.
     id: &'static str,
-    /// Argument passed to `officecli load_skill <load_id>`. The CLI uses
-    /// short ids (`pptx`, `word`, `excel`) that differ from the invocation
-    /// name (`officecli-pptx`, `officecli-docx`, `officecli-xlsx`); for the
-    /// morph skills the two happen to coincide.
+    /// 内置格式指南或应用随附的场景技能标识。
     load_id: &'static str,
     category: &'static str,
     icon: &'static str,
@@ -187,37 +184,37 @@ const SKILLS: &[SkillDef] = &[
         zh_desc: "通用演示文稿——评审、销售汇报、全员大会",
     },
     SkillDef {
-        id: "officecli-pitch-deck",
-        load_id: "pitch-deck",
+        id: "officecli-work-review",
+        load_id: "work-review",
         category: "presentations",
-        icon: "Rocket",
+        icon: "ClipboardList",
         sort_order: 20,
-        en_name: "Pitch Deck",
-        en_desc: "Fundraising pitch decks — Seed, Series A–C, SAFE, convertible",
-        zh_name: "融资路演",
-        zh_desc: "融资路演 PPT——种子轮、A–C 轮、SAFE、可转换票据",
+        en_name: "Progress review",
+        en_desc: "Weekly and monthly updates, goals and next steps",
+        zh_name: "工作汇报",
+        zh_desc: "周报、月报、目标进度与下阶段计划",
     },
     SkillDef {
-        id: "morph-ppt",
-        load_id: "morph-ppt",
+        id: "officecli-training",
+        load_id: "training",
         category: "presentations",
-        icon: "Clapperboard",
+        icon: "BookOpen",
         sort_order: 30,
-        en_name: "Morph Animation PPT",
-        en_desc: "Cinematic Morph-animated presentations",
-        zh_name: "Morph 动画 PPT",
-        zh_desc: "电影级 Morph 过渡动画演示文稿",
+        en_name: "Training slides",
+        en_desc: "Onboarding, guided demos and practice",
+        zh_name: "培训课件",
+        zh_desc: "操作演示、入职培训与练习题",
     },
     SkillDef {
-        id: "morph-ppt-3d",
-        load_id: "morph-ppt-3d",
+        id: "officecli-proposal",
+        load_id: "proposal",
         category: "presentations",
-        icon: "Box",
+        icon: "Columns2",
         sort_order: 40,
-        en_name: "3D Morph PPT",
-        en_desc: "3D Morph with GLB models and camera moves",
-        zh_name: "3D Morph PPT",
-        zh_desc: "3D Morph + GLB 模型 + 镜头运动",
+        en_name: "Proposal comparison",
+        en_desc: "Compare options, costs, risks and rollout plans",
+        zh_name: "方案对比",
+        zh_desc: "比较选项、成本、风险与实施路径",
     },
     SkillDef {
         id: "officecli-docx",
@@ -231,15 +228,15 @@ const SKILLS: &[SkillDef] = &[
         zh_desc: "报告、信件、备忘录、提案",
     },
     SkillDef {
-        id: "officecli-academic-paper",
-        load_id: "academic-paper",
+        id: "officecli-minutes",
+        load_id: "minutes",
         category: "documents",
-        icon: "GraduationCap",
+        icon: "NotebookPen",
         sort_order: 60,
-        en_name: "Academic Paper",
-        en_desc: "Journal/thesis with citations, equations, cross-refs",
-        zh_name: "学术论文",
-        zh_desc: "期刊论文——引用、公式、交叉引用",
+        en_name: "Meeting minutes",
+        en_desc: "Decisions and action items from notes or transcripts",
+        zh_name: "会议纪要",
+        zh_desc: "从笔记或转写提取决定和待办",
     },
     SkillDef {
         id: "officecli-xlsx",
@@ -253,15 +250,15 @@ const SKILLS: &[SkillDef] = &[
         zh_desc: "通用工作簿——公式、数据透视表、追踪表",
     },
     SkillDef {
-        id: "officecli-financial-model",
-        load_id: "financial-model",
+        id: "officecli-tracker",
+        load_id: "tracker",
         category: "spreadsheets",
-        icon: "TrendingUp",
+        icon: "ListChecks",
         sort_order: 80,
-        en_name: "Financial Model",
-        en_desc: "3-statement, DCF, LBO, scenarios, projections",
-        zh_name: "财务模型",
-        zh_desc: "三大报表、DCF、LBO、情景分析、预测",
+        en_name: "Project tracker",
+        en_desc: "Owners, deadlines, progress and overdue tasks",
+        zh_name: "项目跟踪表",
+        zh_desc: "任务分工、截止日期、进度与逾期提醒",
     },
     SkillDef {
         id: "officecli-data-dashboard",
@@ -276,6 +273,49 @@ const SKILLS: &[SkillDef] = &[
     },
 ];
 
+pub(super) fn retired_skill(id: &str) -> bool {
+    matches!(
+        id,
+        "officecli-pitch-deck"
+            | "morph-ppt"
+            | "morph-ppt-3d"
+            | "officecli-academic-paper"
+            | "officecli-financial-model"
+    )
+}
+
+fn bundled_content(id: &str) -> Result<String, String> {
+    let (intro, base) = match id {
+        "work-review" => (
+            include_str!("../../experts/office/work-review/SKILL.md"),
+            "pptx",
+        ),
+        "training" => (
+            include_str!("../../experts/office/training/SKILL.md"),
+            "pptx",
+        ),
+        "proposal" => (
+            include_str!("../../experts/office/proposal/SKILL.md"),
+            "pptx",
+        ),
+        "minutes" => (
+            include_str!("../../experts/office/minutes/SKILL.md"),
+            "word",
+        ),
+        "tracker" => (
+            include_str!("../../experts/office/tracker/SKILL.md"),
+            "excel",
+        ),
+        _ => return crate::office_embedded::skill(id),
+    };
+    let guide = crate::office_embedded::skill(base)?;
+    let guide = guide.replace("\r\n", "\n");
+    let body = guide
+        .split_once("\n---\n")
+        .map_or(guide.as_str(), |(_, body)| body);
+    Ok(format!("{intro}\n{body}"))
+}
+
 fn skill_defs() -> &'static [SkillDef] {
     SKILLS
 }
@@ -284,7 +324,7 @@ fn find_skill_def(id: &str) -> Option<&'static SkillDef> {
     skill_defs().iter().find(|s| s.id == id)
 }
 
-const OFFICECLI_BOOTSTRAP_MARKER: &str = ".officecli-embedded-bootstrap-complete.v1";
+const OFFICECLI_BOOTSTRAP_MARKER: &str = ".officecli-embedded-bootstrap-complete.v2";
 const OFFICECLI_BOOTSTRAP_DISABLED_MARKER: &str = ".officecli-bootstrap-disabled.v1";
 const OFFICECLI_MINIMUM_VERSION: &str = crate::office_embedded::VERSION;
 
@@ -864,7 +904,7 @@ async fn officecli_sync_skills_locked() -> Result<SkillSyncReport, OfficeToolsEr
             }
             continue;
         }
-        match crate::office_embedded::skill(def.load_id) {
+        match bundled_content(def.load_id) {
             Ok(content) if !content.trim().is_empty() => {
                 write_synced_office_skill(def, &content)?;
                 report.synced += 1;

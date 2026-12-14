@@ -12,7 +12,7 @@ export function useBotGroupsWorkspace() {
   const { group, updateGroup, reload } = navigation
   const [bots, setBots] = useState<BotProfile[]>([])
   const [error, setError] = useState<string | null>(null)
-  const allFolders = useAppWorkspaceStore((state) => state.allFolders)
+  const allFolders = useAppWorkspaceStore((state) => state.folders)
   const folders = useMemo(
     () => allFolders.filter((folder) => folder.kind === "regular"),
     [allFolders]

@@ -4,7 +4,7 @@ use sea_orm::{DatabaseConnection, EntityTrait};
 use serde::{Deserialize, Serialize};
 
 use crate::acp::types::PromptInputBlock;
-use crate::db::entities::bot_group::{run_request, run_step};
+use crate::db::entities::bot_group::{profile, run_request, run_step};
 use crate::db::error::DbError;
 
 use crate::db::service::bot_group_service::MAX_GROUP_MEMBERS;
@@ -113,7 +113,7 @@ fn normalize_attachment(block: &mut PromptInputBlock, index: usize) -> Result<()
 pub(super) async fn load(
     conn: &DatabaseConnection,
     step: &run_step::Model,
-    agent_type: &str,
+    bot: &profile::Model,
 ) -> Result<MemberRequest, DbError> {
     let stored = run_request::Entity::find_by_id(step.run_id)
         .one(conn)
@@ -127,11 +127,21 @@ pub(super) async fn load(
         .preferences
         .into_iter()
         .find(|p| p.bot_id == step.bot_id);
-    if prefs.as_ref().is_some_and(|p| p.agent_type != agent_type) {
+    if prefs
+        .as_ref()
+        .is_some_and(|p| p.agent_type != bot.agent_type)
+    {
         return Err(DbError::Validation("成员智能体已变更，请重新发送".into()));
     }
+    let mut prefs = prefs.unwrap_or_default();
+    if let Some(model) = &bot.model_id {
+        prefs
+            .config_values
+            .entry("model".into())
+            .or_insert_with(|| model.clone());
+    }
     Ok(MemberRequest {
-        prefs: prefs.unwrap_or_default(),
+        prefs,
         attachments: request.attachments,
     })
 }

@@ -11,7 +11,6 @@ const GATEWAY_TOOL_NAME_SET = new Set<string>(GATEWAY_TOOL_NAMES)
 const CAPABILITY_ID_TO_TOOL: Readonly<Record<string, string>> = {
   "iyw.memory.maintenance.read.v1": "get_user_memory_maintenance",
   "iyw.memory.review.resolve.v1": "resolve_user_memory_review",
-  "iyw.internet.agent_reach.status.v1": "get_agent_reach_status",
   "iyw.automation.projects.list.v1": "list_scheduled_task_projects",
   "iyw.automation.tasks.list.v1": "list_scheduled_tasks",
   "iyw.automation.tasks.create.v1": "create_scheduled_task",

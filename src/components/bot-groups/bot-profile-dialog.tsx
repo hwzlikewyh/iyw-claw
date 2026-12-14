@@ -1,5 +1,7 @@
 "use client"
 
+import { BotAvatar, avatars } from "./bot-avatar"
+import { BotModel } from "./bot-model"
 import { useMemo, useState, type FormEvent } from "react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
@@ -49,6 +51,10 @@ export function BotProfileDialog({
     () => agents.filter((agent) => agent.available && agent.enabled),
     [agents]
   )
+  const [modelId, setModelId] = useState(profile?.modelId ?? "")
+  const [avatar, setAvatar] = useState(
+    () => profile?.avatar ?? Math.floor(Math.random() * avatars.length)
+  )
   const [name, setName] = useState(profile?.name ?? "")
   const [description, setDescription] = useState(profile?.description ?? "")
   const [persona, setPersona] = useState(profile?.persona ?? "")
@@ -76,6 +82,8 @@ export function BotProfileDialog({
             description,
             agentType,
             persona,
+            modelId,
+            avatar,
             enabled,
             capabilities,
           })
@@ -84,6 +92,8 @@ export function BotProfileDialog({
             description,
             agentType,
             persona,
+            modelId,
+            avatar,
             capabilities,
           })
       onSaved(saved)
@@ -102,6 +112,23 @@ export function BotProfileDialog({
           <DialogTitle>{t(profile ? "editBot" : "newBot")}</DialogTitle>
         </DialogHeader>
         <form className="space-y-4" onSubmit={save}>
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium">{t("avatar")}</legend>
+            <div className="flex flex-wrap gap-1">
+              {avatars.map((face, index) => (
+                <button
+                  type="button"
+                  key={face}
+                  onClick={() => setAvatar(index)}
+                  aria-label={face}
+                  aria-pressed={avatar === index}
+                  className="rounded-full p-0.5 hover:bg-muted aria-pressed:ring-2 aria-pressed:ring-primary"
+                >
+                  <BotAvatar index={index} className="size-7 text-lg" />
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <div className="grid gap-2">
             <Label htmlFor="bot-name">{t("botName")}</Label>
             <Input
@@ -118,7 +145,10 @@ export function BotProfileDialog({
               agents={agents.filter((agent) => agent.enabled)}
               selected={agentType}
               disabled={saving}
-              onSelect={setAgentType}
+              onSelect={(next) => {
+                if (next !== agentType) setModelId("")
+                setAgentType(next)
+              }}
             />
             {agentType &&
               !availableAgents.some(
@@ -134,6 +164,14 @@ export function BotProfileDialog({
                 : t("noAgentsAvailable")}
             </p>
           </fieldset>
+          {agentType && (
+            <BotModel
+              key={agentType}
+              agent={agentType}
+              value={modelId}
+              onChange={setModelId}
+            />
+          )}
           <div className="grid gap-2">
             <Label htmlFor="bot-description">{t("description")}</Label>
             <Input

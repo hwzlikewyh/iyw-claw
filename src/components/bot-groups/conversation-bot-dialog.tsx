@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { AgentIcon } from "@/components/agent-icon"
+import { BotAvatar } from "./bot-avatar"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -195,7 +195,7 @@ function BotRow({
   return (
     <li className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted/60">
       <span className="grid size-9 shrink-0 place-items-center rounded-full border bg-background">
-        <AgentIcon agentType={bot.agentType} className="size-5" />
+        <BotAvatar index={bot.avatar} />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">

@@ -68,8 +68,13 @@ pub(super) fn select_default_bot(
 
 pub(super) async fn validate_folder<C: sea_orm::ConnectionTrait>(
     conn: &C,
-    folder_id: i32,
-) -> Result<(), DbError> {
+    workspace: (Option<i32>, Option<String>),
+) -> Result<i32, DbError> {
+    let folder_id = match workspace {
+        (Some(id), None) => id,
+        (None, Some(path)) => register_workspace(conn, path).await?,
+        _ => return Err(DbError::Validation("Choose one workspace".into())),
+    };
     let folder = folder::Entity::find_by_id(folder_id)
         .one(conn)
         .await?
@@ -82,7 +87,55 @@ pub(super) async fn validate_folder<C: sea_orm::ConnectionTrait>(
             "Bot groups require a workspace folder".into(),
         ));
     }
+    check_directory(&folder.path)?;
+    Ok(folder_id)
+}
+
+fn check_directory(path: &str) -> Result<(), DbError> {
+    let root = std::path::Path::new(path);
+    if !root.is_absolute() || !root.is_dir() {
+        return Err(DbError::Validation(
+            "Bot group folder is unavailable".into(),
+        ));
+    }
     Ok(())
+}
+
+async fn register_workspace<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    path: String,
+) -> Result<i32, DbError> {
+    use crate::db::service::folder_service::DEFAULT_FOLDER_COLOR;
+    check_directory(&path)?;
+    if let Some(row) = folder::Entity::find()
+        .filter(folder::Column::Path.eq(&path))
+        .one(conn)
+        .await?
+    {
+        return Ok(row.id);
+    }
+    let now = Utc::now();
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .and_then(|part| part.to_str())
+        .unwrap_or(&path)
+        .to_owned();
+    // 群聊只登记目录，不打开项目页签。已有项目保持原显示状态。
+    let row = folder::ActiveModel {
+        name: Set(name),
+        path: Set(path),
+        last_opened_at: Set(now),
+        created_at: Set(now),
+        updated_at: Set(now),
+        is_open: Set(false),
+        sort_order: Set(0),
+        color: Set(DEFAULT_FOLDER_COLOR.to_owned()),
+        kind: Set(FolderKind::Regular),
+        ..Default::default()
+    }
+    .insert(conn)
+    .await?;
+    Ok(row.id)
 }
 
 pub(super) async fn validate_members<C: sea_orm::ConnectionTrait>(

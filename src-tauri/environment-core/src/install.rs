@@ -118,6 +118,9 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
     };
     let client = FusionClient::new()?;
     let mut plan = client.resolve(&request)?;
+    plan.actions.retain(|action| {
+        !matches!(action.component_id.as_str(), "agent-reach" | "opencli")
+    });
     if !options.initialize_defaults {
         crate::browser_selection::apply(
             &mut plan,

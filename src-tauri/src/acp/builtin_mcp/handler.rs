@@ -181,11 +181,6 @@ impl BuiltinMcpHandler {
                 log_direct_result(&trace, &result);
                 result
             }
-            GatewayAction::AgentReachStatus => {
-                let result = super::agent_reach::status(&authority, &request_cancel).await;
-                log_direct_result(&trace, &result);
-                result
-            }
             GatewayAction::Html(request) => {
                 let result = self
                     .show_interactive_html(authority, request, request_cancel.clone())

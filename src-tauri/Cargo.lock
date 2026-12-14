@@ -2138,8 +2138,8 @@ dependencies = [
 
 [[package]]
 name = "canvas-core"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -5823,7 +5823,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.14.2"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb 0.16.2",
@@ -6937,8 +6937,8 @@ dependencies = [
 
 [[package]]
 name = "docx-handler"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "handler-common",
  "oxml",
@@ -7815,9 +7815,9 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -9184,8 +9184,8 @@ dependencies = [
 
 [[package]]
 name = "handler-common"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "regex",
  "serde",
@@ -9357,8 +9357,8 @@ dependencies = [
 
 [[package]]
 name = "hcd-core"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "base64 0.22.1",
  "canvas-core",
@@ -9375,8 +9375,8 @@ dependencies = [
 
 [[package]]
 name = "hcd-docx"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "docx-handler",
  "hcd-core",
@@ -9394,8 +9394,8 @@ dependencies = [
 
 [[package]]
 name = "hcd-formats"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "base64 0.22.1",
  "csv",
@@ -10777,7 +10777,7 @@ dependencies = [
 
 [[package]]
 name = "iyw-office-engine"
-version = "0.1.32"
+version = "0.1.36"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -12880,7 +12880,7 @@ dependencies = [
 [[package]]
 name = "obscura-browser"
 version = "0.1.0"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -12900,7 +12900,7 @@ dependencies = [
 [[package]]
 name = "obscura-cdp"
 version = "0.1.0"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -12927,7 +12927,7 @@ dependencies = [
 [[package]]
 name = "obscura-dom"
 version = "0.1.0"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "cssparser 0.34.0",
  "html5ever 0.39.0",
@@ -12942,7 +12942,7 @@ dependencies = [
 [[package]]
 name = "obscura-js"
 version = "0.1.0"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -12951,6 +12951,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc",
  "ctr",
+ "data-url",
  "deno_core",
  "deno_error",
  "getrandom 0.2.17",
@@ -12976,11 +12977,12 @@ dependencies = [
 [[package]]
 name = "obscura-net"
 version = "0.1.0"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "async-trait",
  "compression-codecs",
  "encoding_rs",
+ "hyper-util",
  "obscura-ssrf",
  "psl",
  "reqwest 0.12.28",
@@ -12996,7 +12998,7 @@ dependencies = [
 [[package]]
 name = "obscura-render"
 version = "0.1.0"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "ab_glyph",
  "base64 0.22.1",
@@ -13018,12 +13020,12 @@ dependencies = [
 [[package]]
 name = "obscura-ssrf"
 version = "0.1.0"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 
 [[package]]
 name = "office-engine"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "base64 0.22.1",
  "docx-handler",
@@ -13404,8 +13406,8 @@ dependencies = [
 
 [[package]]
 name = "oxml"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "handler-common",
  "quick-xml 0.37.5",
@@ -13603,8 +13605,8 @@ dependencies = [
 
 [[package]]
 name = "pdf-handler"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "flate2",
  "handler-common",
@@ -14278,8 +14280,8 @@ checksum = "439ee305def115ba05938db6eb1644ff94165c5ab5e9420d1c1bcedbba909391"
 
 [[package]]
 name = "pptx-handler"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "handler-common",
  "oxml",
@@ -18619,7 +18621,7 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.12.1"
-source = "git+https://github.com/h4ckf0r0day/obscura?rev=0ecc41770da5c5300227dd83a15bfa1e5100d5d4#0ecc41770da5c5300227dd83a15bfa1e5100d5d4"
+source = "git+https://github.com/h4ckf0r0day/obscura?rev=96b49561f5682443c560bd602829360d81b7b25f#96b49561f5682443c560bd602829360d81b7b25f"
 dependencies = [
  "arrayvec 0.7.6",
  "grid",
@@ -19184,8 +19186,8 @@ dependencies = [
 
 [[package]]
 name = "template-merger"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "handler-common",
  "oxml",
@@ -20497,9 +20499,9 @@ dependencies = [
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
@@ -22079,8 +22081,8 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xlsx-handler"
-version = "0.1.32"
-source = "git+https://github.com/RainLib/Foldly?rev=1846fb35fcca4b5dcc49525089d1030578c3b8e0#1846fb35fcca4b5dcc49525089d1030578c3b8e0"
+version = "0.1.36"
+source = "git+https://github.com/RainLib/Foldly?rev=c4d062c62d353caf3574287b0c74968825a7d5d4#c4d062c62d353caf3574287b0c74968825a7d5d4"
 dependencies = [
  "handler-common",
  "oxml",

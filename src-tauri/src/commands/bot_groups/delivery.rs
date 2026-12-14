@@ -49,7 +49,7 @@ impl BotHost {
             .map_err(reason)?;
         let agent = AgentType::from_wire(&access.bot.agent_type)
             .ok_or_else(|| "Unknown Bot agent".to_string())?;
-        let request = request::load(&self.db.conn, step, &access.bot.agent_type)
+        let request = request::load(&self.db.conn, step, &access.bot)
             .await
             .map_err(reason)?;
         let text = prompt::render(&self.db.conn, step, &access.bot)

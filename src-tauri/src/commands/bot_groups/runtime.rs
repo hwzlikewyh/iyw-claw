@@ -118,6 +118,7 @@ impl BotHost {
                 tracing::error!(step_id=step.id, %error, "[bot-groups] Could not settle failed delivery");
             }
         }
+        crate::automation::engine::BOT_RUN_CHANGED.notify_one();
         changed();
     }
 
@@ -138,10 +139,19 @@ pub async fn bot_group_start_run_core(
     db: &AppDatabase,
     input: BotGroupRunStartInput,
 ) -> Result<BotGroupRunInfo, AppCommandError> {
+    start_targeted(db, input, None).await
+}
+
+pub(crate) async fn start_targeted(
+    db: &AppDatabase,
+    input: BotGroupRunStartInput,
+    scheduled_bot: Option<(i32, i32)>,
+) -> Result<BotGroupRunInfo, AppCommandError> {
     let host = host()?;
     let (run, _) = groups::start_run(
         &db.conn,
         StartRunInput {
+            scheduled_bot,
             conversation_id: input.conversation_id,
             expected_recipients: input.preferences.iter().map(|item| item.bot_id).collect(),
             request_json: super::request::encode(input.preferences, input.attachments)?,
@@ -183,6 +193,7 @@ pub async fn bot_group_stop_run_core(
 ) -> Result<Vec<String>, AppCommandError> {
     let host = host()?;
     let connections = groups::stop_run(&db.conn, run_id).await?;
+    crate::automation::engine::BOT_RUN_CHANGED.notify_one();
     for id in &connections {
         if let Some(state) = host.manager.get_state(id).await {
             if state.read().await.bot_capabilities.is_some() {

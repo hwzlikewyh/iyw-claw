@@ -32,7 +32,7 @@ For social evidence, follow `internet-routing.md`: use remote platform tools
 first, including within a broader all-web investigation. Discover with
 `search_iyw_capabilities(source=remote)` when no current matching remote
 definition has been read; read the returned ID, then invoke its member with
-the actual business query. Local Agent Reach/CLI/browser tools are fallbacks
+the actual business query. Local browser tools are fallbacks
 only for the affected platform with a stated, evidenced reason.
 
 For other evidence, use an advertised search, content reader, code, video, or

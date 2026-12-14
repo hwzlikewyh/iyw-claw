@@ -74,9 +74,6 @@ mod manager_runtime;
 mod native;
 #[cfg(feature = "tauri-runtime")]
 mod obscura;
-#[path = "opencli/doctor.rs"]
-mod opencli_doctor;
-mod opencli_failure;
 #[cfg(feature = "tauri-runtime")]
 mod process;
 #[cfg(feature = "tauri-runtime")]
@@ -146,7 +143,6 @@ mod windows_process_values;
 pub use control_lease::AgentControlLease;
 pub use error::{BrowserError, BrowserErrorCode, BrowserErrorContext};
 pub use manager::BrowserSessionManager;
-pub(crate) use opencli_doctor::settings_report as opencli_settings_report;
 #[cfg(feature = "tauri-runtime")]
 mod visibility;
 #[cfg(feature = "tauri-runtime")]

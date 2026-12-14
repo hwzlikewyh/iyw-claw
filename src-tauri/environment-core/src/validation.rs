@@ -7,7 +7,7 @@ const OPTIONAL: &[&str] = &[
     "chromix",
     "agent-browser",
     "officecli",
-    "agent-reach",
+    "cua-driver",
     "open-computer-use",
     "environment-maintainer",
 ];
@@ -116,7 +116,9 @@ pub fn validate_snapshot(snapshot: &EnvironmentSnapshot) -> Result<()> {
     let mut ids = std::collections::BTreeSet::new();
     for component in &snapshot.components {
         let id = component.component_id.as_str();
-        if !ids.insert(id) || (!REQUIRED.contains(&id) && !OPTIONAL.contains(&id)) {
+        if !ids.insert(id)
+            || (id != "agent-reach" && !REQUIRED.contains(&id) && !OPTIONAL.contains(&id))
+        {
             bail!("环境清单包含重复或未知组件，请运行环境修复")
         }
     }

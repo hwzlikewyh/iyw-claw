@@ -266,7 +266,7 @@ impl CompanionFeatures {
             "check_user_feedback" => self.feedback,
             "ask_user_question" => self.ask,
             "get_session_info" | "search_session_history" => self.sessions,
-            "get_current_user_profile" | "get_agent_reach_status" => true,
+            "get_current_user_profile" => true,
             "show_image" | "analyze_image" => self.images,
             "transcribe_audio" | "transcribe_audio_flash" | "query_audio_transcription" => true,
             "read_memory_policy" => {
@@ -295,7 +295,8 @@ impl CompanionFeatures {
             "present_task_files" => self.artifacts,
             name if crate::acp::channel_tools::CHANNEL_TOOL_NAMES.contains(&name) => self.channels,
             name if crate::browser::BROWSER_AGENT_TOOL_NAMES.contains(&name) => self.browser,
-            "list_scheduled_task_projects"
+            "list_bot_profiles" | "create_bot_profile" | "create_bot_group"
+            | "list_scheduled_task_projects"
             | "list_scheduled_tasks"
             | "create_scheduled_task"
             | "update_scheduled_task"
@@ -765,7 +766,8 @@ fn tool_family(name: &str) -> ToolFamily {
         | "transcribe_audio"
         | "transcribe_audio_flash"
         | "query_audio_transcription" => ToolFamily::Media,
-        "list_scheduled_task_projects"
+        "list_bot_profiles" | "create_bot_profile" | "create_bot_group"
+        | "list_scheduled_task_projects"
         | "list_scheduled_tasks"
         | "create_scheduled_task"
         | "update_scheduled_task"
@@ -897,6 +899,9 @@ async fn dispatch_media_tool(bridge: CompanionBridge, call: ToolInvocation) -> L
 
 async fn dispatch_automation_tool(bridge: CompanionBridge, call: ToolInvocation) -> LineAction {
     let operation = match call.name.as_str() {
+        "list_bot_profiles" => ScheduledTaskOperation::ListBots,
+        "create_bot_profile" => ScheduledTaskOperation::CreateBot,
+        "create_bot_group" => ScheduledTaskOperation::CreateBotGroup,
         "list_scheduled_task_projects" => ScheduledTaskOperation::ListProjects,
         "list_scheduled_tasks" => ScheduledTaskOperation::List,
         "create_scheduled_task" => ScheduledTaskOperation::Create,

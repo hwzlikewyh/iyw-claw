@@ -14,6 +14,17 @@ Agent enum, field names, limits, and availability.
 | Change a task | `update_scheduled_task` | Fresh task ID and current details |
 | Remove a task | `delete_scheduled_task` | Exact task ID and terminal result |
 
+## Schedule a Bot in a group topic
+
+When the user names a group, topic and Bot, call `list_bot_profiles` with
+`includeGroups: true`. Match the topic inside the group and the enabled Bot
+in its `botIds`. Resolve ambiguous names before scheduling.
+Use `bot_target` in the create input or update patch, for example
+`{"groupId":7,"topicId":25,"botId":3}`. Omit project, project_id and agent_type.
+The group supplies the workspace and the Bot supplies the model and permissions.
+Verify all three IDs in the returned task. Omit bot_target to keep the current
+destination on an update.
+
 ## Decide Before Calling
 
 Do not create an automation from a vague request. Establish the task's intent,

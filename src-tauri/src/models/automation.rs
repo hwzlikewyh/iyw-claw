@@ -46,6 +46,9 @@ pub struct AutomationInfo {
 /// `types.ts`. `connection_id` is intentionally omitted (internal correlation).
 #[derive(Debug, Clone, Serialize)]
 pub struct AutomationRunInfo {
+    pub bot_target: Option<serde_json::Value>,
+    #[serde(skip)]
+    pub bot_group_run_id: Option<i32>,
     pub id: i32,
     pub automation_id: i32,
     pub status: AutomationRunStatus,

@@ -14,6 +14,7 @@ use super::member_session::ensure_member_session;
 use super::validate_content;
 
 pub struct StartRunInput {
+    pub scheduled_bot: Option<(i32, i32)>,
     pub conversation_id: Option<i32>,
     pub expected_recipients: Vec<i32>,
     pub request_json: String,
@@ -23,6 +24,7 @@ pub struct StartRunInput {
 }
 
 struct PreparedRun {
+    scheduled_bot: Option<(i32, i32)>,
     conversation_id: Option<i32>,
     expected_recipients: Vec<i32>,
     request_json: String,
@@ -58,11 +60,18 @@ pub async fn start_run(
         return replay_existing(conn, existing).await;
     }
     ensure_topic_idle(&txn, context.topic.id).await?;
-    input.bot_ids = audience::for_user(&txn, &context.group, &input.content).await?;
+    input.bot_ids = match input.scheduled_bot {
+        // ensure_member_session 在同一事务里校验成员关系与启用状态。
+        Some((_, id)) => vec![id],
+        None => audience::for_user(&txn, &context.group, &input.content).await?,
+    };
     validate_recipients(&input)?;
     let now = Utc::now();
     super::super::groups::conversation::touch_parent(&txn, &context.group).await?;
     let (created_run, user_message) = create_run_rows(&txn, &input, &context, now).await?;
+    if let Some((task_run_id, _)) = input.scheduled_bot {
+        super::scheduled::attach(&txn, task_run_id, created_run.id).await?;
+    }
     run_request::ActiveModel {
         run_id: Set(created_run.id),
         request_json: Set(input.request_json),
@@ -76,6 +85,7 @@ pub async fn start_run(
 
 fn prepare_run(input: StartRunInput) -> Result<PreparedRun, DbError> {
     Ok(PreparedRun {
+        scheduled_bot: input.scheduled_bot,
         conversation_id: input.conversation_id,
         expected_recipients: input.expected_recipients,
         request_json: input.request_json,

@@ -67,22 +67,25 @@ export function ChannelConnectedList({
   onViewRuntime: (channel: ChatChannelInfo) => void
 }) {
   const t = useTranslations("ChatChannelSettings")
-  const [loadingId, setLoadingId] = useState<number | null>(null)
+  const [pending, setPending] = useState<Set<number>>(() => new Set())
   const [deleteTarget, setDeleteTarget] = useState<ChatChannelInfo | null>(null)
 
   const run = async (
     channel: ChatChannelInfo,
     action: () => Promise<unknown>
   ) => {
-    setLoadingId(channel.id)
+    setPending((ids) => new Set(ids).add(channel.id))
     try {
       await action()
       await onReload()
     } catch (error) {
-      if (channel.channel_type === "weixin") onQrAuth(channel)
-      else toast.error(toErrorMessage(error))
+      toast.error(toErrorMessage(error))
     } finally {
-      setLoadingId(null)
+      setPending((ids) => {
+        const next = new Set(ids)
+        next.delete(channel.id)
+        return next
+      })
     }
   }
 
@@ -110,28 +113,39 @@ export function ChannelConnectedList({
 
   return (
     <>
-      <section className="divide-y border-y">
+      <section className="@container space-y-3">
         {channels.map((channel) => {
           const status =
             statuses.find((item) => item.channel_id === channel.id)?.status ??
             "disconnected"
           const report = readiness.find((item) => item.channelId === channel.id)
-          const connected = status === "connected"
-          const busy = loadingId === channel.id
+          const connected = channel.enabled && status === "connected"
+          const name =
+            connected &&
+            channel.channel_type !== "wecom" &&
+            channel.name === t(`market.draftNames.${channel.channel_type}`)
+              ? `${t(typeLabel(channel.channel_type))} #${channel.id}`
+              : channel.name
+          const busy = pending.has(channel.id)
           return (
             <article
               key={channel.id}
-              className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center"
+              className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 @2xl:grid-cols-[minmax(0,1fr)_auto] @2xl:items-center"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="truncate text-sm font-medium">
-                    {channel.name}
-                  </h3>
+                  <h3 className="truncate text-sm font-medium">{name}</h3>
                   <Badge variant="outline" className="text-[10px]">
                     {t(typeLabel(channel.channel_type))}
                   </Badge>
-                  <StatusDot status={status} />
+                  <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <StatusDot
+                      status={channel.enabled ? status : "disconnected"}
+                    />
+                    {channel.enabled
+                      ? t(`market.status.${status}`)
+                      : t("market.disabled")}
+                  </span>
                   {channel.channel_type === "wecom_agent" && (
                     <Badge
                       variant={
@@ -153,24 +167,25 @@ export function ChannelConnectedList({
                   )}
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                  <span>{t(`market.status.${status}`)}</span>
                   {channel.daily_report_enabled && (
                     <span>
                       {t("dailyReport")}: {channel.daily_report_time ?? "18:00"}
                     </span>
                   )}
                   {(report?.lastError || channel.last_error) && (
-                    <span className="max-w-full truncate text-destructive">
+                    <span className="max-w-full break-words text-destructive">
                       {report?.lastError ?? channel.last_error}
                     </span>
                   )}
                 </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3 @2xl:col-span-2 @2xl:row-start-2">
+                <ArtifactNotificationSettings channelId={channel.id} />
                 {channel.channel_type === "wecom_ai_bot" && (
                   <GroupAutoReplySetting channel={channel} onSaved={onSaved} />
                 )}
               </div>
-              <ArtifactNotificationSettings channelId={channel.id} />
-              <div className="flex shrink-0 items-center justify-end gap-1.5">
+              <div className="flex flex-wrap items-center gap-2 @2xl:col-start-2 @2xl:row-start-1">
                 <Switch
                   checked={channel.enabled}
                   disabled={busy}
@@ -207,18 +222,20 @@ export function ChannelConnectedList({
                 </Button>
                 <Button
                   variant="outline"
-                  size="icon-sm"
+                  size="sm"
                   disabled={busy || !channel.enabled}
                   title={t("quickCheck")}
                   onClick={() => void diagnostic(channel, false)}
                 >
                   <Activity />
+                  {t("quickCheck")}
                 </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
                       size="icon-sm"
+                      disabled={busy}
                       title={t("market.moreActions")}
                     >
                       <MoreHorizontal />

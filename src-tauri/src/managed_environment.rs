@@ -139,7 +139,6 @@ pub fn tool_entrypoint(name: &str) -> Option<PathBuf> {
         "git" => entrypoint("git", "git"),
         "uv" | "uvx" => entrypoint("uv", name),
         "officecli" => crate::office_embedded::agent_entrypoint().ok(),
-        "agent-reach" => entrypoint("agent-reach", "agent-reach"),
         "open-computer-use" => entrypoint("open-computer-use", "open-computer-use"),
         "cua-driver" => entrypoint("cua-driver", "cua-driver"),
         _ => None,

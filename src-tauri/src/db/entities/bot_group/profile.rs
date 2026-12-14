@@ -8,6 +8,8 @@ pub struct Model {
     pub name: String,
     pub description: String,
     pub agent_type: String,
+    pub model_id: Option<String>,
+    pub avatar: i32,
     pub persona: String,
     pub enabled: bool,
     pub allow_host_read: bool,
