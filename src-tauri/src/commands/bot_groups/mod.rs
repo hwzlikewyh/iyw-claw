@@ -5,9 +5,10 @@ mod runtime;
 pub(crate) use request::MAX_REQUEST_BYTES;
 
 #[cfg(feature = "tauri-runtime")]
-mod tauri;
+mod tauri_commands;
+
 #[cfg(feature = "tauri-runtime")]
-pub use tauri::*;
+pub use tauri_commands::*;
 
 use serde::Deserialize;
 
