@@ -1,6 +1,10 @@
 import type { ReferenceAttrs, ReferenceKind } from "../types"
 
-export type SuggestionGroupKind = ReferenceKind | "artifact" | "knowledge"
+export type SuggestionGroupKind =
+  | ReferenceKind
+  | "artifact"
+  | "knowledge"
+  | "bot"
 
 /** One selectable row: the reference to insert plus display hints. */
 export interface SuggestionItem {
@@ -10,6 +14,8 @@ export interface SuggestionItem {
   detail?: string | null
   /** Extra text matched against the query, in addition to the label. */
   keywords?: string
+  /** 在引用写入编辑器后执行，首次绑定会话时可一并保存这枚引用。 */
+  onInserted?: () => void
 }
 
 /** A labeled group of suggestions, one per reference kind / data source. */

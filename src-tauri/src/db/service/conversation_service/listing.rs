@@ -69,6 +69,7 @@ pub(super) fn query(request: &ConversationPageRequest) -> Select<conversation::E
     let mut query = conversation::Entity::find()
         .filter(conversation::Column::DeletedAt.is_null())
         .filter(conversation::Column::Kind.ne(ConversationKind::Loop))
+        .filter(conversation::Column::Kind.ne(ConversationKind::BotGroup))
         .filter(conversation_query::non_automation());
     if !request.include_children {
         query = query.filter(conversation::Column::ParentId.is_null());

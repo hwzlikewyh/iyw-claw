@@ -52,6 +52,28 @@ impl CapabilityEnforcer {
         )
     }
 
+    pub async fn require_existing_agent_for_conversation(
+        &self,
+        agent_type: AgentType,
+        conversation_id: Option<i32>,
+        capability: Capability,
+        runtime_verified: bool,
+    ) -> Result<(), AppCommandError> {
+        if let Some(ceiling) = self
+            .bot_capability_ceiling(agent_type, conversation_id)
+            .await?
+        {
+            if !ceiling.allows(capability) {
+                return Err(AppCommandError::permission_denied(
+                    "Capability exceeds the Bot permission ceiling",
+                )
+                .with_detail("bot_capability_denied"));
+            }
+        }
+        self.require_existing_agent(agent_type, capability, runtime_verified)
+            .await
+    }
+
     pub(crate) async fn require_agent_install(
         &self,
         agent_type: AgentType,
@@ -82,6 +104,7 @@ impl CapabilityEnforcer {
         Ok(CapabilityRevocationMonitor::spawn(
             self.clone(),
             None,
+            None,
             capability,
             runtime_verified,
             cancel_target,
@@ -100,6 +123,32 @@ impl CapabilityEnforcer {
         Ok(CapabilityRevocationMonitor::spawn(
             self.clone(),
             Some(agent_type),
+            None,
+            capability,
+            runtime_verified,
+            cancel_target,
+        ))
+    }
+
+    pub async fn monitor_existing_agent_for_conversation(
+        &self,
+        agent_type: AgentType,
+        conversation_id: i32,
+        capability: Capability,
+        runtime_verified: bool,
+        cancel_target: Option<CancellationToken>,
+    ) -> Result<CapabilityRevocationMonitor, AppCommandError> {
+        self.require_existing_agent_for_conversation(
+            agent_type,
+            Some(conversation_id),
+            capability,
+            runtime_verified,
+        )
+        .await?;
+        Ok(CapabilityRevocationMonitor::spawn(
+            self.clone(),
+            Some(agent_type),
+            Some(conversation_id),
             capability,
             runtime_verified,
             cancel_target,
@@ -143,8 +192,40 @@ impl CapabilityEnforcer {
     pub(crate) async fn runtime_host_policy(
         &self,
         agent_type: AgentType,
+        conversation_id: Option<i32>,
     ) -> Result<runtime_host_policy::RuntimeHostPolicy, AppCommandError> {
-        runtime_host_policy::resolve_with_enforcer(self, agent_type).await
+        runtime_host_policy::resolve_with_enforcer(self, agent_type, conversation_id).await
+    }
+
+    pub(crate) async fn bot_capability_ceiling(
+        &self,
+        agent_type: AgentType,
+        conversation_id: Option<i32>,
+    ) -> Result<Option<crate::db::service::bot_group_service::BotCapabilityCeiling>, AppCommandError>
+    {
+        let Some(conversation_id) = conversation_id else {
+            return Ok(None);
+        };
+        let unavailable = || {
+            AppCommandError::permission_denied("Bot session is unavailable")
+                .with_detail("bot_profile_unavailable")
+        };
+        let access = crate::db::service::bot_group_service::member_access(
+            &self.conn,
+            conversation_id,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(conversation_id, %error, "[bot-groups] Member policy unavailable");
+            unavailable()
+        })?;
+        if let Some(access) = access {
+            if access.bot.agent_type != agent_type.as_wire().as_ref() {
+                return Err(unavailable());
+            }
+            return Ok(Some(access.capabilities()));
+        }
+        Ok(None)
     }
 
     pub(in crate::acp) async fn policy_view(&self) -> super::PolicySnapshotView {

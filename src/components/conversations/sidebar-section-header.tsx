@@ -4,6 +4,8 @@ import { memo } from "react"
 import { ChevronRight, FolderOpenDot, SquarePen } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { cn } from "@/lib/utils"
+import { BotGroupActions } from "@/components/bot-groups/bot-group-sidebar"
+import type { SectionHeaderRow } from "./sidebar-conversation-grouping"
 
 /**
  * Collapsible heading for one of the two top-level sidebar sections: "pinned"
@@ -27,9 +29,9 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   onOpenFolder,
   topGap = false,
 }: {
-  section: "pinned" | "folders" | "chats"
+  section: SectionHeaderRow["section"]
   expanded: boolean
-  onToggle: (section: "pinned" | "folders" | "chats") => void
+  onToggle: (section: SectionHeaderRow["section"]) => void
   /**
    * When provided on the "chats" section, renders a New-chat action button at
    * the row's right edge, revealed only while the row is hovered/focused (and
@@ -60,12 +62,12 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   // top-of-page Open Folder string, so no new locale key is introduced. Owned
   // here (not received) to preserve the memo, same as `t`.
   const tDropdown = useTranslations("Folder.folderNameDropdown")
-  const label =
-    section === "pinned"
-      ? t("sectionPinned")
-      : section === "chats"
-        ? td("chats")
-        : td("projects")
+  const label = {
+    pinned: t("sectionPinned"),
+    chats: td("chats"),
+    folders: td("projects"),
+    botGroups: t("botGroups"),
+  }[section]
   const showNewChat = section === "chats" && onNewChat != null
   const showFolderActions = section === "folders" && onOpenFolder != null
   // Shared styling for the right-edge hover-revealed action buttons (New chat on
@@ -128,6 +130,9 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
           />
           <span className="text-[0.6875rem] font-medium">{label}</span>
         </button>
+        {section === "botGroups" && (
+          <BotGroupActions className={actionButtonClassName} />
+        )}
         {showNewChat && (
           <button
             type="button"

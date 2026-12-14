@@ -2,6 +2,8 @@
 
 import {
   forwardRef,
+  useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -14,6 +16,7 @@ import { BookOpenText, ChevronRight } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
+import { GroupComposerContext } from "../group-composer-context"
 import { ReferenceIcon } from "../badges/reference-badge"
 import type { ReferenceAttrs } from "../types"
 import type { MentionRenderState } from "./mention-suggestion"
@@ -22,6 +25,7 @@ import type {
   ReferenceSearch,
   SuggestionGroup,
   SuggestionGroupKind,
+  SuggestionItem,
   SuggestionPopupHandle,
 } from "./types"
 
@@ -40,6 +44,7 @@ const TAB_ORDER: readonly SuggestionGroupKind[] = [
 // English fallbacks for reference kinds; commit and skill stay here only for
 // historical-reference type completeness and are not shown as tabs.
 const DEFAULT_TAB_LABELS: Record<SuggestionGroupKind, string> = {
+  bot: "Bot",
   artifact: "Artifacts",
   agent: "Agents",
   file: "Files",
@@ -113,7 +118,7 @@ export const SuggestionPopup = forwardRef<
 >(function SuggestionPopup(
   {
     state,
-    search,
+    search: defaultSearch,
     onSelect,
     onClose,
     emptyLabel = "No matches",
@@ -121,12 +126,45 @@ export const SuggestionPopup = forwardRef<
     listboxLabel = "Mentions",
     countLabel = (count) => `${count} results`,
     moreLabel = "More results — keep typing to filter",
-    tabLabels = DEFAULT_TAB_LABELS,
+    tabLabels: defaultLabels = DEFAULT_TAB_LABELS,
     onActiveOptionChange,
     onKnowledgeSelect,
   },
   ref
 ) {
+  const context = useContext(GroupComposerContext)
+  const scope = context?.members
+  const includeStandard = context?.includeStandard
+  const loadCandidates = context?.loadCandidates
+  const selectItem = useCallback(
+    (item: SuggestionItem) => {
+      onSelect(item.reference, state.range)
+      item.onInserted?.()
+    },
+    [onSelect, state.range]
+  )
+  const tabLabels = scope
+    ? { ...defaultLabels, [scope.kind]: scope.label }
+    : defaultLabels
+  const search = useMemo<ReferenceSearch>(() => {
+    if (!scope) return defaultSearch
+    // 每次打开 @ 只读取一次可邀请的 Bot，继续输入时在本地过滤。
+    let candidates: Promise<SuggestionItem[]> | undefined
+    return async (query, signal) => {
+      const term = query.trim().toLowerCase()
+      const [extra, others] = await Promise.all([
+        loadCandidates ? (candidates ??= loadCandidates()) : [],
+        includeStandard ? defaultSearch(query, signal) : [],
+      ])
+      const items = [...scope.items, ...extra].filter(
+        ({ reference, keywords }) =>
+          [reference.label, keywords].some((value) =>
+            value?.toLowerCase().includes(term)
+          )
+      )
+      return [{ ...scope, items }, ...others]
+    }
+  }, [scope, defaultSearch, includeStandard, loadCandidates])
   // Results are tagged with the query they answer. While that tag doesn't match
   // the live query (initial mount, or mid-debounce after the query changed) the
   // panel is "stale": it shows loading and nothing is selectable, so Enter can
@@ -149,10 +187,13 @@ export const SuggestionPopup = forwardRef<
   } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const stale = result.query !== state.query
-  const tabs = useMemo(
-    () => TAB_ORDER.filter((kind) => kind !== "knowledge" || onKnowledgeSelect),
-    [onKnowledgeSelect]
-  )
+  const tabs = useMemo(() => {
+    const standard = TAB_ORDER.filter(
+      (kind) => kind !== "knowledge" || onKnowledgeSelect
+    )
+    if (!scope) return standard
+    return includeStandard ? [scope.kind, ...standard] : [scope.kind]
+  }, [scope, includeStandard, onKnowledgeSelect])
 
   // Debounced, abortable fetch on every query change. All state updates run
   // inside the (async) timer callback, never synchronously in the effect body.
@@ -190,10 +231,9 @@ export const SuggestionPopup = forwardRef<
   // so a file/session/… query never strands the user on an empty agent tab.
   const firstNonEmpty = useMemo(
     () =>
-      TAB_ORDER.find(
-        (kind) => (groupByKind.get(kind)?.items.length ?? 0) > 0
-      ) ?? TAB_ORDER[0],
-    [groupByKind]
+      tabs.find((kind) => (groupByKind.get(kind)?.items.length ?? 0) > 0) ??
+      tabs[0],
+    [groupByKind, tabs]
   )
   const activeTab = pinnedTab ?? firstNonEmpty
   const knowledgeActive =
@@ -302,7 +342,7 @@ export const SuggestionPopup = forwardRef<
               return true
             }
             const chosen = flat[selectedIndex]
-            if (chosen) onSelect(chosen.reference, state.range)
+            if (chosen) selectItem(chosen)
             // No fresh row (still loading, or empty tab): consume without
             // inserting or submitting. Escape dismisses the panel.
             return true
@@ -319,9 +359,8 @@ export const SuggestionPopup = forwardRef<
       flat,
       selectedIndex,
       activeTab,
-      onSelect,
+      selectItem,
       onClose,
-      state.range,
       tabs,
       knowledgeActive,
       onKnowledgeSelect,
@@ -460,7 +499,7 @@ export const SuggestionPopup = forwardRef<
                     onMouseDown={(event) => {
                       // Keep editor focus; insert on click.
                       event.preventDefault()
-                      onSelect(item.reference, state.range)
+                      selectItem(item)
                     }}
                     onMouseEnter={() => setSelectedIndex(index)}
                   >

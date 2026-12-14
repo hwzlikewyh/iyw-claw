@@ -4,6 +4,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
 import type { PromptInputBlock } from "@/lib/types"
 
 import { referenceToMarkdown } from "./reference-text"
+import { isBotReference } from "./group-composer-context"
 import { isEmbeddedReferenceUri } from "./reference-uri"
 import { scenarioVariableText } from "./nodes/scenario-variable-node"
 import type { ImageAttachmentAttrs } from "./nodes/image-attachment-node"
@@ -124,6 +125,8 @@ export function composerLeafText(
     ) {
       return ""
     }
+    // Bot 按原始展示名称寻址，避免 Markdown 转义改变含下划线等字符的成员名。
+    if (isBotReference(attrs)) return "@" + attrs.label
     return referenceToMarkdown(attrs)
   }
   if (leaf.type.name === "scenarioVariable") {

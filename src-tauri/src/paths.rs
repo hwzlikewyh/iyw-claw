@@ -59,6 +59,12 @@ pub fn iyw_claw_home_dir() -> PathBuf {
 /// may run outside an iyw-claw process, where app-scoped environment overrides
 /// are unavailable.
 pub fn iyw_claw_user_dir() -> PathBuf {
+    #[cfg(all(debug_assertions, feature = "server-runtime"))]
+    if let Some(root) = std::env::var_os("IYW_CLAW_USER_DIR").map(PathBuf::from) {
+        if root.is_absolute() {
+            return root;
+        }
+    }
     let directory = crate::brand::user_directory_name();
     dirs::home_dir()
         .map(|h| h.join(&directory))

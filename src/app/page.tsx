@@ -3,6 +3,7 @@
 import { useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { isDesktop } from "@/lib/platform"
+import { getIywClawToken, getIywClawWebBaseUrl } from "@/lib/transport/web-auth"
 import {
   consumeInstallerRestoredRoute,
   consumeRestoredRoute,
@@ -26,13 +27,13 @@ export default function Page() {
       return
     }
     // Web mode: validate token before entering app
-    const token = localStorage.getItem("iyw-claw_token")
+    const token = getIywClawToken()
     if (!token) {
       router.replace("/login")
       return
     }
     // Verify token is still valid
-    fetch("/api/health", {
+    fetch(`${getIywClawWebBaseUrl()}/api/health`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

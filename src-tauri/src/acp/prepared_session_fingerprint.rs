@@ -36,7 +36,10 @@ impl ConnectionManager {
             Ok::<_, AcpError>((native, mcp, instruction_revisions(&file_request)))
         });
         let (policy, settings, files) = tokio::join!(
-            crate::acp::runtime_host_policy::resolve(request.agent_type),
+            crate::acp::runtime_host_policy::resolve(
+                request.agent_type,
+                request.conversation_id,
+            ),
             self.prepared_settings_revision(request),
             file_snapshot,
         );

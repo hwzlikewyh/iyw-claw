@@ -302,6 +302,7 @@ pub struct SessionState {
     /// Internal delegation children share their parent's owner label but are
     /// never eligible for host-side user-turn continuation.
     pub is_delegation_child: bool,
+    pub(crate) bot_capabilities: Option<crate::db::service::bot_group_service::BotCapabilityCeiling>,
     pub folder_id: Option<i32>,
 
     // 状态
@@ -696,6 +697,7 @@ impl SessionState {
             working_dir,
             owner_window_label,
             is_delegation_child: false,
+            bot_capabilities: None,
             folder_id,
             status: ConnectionStatus::Connecting,
             live_message: None,
@@ -1172,6 +1174,7 @@ impl SessionState {
                 self.last_completed_turn_harvest =
                     self.memory_turn_tracker
                         .active_nonce()
+                        .filter(|_| self.bot_capabilities.is_none())
                         .map(|turn_nonce| TurnHarvestCapture {
                             turn_nonce,
                             turn_generation: self.turn_generation,

@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils"
 import { useAccountChatRequestsBlocked } from "@/components/account/use-account-request-guard"
 
 interface ChatInputProps {
+  onInviteBot?: () => void
   placeholder?: string
   status: ConnectionStatus | null
   promptCapabilities: PromptCapabilitiesInfo
@@ -100,6 +101,7 @@ interface ChatInputProps {
 }
 
 export const ChatInput = memo(function ChatInput({
+  onInviteBot,
   status,
   promptCapabilities,
   defaultPath,
@@ -191,6 +193,7 @@ export const ChatInput = memo(function ChatInput({
           />
         )}
       <MessageInput
+        onInviteBot={onInviteBot}
         onSend={(draft, mode) =>
           requestsBlocked || sendDisabled ? false : onSend(draft, mode)
         }

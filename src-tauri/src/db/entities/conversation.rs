@@ -18,8 +18,8 @@ pub enum ConversationStatus {
 /// What kind of row this conversation is — drives sidebar visibility and
 /// grouping. `regular` renders under its folder group; `chat` renders in the
 /// flat "Chat" section; `loop` belongs to the Loop Engineering workbench and is
-/// excluded from the sidebar list entirely (no write path yet — reserved for
-/// the loop engine); `delegate` is a delegation child nested under its
+/// excluded from the chat list; `bot_group` is a hidden member session owned by
+/// the Bot groups workbench; `delegate` is a delegation child nested under its
 /// parent's tool-call view. Invariant: `kind == Delegate` ⟺ `parent_id IS NOT
 /// NULL`. Written once at insert, never updated.
 #[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
@@ -32,6 +32,8 @@ pub enum ConversationKind {
     Chat,
     #[sea_orm(string_value = "loop")]
     Loop,
+    #[sea_orm(string_value = "bot_group")]
+    BotGroup,
     #[sea_orm(string_value = "delegate")]
     Delegate,
 }

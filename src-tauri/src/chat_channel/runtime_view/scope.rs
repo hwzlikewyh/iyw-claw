@@ -78,7 +78,8 @@ impl ChannelScope {
             .filter(self.condition())
             .filter(conversation::Column::DeletedAt.is_null())
             .filter(conversation::Column::ParentId.is_null())
-            .filter(conversation::Column::Kind.ne(conversation::ConversationKind::Loop));
+            .filter(conversation::Column::Kind.ne(conversation::ConversationKind::Loop))
+            .filter(conversation::Column::Kind.ne(conversation::ConversationKind::BotGroup));
         if let Some(before) = query.before.as_ref() {
             select = select.filter(
                 Condition::any()

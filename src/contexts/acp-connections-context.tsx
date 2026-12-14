@@ -379,12 +379,12 @@ function replacementRetryDelay(attempt: number): number {
 }
 
 function sameConnectRequest(a: ConnectRequest, b: ConnectRequest) {
+  // 静默重连只改变报错方式，不应让正在初始化的同一会话重新启动。
   return (
     sameConnectTarget(a, b) &&
     JSON.stringify(a.preferredConfigValues ?? null) ===
       JSON.stringify(b.preferredConfigValues ?? null) &&
     Boolean(a.attachOnly) === Boolean(b.attachOnly) &&
-    Boolean(a.silent) === Boolean(b.silent) &&
     Boolean(a.forceHostRestart) === Boolean(b.forceHostRestart) &&
     (a.continuationFromSessionId ?? null) ===
       (b.continuationFromSessionId ?? null) &&
@@ -3266,13 +3266,23 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       if (next === prev) return // no change
 
       storeRef.current.connections = next
+      // 快照可能已经包含 connected，后续同序号的状态事件会被去重。
+      // 只使用 reducer 接受的新连接状态，旧连接的快照不能结束替换。
       if (
-        action.type === "STATUS_CHANGED" &&
-        (action.status === "connected" ||
-          action.status === "error" ||
-          action.status === "disconnected")
+        action.type === "STATUS_CHANGED" ||
+        action.type === "HYDRATE_FROM_SNAPSHOT"
       ) {
-        setReplacementState(action.contextKey, false)
+        const { contextKey } = action
+        const status = next.get(contextKey)?.status
+        if (
+          status &&
+          status !== "connecting" &&
+          (action.type === "STATUS_CHANGED" ||
+            prev.get(contextKey)?.status === "connecting") &&
+          !pendingReplacementsRef.current.has(contextKey)
+        ) {
+          setReplacementState(contextKey, false)
+        }
       }
 
       // Mirror a changed liveMessage into the runtime store OUTSIDE React, so
@@ -5289,6 +5299,18 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         continuationContext: options?.continuationContext,
       }
       const pendingReplacement = pendingReplacementsRef.current.get(contextKey)
+      // 旧连接移除会触发自动重连。相同配置的普通连接复用正在进行的重启。
+      const restart =
+        pendingReplacement?.request ??
+        pendingConnectRequestsRef.current.get(contextKey) ??
+        activeConnectRequestsRef.current.get(contextKey)
+      if (
+        restart?.forceHostRestart &&
+        !request.forceHostRestart &&
+        sameConnectRequest(restart, { ...request, forceHostRestart: true })
+      ) {
+        return
+      }
       if (
         pendingReplacement &&
         !sameConnectRequest(pendingReplacement.request, request)
@@ -5915,12 +5937,17 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       // process resume this conversation (session/load) rather than start fresh.
       const { agentType, workingDir, sessionId } = conn
       // 星河空会话尚无持久化记录；切换档位时新建，已有输入或历史继续恢复。
+      const linkedConversationId = sessionId
+        ? resolveDatabaseConversationId(
+            getConversationIdByExternalIdFromStore(sessionId)
+          )
+        : undefined
       const emptyContextChange =
         agentType === "codex" &&
         preferredConfigValues?.[CONTEXT_WINDOW_CONFIG_ID] != null &&
         conversationId == null &&
-        (!sessionId ||
-          getConversationIdByExternalIdFromStore(sessionId) == null) &&
+        linkedConversationId == null &&
+        conn.pendingUserMessage == null &&
         conn.agentInputs.length === 0 &&
         conn.liveMessage == null &&
         conn.usage == null

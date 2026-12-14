@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../");
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@xterm/xterm/css/xterm.css";
@@ -8,6 +8,8 @@
 @import "@fontsource-variable/jetbrains-mono";
 @import "@fontsource-variable/fira-code";
 @import "@fontsource-variable/geist-mono";
+/* 只扫描前端和插件，避免在编译页面样式时遍历宿主源码、其他工作树及临时产物。 */
+@source "../../plugins/**/*.{ts,tsx,js,jsx,html}";
 @custom-variant dark (&:is(.dark *));
 
 /* ── 窗口圆角（桌面模式无装饰窗口）──────────────────────────────────────────

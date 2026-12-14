@@ -35,6 +35,7 @@ import { parseSideQuestion } from "@/lib/side-question"
 
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -60,6 +61,7 @@ import {
   Cog,
   Copy,
   FolderSearch,
+  UserRoundPlus,
   GitFork,
   MessageSquareText,
   Paperclip,
@@ -158,6 +160,7 @@ import { toast } from "sonner"
 import { preparePickedAttachmentPaths } from "./chat-attachment-staging"
 import { useConversationWindowDraft } from "@/hooks/use-conversation-window-draft"
 import { takeConversationWindowDraft } from "@/lib/conversation-window-draft"
+import { stripEmbeddedReferences } from "@/lib/composer-draft-sanitize"
 import { disposeTauriListener } from "@/lib/tauri-listener"
 import type {
   AgentSkillItem,
@@ -266,6 +269,10 @@ import {
   useReferenceSearch,
   type ReferenceGroupLabels,
 } from "@/components/chat/composer/use-reference-search"
+import {
+  GroupComposerContext,
+  staleBotReference,
+} from "@/components/chat/composer/group-composer-context"
 import type { MentionUiLabels } from "@/components/chat/composer/suggestion/types"
 import type {
   ImageInputAttachment,
@@ -289,6 +296,7 @@ import {
  * token).
  */
 export interface ComposerInjectContent {
+  member?: ReferenceAttrs
   /** 原生建议只填空草稿，随后全选供直接替换或局部编辑。 */
   suggestion?: boolean
   /** 案例指定的逻辑模型，由欢迎页既有模型选择流程处理。 */
@@ -363,6 +371,7 @@ function subscribePendingSendRestore(
 }
 
 interface MessageInputProps {
+  onInviteBot?: () => void
   onSend: (
     draft: PromptDraft,
     modeId?: string | null
@@ -832,35 +841,6 @@ function editorHasFileReference(editor: Editor, uri: string): boolean {
   return found
 }
 
-/** Drop embedded-attachment reference badges from a draft document before it is
- *  persisted: their bytes live only in the in-memory `embeddedPayloadsRef` map
- *  (never serialized into the draft), so a restored badge would send nothing.
- *  Identified purely by the unambiguous `iyw-claw://embedded/…` display uri (no map
- *  needed) — a real `file://` attachment is never matched. Stripping at save
- *  keeps the live badge visible this session but matches the pre-existing
- *  behavior where out-of-band pasted bytes don't survive a draft round-trip. */
-function stripEmbeddedReferences(doc: JSONContent): JSONContent {
-  if (!doc.content) return doc
-  const content: JSONContent[] = []
-  for (const child of doc.content) {
-    if (
-      child.type === "reference" &&
-      typeof child.attrs?.uri === "string" &&
-      isEmbeddedReferenceUri(child.attrs.uri)
-    ) {
-      continue
-    }
-    if (child.type === "imageAttachment" && child.attrs) {
-      const attrs = { ...child.attrs }
-      delete attrs.previewUrl
-      content.push(stripEmbeddedReferences({ ...child, attrs }))
-    } else {
-      content.push(stripEmbeddedReferences(child))
-    }
-  }
-  return { ...doc, content }
-}
-
 function hasEmbeddedReference(doc: JSONContent): boolean {
   if (
     doc.type === "reference" &&
@@ -893,6 +873,7 @@ function SelectorLoadingChip({ label }: { label: string }) {
 }
 
 export function MessageInput({
+  onInviteBot,
   onSend,
   placeholder,
   animatePlaceholder = false,
@@ -941,6 +922,7 @@ export function MessageInput({
   const t = useTranslations("Folder.chat.messageInput")
   const accountRequestsBlocked = useAccountChatRequestsBlocked()
   const tSide = useTranslations("SideQuestion")
+  const tBot = useTranslations("BotGroups")
   const [hasSideCommand, setHasSideCommand] = useState(false)
   const tSessionConfig = t as unknown as SessionConfigTranslator
   const tQueue = useTranslations("Folder.chat.messageQueue")
@@ -974,6 +956,9 @@ export function MessageInput({
     [tAttach]
   )
   const visible = useBrandVisibility()
+  const botScope = useContext(GroupComposerContext)
+  const groupComposer =
+    botScope && (!botScope.includeStandard || !!botScope.recipientIds?.length)
   const desktopMode = isDesktop()
   // Cached for the window's lifetime: `getActiveRemoteConnectionId()` is
   // configured once when a remote-workspace window is created and never
@@ -1051,6 +1036,19 @@ export function MessageInput({
   const [composerEditor, setComposerEditor] = useState<Editor | null>(null)
   const composerReady = composerEditor !== null
   const [composerHydrated, setComposerHydrated] = useState(false)
+  useEffect(() => {
+    if (!botScope || !composerEditor || !composerHydrated) return
+    if (!botScope.members.items.length && !botScope.stale) return
+    const update = () =>
+      botScope.onDraftChange(
+        serializeDocToDisplayText(composerEditor.state.doc)
+      )
+    update()
+    composerEditor.on("update", update)
+    return () => {
+      composerEditor.off("update", update)
+    }
+  }, [composerEditor, composerHydrated, botScope])
   // `attachments` now holds only images; non-image files live inline as editor
   // reference badges. This map carries the real bytes-bearing block for each
   // embedded/data-uri badge, keyed by its synthetic `file://` sentinel uri, and
@@ -1472,7 +1470,6 @@ export function MessageInput({
   // it never re-runs and clobbers later user edits.
   useEffect(() => {
     if (!composerReady || hydratedRef.current) return
-    hydratedRef.current = true
     if (!editorRef.current) return
     // Bookkeeping stays synchronous so the sibling re-hydrate effect below sees
     // the claimed item and doesn't double-hydrate; only the editor mutation is
@@ -1487,6 +1484,8 @@ export function MessageInput({
       prevEditingItemIdRef.current = editingItemId ?? null
     }
     const raf = requestAnimationFrame(() => {
+      if (hydratedRef.current) return
+      hydratedRef.current = true
       const ed = editorRef.current
       if (!ed) {
         setComposerHydrated(true)
@@ -1603,7 +1602,11 @@ export function MessageInput({
             onInjectConsumed?.()
           return
         }
-        if (payload.append) {
+        if (payload.member) {
+          const chain = handle.getEditor()?.chain().focus("end")
+          if (!handle.isEmpty()) chain?.insertContent(" ")
+          chain?.insertReference(payload.member).insertContent(" ").run()
+        } else if (payload.append) {
           handle.appendText(`\n\n${payload.text}`)
         } else if (payload.scenario) {
           handle.setScenarioTemplate(payload.text, payload.scenario.variables)
@@ -1758,7 +1761,7 @@ export function MessageInput({
     showConfigLoading || hasConfigOptions || showModeLoading || showModeSelector
   const hasInlineSelectors = hasConfigOptions || showModeSelector
   const hasFolderBranchPicker =
-    useConversationFolderBranchPickerVisible(attachmentTabId)
+    useConversationFolderBranchPickerVisible(attachmentTabId) && !groupComposer
   const folderBranchPickerAttached = hasFolderBranchPicker
   const imageAttachments = useMemo(
     () =>
@@ -3608,6 +3611,10 @@ export function MessageInput({
   const buildDraft = useCallback((): PromptDraft | null => {
     if (pendingFileUploads > 0) return null
     const editor = editorRef.current?.getEditor()
+    if (editor && staleBotReference(editor.state.doc, botScope)) {
+      toast.error(tBot("checkRecipients"))
+      return null
+    }
     const attachmentSnapshot = attachmentsRef.current
     const imageAttachments = attachmentSnapshot.filter(
       (attachment): attachment is ImageInputAttachment =>
@@ -3776,7 +3783,15 @@ export function MessageInput({
             ?.selection
         : undefined
     )
-  }, [attachmentTabId, pendingFileUploads, skillPrefix, t, tAttach])
+  }, [
+    attachmentTabId,
+    botScope,
+    pendingFileUploads,
+    skillPrefix,
+    t,
+    tAttach,
+    tBot,
+  ])
 
   // Clear the accepted draft immediately. Invalidate the pre-send debounce so
   // it cannot write the old document back after the visible composer is empty.
@@ -4844,6 +4859,12 @@ export function MessageInput({
                       align="start"
                       className="min-w-48"
                     >
+                      {onInviteBot && (
+                        <DropdownMenuItem onSelect={onInviteBot}>
+                          <UserRoundPlus className="size-4" />
+                          {tBot("invite")}
+                        </DropdownMenuItem>
+                      )}
                       {visible("composer.files") &&
                         (desktopMode ? (
                           <DropdownMenuItem
@@ -4874,15 +4895,17 @@ export function MessageInput({
                             {t("attachLocalUpload")}
                           </DropdownMenuItem>
                         ))}
-                      {visible("composer.files") && !showNativePaperclip && (
-                        <DropdownMenuItem
-                          onClick={() => setServerFilePickerOpen(true)}
-                        >
-                          <FolderSearch className="size-4" />
-                          {t("attachServerFile")}
-                        </DropdownMenuItem>
-                      )}
-                      {visible("composer.project") && (
+                      {!groupComposer &&
+                        visible("composer.files") &&
+                        !showNativePaperclip && (
+                          <DropdownMenuItem
+                            onClick={() => setServerFilePickerOpen(true)}
+                          >
+                            <FolderSearch className="size-4" />
+                            {t("attachServerFile")}
+                          </DropdownMenuItem>
+                        )}
+                      {!groupComposer && visible("composer.project") && (
                         <DropdownMenuItem
                           onClick={() => setProjectReferenceOpen(true)}
                         >
@@ -4890,8 +4913,10 @@ export function MessageInput({
                           {t("projectReference.menuLabel")}
                         </DropdownMenuItem>
                       )}
-                      <ComputerSharingMenuItems control={computerSharing} />
-                      {visible("library") && (
+                      {!groupComposer && (
+                        <ComputerSharingMenuItems control={computerSharing} />
+                      )}
+                      {!groupComposer && visible("library") && (
                         <DropdownMenuItem
                           disabled={!attachmentTabId}
                           onClick={() => setKnowledgeOpen(true)}
@@ -4900,31 +4925,33 @@ export function MessageInput({
                           {t("cloudKnowledge")}
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger>
-                          <Cog className="size-4" />
-                          {tQueue("sendBehavior")}
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent className="min-w-48">
-                          <DropdownMenuRadioGroup
-                            value={queueBehavior}
-                            onValueChange={(value) => {
-                              if (isMessageQueueBehavior(value))
-                                onQueueBehaviorChange?.(value)
-                            }}
-                          >
-                            <DropdownMenuRadioItem value="smart">
-                              {tQueue("smartBehavior")}
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="interrupt">
-                              {tQueue("interruptBehavior")}
-                            </DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="queue">
-                              {tQueue("queueBehavior")}
-                            </DropdownMenuRadioItem>
-                          </DropdownMenuRadioGroup>
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
+                      {!groupComposer && (
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger>
+                            <Cog className="size-4" />
+                            {tQueue("sendBehavior")}
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="min-w-48">
+                            <DropdownMenuRadioGroup
+                              value={queueBehavior}
+                              onValueChange={(value) => {
+                                if (isMessageQueueBehavior(value))
+                                  onQueueBehaviorChange?.(value)
+                              }}
+                            >
+                              <DropdownMenuRadioItem value="smart">
+                                {tQueue("smartBehavior")}
+                              </DropdownMenuRadioItem>
+                              <DropdownMenuRadioItem value="interrupt">
+                                {tQueue("interruptBehavior")}
+                              </DropdownMenuRadioItem>
+                              <DropdownMenuRadioItem value="queue">
+                                {tQueue("queueBehavior")}
+                              </DropdownMenuRadioItem>
+                            </DropdownMenuRadioGroup>
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      )}
                       <DropdownMenuSub>
                         <DropdownMenuSubTrigger>
                           <MessageSquareText className="size-4" />
@@ -5065,18 +5092,22 @@ export function MessageInput({
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <IntelligentUiChatToggle />
-                  <SessionUsageRing
-                    contextKey={attachmentTabId ?? null}
-                    agentType={agentType}
-                    sessionStats={usageStats}
-                    modelId={
-                      configOptions?.find(isModelConfigOption)?.kind
-                        .current_value
-                    }
-                    popoverSide="top"
-                    popoverSideOffset={8}
-                  />
+                  {!groupComposer && (
+                    <>
+                      <IntelligentUiChatToggle />
+                      <SessionUsageRing
+                        contextKey={attachmentTabId ?? null}
+                        agentType={agentType}
+                        sessionStats={usageStats}
+                        modelId={
+                          configOptions?.find(isModelConfigOption)?.kind
+                            .current_value
+                        }
+                        popoverSide="top"
+                        popoverSideOffset={8}
+                      />
+                    </>
+                  )}
                   {visible("composer.voice") &&
                     desktopMode &&
                     !isEditingQueueItem && (

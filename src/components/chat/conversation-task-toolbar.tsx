@@ -4,6 +4,8 @@ import { MessageCircleQuestionMark } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { ConversationShareButton } from "@/components/share/conversation-share-button"
+import { useConversationBots } from "@/components/bot-groups/conversation-bots-context"
+import { ConversationBotButton } from "@/components/bot-groups/conversation-bot-dialog"
 import {
   Tooltip,
   TooltipContent,
@@ -24,6 +26,7 @@ export function ConversationTaskToolbar({
   onSideQuestion?: (question: string) => boolean
 }) {
   const visible = useBrandVisibility()
+  const participants = useConversationBots()
   const characters = Array.from(title ?? "")
   const displayTitle =
     characters.length > MAX_TITLE_LENGTH
@@ -42,7 +45,12 @@ export function ConversationTaskToolbar({
       )}
       <div className="conversation-task-toolbar-slot">{task}</div>
       <div className="conversation-toolbar-actions flex shrink-0 items-center gap-1">
-        {visible("side-question") && onSideQuestion && <SideQuestionButton onAsk={onSideQuestion} />}
+        {participants && !participants.readOnly && (
+          <ConversationBotButton participants={participants} />
+        )}
+        {visible("side-question") && onSideQuestion && (
+          <SideQuestionButton onAsk={onSideQuestion} />
+        )}
         {visible("permission-history") && permissionHistory}
         <ConversationShareButton />
       </div>

@@ -1,4 +1,28 @@
 import type { JSONContent } from "@tiptap/core"
+import { isEmbeddedReferenceUri } from "@/components/chat/composer/reference-uri"
+
+// 附件的内存数据随窗口交接，持久化草稿只保存能够恢复的引用。
+export function stripEmbeddedReferences(doc: JSONContent): JSONContent {
+  if (!doc.content) return doc
+  const content: JSONContent[] = []
+  for (const child of doc.content) {
+    if (
+      child.type === "reference" &&
+      typeof child.attrs?.uri === "string" &&
+      isEmbeddedReferenceUri(child.attrs.uri)
+    ) {
+      continue
+    }
+    if (child.type === "imageAttachment" && child.attrs) {
+      const attrs = { ...child.attrs }
+      delete attrs.previewUrl
+      content.push(stripEmbeddedReferences({ ...child, attrs }))
+    } else {
+      content.push(stripEmbeddedReferences(child))
+    }
+  }
+  return { ...doc, content }
+}
 
 const KEPT_INLINE = new Set([
   "text",
