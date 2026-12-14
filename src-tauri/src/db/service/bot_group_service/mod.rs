@@ -15,7 +15,7 @@ pub(crate) use groups::conversation::stop_for_parent;
 pub use groups::conversation::{add_conversation_bot, get_conversation_bot_group};
 pub use groups::{add_member, create_group, get_group, list_groups, remove_member, update_group};
 pub use profiles::{create_profile, list_profiles, update_profile};
-pub(crate) use runs::pending_steps;
+pub(crate) use runs::{is_scheduled, pending_steps};
 pub use runs::{
     claim_step, complete_step, fail_step, get_active_runs, get_run_history, mark_step_running,
     mark_step_waiting, record_step_progress, resume_step, start_run, stop_run, StartRunInput,
@@ -49,6 +49,8 @@ pub struct BotProfileInfo {
     pub name: String,
     pub description: String,
     pub agent_type: AgentType,
+    pub model_id: Option<String>,
+    pub avatar: i32,
     pub persona: String,
     pub enabled: bool,
     pub capabilities: BotCapabilityCeiling,

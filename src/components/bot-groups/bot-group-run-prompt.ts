@@ -44,7 +44,11 @@ function preferences(bot: BotProfile, topicId: number) {
   const key = storageKey(topicId, bot)
   const overrides = readOverrides(key)
   const saved = getSavedPrefsForConnect(bot.agentType)
-  const config = { ...saved.configValues, ...overrides.config }
+  const config: Choices = {
+    ...saved.configValues,
+    ...(bot.modelId ? { model: bot.modelId } : {}),
+    ...overrides.config,
+  }
   const modelValues = getSavedModelConfigPreferences(bot.agentType)
   for (const [id, values] of Object.entries(overrides.modelConfig ?? {})) {
     modelValues[id] = { ...modelValues[id], ...values }

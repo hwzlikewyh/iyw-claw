@@ -1,10 +1,12 @@
 mod member_session;
 pub(super) mod member_workspace;
 mod read;
+mod scheduled;
 mod start;
 mod transitions;
 
 pub(crate) use read::pending_steps;
+pub(crate) use scheduled::is_scheduled;
 pub use read::{get_active_runs, get_run_history};
 pub use start::{start_run, StartRunInput};
 pub(super) use transitions::stop_member_steps;

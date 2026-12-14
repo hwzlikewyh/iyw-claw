@@ -2,6 +2,7 @@
 //! the CRUD surface). One engine per process, built at boot in both desktop and
 //! server mode; see [`engine`].
 
+pub(crate) mod bot_target;
 pub mod default_folder;
 pub mod default_mode;
 pub mod draft;

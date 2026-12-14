@@ -2,7 +2,7 @@
 
 import { AtSign, ChevronDown, Reply, UsersRound } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { AgentIcon } from "@/components/agent-icon"
+import { BotAvatar } from "./bot-avatar"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -60,7 +60,18 @@ export function BotGroupReplyPicker({
         <Reply className="size-3.5 shrink-0" aria-hidden />
         <span className="shrink-0">{t("replyBy")}</span>
         <span className="max-w-48 truncate font-medium text-foreground">
-          {label}
+          {mentions.length ? (
+            mentions.map((item) => (
+              <span key={item.id} className="inline-flex items-center gap-1">
+                <BotAvatar index={item.avatar} />@{item.name}
+              </span>
+            ))
+          ) : (
+            <>
+              {selected && <BotAvatar index={selected.avatar} />}
+              {label}
+            </>
+          )}
         </span>
         <ChevronDown className="size-3 shrink-0" aria-hidden />
       </DropdownMenuTrigger>
@@ -95,7 +106,7 @@ export function BotGroupReplyPicker({
 function ReplyOption({ bot }: { bot: BotProfile }) {
   return (
     <DropdownMenuRadioItem value={String(bot.id)}>
-      <AgentIcon agentType={bot.agentType} className="size-4 shrink-0" />
+      <BotAvatar index={bot.avatar} />
       <span className="min-w-0 truncate">{bot.name}</span>
       <span className="ml-auto shrink-0 text-xs text-muted-foreground">
         {getAgentDisplayName(bot.agentType)}

@@ -62,6 +62,7 @@ const PRUNE_BACKLOG_RETRY_SECS: u64 = 5;
 const RUN_RETENTION_DAYS: i64 = 30;
 
 static ENGINE: OnceLock<Arc<AutomationEngine>> = OnceLock::new();
+pub(crate) static BOT_RUN_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The process-global engine, set once at boot by [`build_engine`]. Read by the
 /// manual "run now" / cancel commands (and, later, the scheduler).
@@ -225,12 +226,7 @@ fn acquire_engine_ownership(data_dir: &Path) -> Ownership {
 /// each boot path (`lib.rs` setup via `tauri::async_runtime::spawn`, and
 /// `bin/iyw_claw_server.rs` via `tokio::spawn`).
 pub async fn run_automation_engine(engine: Arc<AutomationEngine>) {
-    // Boot recovery: a fresh process has no live connections, so any run still
-    // `running` in the DB is an interruption — fail it (never re-fire here). This
-    // force-fails EVERY `running` row, which is only correct when this process is
-    // the sole engine on the DB. That holds here: the engine is built only while
-    // holding the exclusive data-dir lock (see `build_engine`), so a process
-    // sharing the data dir never reaches this point against another's live runs.
+    // 独占执行锁下恢复普通任务。已提交给群聊的任务由原群聊执行记录决定终态。
     match automation_service::boot_reconcile_interrupted(&engine.db.conn).await {
         Ok(n) if n > 0 => {
             tracing::info!("[automation] boot reconcile failed {n} interrupted run(s)")
@@ -256,6 +252,7 @@ pub async fn run_automation_engine(engine: Arc<AutomationEngine>) {
                 Err(RecvError::Closed) => break,
             },
             _ = reconcile.tick() => engine.reconcile_once().await,
+            _ = BOT_RUN_CHANGED.notified() => engine.reconcile_once().await,
             _ = schedule.tick() => {
                 // Due-detection + CAS claim; each won slot fires off-thread so a
                 // slow git/worktree launch never blocks the event/reconcile arms.
@@ -394,7 +391,7 @@ impl AutomationEngine {
         match self.launch(&auto, run.id).await {
             Ok(()) => Ok(run.id),
             Err(e) => {
-                let _ = automation_service::settle_run(
+                let settled = automation_service::settle_run(
                     &self.db.conn,
                     run.id,
                     AutomationRunStatus::Failed,
@@ -403,11 +400,13 @@ impl AutomationEngine {
                     None,
                 )
                 .await;
-                self.emit(AutomationChange::RunSettled {
-                    automation_id,
-                    run_id: run.id,
-                    status: "failed".to_string(),
-                });
+                match settled {
+                    Ok(true) => self.emit_settled(&run, "failed"),
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(run_id = run.id, %error, "Cannot settle failed automation launch")
+                    }
+                }
                 Err(e)
             }
         }
@@ -437,6 +436,17 @@ impl AutomationEngine {
             return Err("prompt is empty".to_string());
         }
 
+        if auto.config.get("bot_target").is_some() {
+            if run_no_longer_running(&self.db.conn, run_id).await {
+                return Err("cancelled".into());
+            }
+            return super::bot_target::launch(
+                &self.db,
+                run_id,
+                (&auto.config, prompt_text, blocks),
+            )
+            .await;
+        }
         let cwd = self.resolve_cwd(auto, run_id).await?;
 
         // Announce the resolved working folder so every client's sidebar knows it
@@ -513,7 +523,10 @@ impl AutomationEngine {
         {
             Ok(id) => id,
             Err(error) => {
-                let _ = self.manager.disconnect_with_source(&conn_id, "automation_conversation_failed").await;
+                let _ = self
+                    .manager
+                    .disconnect_with_source(&conn_id, "automation_conversation_failed")
+                    .await;
                 return Err(format!("failed to create automation conversation: {error}"));
             }
         };
@@ -550,7 +563,10 @@ impl AutomationEngine {
         // not when it ran before this row existed); the run stays cancelled.
         if run_no_longer_running(&self.db.conn, run_id).await {
             self.index.lock().await.remove(&conn_id);
-            let _ = self.manager.disconnect_with_source(&conn_id, "automation_cancelled").await;
+            let _ = self
+                .manager
+                .disconnect_with_source(&conn_id, "automation_cancelled")
+                .await;
             self.cancel_conversation(conversation_id).await;
             return Ok(());
         }
@@ -571,7 +587,10 @@ impl AutomationEngine {
             Ok(_) => Ok(()),
             Err(e) => {
                 self.index.lock().await.remove(&conn_id);
-                let _ = self.manager.disconnect_with_source(&conn_id, "automation_prompt_failed").await;
+                let _ = self
+                    .manager
+                    .disconnect_with_source(&conn_id, "automation_prompt_failed")
+                    .await;
                 // The conversation row was created `InProgress`; with the prompt
                 // never sent and the connection gone, no TurnComplete will flip it
                 // and reconcile won't revisit a Failed run — so flip it terminal
@@ -779,7 +798,10 @@ impl AutomationEngine {
         // One prompt, one turn, then disconnect (last_assistant_text is cleared
         // at the next turn start, so an automation connection is never reused).
         self.index.lock().await.remove(&conn_id);
-        let _ = self.manager.disconnect_with_source(&conn_id, "automation_turn_cleanup").await;
+        let _ = self
+            .manager
+            .disconnect_with_source(&conn_id, "automation_turn_cleanup")
+            .await;
 
         if let Ok(true) = settled {
             if status == AutomationRunStatus::Succeeded {
@@ -804,6 +826,51 @@ impl AutomationEngine {
 
     // ── reconcile backstop ────────────────────────────────────────────────────
 
+    async fn reconcile_bot(&self, task: &crate::models::AutomationRunInfo) -> bool {
+        let Some(bot_run_id) = task.bot_group_run_id else {
+            return false;
+        };
+        let linked = match crate::db::entities::bot_group::run::Entity::find_by_id(bot_run_id)
+            .one(&self.db.conn)
+            .await
+        {
+            Ok(Some(linked)) => linked,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!(run_id=task.id,%error,"Cannot resolve scheduled Bot run");
+                return true;
+            }
+        };
+        let (status, label) = match linked.state.as_str() {
+            "completed" => (AutomationRunStatus::Succeeded, "succeeded"),
+            "failed" => (AutomationRunStatus::Failed, "failed"),
+            "stopped" => (AutomationRunStatus::Cancelled, "cancelled"),
+            _ => return true,
+        };
+        let summary = if status == AutomationRunStatus::Succeeded {
+            super::bot_target::reply_summary(&self.db, task).await
+        } else {
+            None
+        };
+        match automation_service::settle_run(
+            &self.db.conn,
+            task.id,
+            status,
+            None,
+            linked.failure,
+            summary,
+        )
+        .await
+        {
+            Ok(true) => self.emit_settled(task, label),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(run_id = task.id, %error, "Cannot settle scheduled Bot run")
+            }
+        }
+        true
+    }
+
     async fn reconcile_once(&self) {
         let active = match automation_service::list_active_runs(&self.db.conn).await {
             Ok(v) => v,
@@ -827,6 +894,9 @@ impl AutomationEngine {
         let now = Utc::now();
 
         for run in active {
+            if run.bot_group_run_id.is_some() && self.reconcile_bot(&run).await {
+                continue;
+            }
             if let Some(conn_id) = owned.get(&run.id) {
                 // We own this run; `on_event` settles it authoritatively (with the
                 // real stop_reason). Leave it alone while its connection is live —
@@ -1078,6 +1148,12 @@ impl AutomationEngine {
         let fire_lock = self.fire_lock(automation_id).await;
         let _guard = fire_lock.lock().await;
 
+        if let Some(bot_run_id) = run.bot_group_run_id.filter(|_| settled) {
+            crate::commands::bot_groups::bot_group_stop_run_core(&self.db, bot_run_id)
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
         // Re-read under the lock: a launch that has since finished may have
         // attached the conversation after the snapshot above.
         let conversation_id = run_by_id(&self.db.conn, run_id)
@@ -1098,7 +1174,10 @@ impl AutomationEngine {
         if let Some(conn_id) = conn_id {
             let _ = self.manager.cancel(&self.db.conn, &conn_id).await;
             self.index.lock().await.remove(&conn_id);
-            let _ = self.manager.disconnect_with_source(&conn_id, "automation_cancelled").await;
+            let _ = self
+                .manager
+                .disconnect_with_source(&conn_id, "automation_cancelled")
+                .await;
         }
 
         // Converge the produced conversation. A run with no live worker (lost

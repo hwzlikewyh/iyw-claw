@@ -96,7 +96,7 @@ pub async fn get_group(conn: &DatabaseConnection, group_id: i32) -> Result<BotGr
 pub async fn create_group(
     conn: &DatabaseConnection,
     name: String,
-    folder_id: i32,
+    workspace: (Option<i32>, Option<String>),
     bot_ids: Vec<i32>,
     reply_mode: BotGroupReplyMode,
     selected_bot_id: Option<i32>,
@@ -107,7 +107,7 @@ pub async fn create_group(
     let bot_ids = validate_bot_ids(bot_ids)?;
     let selected_bot_id = select_default_bot(reply_mode, selected_bot_id, &bot_ids)?;
     let txn = crate::db::begin_sqlite_write(conn).await?;
-    validate_folder(&txn, folder_id).await?;
+    let folder_id = validate_folder(&txn, workspace).await?;
     validate_members(&txn, &bot_ids).await?;
     let now = Utc::now();
     let created = group::ActiveModel {

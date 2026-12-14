@@ -2915,6 +2915,17 @@
     "applyRightNonConflicting": "Apply Remote"
   },
   "BotGroups": {
+    "individualTask": "Independent conversation",
+    "missingTarget": "Select an available topic and Bot",
+    "taskHint": "The selected Bot replies in this topic using its own workspace and model.",
+    "avatar": "Avatar",
+    "defaultModel": "Default model",
+    "inheritModel": "Use agent settings",
+    "retryModels": "Reload models",
+    "addWorkspace": "Add workspace",
+    "privateWorkspace": "New folders stay out of Projects.",
+    "invalidFolder": "The workspace is unavailable. Select another folder.",
+    "restoreFolder": "Restore access to {path} and retry, or create a group with another workspace.",
     "invite": "Add Bot",
     "inviteMention": "Add and mention",
     "joining": "Adding Bot…",
@@ -2967,7 +2978,7 @@
     "agentUnavailable": "unavailable",
     "description": "Description",
     "roleInstructions": "Role instructions",
-    "agentSettingsNote": "The Bot uses the selected agent's mode and model settings within the limits below.",
+    "agentSettingsNote": "Use the agent settings or select a model for this Bot. The permissions below still apply.",
     "permissionCeiling": "Bot permission ceiling",
     "permissionCeilingHint": "The ACP host enforces these limits alongside Agent and platform policy. Terminal commands still run with this computer's OS permissions.",
     "capabilities": {

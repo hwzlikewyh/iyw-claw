@@ -2,14 +2,14 @@
 name: iyw-capability-gateway
 short-description: 原助理能力选择、执行与结果核验
 description: >-
-  Route IYW/爱原物业务、图片视频、社媒调研、知识库、技能插件连接器创建与发布，以及原助理会话、记忆、成果、消息渠道和自动化操作。
+  Route IYW/爱原物业务、图片视频、社媒调研、知识库、技能插件连接器创建与发布，以及原助理会话、记忆、成果、消息渠道、创建 Bot 和群聊、指定话题的定时任务等自动化操作。
   Use direct tools first and discover only unresolved host or remote actions. Skip discovery for self-contained answers and local work.
 routing:
   capability: IYW business and host actions
-  coreTriggers: [爱原物, 设计云, 图案网, 社媒调研, 视频生成, 商品套图, 图片处理, 上传文件, 创建技能, 创建插件, 创建连接器, 市场发布, 知识库, 消息渠道, 定时任务, 会话历史, 主机能力, memory, artifact, browser, transcription]
-  exclusions: [self-contained explanation, local editing]
+  coreTriggers: [爱原物, 设计云, 图案网, 社媒调研, 视频生成, 商品套图, 图片处理, 上传文件, 创建技能, 创建插件, 创建连接器, 市场发布, 知识库, 消息渠道, 创建Bot, Bot群聊, 群聊话题, 定时任务, 会话历史, 主机能力, memory, artifact, browser, transcription]
+  exclusions: [独立解答, 本地编辑]
   aliases: [iyw gateway, 能力网关, AI工作台, 技能市场, MCP, 原助理]
-  invocation: Use the current direct schema or one relevant workflow. Discover only unresolved actions. Verify the business result.
+  invocation: 优先按当前工具定义或相关工作流执行，仅发现缺失能力，核验结果。
 ---
 
 # 原助理能力网关
@@ -58,7 +58,8 @@ routing:
 | Material missing decision that cannot be resolved from context | Use the advertised question tool directly; [capability-families.md](references/capability-families.md) only for gateway fallback |
 | Final file, directory, URL, HTML/Markdown delivery, or image references in a document | [artifact-delivery.md](references/artifact-delivery.md) |
 | Channel discovery, targets, messages, credentials, QR authorization, or connection state | [channel-operations.md](references/channel-operations.md) |
-| Scheduled task project selection, cron, create, update, pause, or delete | [automation.md](references/automation.md) |
+| 创建 Bot、查看成员、新建 Bot 群聊 | [Bot 与群聊](references/bot-groups.md) |
+| 定时任务、指定 Bot 在群聊话题中定时执行、项目选择、cron、创建、编辑、暂停和删除 | [定时任务](references/automation.md) |
 | Independent subtask, parallel Agent, task ID, wait, or cancellation | [delegation.md](references/delegation.md) |
 | Required browser interaction, screenshot, page acceptance, audio, transcription, or image understanding | [browser-and-media.md](references/browser-and-media.md)，只读对应部分 |
 | Memory maintenance, correction, candidate lifecycle or repair beyond an inline schema | [memory-and-learning.md](references/memory-and-learning.md) |

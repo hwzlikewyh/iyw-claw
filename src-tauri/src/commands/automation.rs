@@ -69,7 +69,8 @@ pub async fn automation_create_core(
     draft: AutomationDraft,
 ) -> Result<AutomationInfo, DbError> {
     let draft = enforce_automatic_mode(draft);
-    let needs_default_folder = draft.root_folder_id.is_none();
+    let needs_default_folder =
+        draft.root_folder_id.is_none() && draft.config.get("bot_target").is_none();
     let created = automation_service::create(&db.conn, draft).await?;
     let folder = if needs_default_folder {
         match ensure_default_folder(db, data_dir, created.id).await {
@@ -111,7 +112,7 @@ pub async fn automation_update_core(
     draft: AutomationDraft,
 ) -> Result<AutomationInfo, DbError> {
     let mut draft = enforce_automatic_mode(draft);
-    let folder = if draft.root_folder_id.is_none() {
+    let folder = if draft.root_folder_id.is_none() && draft.config.get("bot_target").is_none() {
         let folder = ensure_default_folder(db, data_dir, id).await?;
         draft.root_folder_id = Some(folder.id);
         Some(folder)

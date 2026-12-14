@@ -2915,6 +2915,17 @@
     "applyRightNonConflicting": "应用远程"
   },
   "BotGroups": {
+    "individualTask": "独立对话",
+    "missingTarget": "请重新选择可用的话题和 Bot",
+    "taskHint": "任务触发后，指定的 Bot 将使用自己的工作区和模型，在此话题中回复。",
+    "avatar": "头像",
+    "defaultModel": "默认模型",
+    "inheritModel": "跟随智能体设置",
+    "retryModels": "重新加载模型",
+    "addWorkspace": "添加工作区",
+    "privateWorkspace": "新添加的目录仅供群聊使用，不会出现在项目列表。",
+    "invalidFolder": "无法访问工作区，请重新选择可用的文件夹。",
+    "restoreFolder": "无法访问工作区 {path}。请恢复目录后重试，或用其他工作区新建群聊。",
     "invite": "加入 Bot",
     "inviteMention": "加入并提及",
     "joining": "正在加入 Bot…",
@@ -2967,7 +2978,7 @@
     "agentUnavailable": "不可用",
     "description": "描述",
     "roleInstructions": "角色指令",
-    "agentSettingsNote": "沿用所选智能体的模式和模型设置，实际权限还受下方限制。",
+    "agentSettingsNote": "默认沿用智能体设置，也可以为这个 Bot 指定模型。实际权限受下方设置限制。",
     "permissionCeiling": "Bot 权限上限",
     "permissionCeilingHint": "这些限制与智能体和平台的权限设置同时生效。终端命令仍使用本机操作系统权限。",
     "capabilities": {

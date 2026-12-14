@@ -20,6 +20,8 @@ export async function createBotProfile(input: {
   name: string
   description: string
   agentType: AgentType
+  modelId?: string | null
+  avatar?: number
   persona: string
   capabilities: BotCapabilityCeiling
 }): Promise<BotProfile> {
@@ -51,7 +53,8 @@ export async function addConversationBot(
 
 export async function createBotGroup(input: {
   name: string
-  folderId: number
+  folderId: number | null
+  folderPath?: string
   botIds: number[]
   replyMode: BotGroupReplyMode
   selectedBotId: number | null

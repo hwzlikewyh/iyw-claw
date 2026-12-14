@@ -3,6 +3,8 @@
 import { useState } from "react"
 import { ArrowLeft, ArrowRight, Loader2, RotateCw } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { useBotGroups } from "@/contexts/bot-groups-context"
+import { findBotTopic } from "./bot-target-picker"
 import { toast } from "sonner"
 import {
   automationCancelRun,
@@ -44,6 +46,7 @@ export function AutomationHistory({
 }) {
   const t = useTranslations("Automations")
   const errorMessage = useAutomationErrorMessage()
+  const botGroups = useBotGroups()
   const { openTab } = useTabActions()
   const { openConversations } = useWorkbenchRoute()
   const [filters, setFilters] = useState<RunFiltersValue>({
@@ -98,11 +101,20 @@ export function AutomationHistory({
       toast.error(String(cause))
     }
   }
+  const openRun = (run: AutomationRun) => {
+    const conversationId = run.conversation_id
+    if (conversationId != null)
+      return () => void openConversation(conversationId)
+    const target = run.bot_target
+    const group = findBotTopic(botGroups.groups, target)
+    if (botGroups.enabled && group && target)
+      return () => botGroups.open(group, target.topicId)
+  }
   const related = (id: number) => {
     void automationGetRun(id)
       .then((linked) => {
-        if (linked.conversation_id != null)
-          void openConversation(linked.conversation_id)
+        const open = openRun(linked)
+        if (open) open()
         else setRelatedRun(linked)
       })
       .catch((cause) => toast.error(String(cause)))
@@ -116,11 +128,7 @@ export function AutomationHistory({
       onCancel={() => void perform(() => automationCancelRun(run.id))}
       onEdit={taskFor(run) ? () => onEditTask(taskFor(run)!) : undefined}
       onRelated={related}
-      onOpen={
-        run.conversation_id != null
-          ? () => void openConversation(run.conversation_id!)
-          : undefined
-      }
+      onOpen={openRun(run)}
     />
   )
   const confirmRetry = (ids: number[]) =>
