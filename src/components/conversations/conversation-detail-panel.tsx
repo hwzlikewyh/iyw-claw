@@ -2998,7 +2998,7 @@ const ConversationTabView = memo(function ConversationTabView({
               pluginPrompt(
                 tabId,
                 draft,
-                sendOwnTab?.agentType === "codex" ? "$" : "/"
+                ownTab?.agentType === "codex" ? "$" : "/"
               ),
               selectedModeIdArg,
               {
@@ -3075,7 +3075,7 @@ const ConversationTabView = memo(function ConversationTabView({
             pluginPrompt(
               tabId,
               draft,
-              sendOwnTab?.agentType === "codex" ? "$" : "/"
+              ownTab?.agentType === "codex" ? "$" : "/"
             ),
             selectedModeIdArg,
             {
