@@ -39,6 +39,8 @@ import {
   useWorkbenchRoute,
 } from "@/contexts/workbench-route-context"
 import { WorkbenchRoutePage } from "@/components/workbench/workbench-content"
+import { BotGroupsProvider } from "@/contexts/bot-groups-context"
+import { BotGroupsPage } from "@/components/bot-groups/bot-groups-page"
 import {
   AuxPanelProvider,
   useAuxPanelContext,
@@ -251,6 +253,11 @@ function resolvePanelSizeRange(
   return { minSize, maxSize }
 }
 
+function WorkspaceRoutePage() {
+  const { routeId } = useWorkbenchRoute()
+  return routeId === "bot-groups" ? <BotGroupsPage /> : <WorkbenchRoutePage />
+}
+
 function WorkspaceContent({
   children,
   railSlotRef,
@@ -440,7 +447,7 @@ function WorkspaceContent({
       </div>
       {!isConversations ? (
         <div className="absolute inset-0 z-40 bg-background">
-          <WorkbenchRoutePage />
+          <WorkspaceRoutePage />
         </div>
       ) : null}
       {!railInConversation && railSlot}
@@ -482,7 +489,7 @@ function MobileWorkspaceContent({ children }: { children: React.ReactNode }) {
       </div>
       {!isConversations ? (
         <div className="absolute inset-0 z-40 bg-background">
-          <WorkbenchRoutePage />
+          <WorkspaceRoutePage />
         </div>
       ) : null}
     </div>
@@ -1088,10 +1095,18 @@ function FolderLayoutShell({ children }: { children: React.ReactNode }) {
 // search dialog, run history) also call openConversations() directly.
 function WorkbenchRouteConversationSync() {
   const activeTabId = useTabStore((s) => s.activeTabId)
+  const tabsHydrated = useTabStore((s) => s.tabsHydrated)
   const { consumeRemoteActivation } = useTabActions()
   const { openConversations } = useWorkbenchRoute()
   const prevRef = useRef(activeTabId)
+  const readyRef = useRef(tabsHydrated)
   useEffect(() => {
+    // 首次初始化会创建默认对话页签，不能覆盖已恢复的群聊。
+    if (!readyRef.current) {
+      readyRef.current = tabsHydrated
+      prevRef.current = activeTabId
+      return
+    }
     if (prevRef.current === activeTabId) return
     prevRef.current = activeTabId
     // A remote tab snapshot that mirrors another client's focus also changes
@@ -1101,7 +1116,7 @@ function WorkbenchRouteConversationSync() {
     // edits). Local activations leave the flag false and switch as before.
     if (consumeRemoteActivation()) return
     openConversations()
-  }, [activeTabId, openConversations, consumeRemoteActivation])
+  }, [activeTabId, tabsHydrated, openConversations, consumeRemoteActivation])
   return null
 }
 
@@ -1144,9 +1159,11 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                                                 <ConversationFocusBridge />
                                                 <TrayActionBridge />
                                                 <PluginPresentationProvider>
-                                                  <FolderLayoutShell>
-                                                    {children}
-                                                  </FolderLayoutShell>
+                                                  <BotGroupsProvider>
+                                                    <FolderLayoutShell>
+                                                      {children}
+                                                    </FolderLayoutShell>
+                                                  </BotGroupsProvider>
                                                 </PluginPresentationProvider>
                                               </WorkbenchRouteProvider>
                                             </AutomationsViewProvider>

@@ -17,6 +17,7 @@ pub(crate) mod agent_version_operations;
 #[cfg(feature = "tauri-runtime")]
 pub mod app_update;
 pub mod automation;
+pub mod bot_groups;
 pub mod automation_runs;
 pub mod artifact_notifications;
 pub mod automation_draft;

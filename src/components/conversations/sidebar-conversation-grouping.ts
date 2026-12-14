@@ -310,7 +310,7 @@ export interface ChatsEmptyRow {
  */
 export interface SectionHeaderRow {
   kind: "section"
-  section: "pinned" | "folders" | "chats"
+  section: "pinned" | "folders" | "chats" | "botGroups"
   expanded: boolean
   /** Pinned count, folder count, or chat-conversation count — shown beside the title. */
   count: number
@@ -328,7 +328,15 @@ export interface SubsessionLoadingRow {
   depth: number
 }
 
+export interface BotSidebarRow {
+  kind: "bot-group"
+  groupId: number
+  topicId?: number
+}
+
 export type SidebarRow =
+  | { kind: "bot-groups-empty" }
+  | BotSidebarRow
   | SectionHeaderRow
   | FolderHeaderRow
   | ConversationRow
@@ -451,6 +459,11 @@ function pushConversationRow(
  *   they are excluded from `chatConversations`.
  */
 export function buildRows(args: {
+  botGroups?: {
+    expanded: boolean
+    rows: readonly BotSidebarRow[]
+    count: number
+  }
   pinned: readonly DbConversationSummary[]
   pinnedExpanded: boolean
   orderedFolderIds: readonly number[]
@@ -514,6 +527,13 @@ export function buildRows(args: {
         )
       }
     }
+  }
+
+  if (args.botGroups) {
+    const { expanded, rows: groupRows, count } = args.botGroups
+    rows.push({ kind: "section", section: "botGroups", expanded, count })
+    if (expanded && !count) rows.push({ kind: "bot-groups-empty" })
+    if (expanded && count) rows.push(...groupRows)
   }
 
   // The Folders and Chat sections sit below the (always-top) Pinned section in
@@ -683,6 +703,7 @@ export function buildOwnerHeaderIndex(rows: readonly SidebarRow[]): Int32Array {
   const out = new Int32Array(rows.length)
   let current = -1
   for (let i = 0; i < rows.length; i++) {
+    if (rows[i].kind === "section") current = -1
     if (rows[i].kind === "folder") current = i
     out[i] = current
   }

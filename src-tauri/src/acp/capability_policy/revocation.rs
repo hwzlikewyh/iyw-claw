@@ -6,11 +6,46 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Capability, CapabilityEnforcer};
 use crate::app_error::AppCommandError;
+use crate::db::service::bot_group_service::BotCapabilityCeiling;
 use crate::models::agent::AgentType;
+
+// 订阅后立即重读，覆盖启动过程中改权限或退群的竞态。只关闭这条连接。
+pub(crate) fn monitor_bot(
+    (agent, id): (AgentType, i32),
+    original: BotCapabilityCeiling,
+    cancellation: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let Ok(enforcer) = super::runtime_enforcer() else {
+            cancellation.cancel();
+            return;
+        };
+        let mut changes = enforcer.store.subscribe_changes();
+        loop {
+            let access = enforcer.bot_capability_ceiling(agent, Some(id)).await;
+            if !matches!(access, Ok(Some(current)) if current == original) {
+                tracing::info!(
+                    conversation_id = id,
+                    "[bot-groups] Closing stale member session"
+                );
+                cancellation.cancel();
+                return;
+            }
+            tokio::select! {
+                _ = cancellation.cancelled() => return,
+                change = changes.changed() => if change.is_err() {
+                    cancellation.cancel();
+                    return;
+                },
+            }
+        }
+    })
+}
 
 pub struct CapabilityRevocationMonitor {
     enforcer: CapabilityEnforcer,
     agent_type: Option<AgentType>,
+    conversation_id: Option<i32>,
     capability: Capability,
     runtime_verified: bool,
     revoked: CancellationToken,
@@ -23,6 +58,7 @@ impl CapabilityRevocationMonitor {
     pub(super) fn spawn(
         enforcer: CapabilityEnforcer,
         agent_type: Option<AgentType>,
+        conversation_id: Option<i32>,
         capability: Capability,
         runtime_verified: bool,
         cancel_target: Option<CancellationToken>,
@@ -33,6 +69,7 @@ impl CapabilityRevocationMonitor {
         let task = tokio::spawn(run_monitor(
             enforcer.clone(),
             agent_type,
+            conversation_id,
             capability,
             runtime_verified,
             cancel_target.clone(),
@@ -44,6 +81,7 @@ impl CapabilityRevocationMonitor {
         Self {
             enforcer,
             agent_type,
+            conversation_id,
             capability,
             runtime_verified,
             revoked,
@@ -74,6 +112,7 @@ impl CapabilityRevocationMonitor {
         let result = require_capability(
             &self.enforcer,
             self.agent_type,
+            self.conversation_id,
             self.capability,
             self.runtime_verified,
         )
@@ -121,6 +160,7 @@ impl Drop for CapabilityRevocationMonitor {
 async fn run_monitor(
     enforcer: CapabilityEnforcer,
     agent_type: Option<AgentType>,
+    conversation_id: Option<i32>,
     capability: Capability,
     runtime_verified: bool,
     cancel_target: Option<CancellationToken>,
@@ -130,7 +170,14 @@ async fn run_monitor(
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) {
     loop {
-        let error = require_capability(&enforcer, agent_type, capability, runtime_verified).await;
+        let error = require_capability(
+            &enforcer,
+            agent_type,
+            conversation_id,
+            capability,
+            runtime_verified,
+        )
+        .await;
         if let Err(error) = error {
             if is_immediate_local_denial(&error) {
                 record_local_revocation(capability, error, &cancel_target, &revoked, &denial);
@@ -151,13 +198,19 @@ async fn run_monitor(
 async fn require_capability(
     enforcer: &CapabilityEnforcer,
     agent_type: Option<AgentType>,
+    conversation_id: Option<i32>,
     capability: Capability,
     runtime_verified: bool,
 ) -> Result<(), AppCommandError> {
     match agent_type {
         Some(agent_type) => {
             enforcer
-                .require_existing_agent(agent_type, capability, runtime_verified)
+                .require_existing_agent_for_conversation(
+                    agent_type,
+                    conversation_id,
+                    capability,
+                    runtime_verified,
+                )
                 .await
         }
         None => enforcer.require_client(capability, runtime_verified).await,
@@ -172,6 +225,8 @@ fn is_immediate_local_denial(error: &AppCommandError) -> bool {
                 | "local_preference_disabled"
                 | "runtime_unverified"
                 | "subject_capability_mismatch"
+                | "bot_capability_denied"
+                | "bot_profile_unavailable"
         )
     )
 }

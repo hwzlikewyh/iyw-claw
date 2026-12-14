@@ -13,11 +13,13 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Crosshair,
+  UsersRound,
   Folder,
   SquarePen,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useSidebarContext } from "@/contexts/sidebar-context"
+import { useBotGroups } from "@/contexts/bot-groups-context"
 import { useSidebarViewOptions } from "@/contexts/sidebar-view-options-context"
 import { useProjectActions } from "./use-new-project"
 import {
@@ -55,6 +57,7 @@ export function Sidebar() {
   const td = useTranslations("SidebarDesign")
   const tTitleBar = useTranslations("Folder.folderTitleBar")
   const { isOpen, toggle, width } = useSidebarContext()
+  const botGroups = useBotGroups()
   const visible = useBrandVisibility()
   const { newConversation } = useProjectActions()
   const isMac = useIsMac()
@@ -232,6 +235,14 @@ export function Sidebar() {
               tone="primary"
             />}
             <SidebarProjectActions compact />
+            {botGroups.enabled && (
+              <SidebarRailButton
+                icon={UsersRound}
+                label={t("botGroups")}
+                active={botGroups.active}
+                onClick={() => botGroups.open()}
+              />
+            )}
           </div>
           <SidebarWorkbench compact />
           <div className="mt-auto w-full border-t border-sidebar-border/70 py-2">

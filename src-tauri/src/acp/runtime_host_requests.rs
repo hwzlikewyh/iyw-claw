@@ -9,9 +9,7 @@ use sacp::Responder;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::acp::capability_policy::{
-    require_runtime_agent, runtime_enforcer, Capability, CapabilityRevocationMonitor,
-};
+use crate::acp::capability_policy::{runtime_enforcer, Capability, CapabilityRevocationMonitor};
 use crate::acp::connection::handle_permission_request;
 use crate::acp::runtime_host_responses::{
     respond_capability_denied, respond_file_system, respond_missing, respond_terminal,
@@ -103,6 +101,30 @@ impl SessionRequestRouter {
             Ok(monitor) => monitor,
             Err(error) => return respond_capability_denied(responder, &session_id, error),
         };
+        let mut request = request;
+        if route.state.read().await.bot_capabilities.is_some() {
+            let target = request
+                .cwd
+                .as_deref()
+                .unwrap_or_else(|| std::path::Path::new(&route.cwd));
+            let root = tokio::fs::canonicalize(&route.cwd).await;
+            let target = tokio::fs::canonicalize(target).await;
+            let (Ok(root), Ok(target)) = (root, target) else {
+                return respond_capability_denied(
+                    responder,
+                    &session_id,
+                    AppCommandError::permission_denied("Bot terminal directory is unavailable"),
+                );
+            };
+            if !target.starts_with(&root) {
+                return respond_capability_denied(
+                    responder,
+                    &session_id,
+                    AppCommandError::permission_denied("Bot terminal must start in its workspace"),
+                );
+            }
+            request.cwd = Some(target);
+        }
         let result = route.terminal.create_terminal(request).await;
         if let Ok(response) = &result {
             monitor_terminal_policy(TerminalPolicyWatch {
@@ -198,17 +220,23 @@ async fn route_agent_type(route: &RuntimeSessionRoute) -> AgentType {
     route.state.read().await.agent_type
 }
 
+async fn route_conversation_id(route: &RuntimeSessionRoute) -> Option<i32> {
+    route.state.read().await.conversation_id
+}
+
 async fn require_host_capability(
     route: &RuntimeSessionRoute,
     capability: Capability,
 ) -> Result<(), AppCommandError> {
     require_advertised_host_capability(route, capability)?;
-    require_runtime_agent(
-        route_agent_type(route).await,
-        capability,
-        route.runtime_verified,
-    )
-    .await
+    runtime_enforcer()?
+        .require_existing_agent_for_conversation(
+            route_agent_type(route).await,
+            route_conversation_id(route).await,
+            capability,
+            route.runtime_verified,
+        )
+        .await
 }
 
 async fn monitor_host_capability(
@@ -216,14 +244,26 @@ async fn monitor_host_capability(
     capability: Capability,
 ) -> Result<CapabilityRevocationMonitor, AppCommandError> {
     require_advertised_host_capability(route, capability)?;
-    runtime_enforcer()?
-        .monitor_existing_agent(
-            route_agent_type(route).await,
-            capability,
-            route.runtime_verified,
-            None,
-        )
-        .await
+    let enforcer = runtime_enforcer()?;
+    let agent_type = route_agent_type(route).await;
+    match route_conversation_id(route).await {
+        Some(conversation_id) => {
+            enforcer
+                .monitor_existing_agent_for_conversation(
+                    agent_type,
+                    conversation_id,
+                    capability,
+                    route.runtime_verified,
+                    None,
+                )
+                .await
+        }
+        None => {
+            enforcer
+                .monitor_existing_agent(agent_type, capability, route.runtime_verified, None)
+                .await
+        }
+    }
 }
 
 fn require_advertised_host_capability(

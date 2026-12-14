@@ -35,6 +35,11 @@ import {
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useTabActions, useTabStore } from "@/contexts/tab-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
+import { useBotGroups } from "@/contexts/bot-groups-context"
+import {
+  BotGroupEmptyRow,
+  BotGroupSidebarRow,
+} from "@/components/bot-groups/bot-group-sidebar"
 import { useAutomationsView } from "@/contexts/automations-view-context"
 import { useTaskContext } from "@/contexts/task-context"
 import { useTerminalContext } from "@/contexts/terminal-context"
@@ -609,6 +614,7 @@ export function SidebarConversationList({
   const { openTab, closeConversationTab, closeTabsByFolder, openChatModeTab } =
     useTabActions()
   const { setRoute, openConversations } = useWorkbenchRoute()
+  const botGroups = useBotGroups()
   const { requestCreateFromConversation } = useAutomationsView()
   const { addTask, updateTask } = useTaskContext()
 
@@ -688,6 +694,7 @@ export function SidebarConversationList({
   const [sectionCollapsed, setSectionCollapsed] =
     useState<SidebarSectionCollapsed>({})
   const pinnedExpanded = !sectionCollapsed.pinned
+  const botGroupsExpanded = !sectionCollapsed.botGroups
   const foldersExpanded = !sectionCollapsed.folders
   const chatsExpanded = !sectionCollapsed.chats
   // ── Per-conversation delegation sub-session expansion ───────────────────
@@ -775,7 +782,7 @@ export function SidebarConversationList({
   }, [])
 
   const toggleSection = useCallback(
-    (section: "pinned" | "folders" | "chats") => {
+    (section: keyof SidebarSectionCollapsed) => {
       setSectionCollapsed((prev) => {
         const next = { ...prev, [section]: !prev[section] }
         saveSectionCollapsed(next)
@@ -990,6 +997,13 @@ export function SidebarConversationList({
   const rows = useMemo(
     () =>
       buildRows({
+        botGroups: botGroups.enabled
+          ? {
+              rows: botGroups.rows,
+              expanded: botGroupsExpanded,
+              count: botGroups.groups.length,
+            }
+          : undefined,
         pinned,
         pinnedExpanded,
         orderedFolderIds,
@@ -1005,6 +1019,10 @@ export function SidebarConversationList({
         childrenLoading,
       }),
     [
+      botGroups.enabled,
+      botGroups.rows,
+      botGroups.groups.length,
+      botGroupsExpanded,
       pinned,
       pinnedExpanded,
       orderedFolderIds,
@@ -1045,6 +1063,7 @@ export function SidebarConversationList({
       scrollToActiveRef.current()
     },
     expandAll() {
+      botGroups.expandGroups()
       setSectionCollapsed({})
       saveSectionCollapsed({})
       setFolderExpanded((prev) => {
@@ -1055,7 +1074,12 @@ export function SidebarConversationList({
       })
     },
     collapseAll() {
-      const collapsed = { pinned: true, folders: true, chats: true }
+      const collapsed = {
+        pinned: true,
+        folders: true,
+        chats: true,
+        botGroups: true,
+      }
       setSectionCollapsed(collapsed)
       saveSectionCollapsed(collapsed)
       setFolderExpanded((prev) => {
@@ -1069,6 +1093,28 @@ export function SidebarConversationList({
 
   useEffect(() => {
     scrollToActiveRef.current = () => {
+      if (botGroups.active && botGroups.group && botGroups.topic) {
+        const groupId = botGroups.group.id
+        const topicId = botGroups.topic.id
+        if (!botGroupsExpanded || botGroups.collapsed.has(groupId)) {
+          if (!botGroupsExpanded) toggleSection("botGroups")
+          if (botGroups.collapsed.has(groupId)) botGroups.toggleGroup(groupId)
+          pendingScrollRef.current = true
+          return
+        }
+        const index = rowsRef.current.findIndex(
+          (row) =>
+            row.kind === "bot-group" &&
+            row.groupId === groupId &&
+            row.topicId === topicId
+        )
+        if (index >= 0)
+          virtualizerRef.current?.scrollToIndex(index, {
+            align: "center",
+            smooth: true,
+          })
+        return
+      }
       if (!selectedConversation) return
       const targetId = selectedConversation.id
       const targetAgent = selectedConversation.agentType
@@ -1150,6 +1196,9 @@ export function SidebarConversationList({
       scrollToActiveRef.current()
     }
   }, [
+    botGroups,
+    botGroupsExpanded,
+    toggleSection,
     selectedConversation,
     conversations,
     folderExpanded,
@@ -1781,7 +1830,9 @@ export function SidebarConversationList({
   useEffect(() => () => teardownDragListeners(), [teardownDragListeners])
 
   const showEmptyWorkspaceActions =
-    folders.length === 0 && allConversations.length === 0
+    folders.length === 0 &&
+    allConversations.length === 0 &&
+    !botGroups.groups.length
 
   const folderThemeColor = (folderId: number): FolderThemeColor =>
     normalizeFolderThemeColor(folderIndex.get(folderId)?.color)
@@ -1845,6 +1896,8 @@ export function SidebarConversationList({
   }
 
   const renderRow = (row: SidebarRow) => {
+    if (row.kind === "bot-groups-empty") return <BotGroupEmptyRow />
+    if (row.kind === "bot-group") return <BotGroupSidebarRow row={row} />
     if (row.kind === "section") {
       // Section headers are not folder-scoped, so they skip themeWrap.
       return (
@@ -1938,6 +1991,7 @@ export function SidebarConversationList({
       <SidebarConversationCard
         conversation={conv}
         isSelected={
+          !botGroups.active &&
           selectedConversation?.agentType === conv.agent_type &&
           selectedConversation?.id === conv.id
         }
@@ -1964,6 +2018,9 @@ export function SidebarConversationList({
   }
 
   const rowKey = (row: SidebarRow): string => {
+    if (row.kind === "bot-groups-empty") return row.kind
+    if (row.kind === "bot-group")
+      return `group-${row.groupId}-${row.topicId ?? "header"}`
     if (row.kind === "section") return `section-${row.section}`
     if (row.kind === "folder") return `folder-${row.folderId}`
     if (row.kind === "empty") return `empty-${row.folderId}`
@@ -1996,6 +2053,14 @@ export function SidebarConversationList({
         </div>
       ) : showEmptyWorkspaceActions && visible("projects.add") ? (
         <div className="flex-1 px-3 py-3">
+          {botGroups.enabled && (
+            <SidebarSectionHeader
+              section="botGroups"
+              expanded={botGroupsExpanded}
+              onToggle={toggleSection}
+            />
+          )}
+          {botGroups.enabled && botGroupsExpanded && <BotGroupEmptyRow />}
           <div className="rounded-2xl border border-dashed border-sidebar-border/80 bg-sidebar-accent/35 p-3">
             <div className="mb-2 flex items-center gap-2 text-[0.75rem] font-semibold text-sidebar-foreground/85">
               <FolderOpenDot className="h-3.5 w-3.5" aria-hidden />

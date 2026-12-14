@@ -1,11 +1,8 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// Folder classification. `regular` folders are user-facing; `chat` folders
-/// are hidden per-conversation scratch dirs backing folderless chat mode
-/// (excluded from folder lists; their conversations route to the sidebar
-/// "Chat" group). A `loop_worktree` variant is reserved for M2+ engine-created
-/// worktrees — add it then. Written once at insert, never updated.
+/// Folder classification. `regular` folders are user-facing, `chat` folders
+/// back folderless chats, and `bot_group` folders are isolated Bot worktrees.
 #[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 #[serde(rename_all = "snake_case")]
@@ -14,6 +11,8 @@ pub enum FolderKind {
     Regular,
     #[sea_orm(string_value = "chat")]
     Chat,
+    #[sea_orm(string_value = "bot_group")]
+    BotGroup,
 }
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]

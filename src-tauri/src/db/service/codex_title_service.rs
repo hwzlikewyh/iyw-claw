@@ -55,6 +55,7 @@ async fn select_candidates(
         .filter(conversation::Column::DeletedAt.is_null())
         .filter(conversation::Column::TitleLocked.eq(false))
         .filter(conversation::Column::Kind.ne(ConversationKind::Loop))
+        .filter(conversation::Column::Kind.ne(ConversationKind::BotGroup))
         .filter(non_automation_condition())
         .filter(live_folder_condition())
         .order_by_asc(conversation::Column::Id)

@@ -93,6 +93,7 @@ function sanitizeStackFrames(stack: string | undefined): string[] {
 }
 
 function safeErrorMessage(error: Error): string | null {
+  if (error.name === "ChunkLoadError") return "Failed to load a page resource"
   // 仅输出已知兼容性错误的固定描述，不复制可能含输入内容或凭证的原文。
   if (
     error.name === "TypeError" &&
@@ -250,7 +251,15 @@ function ErrorFallbackContent({
         <p style={styles.supportingText}>
           可以重试加载页面；若问题持续，请使用诊断信息定位。
         </p>
-        <button onClick={reset} style={styles.retryButton} type="button">
+        <button
+          onClick={
+            diagnostics.errorName === "ChunkLoadError"
+              ? () => window.location.reload()
+              : reset
+          }
+          style={styles.retryButton}
+          type="button"
+        >
           重试
         </button>
         <DiagnosticDetails diagnostics={diagnostics} />

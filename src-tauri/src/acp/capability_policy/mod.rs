@@ -30,6 +30,7 @@ pub use refresh::{
     CapabilityPolicyRefreshRuntime, PolicyFetch, RefreshConfig,
 };
 pub use revocation::CapabilityRevocationMonitor;
+pub(crate) use revocation::monitor_bot;
 pub use store::{CapabilityPolicyStore, PolicySnapshotSource, PolicySnapshotView};
 pub use upload_guard::{
     monitor_file_upload, monitor_prompt_file_upload, prompt_requires_file_upload,

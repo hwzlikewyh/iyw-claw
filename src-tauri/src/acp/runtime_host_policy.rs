@@ -9,6 +9,7 @@ impl RuntimeHostCapabilities {
     const HOST_READ: u8 = 1 << 1;
     const HOST_WRITE: u8 = 1 << 2;
     const TERMINAL: u8 = 1 << 3;
+    const MCP: u8 = 1 << 4;
 
     pub(crate) fn none() -> Self {
         Self(0)
@@ -36,6 +37,7 @@ impl RuntimeHostCapabilities {
             Capability::HostRead => Self::HOST_READ,
             Capability::HostWrite => Self::HOST_WRITE,
             Capability::Terminal => Self::TERMINAL,
+            Capability::Mcp => Self::MCP,
             _ => 0,
         }
     }
@@ -56,12 +58,18 @@ impl RuntimeHostPolicy {
     }
 }
 
-pub(crate) async fn resolve(agent_type: AgentType) -> RuntimeHostPolicy {
+pub(crate) async fn resolve(
+    agent_type: AgentType,
+    conversation_id: Option<i32>,
+) -> RuntimeHostPolicy {
     let Ok(enforcer) = runtime_enforcer() else {
         tracing::warn!(agent = %agent_type, "[capability-policy] Host policy is unavailable");
         return RuntimeHostPolicy::deny_all();
     };
-    match enforcer.runtime_host_policy(agent_type).await {
+    match enforcer
+        .runtime_host_policy(agent_type, conversation_id)
+        .await
+    {
         Ok(policy) => policy,
         Err(error) => {
             tracing::warn!(agent = %agent_type, error = %error, "[capability-policy] Host policy resolution failed closed");
@@ -73,14 +81,27 @@ pub(crate) async fn resolve(agent_type: AgentType) -> RuntimeHostPolicy {
 pub(super) async fn resolve_with_enforcer(
     enforcer: &CapabilityEnforcer,
     agent_type: AgentType,
+    conversation_id: Option<i32>,
 ) -> Result<RuntimeHostPolicy, crate::app_error::AppCommandError> {
     let view = enforcer.policy_view().await;
     let revision = view.snapshot.as_ref().map(|snapshot| snapshot.revision);
     let mut capabilities = RuntimeHostCapabilities::none();
-    for request in enforcer.host_requests(agent_type).await? {
+    let bot_ceiling = enforcer
+        .bot_capability_ceiling(agent_type, conversation_id)
+        .await?;
+    let mut requests = enforcer.host_requests(agent_type).await?;
+    requests.push(
+        enforcer
+            .agent_request(agent_type, Capability::Mcp, true)
+            .await?,
+    );
+    for request in requests {
         if request.capability.requires_host_execution()
             && !capabilities.contains(Capability::HostExecution)
         {
+            continue;
+        }
+        if bot_ceiling.is_some_and(|ceiling| !ceiling.allows(request.capability)) {
             continue;
         }
         if evaluate(&request, &view, chrono::Utc::now()).enabled {
