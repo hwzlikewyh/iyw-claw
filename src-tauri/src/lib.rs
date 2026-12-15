@@ -1535,6 +1535,7 @@ mod tauri_app {
                 crate::commands::bot_groups::add_bot_group_member,
                 crate::commands::bot_groups::remove_bot_group_member,
                 crate::commands::bot_groups::create_bot_group_topic,
+                crate::commands::bot_groups::delete_bot_group_item,
                 crate::commands::bot_groups::list_bot_group_messages,
                 crate::commands::bot_groups::bot_group_start_run,
                 crate::commands::bot_groups::bot_group_get_active_runs,

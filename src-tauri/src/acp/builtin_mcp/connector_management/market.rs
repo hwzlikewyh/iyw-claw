@@ -209,6 +209,29 @@ fn sensitive_name(value: &str) -> bool {
     .any(|part| value.contains(part))
 }
 
+async fn standalone(
+    handler: &BuiltinMcpHandler,
+    id: &str,
+) -> Result<crate::commands::mcp::LocalMcpServer, ErrorData> {
+    let server = crate::commands::mcp::mcp_scan_local_core(&handler.gateway_service().conn)
+        .await
+        .map_err(command_error)?
+        .into_iter()
+        .find(|item| {
+            item.id == id
+                && item.id != "iyw-capability-gateway"
+                && item.spec.get("iyw_builtin").is_none()
+        })
+        .ok_or_else(|| ErrorData::invalid_params("未找到可管理的连接器", None))?;
+    if !server.sources.is_empty() {
+        return Err(ErrorData::invalid_params(
+            "请通过所属插件管理此连接器",
+            Some(json!({"code":"plugin_connector_managed_by_plugin"})),
+        ));
+    }
+    Ok(server)
+}
+
 pub(super) async fn uninstall(
     handler: &BuiltinMcpHandler,
     authority: SessionContext,
@@ -217,7 +240,8 @@ pub(super) async fn uninstall(
     request_cancel: CancellationToken,
     server_id: String,
 ) -> Result<CallToolResult, ErrorData> {
-    let question = format!("Uninstall connector '{server_id}' from this iyw-claw installation?");
+    let installed = standalone(handler, &server_id).await?;
+    let question = format!("从原助理卸载连接器 {server_id}？已启动的对话可能需要重连。");
     if !request_confirmation(
         handler,
         authority.clone(),
@@ -225,19 +249,26 @@ pub(super) async fn uninstall(
         request_id,
         request_cancel.clone(),
         question,
-        "Uninstall",
+        "卸载连接器",
     )
     .await?
     {
         return Ok(cancelled("uninstall"));
     }
     ensure_active(&authority, &request_cancel)?;
-    crate::commands::mcp::mcp_remove_server_core(
+    let removed = crate::commands::mcp::remove_server_checked(
         &handler.gateway_service().conn,
         server_id.clone(),
+        Some(&installed.spec),
     )
     .await
     .map_err(command_error)?;
+    if !removed {
+        return Err(ErrorData::invalid_params(
+            "连接器状态已变化，请重新核对",
+            None,
+        ));
+    }
     Ok(success(
         "uninstall",
         json!({"id": server_id, "reconnect_required": true}),
@@ -253,20 +284,13 @@ pub(super) async fn set_global_enabled(
     server_id: String,
     enabled: bool,
 ) -> Result<CallToolResult, ErrorData> {
-    let installed = crate::commands::mcp::mcp_scan_local_core(&handler.gateway_service().conn)
-        .await
-        .map_err(command_error)?
-        .into_iter()
-        .find(|item| item.id == server_id)
-        .ok_or_else(|| ErrorData::invalid_params("未检测到该连接器", None))?;
-    if !installed.sources.is_empty() {
-        return Err(ErrorData::invalid_params(
-            "插件连接器请在插件管理中启用或停用",
-            Some(json!({"code": "plugin_connector_managed_by_plugin"})),
-        ));
-    }
-    let action = if enabled { "Enable" } else { "Disable" };
-    let question = format!("{action} connector '{server_id}' globally for Agent configurations?");
+    let installed = standalone(handler, &server_id).await?;
+    let action = if enabled {
+        "全局启用"
+    } else {
+        "全局停用"
+    };
+    let question = format!("{action}连接器 {server_id}？这将改变本机智能体的全局配置。");
     if !request_confirmation(
         handler,
         authority.clone(),
@@ -281,13 +305,15 @@ pub(super) async fn set_global_enabled(
         return Ok(cancelled("set_global_enabled"));
     }
     ensure_active(&authority, &request_cancel)?;
-    crate::commands::mcp::mcp_set_server_enabled_core(
+    crate::commands::mcp::set_server_enabled_checked(
         &handler.gateway_service().conn,
         server_id.clone(),
-        enabled,
+        (enabled, Some(&installed.spec)),
     )
     .await
-    .map_err(command_error)?;
+    .map_err(command_error)?
+    .filter(|item| item.enabled == enabled)
+    .ok_or_else(|| ErrorData::invalid_params("连接器状态已变化，请重新核对", None))?;
     Ok(success(
         "set_global_enabled",
         json!({"id": server_id, "enabled": enabled, "reconnect_required": true}),

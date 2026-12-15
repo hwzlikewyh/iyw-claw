@@ -1,6 +1,6 @@
 # 桌面／服务器宿主：市场与插件管理接口
 
-本页供现有界面和受授权客户端对接，不能把这些内部路由当作Agent直接工具。Agent优先用 [manage_iyw_connectors](connector-management.md)、当前插件安装／启用能力及UI。服务端路径为POST /api/<命令名>；桌面端用同名Tauri invoke，参数结构相同，由现有transport负责选择。
+本页供现有界面和受授权客户端对接，不能把这些内部路由当作Agent直接工具。原助理直接使用 [manage_iyw_extensions](extension-management.md) 和 [manage_iyw_connectors](connector-management.md)。服务端路径为POST /api/<命令名>；桌面端用同名Tauri invoke，参数结构相同，由现有transport负责选择。
 
 使用当前宿主认证；不把云用户token当宿主口令，也不在网页直连服务端私有文件路径。云市场是另一服务，返回code/data；宿主成功响应为具体JSON对象、数组或null，失败沿AppCommandError，不能套用Fusion响应解析。
 

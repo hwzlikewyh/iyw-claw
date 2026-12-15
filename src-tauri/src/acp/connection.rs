@@ -3032,7 +3032,8 @@ async fn prepare_http_companion(
     let memory_access = project_memory_launch_access(context.state, &health, true).await;
     let tools = client.capability_tools();
     let scoped_tools;
-    let tools = if context.state.read().await.bot_capabilities.is_some() {
+    let bot_member = context.state.read().await.bot_capabilities.is_some();
+    let tools = if bot_member {
         // 群内接力由群聊调度，不能借助普通会话委派或读取其他会话。
         scoped_tools = tools.iter().filter(|name| !matches!(name.as_str(),
             "delegate_to_agent" | "get_delegation_status" | "cancel_delegation" | "get_session_info"
@@ -3041,7 +3042,8 @@ async fn prepare_http_companion(
     } else {
         tools
     };
-    let resolved = resolve_companion_features(injection, tools, &memory_access).await;
+    let mut resolved = resolve_companion_features(injection, tools, &memory_access).await;
+    resolved.features.bot_member = bot_member;
     let server_name = context.namespace.to_string();
     let authority = http_session_authority(context, &resolved, &memory_access, &server_name);
     let tools_ready = authority.tools_ready();

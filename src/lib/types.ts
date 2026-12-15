@@ -456,6 +456,7 @@ export interface BotGroup {
 }
 
 export interface BotGroupMessage {
+  botAvatar?: number | null
   id: number
   topicId: number
   runId: number | null
@@ -494,6 +495,8 @@ export interface BotGroupRunStep {
 }
 
 export interface BotGroupRun {
+  rounds?: number | null
+  membersPerRound?: number | null
   id: number
   topicId: number
   rootMessageId: number

@@ -11,6 +11,10 @@ import {
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { BotAvatar } from "./bot-avatar"
+import {
+  BotMessageActions,
+  type BotMessageControls,
+} from "./bot-message-actions"
 import { useBotMentionComponents } from "./bot-message-mentions"
 import { TopicMemory } from "./topic-memory"
 import { useSidebarContext } from "@/contexts/sidebar-context"
@@ -159,6 +163,9 @@ function MemberMenu({ group, workspace, onMention }: HeaderProps) {
         <DropdownMenuItem onSelect={() => workspace.openDialog("profile")}>
           {t("newBot")}
         </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => workspace.openDialog("manageBots")}>
+          {t("manageBots")}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -169,23 +176,28 @@ export function BotGroupMessageRow({
   members,
   avatar,
   onEditBot,
+  controls,
 }: {
   avatar?: number
   members?: BotGroup["members"]
   message: BotGroupMessage
   onEditBot?: (botId: number) => void
+  controls?: BotMessageControls
 }) {
   const t = useTranslations("BotGroups")
   const components = useBotMentionComponents(members)
   const user = message.senderKind === "user"
   const botId = message.botId
   return (
-    <Message from={user ? "user" : "assistant"}>
+    <Message from={user ? "user" : "assistant"} className="group/bot-message">
       <div
         className={`mb-1.5 flex items-center gap-2 text-xs text-muted-foreground ${user ? "justify-end" : ""}`}
       >
         {botId != null && (
-          <BotAvatar index={avatar} className="size-7 text-lg" />
+          <BotAvatar
+            index={avatar ?? message.botAvatar ?? undefined}
+            className="size-7 text-lg"
+          />
         )}
         {botId !== null && onEditBot ? (
           <button
@@ -201,22 +213,43 @@ export function BotGroupMessageRow({
           {formatTime(message.createdAt)}
         </time>
       </div>
-      {user ? (
-        <MessageContent>
-          <MessageResponse components={components} softBreaks>
+      <div
+        className={
+          user
+            ? "flex min-w-0 max-w-full flex-wrap-reverse items-end justify-end gap-1"
+            : "min-w-0"
+        }
+      >
+        {user && (
+          <BotMessageActions
+            message={message}
+            controls={controls}
+            className={messageActionsClass}
+          />
+        )}
+        <MessageContent
+          className={
+            user ? "min-w-0 group-[.is-user]:ml-0" : "overflow-visible"
+          }
+        >
+          <MessageResponse components={components} softBreaks={user}>
             {message.content}
           </MessageResponse>
         </MessageContent>
-      ) : (
-        <MessageContent className="overflow-visible">
-          <MessageResponse components={components}>
-            {message.content}
-          </MessageResponse>
-        </MessageContent>
-      )}
+        {!user && (
+          <BotMessageActions
+            message={message}
+            controls={controls}
+            className={messageActionsClass}
+          />
+        )}
+      </div>
     </Message>
   )
 }
+
+const messageActionsClass =
+  "shrink-0 text-muted-foreground transition-opacity group-hover/bot-message:opacity-100 focus-within:opacity-100 sm:[@media(hover:hover)]:opacity-0"
 
 function formatTime(value: string) {
   const date = new Date(value)

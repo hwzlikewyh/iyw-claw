@@ -3,7 +3,7 @@ use crate::commands::bot_groups::{self, BotGroupRunStartInput, MemberPreferences
 use crate::db::service::bot_group_service::{get_group, BotProfileInfo};
 use crate::db::AppDatabase;
 use crate::models::AutomationDraft;
-use sea_orm::DatabaseConnection;
+use sea_orm::ConnectionTrait;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, serde::Serialize)]
@@ -15,7 +15,7 @@ pub(crate) struct Target {
 }
 
 pub(crate) async fn resolve(
-    conn: &DatabaseConnection,
+    conn: &impl ConnectionTrait,
     value: &serde_json::Value,
 ) -> Result<(Target, BotProfileInfo, String), String> {
     let target: Target = serde_json::from_value(value.clone()).map_err(|_| "Invalid Bot target")?;
@@ -41,7 +41,7 @@ pub(crate) async fn resolve(
 }
 
 pub(crate) async fn bind(
-    conn: &DatabaseConnection,
+    conn: &impl ConnectionTrait,
     draft: &mut AutomationDraft,
 ) -> Result<(), String> {
     let Some(value) = draft.config.get("bot_target") else {
@@ -108,6 +108,8 @@ pub(super) async fn launch(
         pref.config_values.insert("model".into(), model);
     }
     let request = BotGroupRunStartInput {
+        rounds: None,
+        replay_from: None,
         conversation_id: None,
         topic_id: target.topic_id,
         content: format!("@{} {}", bot.name, prompt),

@@ -59,6 +59,7 @@ mod m20261213_000002_bot_group_requests;
 mod m20261213_000003_conversation_bots;
 mod m20261214_000001_bot_preferences;
 mod m20261214_000002_automation_bot_target;
+mod m20261215_000001_bot_history;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -124,6 +125,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261213_000003_conversation_bots::Migration),
             Box::new(m20261214_000001_bot_preferences::Migration),
             Box::new(m20261214_000002_automation_bot_target::Migration),
+            Box::new(m20261215_000001_bot_history::Migration),
         ]
     }
 }

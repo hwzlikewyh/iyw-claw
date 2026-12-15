@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useTranslations } from "next-intl"
 import { AlertTriangle, RefreshCw, X } from "lucide-react"
 import { toast } from "sonner"
@@ -12,6 +12,9 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useConnection } from "@/hooks/use-connection"
+import { useTabStore } from "@/contexts/tab-context"
+import { getConversationConnectors } from "@/lib/conversation-connectors"
+import { subscribe } from "@/lib/platform"
 import { cn } from "@/lib/utils"
 
 /**
@@ -45,6 +48,7 @@ export function SessionConfigStaleBanner({
     configStale,
     configStaleKind,
     configStaleDismissed,
+    connectionId,
     isViewer,
     isDelegationChild,
     status,
@@ -54,10 +58,19 @@ export function SessionConfigStaleBanner({
   // Our own "reconnect in flight" flag. Kept distinct from the connection's
   // `connecting` status because `reapplyConfig` briefly disconnects first.
   const [reconnecting, setReconnecting] = useState(false)
+  const conversationId = useTabStore(
+    (state) => state.tabs.find((tab) => tab.id === contextKey)?.conversationId
+  )
+  const connectors = useGatewayConnectorChange(conversationId, connectionId)
+  const connectorChange = connectors.pending
 
   // Owners only: viewers and delegation children don't own the backend process,
   // so "reconnect to apply" isn't theirs to do.
-  if (!configStale || configStaleDismissed || isViewer || isDelegationChild)
+  if (
+    (!connectorChange && (!configStale || configStaleDismissed)) ||
+    isViewer ||
+    isDelegationChild
+  )
     return null
 
   const turnInFlight = status === "prompting"
@@ -66,8 +79,9 @@ export function SessionConfigStaleBanner({
   const busy = reconnecting || status === "connecting"
   const actionDisabled = turnInFlight || busy
 
-  const title =
-    configStaleKind === "model_provider"
+  const title = connectorChange
+    ? t("connectorsTitle")
+    : configStaleKind === "model_provider"
       ? t("modelProviderTitle")
       : t("agentConfigTitle")
 
@@ -75,8 +89,10 @@ export function SessionConfigStaleBanner({
     if (actionDisabled) return
     setReconnecting(true)
     try {
-      const reconnected = await reapplyConfig()
-      if (reconnected) toast.success(t("applied"))
+      const reconnected = connectorChange
+        ? await reapplyConfig(true, conversationId ?? undefined)
+        : await reapplyConfig()
+      if (reconnected && !connectorChange) toast.success(t("applied"))
       // else: no-op (connection vanished mid-click, viewer/child) — say nothing.
     } catch (error) {
       toast.error(t("reconnectFailed"), {
@@ -134,7 +150,7 @@ export function SessionConfigStaleBanner({
             size="icon"
             variant="ghost"
             className="h-6 w-6 shrink-0 text-amber-700/70 hover:bg-amber-500/20 hover:text-amber-800 dark:text-amber-300/70 dark:hover:text-amber-200"
-            onClick={dismissConfigStale}
+            onClick={connectorChange ? connectors.dismiss : dismissConfigStale}
             aria-label={t("dismiss")}
           >
             <X className="h-3.5 w-3.5" />
@@ -143,4 +159,42 @@ export function SessionConfigStaleBanner({
       </div>
     </div>
   )
+}
+
+function useGatewayConnectorChange(
+  id: number | null | undefined,
+  connection: string | null
+) {
+  const [notice, setNotice] = useState<{
+    id: number
+    connection: string
+  } | null>(null)
+  useEffect(() => {
+    if (id == null || !connection) return
+    let closed = false
+    let unregister: (() => void) | undefined
+    const handle = async (change: {
+      conversationId: number
+      revision: number
+    }) => {
+      if (change.conversationId !== id || closed) return
+      const data = await getConversationConnectors(id, null).catch(() => null)
+      if (closed || !data || data.revision !== change.revision) return
+      setNotice(data.reconnect_required ? { id, connection } : null)
+    }
+    void subscribe("mcp://conversation-selection", handle)
+      .then((dispose) => {
+        if (closed) dispose()
+        else unregister = dispose
+      })
+      .catch(() => undefined)
+    return () => {
+      closed = true
+      unregister?.()
+    }
+  }, [id, connection])
+  return {
+    pending: !!notice && notice.id === id && notice.connection === connection,
+    dismiss: () => setNotice(null),
+  }
 }

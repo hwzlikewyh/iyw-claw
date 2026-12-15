@@ -1,5 +1,6 @@
 mod access;
 mod audience;
+mod deletion;
 mod groups;
 mod profiles;
 mod runs;
@@ -11,15 +12,16 @@ use serde::{Deserialize, Serialize};
 use crate::models::AgentType;
 
 pub(crate) use access::{member_access, require_workspace, resolve_session};
+pub use deletion::{delete_bot_item, BotDeleteTarget};
 pub(crate) use groups::conversation::stop_for_parent;
 pub use groups::conversation::{add_conversation_bot, get_conversation_bot_group};
 pub use groups::{add_member, create_group, get_group, list_groups, remove_member, update_group};
 pub use profiles::{create_profile, list_profiles, update_profile};
-pub(crate) use runs::{is_scheduled, pending_steps};
 pub use runs::{
     claim_step, complete_step, fail_step, get_active_runs, get_run_history, mark_step_running,
     mark_step_waiting, record_step_progress, resume_step, start_run, stop_run, StartRunInput,
 };
+pub(crate) use runs::{is_scheduled, pending_steps, RoundPlan};
 pub use topics::{create_topic, list_messages};
 
 pub(crate) const MAX_GROUP_MEMBERS: usize = 16;
@@ -149,6 +151,7 @@ pub struct BotGroupMessageInfo {
     pub sender_kind: String,
     pub bot_id: Option<i32>,
     pub bot_name: Option<String>,
+    pub bot_avatar: Option<i32>,
     pub content: String,
     pub created_at: DateTime<Utc>,
 }
@@ -176,6 +179,8 @@ pub struct BotGroupRunStepInfo {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BotGroupRunInfo {
+    pub rounds: Option<usize>,
+    pub members_per_round: Option<usize>,
     pub id: i32,
     pub topic_id: i32,
     pub root_message_id: i32,

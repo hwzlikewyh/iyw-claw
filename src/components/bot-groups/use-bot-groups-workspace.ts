@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useBotGroups } from "@/contexts/bot-groups-context"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
-import { listBotProfiles, updateBotGroup } from "@/lib/bot-group-api"
+import {
+  listBotProfiles,
+  updateBotGroup,
+  watchBotGroups,
+} from "@/lib/bot-group-api"
 import { toErrorMessage } from "@/lib/app-error"
 import type { BotGroupReplyMode, BotProfile } from "@/lib/types"
 
@@ -22,18 +26,24 @@ export function useBotGroupsWorkspace() {
 
   useEffect(() => {
     let closed = false
-    void listBotProfiles()
-      .then((items) => {
-        if (!closed) {
-          setBots(items)
-          setReady(true)
-        }
-      })
-      .catch((cause) => {
-        if (!closed) setError(toErrorMessage(cause))
-      })
+    let sequence = 0
+    const refreshProfiles = () => {
+      const request = ++sequence
+      void listBotProfiles()
+        .then((items) => {
+          if (!closed && request === sequence) {
+            setBots(items)
+            setReady(true)
+          }
+        })
+        .catch((cause) => {
+          if (!closed && request === sequence) setError(toErrorMessage(cause))
+        })
+    }
+    const dispose = watchBotGroups("catalog", refreshProfiles)
     return () => {
       closed = true
+      dispose()
     }
   }, [])
 

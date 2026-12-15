@@ -12301,6 +12301,76 @@ pub async fn acp_save_agent_skill_core(
     sync_mode: Option<AgentSkillSyncMode>,
     official: Option<bool>,
 ) -> Result<AgentSkillItem, AcpError> {
+    save_skill(
+        conn,
+        SkillSave {
+            agent_type,
+            scope,
+            skill_id,
+            content,
+            files,
+            workspace_path,
+            layout,
+            sync_mode,
+            official,
+            create_only: false,
+        },
+    )
+    .await
+}
+
+struct SkillSave {
+    agent_type: AgentType,
+    scope: AgentSkillScope,
+    skill_id: String,
+    content: String,
+    files: Option<Vec<AgentSkillFile>>,
+    workspace_path: Option<String>,
+    layout: Option<AgentSkillLayout>,
+    sync_mode: Option<AgentSkillSyncMode>,
+    official: Option<bool>,
+    create_only: bool,
+}
+
+pub(crate) async fn import_new_skill(
+    conn: &sea_orm::DatabaseConnection,
+    (agent_type, scope, workspace_path): (AgentType, AgentSkillScope, Option<String>),
+    (skill_id, files): (String, Vec<AgentSkillFile>),
+) -> Result<AgentSkillItem, AcpError> {
+    save_skill(
+        conn,
+        SkillSave {
+            agent_type,
+            scope,
+            skill_id,
+            content: String::new(),
+            files: Some(files),
+            workspace_path,
+            layout: Some(AgentSkillLayout::SkillDirectory),
+            sync_mode: None,
+            official: None,
+            create_only: true,
+        },
+    )
+    .await
+}
+
+async fn save_skill(
+    conn: &sea_orm::DatabaseConnection,
+    request: SkillSave,
+) -> Result<AgentSkillItem, AcpError> {
+    let SkillSave {
+        agent_type,
+        scope,
+        skill_id,
+        content,
+        files,
+        workspace_path,
+        layout,
+        sync_mode,
+        official,
+        create_only,
+    } = request;
     let Some(spec) = skill_storage_spec(agent_type) else {
         return Err(AcpError::protocol(format!(
             "{agent_type} skills are not supported in Settings yet"
@@ -12333,6 +12403,9 @@ pub async fn acp_save_agent_skill_core(
             ensure_shared_skill_not_official(&id)?;
         }
         let source = shared_skill_path(&id);
+        if create_only && path_entry_exists(&source) {
+            return Err(AcpError::protocol("Skill already exists"));
+        }
         let existed = source.join("SKILL.md").is_file();
         let was_copy_mode = if existed {
             shared_skill_publish_status(agent_type, &source, &id)?.1
@@ -12369,6 +12442,9 @@ pub async fn acp_save_agent_skill_core(
         .map_err(|e| AcpError::protocol(format!("failed to create skills directory: {e}")))?;
 
     let existing = locate_existing_skill_across_dirs(&dirs, spec.kind, &id, scope, true);
+    if create_only && (existing.is_some() || path_entry_exists(&preferred_dir.join(&id))) {
+        return Err(AcpError::protocol("Skill already exists"));
+    }
     if let Some(ref item) = existing {
         if is_read_only_skill_path(agent_type, Path::new(&item.path)) {
             return Err(AcpError::protocol(format!(

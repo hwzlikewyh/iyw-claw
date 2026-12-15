@@ -31,7 +31,7 @@ pub(super) const MEMORY_CAPABILITIES: [(&str, &str); 17] = [
     ("documents.correct", "iyw.memory.documents.correct.v1"),
 ];
 
-pub(super) const TOOL_COUNT: usize = 13;
+pub(super) const TOOL_COUNT: usize = 14;
 
 // 只缓存编译时内置的定义。账号、会话授权和模型适配由每次 tools/list 单独投影。
 pub(super) fn tools() -> Result<&'static [Tool], &'static serde_json::Error> {
@@ -55,6 +55,7 @@ fn values() -> [Value; TOOL_COUNT] {
         knowledge_tool(),
         memory_tool(),
         connector_tool(),
+        super::extension_management::tool(),
     ]
 }
 
@@ -62,7 +63,7 @@ fn connector_tool() -> Value {
     json!({
         "name": CONNECTOR_TOOL,
         "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": true},
-        "description": "Manage this iyw-claw installation's MCP connectors. Read operations list installed connectors, search the connector market, and inspect a market entry. Mutations include market install, uninstall, current-conversation enable/disable, global enable/disable, and publishing a portable plugin package or version to the Skill/Plugin market. The host asks the user before install, uninstall, global changes, and market publication; selecting a legacy global connector also asks before migrating it out of Agent global configuration. Never pass credentials or OAuth tokens: configure secrets and authorization in the connector UI. Publishing requires a valid portable plugin package, not a raw MCP config. After changing session selection or global configuration, report that running sessions may need reconnecting.",
+        "description": "Manage this host's MCP connectors. List installed, search or install from market, import one local mcpServers JSON entry by server_id and config_path, check a connection, enable or disable for this conversation or globally, uninstall, or publish a portable plugin. Import starts globally disabled. Select with set_current_conversation and verify conversation_status. A check probes the service independently and may start a process. Neither a successful check nor projected_revision proves the live session exposes its tools. Host confirmation is required for import, probe, install, removal, global changes, migration and publishing. Never send credentials or tokens. Configure secrets in the connector UI. Manage Skills and installed plugins with manage_iyw_extensions.",
         "inputSchema": {
             "type": "object",
             "required": ["operation"],
@@ -84,7 +85,8 @@ fn connector_tool() -> Value {
                 }
             },
             "properties": {
-                "operation": {"type": "string", "enum": ["installed_list", "market_search", "market_detail", "install_market", "uninstall", "set_current_conversation", "set_global_enabled", "publish_plugin", "publish_plugin_version", "update_market_metadata", "delete_market_item"]},
+                "operation": {"type": "string", "enum": ["installed_list", "conversation_status", "import_local", "check", "market_search", "market_detail", "install_market", "uninstall", "set_current_conversation", "set_global_enabled", "publish_plugin", "publish_plugin_version", "update_market_metadata", "delete_market_item"]},
+                "config_path": {"type":"string","minLength":1,"maxLength":4096,"description":"Absolute path to a trusted local JSON file containing mcpServers. Do not send its contents."},
                 "query": {"type": "string", "maxLength": 256},
                 "provider_id": {"type": "string", "maxLength": 64},
                 "server_id": {"type": "string", "maxLength": 128},
@@ -99,6 +101,9 @@ fn connector_tool() -> Value {
             },
             "oneOf": [
                 {"properties": {"operation": {"const": "installed_list"}}, "additionalProperties": false},
+                {"properties": {"operation": {"const": "conversation_status"}}, "additionalProperties": false},
+                {"required": ["server_id","config_path"], "properties": {"operation": {"const":"import_local"}, "server_id":{"type":"string"}, "config_path":{"type":"string"}}, "additionalProperties":false},
+                {"required": ["server_id"], "properties": {"operation": {"const":"check"}, "server_id":{"type":"string"}}, "additionalProperties":false},
                 {"properties": {"operation": {"const": "market_search"}, "query": {"type": "string", "maxLength": 256}, "provider_id": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}, "offset": {"type": "integer", "minimum": 0}}, "additionalProperties": false},
                 {"required": ["provider_id", "server_id"], "properties": {"operation": {"const": "market_detail"}, "provider_id": {"type": "string"}, "server_id": {"type": "string"}}, "additionalProperties": false},
                 {"required": ["provider_id", "server_id", "option_id", "protocol"], "properties": {"operation": {"const": "install_market"}, "provider_id": {"type": "string"}, "server_id": {"type": "string"}, "option_id": {"type": "string"}, "protocol": {"type": "string"}, "parameter_values": {"type": "object"}}, "additionalProperties": false},

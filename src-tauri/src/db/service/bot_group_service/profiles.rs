@@ -12,6 +12,7 @@ use super::{BotCapabilityCeiling, BotProfileInfo};
 
 pub async fn list_profiles(conn: &DatabaseConnection) -> Result<Vec<BotProfileInfo>, DbError> {
     let rows = profile::Entity::find()
+        .filter(profile::Column::DeletedName.is_null())
         .order_by_asc(profile::Column::Name)
         .all(conn)
         .await?;
@@ -49,6 +50,7 @@ pub async fn create_profile(
     let row = profile::ActiveModel {
         id: NotSet,
         name: Set(name),
+        deleted_name: Set(None),
         description: Set(description),
         agent_type: Set(agent_type.as_wire().into_owned()),
         model_id: Set(model_id.filter(|id| !id.is_empty())),
@@ -96,6 +98,7 @@ pub async fn update_profile(
         }
     }
     let row = profile::Entity::find_by_id(id)
+        .filter(profile::Column::DeletedName.is_null())
         .one(&txn)
         .await?
         .ok_or_else(|| DbError::NotFound(format!("Bot profile {id}")))?;
@@ -148,7 +151,7 @@ pub(super) fn profile_info(row: profile::Model) -> Result<BotProfileInfo, DbErro
     let capabilities = capability_ceiling(&row);
     Ok(BotProfileInfo {
         id: row.id,
-        name: row.name,
+        name: row.deleted_name.unwrap_or(row.name),
         description: row.description,
         agent_type,
         model_id: row.model_id,

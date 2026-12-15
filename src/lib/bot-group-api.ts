@@ -12,6 +12,20 @@ import type {
   PromptInputBlock,
 } from "./types"
 
+export type BotDeleteTarget =
+  | { kind: "profile"; id: number }
+  | { kind: "group"; id: number }
+  | { kind: "topic"; id: number; groupId: number }
+
+export async function deleteBotGroupItem(
+  target: BotDeleteTarget,
+  expectedName: string
+): Promise<number> {
+  return getTransport().call("delete_bot_group_item", {
+    input: { target, expectedName },
+  })
+}
+
 export async function listBotProfiles(): Promise<BotProfile[]> {
   return getTransport().call("list_bot_profiles")
 }
@@ -113,6 +127,8 @@ export interface BotMemberPreferences {
 }
 
 export interface BotGroupRequest {
+  rounds?: number
+  replayFrom?: number
   conversationId?: number
   content: string
   preferences: BotMemberPreferences[]

@@ -23,7 +23,7 @@ Use `bot_target` in the create input or update patch, for example
 `{"groupId":7,"topicId":25,"botId":3}`. Omit project, project_id and agent_type.
 The group supplies the workspace and the Bot supplies the model and permissions.
 Verify all three IDs in the returned task. Omit bot_target to keep the current
-destination on an update.
+destination on an update. Removing a referenced Bot, topic, or group pauses the linked tasks. Reconfigure and enable them only after choosing a valid new target. For Bot and topic lifecycle operations, see [Bot groups](bot-groups.md).
 
 ## Decide Before Calling
 

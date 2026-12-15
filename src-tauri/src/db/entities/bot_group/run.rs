@@ -7,6 +7,7 @@ pub struct Model {
     pub id: i32,
     pub topic_id: i32,
     pub root_message_id: i32,
+    pub round_plan: Option<String>,
     pub state: String,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,

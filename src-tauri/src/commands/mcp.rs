@@ -503,17 +503,41 @@ pub async fn mcp_upsert_local_server_core(
 ) -> Result<LocalMcpServer, AppCommandError> {
     require_private_agent_storage_for_write()?;
     let canonical_spec = canonicalize_spec(&spec, "local MCP save")?;
-    upsert_managed_server_and_reconcile(conn, &server_id, canonical_spec).await?;
+    upsert_managed_server_and_reconcile(conn, &server_id, (canonical_spec, false)).await?;
     find_managed_server(conn, &server_id).await
+}
+
+pub(crate) async fn import_new_server(
+    conn: &DatabaseConnection,
+    server_id: &str,
+    spec: Value,
+) -> Result<LocalMcpServer, AppCommandError> {
+    require_private_agent_storage_for_write()?;
+    let spec = canonicalize_spec(&spec, "local MCP import")?;
+    upsert_managed_server_and_reconcile(conn, server_id, (spec, true)).await?;
+    find_managed_server(conn, server_id).await
 }
 
 async fn upsert_managed_server_and_reconcile(
     conn: &DatabaseConnection,
     server_id: &str,
-    spec: Value,
+    (spec, create_only): (Value, bool),
 ) -> Result<(), AppCommandError> {
     let _guard = super::mcp_catalog::lock_operation().await;
     super::mcp_cli::ensure_idle(server_id)?;
+    if create_only {
+        let catalog =
+            super::mcp_catalog::load_or_import_unlocked(conn, scan_legacy_server_specs).await?;
+        if catalog
+            .servers
+            .keys()
+            .any(|key| key.eq_ignore_ascii_case(server_id))
+        {
+            return Err(AppCommandError::invalid_input(
+                "同名连接器已存在，未覆盖原有配置",
+            ));
+        }
+    }
     super::mcp_catalog::upsert_server_unlocked(conn, server_id, spec, scan_legacy_server_specs)
         .await?;
     super::mcp_sync::reconcile_all_managed_mcp_unlocked(conn).await
@@ -524,8 +548,20 @@ pub async fn mcp_set_server_enabled_core(
     server_id: String,
     enabled: bool,
 ) -> Result<Option<LocalMcpServer>, AppCommandError> {
+    set_server_enabled_checked(conn, server_id, (enabled, None)).await
+}
+
+pub(crate) async fn set_server_enabled_checked(
+    conn: &DatabaseConnection,
+    server_id: String,
+    (enabled, expected): (bool, Option<&Value>),
+) -> Result<Option<LocalMcpServer>, AppCommandError> {
     require_private_agent_storage_for_write()?;
     let _guard = super::mcp_catalog::lock_operation().await;
+    if let Some(spec) = expected {
+        let catalog = super::mcp_catalog::load_or_import_unlocked(conn, scan_legacy_server_specs).await?;
+        require_approved_server(&catalog, &server_id, spec)?;
+    }
     let updated = super::mcp_catalog::set_server_enabled_unlocked(
         conn,
         &server_id,
@@ -556,12 +592,40 @@ pub async fn mcp_remove_server_core(
     conn: &DatabaseConnection,
     server_id: String,
 ) -> Result<bool, AppCommandError> {
+    remove_server_checked(conn, server_id, None).await
+}
+
+fn require_approved_server(
+    catalog: &super::mcp_catalog::ManagedMcpCatalog,
+    id: &str,
+    spec: &Value,
+) -> Result<(), AppCommandError> {
+    let unchanged = catalog.servers.get(id).is_some_and(|entry| {
+        entry.spec == *spec && entry.sources.is_empty() && entry.spec.get("iyw_builtin").is_none()
+    });
+    if !unchanged || id == "iyw-capability-gateway" {
+        return Err(AppCommandError::invalid_input("连接器配置或归属已变化，请重新确认"));
+    }
+    Ok(())
+}
+
+pub(crate) async fn remove_server_checked(
+    conn: &DatabaseConnection,
+    server_id: String,
+    expected: Option<&Value>,
+) -> Result<bool, AppCommandError> {
     let _storage = crate::acp::agent_storage_work::begin_agent_storage_read().await;
     require_private_agent_storage_for_write()?;
     let _guard = super::mcp_catalog::lock_operation().await;
     super::mcp_cli::ensure_idle(&server_id)?;
     let catalog = super::mcp_catalog::load_or_import_unlocked(conn, scan_legacy_server_specs).await?;
+    if let Some(spec) = expected {
+        require_approved_server(&catalog, &server_id, spec)?;
+    }
     if let Some(entry) = catalog.servers.get(&server_id) {
+        if !entry.sources.is_empty() {
+            return Err(AppCommandError::invalid_input("插件连接器请在插件管理中卸载"));
+        }
         super::mcp_cli_config::cleanup(conn, &entry.spec).await?;
     }
     let removed =

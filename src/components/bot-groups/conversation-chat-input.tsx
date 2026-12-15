@@ -178,7 +178,7 @@ function useSubmission(
       toast.info(t("waitingForBots"))
       return false
     }
-    const accepted = submit(draft, mode, ids)
+    const accepted = submit(draft, mode, { recipients: ids })
     if (accepted === false) return false
     return accepted.then((ok) => {
       if (ok) participants.onSent()
@@ -242,7 +242,7 @@ function InputWithBots({
   participants,
   ...props
 }: InputProps & { participants: ConversationParticipants }) {
-  const { mention, readOnly } = participants
+  const { mention, quote, readOnly } = participants
   const [editingId, choose] = useState<number | null>(null)
   const audience = useAudience(participants)
   const { scope, targets, stale } = audience
@@ -283,10 +283,16 @@ function InputWithBots({
           injectContent={
             inject
               ? { ...groupMention(inject.label), member: inject }
-              : props.injectContent
+              : quote && enabled
+                ? { text: quote, append: true }
+                : props.injectContent
           }
           onInjectConsumed={
-            inject ? participants.clearMention : props.onInjectConsumed
+            inject
+              ? participants.clearMention
+              : quote && enabled
+                ? () => participants.setQuote(null)
+                : props.onInjectConsumed
           }
         />
       </GroupComposerContext.Provider>

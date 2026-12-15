@@ -3,7 +3,7 @@ use serde_json::json;
 
 use crate::db::entities::bot_group::{message, profile, run, run_step, topic};
 use crate::db::error::DbError;
-use crate::db::service::bot_group_service::{get_group, is_scheduled, BotGroupInfo};
+use crate::db::service::bot_group_service::{get_group, is_scheduled, BotGroupInfo, RoundPlan};
 
 const HISTORY_MESSAGES: u64 = 40;
 const HISTORY_LINE_CHARS: usize = 600;
@@ -40,10 +40,12 @@ pub(super) async fn render(
     }
     let instructions = if is_scheduled(conn, run.id).await? {
         "This scheduled request is assigned only to you. Complete it directly and reply in this topic. Peer handoffs are disabled.".to_string()
+    } else if let Some(plan) = RoundPlan::load(run.round_plan.as_deref())? {
+        round_instructions(&group, &plan, step.handoff_depth as usize)
     } else {
         peer_instructions(&group, bot.id)
     };
-    let history = history(conn, &root, &group).await?;
+    let history = history(conn, (&root, step), &group).await?;
     let handoff = handoff(conn, step, &group).await?;
     Ok(format!(
         "You are {} in group {}, topic {}.\n{}\n{}\n\
@@ -57,6 +59,26 @@ pub(super) async fn render(
     ))
 }
 
+fn round_instructions(group: &BotGroupInfo, plan: &RoundPlan, index: usize) -> String {
+    let peers = plan
+        .members
+        .iter()
+        .filter_map(|id| group.members.iter().find(|member| member.bot.id == *id))
+        .map(|member| member.bot.name.as_str())
+        .collect::<Vec<_>>();
+    let round = index / plan.members.len() + 1;
+    let slot = index % plan.members.len() + 1;
+    format!(
+        "Members: {}. This is round {round} of {}, speaker {slot} of {}. \
+         Write only your own concise turn. Respond to the peer handoff when present. \
+         The host handles turn order, so do not write a transcript or act for anyone else. \
+         Address another peer by exact @name to suggest the next speaker. Only members who have not spoken this round are eligible.",
+        json!(peers),
+        plan.rounds,
+        plan.members.len()
+    )
+}
+
 fn peer_instructions(group: &BotGroupInfo, bot_id: i32) -> String {
     let peers = group
         .members
@@ -66,20 +88,33 @@ fn peer_instructions(group: &BotGroupInfo, bot_id: i32) -> String {
         .collect::<Vec<_>>();
     format!(
         "Available peers: {}. To request a handoff, address a peer by their exact @name in plain text. \
-         A member responds at most once per user post. Do not mention peers unless asking them to act.",
+         Peers speak for themselves. If the user asks for a multi-round discussion, write only \
+         your own turn, then @ the next peer with a direct question or reply. A peer can take \
+         another turn if mentioned again. Stop mentioning peers once the goal is met. \
+         Respond to a peer handoff in the context of the user's request.",
         json!(peers)
     )
 }
 
 async fn history(
     conn: &DatabaseConnection,
-    root: &message::Model,
+    (root, step): (&message::Model, &run_step::Model),
     group: &BotGroupInfo,
 ) -> Result<String, DbError> {
-    // 所有并行成员使用同一个用户消息边界，避免先完成的回复改变同轮其余成员的输入。
+    use sea_orm::Condition;
+    let before = message::Column::Id.lt(root.id);
+    let cutoff = if let Some(parent) = step.parent_step_id {
+        Condition::any().add(before).add(
+            Condition::all()
+                .add(message::Column::RunId.eq(step.run_id))
+                .add(message::Column::RunStepId.ne(parent)),
+        )
+    } else {
+        Condition::all().add(before)
+    };
     let rows = message::Entity::find()
         .filter(message::Column::TopicId.eq(root.topic_id))
-        .filter(message::Column::Id.lt(root.id))
+        .filter(cutoff)
         .order_by_desc(message::Column::Id)
         .limit(HISTORY_MESSAGES)
         .all(conn)
@@ -146,7 +181,8 @@ async fn handoff(
         .one(conn)
         .await?
         .ok_or_else(|| DbError::NotFound("Bot handoff source".into()))?;
-    Ok(attributed(&source, group, source.content.clone()))
+    let content = source.content.chars().take(HISTORY_TOTAL_CHARS).collect();
+    Ok(attributed(&source, group, content))
 }
 
 fn attributed(line: &message::Model, group: &BotGroupInfo, content: String) -> serde_json::Value {

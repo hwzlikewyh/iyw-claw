@@ -41,6 +41,13 @@ async fn roster(conn: &impl ConnectionTrait, group_id: i32) -> Result<Vec<Recipi
         .collect())
 }
 
+pub(super) async fn member_ids(
+    conn: &impl ConnectionTrait,
+    group_id: i32,
+) -> Result<Vec<i32>, DbError> {
+    Ok(enabled(&roster(conn, group_id).await?))
+}
+
 pub(super) async fn for_user(
     conn: &impl ConnectionTrait,
     group: &group::Model,
@@ -66,6 +73,14 @@ pub(super) async fn for_user(
     Ok(targets)
 }
 
+pub(super) async fn explicit_targets(
+    conn: &impl ConnectionTrait,
+    group: &group::Model,
+    text: &str,
+) -> Result<Vec<i32>, DbError> {
+    addresses(text, &roster(conn, group.id).await?, true)
+}
+
 pub(super) async fn for_reply(
     conn: &impl ConnectionTrait,
     group: &group::Model,
@@ -75,6 +90,22 @@ pub(super) async fn for_reply(
         return Ok(Vec::new());
     }
     addresses(text, &roster(conn, group.id).await?, false)
+}
+
+pub(super) async fn round_members(
+    conn: &impl ConnectionTrait,
+    group: &group::Model,
+    text: &str,
+) -> Result<Vec<i32>, DbError> {
+    let members = roster(conn, group.id).await?;
+    let selected = addresses(text, &members, true)?;
+    if !selected.is_empty() {
+        return Ok(selected);
+    }
+    if group.reply_mode != "all" {
+        return Err(DbError::Validation("BOT_ROUNDS_MENTION".into()));
+    }
+    Ok(enabled(&members))
 }
 
 fn enabled(members: &[Recipient]) -> Vec<i32> {
@@ -149,7 +180,7 @@ fn matches_name(text: &str, name: &str) -> bool {
     })
 }
 
-fn visible_prose(text: &str) -> String {
+pub(super) fn visible_prose(text: &str) -> String {
     let mut fence: Option<(char, usize)> = None;
     let mut visible = String::new();
     for line in text.lines() {

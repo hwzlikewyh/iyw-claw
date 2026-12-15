@@ -1,23 +1,22 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import { Bot, Plus, UsersRound } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { useAcpAgents } from "@/hooks/use-acp-agents"
 import { groupMention } from "@/lib/bot-group-mentions"
 import type { BotGroup, BotGroupTopic } from "@/lib/types"
+import { quoteBotMessage } from "./bot-message-actions"
 import { BotGroupCreateDialog } from "./bot-group-create-dialog"
-import {
-  BotGroupHeader,
-  BotGroupMessageRow,
-  BotGroupEmptyTopic,
-} from "./bot-group-chat-view"
+import { BotGroupHeader } from "./bot-group-chat-view"
+import { TopicMessages } from "./topic-messages"
 import { BotGroupComposer } from "./bot-group-composer"
-import { BotGroupRunPanel, RunOutcome } from "./bot-group-run-panel"
+import { BotGroupRunPanel } from "./bot-group-run-panel"
 import { BotGroupSettingsDialog } from "./bot-group-settings-dialog"
 import { BotGroupTopicDialog } from "./bot-group-topic-dialog"
 import { BotProfileDialog } from "./bot-profile-dialog"
+import { BotManagementDialog } from "./bot-management-dialog"
 import { useBotGroupRunner } from "./use-bot-group-runner"
 import {
   useBotGroupsWorkspace,
@@ -79,7 +78,26 @@ function Topic({ workspace, group, topic }: TopicProps) {
         workspace={workspace}
         onMention={(name) => setMention(groupMention(name))}
       />
-      <TopicMessages runner={runner} workspace={workspace} />
+      <TopicMessages
+        runner={runner}
+        workspace={workspace}
+        onQuote={(message) =>
+          setMention({
+            text: quoteBotMessage(
+              message,
+              message.botName ??
+                t(
+                  message.senderKind === "user"
+                    ? "you"
+                    : message.senderKind === "bot"
+                      ? "bot"
+                      : "system"
+                )
+            ),
+            append: true,
+          })
+        }
+      />
       <div className="mx-auto w-full max-w-4xl shrink-0 pb-2">
         <BotGroupRunPanel
           runs={runner.activeRuns}
@@ -109,77 +127,6 @@ function Topic({ workspace, group, topic }: TopicProps) {
   )
 }
 
-interface TopicMessagesProps {
-  runner: ReturnType<typeof useBotGroupRunner>
-  workspace: BotGroupsWorkspace
-}
-
-function TopicMessages({ runner, workspace }: TopicMessagesProps) {
-  const t = useTranslations("BotGroups")
-  const pane = useRef<HTMLDivElement>(null)
-  const pinned = useRef(true)
-  const { messages, loading } = runner
-  const latest = messages[messages.length - 1]
-  const outcomes = new Map(
-    runner.historyRuns
-      .filter((run) => run.state === "failed" || run.state === "stopped")
-      .map((run) => [run.rootMessageId, run])
-  )
-  const latestOutcome = latest && outcomes.get(latest.id)
-  useEffect(() => {
-    const el = pane.current
-    if (el && (pinned.current || latest?.senderKind === "user"))
-      el.scrollTop = el.scrollHeight
-  }, [latest?.id, latest?.senderKind, latestOutcome?.id])
-  return (
-    <div
-      ref={pane}
-      onScroll={({ currentTarget: el }) => {
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
-      }}
-      className="min-h-0 flex-1 overflow-y-auto py-5"
-    >
-      {loading && (
-        <p role="status" className="text-center text-xs text-muted-foreground">
-          {t("loading")}
-        </p>
-      )}
-      {!loading && !messages.length && !runner.error && <BotGroupEmptyTopic />}
-      <div
-        role="log"
-        aria-live="polite"
-        className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4"
-      >
-        {messages.map((message) => {
-          const outcome = outcomes.get(message.id)
-          return (
-            <div
-              id={`topic-message-${message.id}`}
-              tabIndex={-1}
-              key={message.id}
-              className="min-w-0 rounded-md focus:bg-primary/5 focus:outline-2 focus:outline-offset-2 focus:outline-primary"
-            >
-              <BotGroupMessageRow
-                members={workspace.group?.members}
-                message={message}
-                avatar={
-                  workspace.bots.find((item) => item.id === message.botId)
-                    ?.avatar
-                }
-                onEditBot={(id) => {
-                  const bot = workspace.bots.find((item) => item.id === id)
-                  if (bot) workspace.openDialog("profile", bot)
-                }}
-              />
-              {outcome && <RunOutcome run={outcome} />}
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
 function GroupDialogs({ workspace }: { workspace: BotGroupsWorkspace }) {
   const { agents } = useAcpAgents()
   const { dialog, group, setDialog, ready, bots } = workspace
@@ -206,6 +153,8 @@ function GroupDialogs({ workspace }: { workspace: BotGroupsWorkspace }) {
       />
     )
   if (!ready) return null
+  if (dialog === "manageBots")
+    return <BotManagementDialog workspace={workspace} />
   if (dialog === "create")
     return (
       <BotGroupCreateDialog
@@ -232,22 +181,31 @@ function GroupDialogs({ workspace }: { workspace: BotGroupsWorkspace }) {
 
 function EmptyGroups({ workspace }: { workspace: BotGroupsWorkspace }) {
   const t = useTranslations("BotGroups")
+  const group = workspace.group
   return (
     <div className="m-auto flex max-w-sm flex-col items-center gap-3 px-6 text-center">
       <UsersRound className="size-8 text-muted-foreground" aria-hidden />
-      <h1 className="font-medium">{t("title")}</h1>
-      <p className="text-sm text-muted-foreground">{t("emptyHint")}</p>
+      <h1 className="font-medium">{group?.name ?? t("title")}</h1>
+      <p className="text-sm text-muted-foreground">
+        {t(group ? "noTopics" : "emptyHint")}
+      </p>
       <div className="flex flex-wrap justify-center gap-2">
         <Button
           variant="outline"
-          onClick={() => workspace.openDialog("profile")}
+          onClick={() => workspace.openDialog("manageBots")}
         >
           <Bot className="size-4" />
-          {t("newBot")}
+          {t("manageBots")}
         </Button>
-        <Button onClick={() => workspace.openDialog("create")}>
+        <Button
+          onClick={() =>
+            group
+              ? workspace.createTopic(group)
+              : workspace.openDialog("create")
+          }
+        >
           <Plus className="size-4" />
-          {t("newGroup")}
+          {t(group ? "newTopic" : "newGroup")}
         </Button>
       </div>
     </div>

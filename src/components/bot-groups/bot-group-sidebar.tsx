@@ -1,10 +1,25 @@
 "use client"
 
-import { Bot, ChevronRight, Hash, Plus, UsersRound } from "lucide-react"
+import {
+  Bot,
+  ChevronRight,
+  Ellipsis,
+  Hash,
+  Plus,
+  Trash2,
+  UsersRound,
+} from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useBotGroups } from "@/contexts/bot-groups-context"
 import type { BotSidebarRow } from "@/components/conversations/sidebar-conversation-grouping"
 import { cn } from "@/lib/utils"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import type { BotDeleteSelection } from "./bot-delete-dialog"
 
 export function BotGroupEmptyRow() {
   const t = useTranslations("BotGroups")
@@ -30,9 +45,9 @@ export function BotGroupActions({ className }: { className: string }) {
     <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-px">
       <button
         type="button"
-        title={t("newBot")}
-        aria-label={t("newBot")}
-        onClick={() => openDialog("profile")}
+        title={t("manageBots")}
+        aria-label={t("manageBots")}
+        onClick={() => openDialog("manageBots")}
         className={className}
       >
         <Bot className="size-3.5" />
@@ -50,6 +65,30 @@ export function BotGroupActions({ className }: { className: string }) {
   )
 }
 
+function ItemMenu({ target }: { target: BotDeleteSelection }) {
+  const t = useTranslations("BotGroups")
+  const { requestDelete } = useBotGroups()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={t("moreFor", { name: target.name })}
+        className="grid size-6 shrink-0 place-content-center rounded-md text-muted-foreground opacity-0 hover:bg-sidebar-accent hover:text-foreground group-hover/bot:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+      >
+        <Ellipsis className="size-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem
+          variant="destructive"
+          onSelect={() => requestDelete(target)}
+        >
+          <Trash2 className="size-3.5" />
+          {t(target.kind === "group" ? "deleteGroup" : "deleteTopic")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export function BotGroupSidebarRow({ row }: { row: BotSidebarRow }) {
   const ctx = useBotGroups()
   const t = useTranslations("BotGroups")
@@ -62,22 +101,35 @@ export function BotGroupSidebarRow({ row }: { row: BotSidebarRow }) {
     if (!topic) return null
     const current = selected && ctx.topic?.id === topic.id
     return (
-      <button
-        type="button"
-        title={topic.title}
-        aria-current={current ? "page" : undefined}
-        onClick={() => ctx.open(group, topic.id)}
-        className={cn(
-          "relative flex h-8 w-full items-center gap-2 rounded-lg pr-2 pl-7 text-left text-[0.8125rem]",
-          "before:absolute before:inset-y-0 before:left-3.5 before:w-px before:bg-sidebar-border",
-          "hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-          current &&
-            "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-        )}
-      >
-        <Hash className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="truncate">{topic.title}</span>
-      </button>
+      <div className="group/bot flex h-8 min-w-0 items-center rounded-lg pr-1 hover:bg-sidebar-accent/60">
+        <button
+          type="button"
+          title={topic.title}
+          aria-current={current ? "page" : undefined}
+          onClick={() => ctx.open(group, topic.id)}
+          className={cn(
+            "relative flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg pr-2 pl-7 text-left text-[0.8125rem]",
+            "before:absolute before:inset-y-0 before:left-3.5 before:w-px before:bg-sidebar-border",
+            "hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            current &&
+              "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+          )}
+        >
+          <Hash
+            className="size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden
+          />
+          <span className="truncate">{topic.title}</span>
+        </button>
+        <ItemMenu
+          target={{
+            kind: "topic",
+            id: topic.id,
+            groupId: group.id,
+            name: topic.title,
+          }}
+        />
+      </div>
     )
   }
   return (
@@ -124,6 +176,7 @@ export function BotGroupSidebarRow({ row }: { row: BotSidebarRow }) {
       >
         <Plus className="size-3.5" />
       </button>
+      <ItemMenu target={{ kind: "group", id: group.id, name: group.name }} />
     </div>
   )
 }
