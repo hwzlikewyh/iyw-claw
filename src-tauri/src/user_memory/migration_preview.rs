@@ -35,6 +35,7 @@ impl UserMemoryService {
     pub async fn preview_memory_migration(
         &self,
     ) -> Result<MemoryMigrationPreview, AppCommandError> {
+        account_route!(self, preview_memory_migration());
         let (_guard, _file_guard) = self.acquire_locks().await?;
         let root = self.resolved_root()?;
         if super::journal::read(root)?.is_some() {

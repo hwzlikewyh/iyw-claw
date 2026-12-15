@@ -253,7 +253,7 @@ fn next_run_for(
 
 // ── CRUD ───────────────────────────────────────────────────────────────────
 
-async fn find_active(conn: &DatabaseConnection, id: i32) -> Result<automation::Model, DbError> {
+async fn find_active(conn: &impl ConnectionTrait, id: i32) -> Result<automation::Model, DbError> {
     let row = automation::Entity::find_by_id(id)
         .one(conn)
         .await?
@@ -311,10 +311,11 @@ pub async fn create(
 ) -> Result<AutomationInfo, DbError> {
     let mut draft = normalize_draft(draft);
     validate_draft(&draft)?;
-    crate::automation::bot_target::bind(conn, &mut draft)
+    super::automation_notification_service::validate_channel(conn, &draft.config).await?;
+    let txn = crate::db::begin_sqlite_write(conn).await?;
+    crate::automation::bot_target::bind(&txn, &mut draft)
         .await
         .map_err(DbError::Validation)?;
-    super::automation_notification_service::validate_channel(conn, &draft.config).await?;
     let now = Utc::now();
     let next_run_at = next_run_for(&draft, now)?;
     let config_str = serde_json::to_string(&draft.config)
@@ -342,7 +343,9 @@ pub async fn create(
         updated_at: Set(now),
         deleted_at: Set(None),
     };
-    Ok(to_info(active.insert(conn).await?))
+    let saved = active.insert(&txn).await?;
+    txn.commit().await?;
+    Ok(to_info(saved))
 }
 
 pub async fn update(
@@ -352,11 +355,12 @@ pub async fn update(
 ) -> Result<AutomationInfo, DbError> {
     let mut draft = normalize_draft(draft);
     validate_draft(&draft)?;
-    crate::automation::bot_target::bind(conn, &mut draft)
+    super::automation_notification_service::validate_channel(conn, &draft.config).await?;
+    let txn = crate::db::begin_sqlite_write(conn).await?;
+    crate::automation::bot_target::bind(&txn, &mut draft)
         .await
         .map_err(DbError::Validation)?;
-    super::automation_notification_service::validate_channel(conn, &draft.config).await?;
-    let row = find_active(conn, id).await?;
+    let row = find_active(&txn, id).await?;
     let now = Utc::now();
     let next_run_at = next_run_for(&draft, now)?;
     let config_str = serde_json::to_string(&draft.config)
@@ -376,7 +380,9 @@ pub async fn update(
     active.is_remote_branch = Set(draft.is_remote_branch);
     active.config = Set(config_str);
     active.updated_at = Set(now);
-    Ok(to_info(active.update(conn).await?))
+    let saved = active.update(&txn).await?;
+    txn.commit().await?;
+    Ok(to_info(saved))
 }
 
 /// Bind a generated default folder without overwriting a concurrently selected
@@ -408,16 +414,19 @@ pub async fn set_enabled(
     id: i32,
     enabled: bool,
 ) -> Result<AutomationInfo, DbError> {
-    let row = find_active(conn, id).await?;
+    let txn = crate::db::begin_sqlite_write(conn).await?;
+    let row = find_active(&txn, id).await?;
     let now = Utc::now();
-    let next_run_at = if enabled && row.trigger_kind == TriggerKind::Schedule {
+    if enabled {
         let config: serde_json::Value = serde_json::from_str(&row.config)
             .map_err(|_| DbError::Validation("Invalid automation config".into()))?;
         if let Some(target) = config.get("bot_target") {
-            crate::automation::bot_target::resolve(conn, target)
+            crate::automation::bot_target::resolve(&txn, target)
                 .await
                 .map_err(DbError::Validation)?;
         }
+    }
+    let next_run_at = if enabled && row.trigger_kind == TriggerKind::Schedule {
         compute_next_run(row.cron.as_deref().unwrap_or(""), &row.timezone, now)?
     } else {
         None
@@ -426,7 +435,9 @@ pub async fn set_enabled(
     active.enabled = Set(enabled);
     active.next_run_at = Set(next_run_at);
     active.updated_at = Set(now);
-    Ok(to_info(active.update(conn).await?))
+    let saved = active.update(&txn).await?;
+    txn.commit().await?;
+    Ok(to_info(saved))
 }
 
 /// Soft-delete: hide from the list, stop scheduling. Run history is retained.
@@ -509,7 +520,17 @@ pub async fn start_run(
         created_at: Set(now),
         ..Default::default()
     };
-    let run = active.insert(conn).await?;
+    let run = if let Some(target) = auto.config.get("bot_target") {
+        let txn = crate::db::begin_sqlite_write(conn).await?;
+        crate::automation::bot_target::resolve(&txn, target)
+            .await
+            .map_err(DbError::Validation)?;
+        let run = active.insert(&txn).await?;
+        txn.commit().await?;
+        run
+    } else {
+        active.insert(conn).await?
+    };
     // Reflect the in-flight state on the parent so the list view shows "running"
     // (settle_run overwrites this with the terminal outcome).
     if let Some(auto) = automation::Entity::find_by_id(automation_id)

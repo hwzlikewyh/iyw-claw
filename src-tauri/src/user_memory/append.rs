@@ -61,6 +61,7 @@ impl UserMemoryService {
         input: AgentMemoryAppend,
         policy_mode: AppendPolicy,
     ) -> Result<UserMemoryAppendResult, AppCommandError> {
+        account_route!(self, append_agent_memory_with_policy(input, policy_mode));
         let content = normalize_append(&input.content)?;
         let (_guard, _file_guard) = self.acquire_locks().await?;
         self.recover_pending_transaction().await?;

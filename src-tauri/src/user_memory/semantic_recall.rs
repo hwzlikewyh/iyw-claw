@@ -22,6 +22,9 @@ impl UserMemoryService {
         if result.result_state == UserMemoryRecallState::Unavailable {
             return result;
         }
+        if super::recall_temporal::is_recent_inventory(&result.query) {
+            return self.validate_augmented_recall(result, (scope, limit)).await;
+        }
         let query = result.query.clone();
         let timeout = if prefetch {
             PREFETCH_QUERY_TIMEOUT
@@ -123,8 +126,9 @@ impl UserMemoryService {
         }
         let identity = super::semantic_cloud_index::index_identity(&gateway, &config);
         let vector = self
-            .cloud_query_vector(gateway, config.embedding_model, query)
+            .cloud_query_vector(gateway, config.embedding_model.clone(), query.clone())
             .await?;
+        self.cache_account_vector(&query, config.embedding_model, &vector.values);
         let model_identity = identity;
         let identity = super::semantic_cloud_index::space_identity(&model_identity, &vector.space);
         self.query_cloud_index(super::semantic_cloud_index::CloudSearch {

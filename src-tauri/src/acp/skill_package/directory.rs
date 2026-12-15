@@ -26,6 +26,19 @@ fn validate_with_mode(
     expected: &str,
     skill: bool,
 ) -> Result<ValidatedSkillPackage, AppCommandError> {
+    finish(scan(root, skill)?, expected)
+}
+
+// 本地导入没有市场摘要，仍复用目录边界、大小、路径、链接和入口检查。
+pub(crate) fn read_local_skill(root: &Path) -> Result<ValidatedSkillPackage, AppCommandError> {
+    let mut state = scan(root, true)?;
+    state.files.sort_by_key(|file| normalized_path(&file.path));
+    validate_skill_entry(&state.files)?;
+    let digest = hash_file_tree(&state.files);
+    confirmed(state.files, digest, true)
+}
+
+fn scan(root: &Path, skill: bool) -> Result<DirectoryState, AppCommandError> {
     let metadata =
         std::fs::symlink_metadata(root).map_err(|error| invalid_package(error.to_string()))?;
     if !metadata.is_dir() || is_link(&metadata) {
@@ -56,7 +69,7 @@ fn validate_with_mode(
             inspect_entry(&mut state, path, &mut pending)?;
         }
     }
-    finish(state, expected)
+    Ok(state)
 }
 
 fn finish(

@@ -74,6 +74,9 @@ function ClearScope({ state }: { state: ClearState }) {
       </label>
       <p className="text-sm text-muted-foreground">
         {t(state.scope === "memory" ? "memoryDescription" : "allDescription")}
+        {state.cloudVersion && (
+          <span className="mt-1 block font-medium">{t("cloudScope")}</span>
+        )}
       </p>
     </div>
   )

@@ -9,6 +9,7 @@ impl UserMemoryService {
     }
 
     pub async fn semantic_settings_status(&self) -> Result<SemanticStatus, AppCommandError> {
+        account_route!(self, semantic_settings_status());
         let mut status = self.semantic_status();
         status.recall_enabled = self.semantic_recall_enabled().await?;
         if status.recall_enabled {

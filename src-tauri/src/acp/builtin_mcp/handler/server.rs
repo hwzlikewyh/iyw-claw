@@ -66,6 +66,9 @@ impl ServerHandler for BuiltinMcpHandler {
                         authority.features().should_list("ask_user_question")
                     }
                     "present_task_files" => authority.features().should_list("present_task_files"),
+                    "manage_iyw_connectors" | "manage_iyw_extensions" => {
+                        !authority.features().companion_features().bot_member
+                    }
                     _ => true,
                 })
                 .collect::<Vec<_>>();

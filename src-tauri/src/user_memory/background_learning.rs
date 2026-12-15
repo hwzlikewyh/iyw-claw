@@ -72,6 +72,7 @@ impl UserMemoryService {
     pub async fn background_learning_status(
         &self,
     ) -> Result<BackgroundLearningStatus, AppCommandError> {
+        account_route!(self, background_learning_status());
         // 返回原始配置，避免保存开关时把自动选择固化成当前模型。
         let config = self.stored_learning_config().await?;
         let available = crate::commands::iyw_account::iyw_account_access_token_core(&self.db)
@@ -94,6 +95,7 @@ impl UserMemoryService {
         &self,
         config: BackgroundLearningConfig,
     ) -> Result<(), AppCommandError> {
+        account_route!(self, set_background_learning(config));
         let (_guard, _file_guard) = self.acquire_locks().await?;
         let selectable =
             super::background_learning_gateway::resolve_learning_model(&config.model).is_some();
@@ -104,7 +106,7 @@ impl UserMemoryService {
         }
         app_metadata_service::upsert_value(
             &self.db,
-            CONFIG_KEY,
+            &self.account_setting(CONFIG_KEY),
             &serde_json::to_string(&config).map_err(|_| {
                 AppCommandError::configuration_invalid("Invalid memory learning settings")
             })?,
@@ -124,7 +126,7 @@ impl UserMemoryService {
     }
 
     async fn stored_learning_config(&self) -> Result<BackgroundLearningConfig, AppCommandError> {
-        match app_metadata_service::get_value(&self.db, CONFIG_KEY)
+        match app_metadata_service::get_value(&self.db, &self.account_setting(CONFIG_KEY))
             .await
             .map_err(AppCommandError::from)?
         {
@@ -140,25 +142,24 @@ impl UserMemoryService {
         request: &MemoryHarvestRequest,
     ) -> Result<Vec<String>, AppCommandError> {
         let config = self.learning_config().await?;
-        if !config.enabled
-            || !matches!(
-                request.stop_reason.as_deref(),
-                Some("end_turn" | "recovered_user_input")
-            )
-        {
-            return Ok(Vec::new());
-        }
-        let Some(input) = request
-            .user_input_ref
-            .as_deref()
-            .filter(|text| super::background_learning_prefilter::worth_extracting(text))
+        let Some(input) =
+            super::background_learning_prefilter::eligible_input(request, config.enabled)
         else {
             return Ok(Vec::new());
         };
-        if !self.is_user_conversation(&request.conversation).await? {
+        let extraction = if let Some(quote) = super::preference_signals::feedback(input) {
+            Extraction {
+                facts: vec![ExtractedFact {
+                    quote: quote.into(),
+                    signal: UserMemoryCandidateSignal::Preference,
+                    durability: ExtractedDurability::Durable,
+                }],
+            }
+        } else if super::background_learning_prefilter::worth_extracting(input) {
+            self.extract_user_facts(input, &config.model).await?
+        } else {
             return Ok(Vec::new());
-        }
-        let extraction = self.extract_user_facts(input, &config.model).await?;
+        };
         self.persist_extracted_facts(request, input, extraction)
             .await
     }

@@ -25,9 +25,10 @@ const INTERNAL_MARKERS: &[&str] = &[
 pub(crate) const RUNTIME_ENV_DIR_NAMES: [&str; 2] = [".venv", "node_modules"];
 mod directory;
 mod plugin;
-pub(crate) use plugin::plugin_skill_id;
+pub(crate) use directory::read_local_skill;
 pub(crate) use directory::validate_directory as validate_plugin_directory;
 pub(crate) use directory::validate_skill_directory;
+pub(crate) use plugin::plugin_skill_id;
 
 #[derive(Clone)]
 pub struct PackageFile {

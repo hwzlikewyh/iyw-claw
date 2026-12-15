@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl"
 import { ChatInput } from "@/components/chat/chat-input"
 import { GroupComposerContext } from "@/components/chat/composer/group-composer-context"
 import { AgentIcon } from "@/components/agent-icon"
+import { RoundSelector } from "./bot-round-selector"
 import { BotGroupReplyPicker } from "./bot-group-reply-picker"
 import type { SuggestionGroup } from "@/components/chat/composer/suggestion/types"
 import type { ComposerInjectContent } from "@/components/chat/message-input"
@@ -67,6 +68,7 @@ export function BotGroupComposer(props: ComposerProps) {
   const t = useTranslations("BotGroups")
   const [editingId, setEditingId] = useState<number | null>(null)
   const [ids, setIds] = useState<number[]>([])
+  const [rounds, setRounds] = useState<number | undefined>()
   const members = useGroupMentions(props.group)
   const { group } = props
   const scope = useMemo(
@@ -83,6 +85,10 @@ export function BotGroupComposer(props: ComposerProps) {
     ids.includes(item.id)
   )
   const bot = composerBot(group, editingId, mentions)
+  const active = !!props.runner.activeRuns.length
+  const participants =
+    mentions.length ||
+    (group.replyMode === "all" ? enabledGroupBots(group).length : 0)
   if (!bot)
     return (
       <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
@@ -124,9 +130,20 @@ export function BotGroupComposer(props: ComposerProps) {
             {getAgentDisplayName(bot.agentType)}
           </span>
         )}
+        <RoundSelector
+          count={participants}
+          value={rounds}
+          onChange={setRounds}
+          disabled={props.saving || active || props.runner.sending}
+        />
       </div>
       <GroupComposerContext.Provider value={scope}>
-        <MemberInput {...props} bot={bot} />
+        <MemberInput
+          {...props}
+          bot={bot}
+          rounds={rounds}
+          onSent={() => setRounds(undefined)}
+        />
       </GroupComposerContext.Provider>
       <GroupWorkspaceLabel group={props.group} bot={bot} />
     </>
@@ -185,7 +202,7 @@ export function useBotSubmission({
   return function submit(
     draft: PromptDraft,
     mode?: string | null,
-    recipients?: number[]
+    selection?: { recipients?: number[]; rounds?: number }
   ) {
     if (!group || !topicId || !bot || !runner.ready || runner.activeRuns.length)
       return false
@@ -211,12 +228,16 @@ export function useBotSubmission({
       text || (attachments.length ? t("attachments") : draft.displayText.trim())
     if (!content) return false
     const preferences = enabledGroupBots(group)
-      .filter((item) => !recipients || recipients.includes(item.id))
+      .filter(
+        (item) =>
+          !selection?.recipients || selection.recipients.includes(item.id)
+      )
       .map((item) => memberPreferences(item, topicId))
     const current = preferences.find((item) => item.botId === bot.id)
     if (mode && current) current.modeId = mode
     return runner.start({
       content,
+      rounds: selection?.rounds,
       preferences,
       attachments,
       conversationId: group.conversationId ?? undefined,
@@ -232,15 +253,19 @@ function MemberInput({
   saving,
   mention,
   onConsumed,
-}: ComposerProps & { bot: BotProfile }) {
+  rounds,
+  onSent,
+}: ComposerProps & { bot: BotProfile; rounds?: number; onSent: () => void }) {
   const t = useTranslations("BotGroups")
   const options = useBotAgentOptions(bot, topicId)
   const active = runner.activeRuns[0]
   const blocked = saving || !runner.ready
   const submit = useBotSubmission({ group, runner, bot, topicId })
-  const send = (draft: PromptDraft, mode?: string | null) => {
+  const send = async (draft: PromptDraft, mode?: string | null) => {
     if (blocked || active) return false
-    return submit(draft, mode)
+    const sent = await submit(draft, mode, { rounds })
+    if (sent) onSent()
+    return sent
   }
   return (
     <ChatInput

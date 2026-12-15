@@ -95,6 +95,22 @@ impl SemanticIndex {
         Ok(())
     }
 
+    pub(super) fn dense_vector(&self, id: PointId) -> Option<Vec<f32>> {
+        use qdrant_edge::{RetrieveRequest, VectorStructInternal, WithVector};
+        let mut request = RetrieveRequest::new(vec![id]);
+        request.with_vector = Some(WithVector::Bool(true));
+        request.with_payload = Some(WithPayloadInterface::Bool(false));
+        let point = self.shard.retrieve(request).ok()?.pop()?;
+        match point.vector? {
+            VectorStructInternal::Single(values) => Some(values),
+            VectorStructInternal::Named(mut values) => match values.remove(DEFAULT_VECTOR_NAME)? {
+                VectorInternal::Dense(vector) => Some(vector),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn contains(&self, id: &PointId) -> bool {
         self.known_points.contains(id)
     }

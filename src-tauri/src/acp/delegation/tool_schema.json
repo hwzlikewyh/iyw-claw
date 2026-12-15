@@ -171,6 +171,214 @@
     }
   },
   {
+    "name": "manage_bot_groups",
+    "description": "Manage Bots in the current conversation, group settings, members, topics and multi-round discussions. Resolve IDs with list_bot_profiles using includeGroups. Only delete an exact target the user asked to delete. Start acknowledges a request. Check progress using status.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["conversation_members", "join_conversation", "leave_conversation", "update_bot", "update_group", "create_topic", "add_member", "remove_member", "delete", "start", "replay", "status", "stop"]
+        },
+        "botId": { "type": "integer", "minimum": 1 },
+        "groupId": { "type": "integer", "minimum": 1 },
+        "topicId": { "type": "integer", "minimum": 1 },
+        "runId": { "type": "integer", "minimum": 1 },
+        "rootMessageId": { "type": "integer", "minimum": 1, "description": "Original user message ID from status in this topic. Replay keeps its recipients, rounds and attachments. Omit content for an unchanged retry." },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "expectedName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Current exact display name, or topic title for topic deletion."
+        },
+        "target": {
+          "type": "object",
+          "required": ["kind", "id"],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["profile", "group", "topic"]
+            },
+            "id": { "type": "integer", "minimum": 1 },
+            "groupId": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Required only for topic deletion."
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "kind": {
+                  "enum": ["topic"]
+                }
+              },
+              "required": ["groupId"]
+            },
+            {
+              "properties": {
+                "kind": {
+                  "enum": ["profile", "group"]
+                }
+              },
+              "not": {
+                "required": ["groupId"]
+              }
+            }
+          ],
+          "additionalProperties": false
+        },
+        "patch": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Provide only changed fields. Bot fields are name, description, persona, preferences, modelId, avatar and enabled. Group fields are name, replyMode and selectedBotId.",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "persona": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "preferences": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "modelId": {
+              "type": "string",
+              "maxLength": 256,
+              "description": "Empty string restores the default model."
+            },
+            "avatar": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 11
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "replyMode": {
+              "type": "string",
+              "enum": ["selected", "mention", "all"]
+            },
+            "selectedBotId": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "One user-authorized group message. Address members by their exact @name."
+        },
+        "rounds": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32,
+          "description": "Each participant speaks once per round. Mention at least two Bots or use all-member mode. At most 64 replies total."
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96,
+          "description": "Unique per message. ASCII letters, digits, underscore or hyphen. Reuse for a retry."
+        }
+      },
+      "oneOf": [
+        {
+          "properties": { "action": { "enum": ["conversation_members"] } },
+          "additionalProperties": false
+        },
+        {
+          "properties": { "action": { "enum": ["join_conversation", "leave_conversation"] }, "botId": {} },
+          "required": ["botId"],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["update_bot"]
+            }
+          },
+          "required": ["botId", "patch"]
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["update_group"]
+            }
+          },
+          "required": ["groupId", "patch"]
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["create_topic"]
+            }
+          },
+          "required": ["groupId", "title"]
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["add_member", "remove_member"]
+            }
+          },
+          "required": ["groupId", "botId"]
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["delete"]
+            }
+          },
+          "required": ["target", "expectedName"]
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["start"]
+            }
+          },
+          "required": ["groupId", "topicId", "content", "requestId"]
+        },
+        {
+          "properties": { "action": { "enum": ["replay"] } },
+          "required": ["groupId", "topicId", "rootMessageId", "requestId"]
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["status"]
+            }
+          },
+          "required": ["groupId", "topicId"]
+        },
+        {
+          "properties": {
+            "action": {
+              "enum": ["stop"]
+            }
+          },
+          "required": ["groupId", "topicId", "runId"]
+        }
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "list_scheduled_task_projects",
     "description": "List projects that can be selected for iyw-claw scheduled tasks. Returns safe project ids and names without local paths. This is a read-only operation.",
     "inputSchema": {

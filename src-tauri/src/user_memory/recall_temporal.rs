@@ -17,7 +17,9 @@ pub(super) async fn collect_temporal<C: ConnectionTrait>(
     query: RecallQuery<'_>,
     out: &mut BTreeMap<String, Candidate>,
 ) -> Result<LaneCollection, AppCommandError> {
-    let Some(range) = temporal_range(query.query()) else {
+    let absolute = temporal_range(query.query());
+    let relative = absolute.is_none();
+    let Some(range) = absolute.or_else(|| recent_range(query.query(), query.query_at())) else {
         return Ok(LaneCollection::skipped("query_has_no_date"));
     };
     let latest = collect_latest_timestamp(db, query, &range).await?;
@@ -27,6 +29,10 @@ pub(super) async fn collect_temporal<C: ConnectionTrait>(
         collect_temporal_range(db, query, &range).await?
     };
     let candidate_count = rows.len();
+    if relative && !is_recent_inventory(query.query()) {
+        super::recall_rank::boost_recent(&rows, out);
+        return Ok(LaneCollection::collected(candidate_count));
+    }
     add_rows(
         rows,
         out,
@@ -84,9 +90,78 @@ async fn collect_temporal_range<C: ConnectionTrait>(
     .map_err(database_error)
 }
 
-struct TemporalRange {
-    start: String,
-    end: String,
+pub(super) struct TemporalRange {
+    pub start: String,
+    pub end: String,
+}
+
+const RECENT_DAYS: u64 = 7;
+
+pub(super) fn is_recent_inventory(value: &str) -> bool {
+    matches!(
+        value
+            .trim()
+            .trim_end_matches(['?', '？'])
+            .to_ascii_lowercase()
+            .as_str(),
+        "最近的记忆"
+            | "最近有哪些记忆"
+            | "你昨天记住了什么"
+            | "昨天记了什么"
+            | "最近记了什么"
+            | "yesterday's memories"
+            | "最近记忆"
+            | "最近你记住了什么"
+            | "你最近记住了什么"
+            | "昨天的记忆"
+            | "最近记住了什么"
+            | "昨天记住了什么"
+            | "recent memories"
+            | "what did you remember yesterday"
+    )
+}
+
+pub(super) fn recent_range(query: &str, query_at: &str) -> Option<TemporalRange> {
+    use chrono::{DateTime, Days, Local, TimeZone};
+    let text = query.to_ascii_lowercase();
+    let yesterday = text.contains("昨天")
+        || text.contains("yesterday's memories")
+        || text
+            .split_whitespace()
+            .any(|s| s.trim_end_matches('?') == "yesterday");
+    if !yesterday
+        && !text.contains("最近")
+        && !text.contains("recent memories")
+        && !text.contains("last 7 days")
+    {
+        return None;
+    }
+    let today = DateTime::parse_from_rfc3339(query_at)
+        .ok()?
+        .with_timezone(&Local)
+        .date_naive();
+    let (from, until) = if yesterday {
+        (today.pred_opt()?, today)
+    } else {
+        (
+            today.checked_sub_days(Days::new(RECENT_DAYS - 1))?,
+            today.succ_opt()?,
+        )
+    };
+    let midnight = |day: NaiveDate| {
+        let local = Local
+            .from_local_datetime(&day.and_hms_opt(0, 0, 0)?)
+            .earliest()?;
+        Some(
+            local
+                .with_timezone(&chrono::Utc)
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        )
+    };
+    Some(TemporalRange {
+        start: midnight(from)?,
+        end: midnight(until)?,
+    })
 }
 
 fn temporal_range(value: &str) -> Option<TemporalRange> {

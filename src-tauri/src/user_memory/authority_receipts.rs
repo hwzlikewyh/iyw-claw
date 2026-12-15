@@ -29,9 +29,15 @@ impl UserMemoryService {
         &self,
         result: &UserMemoryRecallResult,
     ) -> Result<Vec<MemoryRecallVersion>, AppCommandError> {
+        account_route!(self, recalled_versions(result));
         let (_guard, _file) = self.acquire_locks().await?;
         let identity = self.loaded_authority_identity();
-        let Some(identity) = identity.filter(|_| !result.items.is_empty()) else {
+        let Some(identity) = identity.filter(|_| {
+            result
+                .items
+                .iter()
+                .any(|item| !item.id.starts_with("cloud-"))
+        }) else {
             return Ok(Vec::new());
         };
         let digest = self.loaded_source_digest(identity).await?;
@@ -42,7 +48,11 @@ impl UserMemoryService {
         }
         let key = self.authority_key()?;
         let mut versions = Vec::new();
-        for item in &result.items {
+        for item in result
+            .items
+            .iter()
+            .filter(|item| !item.id.starts_with("cloud-"))
+        {
             let rows = sql::rows(&self.db,"SELECT record_id,revision FROM memory_record WHERE root_key=? AND source_id=? AND state!='retracted'",vec![key.clone().into(),item.id.clone().into()]).await?;
             if let Some(row) = rows.first() {
                 versions.push(MemoryRecallVersion {
@@ -61,6 +71,7 @@ impl UserMemoryService {
         versions: Vec<MemoryRecallVersion>,
         context: (Option<i32>, Option<u64>),
     ) -> Result<(), AppCommandError> {
+        account_route!(self, record_recall_delivery(versions, context));
         if versions.is_empty() {
             return Ok(());
         }
@@ -81,6 +92,7 @@ impl UserMemoryService {
         &self,
         id: String,
     ) -> Result<Vec<MemoryRecallReceipt>, AppCommandError> {
+        account_route!(self, memory_recall_receipts(id));
         if id.is_empty() || id.len() > 128 {
             return Err(AppCommandError::invalid_input("Invalid memory identity"));
         }

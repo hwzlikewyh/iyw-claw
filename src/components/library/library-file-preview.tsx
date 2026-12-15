@@ -16,7 +16,7 @@ import {
   type PreviewState,
 } from "@/components/message/workspace-file-preview"
 import { remoteArtifactFrameSrc } from "@/components/layout/task-artifact-preview-loader"
-import { binaryPreviewKind } from "@/lib/binary-preview"
+import { artworkFormat, binaryPreviewKind } from "@/lib/binary-preview"
 import { isImageFile } from "@/lib/language-detect"
 import type { LibraryFile } from "@/lib/knowledge-library"
 import { LibraryError } from "./library-states"
@@ -68,6 +68,9 @@ function libraryPreviewState(file: LibraryFile): PreviewState | null {
   if (!src) return null
   const path = file.fileName
   const formatPath = file.fileExt ? `preview.${file.fileExt}` : path
+  const artwork =
+    artworkFormat(formatPath) ?? artworkFormat(path) ?? artworkFormat(src)
+  if (artwork) return { status: "binary", kind: artwork, path, src }
   if (isImageFile(formatPath))
     return { status: "media", mediaType: "image", path, src }
   const kind = binaryPreviewKind(formatPath)

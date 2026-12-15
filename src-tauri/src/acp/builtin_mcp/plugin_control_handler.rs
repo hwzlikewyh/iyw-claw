@@ -82,18 +82,36 @@ impl BuiltinMcpHandler {
             })
             .await?;
         if !approved(&answer, "Install") {
-            return Ok(answer);
+            return Ok(super::connector_management::cancelled("install_plugin"));
         }
         ensure_active(&authority, &request_cancel)?;
+        super::policy::require_call(&authority).await?;
         crate::commands::skill_market::install_core(
             &database,
-            request.skill_id,
-            candidate.version,
+            request.skill_id.clone(),
+            candidate.version.clone(),
             vec![authority.agent_type()],
         )
         .await
         .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-        Ok(control_result("installed"))
+        let verified = installed_plugin(&candidate.name).is_some_and(|plugin| {
+            plugin.market_skill_id.to_string() == request.skill_id
+                && plugin.version == candidate.version
+        });
+        if !verified {
+            return Ok(CallToolResult::structured_error(json!({
+                "success":false,"code":"plugin_install_unverified","action":"install_plugin",
+                "market_id":request.skill_id,"plugin_slug":candidate.name,
+                "version":candidate.version,"effectMayHaveOccurred":true
+            })));
+        }
+        let mut result = control_result("installed");
+        if let Some(view) = result.structured_content.as_mut() {
+            view["market_id"] = json!(request.skill_id);
+            view["plugin_slug"] = json!(candidate.name);
+            view["version"] = json!(candidate.version);
+        }
+        Ok(result)
     }
 
     async fn enable_plugin(

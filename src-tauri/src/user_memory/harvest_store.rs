@@ -36,10 +36,11 @@ pub(super) async fn recover_interrupted(conn: &DatabaseConnection) -> Result<(),
 pub(super) async fn submit(
     conn: &DatabaseConnection,
     request: &MemoryHarvestRequest,
+    scope: &str,
 ) -> Result<UserMemoryHarvestSubmitResult, AppCommandError> {
     let txn = conn.begin().await.map_err(database_error)?;
     if find_state(&txn, &request.dedup_key()).await?.is_some() {
-        let total = pending_count(&txn).await?;
+        let total = pending_count(&txn, scope).await?;
         txn.rollback().await.map_err(database_error)?;
         return Ok(UserMemoryHarvestSubmitResult {
             enqueued: false,
@@ -47,7 +48,7 @@ pub(super) async fn submit(
             queued_total: total,
         });
     }
-    let pending = pending_count(&txn).await?;
+    let pending = pending_count(&txn, scope).await?;
     if pending >= USER_MEMORY_HARVEST_MAX_QUEUED as u32 {
         txn.rollback().await.map_err(database_error)?;
         return Err(AppCommandError::invalid_input(
@@ -65,11 +66,15 @@ pub(super) async fn submit(
 
 pub(super) async fn status(
     conn: &DatabaseConnection,
+    scope: &str,
 ) -> Result<UserMemoryHarvestStatus, AppCommandError> {
     let rows = query_all(
         conn,
-        "SELECT state, COUNT(*) AS count FROM memory_harvest_outbox GROUP BY state",
-        [],
+        owned_harvest!(
+            "SELECT state, COUNT(*) AS count FROM memory_harvest_outbox WHERE",
+            "GROUP BY state"
+        ),
+        [scope.into()],
     )
     .await?;
     let mut status = UserMemoryHarvestStatus::default();
@@ -81,8 +86,8 @@ pub(super) async fn status(
     status.backlog = status.queued + status.extracting + status.failed;
     let latest = query_one(
         conn,
-        "SELECT MAX(submitted_at) AS last_harvest_at, MAX(CASE WHEN state = 'proposed' THEN processed_at END) AS last_success_write_at, MAX(CASE WHEN state IN ('failed','dead') THEN processed_at END) AS last_failure_at FROM memory_harvest_outbox",
-        [],
+        owned_harvest!("SELECT MAX(submitted_at) AS last_harvest_at, MAX(CASE WHEN state = 'proposed' THEN processed_at END) AS last_success_write_at, MAX(CASE WHEN state IN ('failed','dead') THEN processed_at END) AS last_failure_at FROM memory_harvest_outbox WHERE",""),
+        [scope.into()],
     )
     .await?;
     if let Some(row) = latest {
@@ -93,24 +98,29 @@ pub(super) async fn status(
     Ok(status)
 }
 
-pub(super) async fn available_slots(conn: &DatabaseConnection) -> Result<usize, AppCommandError> {
-    Ok(USER_MEMORY_HARVEST_MAX_QUEUED.saturating_sub(pending_count(conn).await? as usize))
+pub(super) async fn available_slots(
+    conn: &DatabaseConnection,
+    scope: &str,
+) -> Result<usize, AppCommandError> {
+    Ok(USER_MEMORY_HARVEST_MAX_QUEUED.saturating_sub(pending_count(conn, scope).await? as usize))
 }
 
 pub(super) async fn rescan(
     conn: &DatabaseConnection,
     execute_update: bool,
+    scope: &str,
 ) -> Result<UserMemoryHarvestRescanResult, AppCommandError> {
-    super::harvest_rescan::rescan(conn, execute_update).await
+    super::harvest_rescan::rescan(conn, execute_update, scope).await
 }
 
 pub(super) async fn recoverable(
     conn: &DatabaseConnection,
+    scope: &str,
 ) -> Result<Vec<MemoryHarvestRequest>, AppCommandError> {
     query_all(
         conn,
-        "SELECT * FROM memory_harvest_outbox WHERE state IN ('queued','extracting') OR (state = 'failed' AND attempts < ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) ORDER BY id LIMIT 32",
-        [i64::from(USER_MEMORY_HARVEST_MAX_RETRIES).into(), Utc::now().to_rfc3339().into()],
+        owned_harvest!("SELECT * FROM memory_harvest_outbox WHERE","AND (state IN ('queued','extracting') OR (state = 'failed' AND attempts < ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?))) ORDER BY id LIMIT 32"),
+        [scope.into(),i64::from(USER_MEMORY_HARVEST_MAX_RETRIES).into(), Utc::now().to_rfc3339().into()],
     )
     .await?
     .into_iter()
@@ -120,11 +130,12 @@ pub(super) async fn recoverable(
 
 pub(super) async fn next_retry_delay(
     conn: &DatabaseConnection,
+    scope: &str,
 ) -> Result<Option<std::time::Duration>, AppCommandError> {
     let row = query_one(
         conn,
-        "SELECT MIN(next_attempt_at) AS next_attempt_at FROM memory_harvest_outbox WHERE state = 'failed' AND attempts < ? AND next_attempt_at IS NOT NULL",
-        [i64::from(USER_MEMORY_HARVEST_MAX_RETRIES).into()],
+        owned_harvest!("SELECT MIN(next_attempt_at) AS next_attempt_at FROM memory_harvest_outbox WHERE state = 'failed' AND attempts < ? AND next_attempt_at IS NOT NULL AND",""),
+        [i64::from(USER_MEMORY_HARVEST_MAX_RETRIES).into(),scope.into()],
     )
     .await?;
     let Some(value) = row.and_then(|row| row.try_get::<String>("", "next_attempt_at").ok()) else {
@@ -273,8 +284,8 @@ async fn find_state<C: ConnectionTrait>(
     .await?
     .and_then(|row| row.try_get("", "state").ok()))
 }
-async fn pending_count<C: ConnectionTrait>(conn: &C) -> Result<u32, AppCommandError> {
-    Ok(query_one(conn, "SELECT COUNT(*) AS count FROM memory_harvest_outbox WHERE state NOT IN ('proposed','noop','dead')", []).await?.and_then(|row| row.try_get::<i64>("", "count").ok()).unwrap_or(0).max(0) as u32)
+async fn pending_count<C: ConnectionTrait>(conn: &C, scope: &str) -> Result<u32, AppCommandError> {
+    Ok(query_one(conn, owned_harvest!("SELECT COUNT(*) AS count FROM memory_harvest_outbox WHERE state NOT IN ('proposed','noop','dead') AND",""), [scope.into()]).await?.and_then(|row| row.try_get::<i64>("", "count").ok()).unwrap_or(0).max(0) as u32)
 }
 fn failure_kind_name(kind: UserMemoryHarvestFailureKind) -> &'static str {
     match kind {

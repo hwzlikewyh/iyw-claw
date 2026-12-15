@@ -17,6 +17,21 @@ use crate::user_memory::{
     UserMemoryEntryListRequest, UserMemoryEntryPage, UserMemoryEntryStatusRequest,
 };
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountParams {
+    pub request: crate::user_memory::AccountMemoryAction,
+}
+
+pub async fn account_memory(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<AccountParams>,
+) -> Result<Json<serde_json::Value>, AppCommandError> {
+    Ok(Json(
+        state.user_memory.account_memory(params.request).await?,
+    ))
+}
+
 pub async fn get_user_memory_retrieval_models(
     Extension(state): Extension<Arc<AppState>>,
 ) -> Result<Json<RetrievalModels>, AppCommandError> {

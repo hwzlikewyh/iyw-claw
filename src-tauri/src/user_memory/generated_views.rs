@@ -41,6 +41,7 @@ struct ViewResponse {
 
 impl UserMemoryService {
     pub async fn refresh_generated_views(&self) -> Result<usize, AppCommandError> {
+        account_route!(self, refresh_generated_views());
         let config = self.learning_config().await?;
         if !config.enabled {
             return Err(AppCommandError::permission_denied(

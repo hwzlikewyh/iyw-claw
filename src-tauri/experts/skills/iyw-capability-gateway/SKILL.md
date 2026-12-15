@@ -2,11 +2,11 @@
 name: iyw-capability-gateway
 short-description: 原助理能力选择、执行与结果核验
 description: >-
-  Route IYW/爱原物业务、图片视频、社媒调研、知识库、技能插件连接器创建与发布，以及原助理会话、记忆、成果、消息渠道、创建 Bot 和群聊、指定话题的定时任务等自动化操作。
-  Use direct tools first and discover only unresolved host or remote actions. Skip discovery for self-contained answers and local work.
+  Route IYW/爱原物业务、图片视频、社媒调研、知识库、技能、MCP 和插件的安装、启停、卸载与发布，以及原助理会话、记忆、成果、消息渠道、Bot 和群聊管理、话题删除、多轮讨论、指定话题的定时任务。
+  Use direct tools first for IYW actions and Skill, MCP or plugin management. Discover only unresolved actions.
 routing:
   capability: IYW business and host actions
-  coreTriggers: [爱原物, 设计云, 图案网, 社媒调研, 视频生成, 商品套图, 图片处理, 上传文件, 创建技能, 创建插件, 创建连接器, 市场发布, 知识库, 消息渠道, 创建Bot, Bot群聊, 群聊话题, 定时任务, 会话历史, 主机能力, memory, artifact, browser, transcription]
+  coreTriggers: [爱原物, 设计云, 图案网, 社媒调研, 视频生成, 商品套图, 图片处理, 上传文件, 创建技能, 创建插件, 创建连接器, 安装技能, 卸载插件, 导入MCP, 市场发布, 知识库, 消息渠道, 创建Bot, 管理Bot, 删除Bot, Bot群聊, 群聊话题, 多轮讨论, 定时任务, 会话历史, 主机能力, memory, artifact, browser, transcription]
   exclusions: [独立解答, 本地编辑]
   aliases: [iyw gateway, 能力网关, AI工作台, 技能市场, MCP, 原助理]
   invocation: 优先按当前工具定义或相关工作流执行，仅发现缺失能力，核验结果。
@@ -25,7 +25,8 @@ routing:
 ## 直接执行
 
 - 图片用 generate_iyw_image，无图 generate、有图 edit，省略 parameters.model，明确选型或默认模型恢复时才查 list_iyw_image_models。用户指定平台模型一至三用 parameters.modelChannel，保留指定路线。禁用 image-to-3d，不绕过；本地真实网格建模仍可用。特殊操作和回退见[直连参数](references/direct-routes.md)。视频先按电商视频约定选 type=video 或 fetch_iyw_url，导演脚本和任务 ID 都不代表成片。隐藏供应商、模型引用和货币价格，仅说明实际返回的点数。
-- 业务 JSON 仅用已记录的 fetch_iyw_url 路由。upload_iyw_file 获取文件链接，search_iyw_knowledge 检索正文，manage_iyw_connectors 管理连接器。上传不代替发布或入库。
+- 业务 JSON 仅用已记录的 fetch_iyw_url 路由。upload_iyw_file 获取文件链接，search_iyw_knowledge 检索正文。上传不代替发布或入库。
+- 在原助理内安装、查看、启停或卸载[技能和插件](references/extension-management.md)用 manage_iyw_extensions。导入本机配置、检查服务、接入当前对话或卸载 [MCP 连接器](references/connector-management.md)用 manage_iyw_connectors。先查已安装项，再做最小范围的变更并回读。不要因新工具暂未出现在本轮就假定宿主无法接入，也不要承诺重启后一定可用。
 - manage_iyw_memory 的 recall、append、propose、retire、documents.read 直接用内联定义，其他操作读一次对应映射；业务字段放 parameters。遵守修订号与策略，区分无证据和不可用，禁止直接改记忆文件。
 - 仅在缺少会改变结果或权限的用户决定时用 ask_user_question，复用已有答案。可交互比较或标注用 show_interactive_html，依赖用户结果才设 wait_for_response，见[交互](references/interaction-tools.md)。
 
@@ -43,10 +44,11 @@ routing:
 
 | Task signal | Load first |
 | --- | --- |
-| 技能/专家包/插件上传、公开市场/组织/个人分发、下载安装、版本更新 | [市场入口](references/capability-market.md)，再按需读上传、下载或插件包专题 |
-| 连接器搜索、安装、配置、OAuth/CLI授权、会话/全局启停、卸载 | [连接器操作](references/connector-management.md)，直接用 manage_iyw_connectors 当前schema |
+| 安装技能或插件、导入本机技能目录、查看状态、启停、删除本机安装 | [技能与插件管理](references/extension-management.md) |
+| 技能/专家包/插件上传、公开市场/组织/个人分发、安装器接入、版本更新 | [市场入口](references/capability-market.md)，再按需读上传、下载或插件包专题 |
+| MCP 配置 JSON、接入原助理、检查连接、会话或全局启停、卸载、OAuth/CLI 授权 | [连接器操作](references/connector-management.md)，直接用 manage_iyw_connectors 当前schema |
 | 连接器上传制品/保存草稿/发布/下架，客户端安装任务/OAuth/CLI | [用户发布](references/connector-publishing.md)、[宿主对接](references/connector-host-integration.md)，普通用户用当前登录态 |
-| 插件参数/权限、客户端对接、版本切换、恢复、卸载 | [宿主市场接口](references/market-host-integration.md) |
+| 插件参数配置、客户端对接、版本切换、恢复 | [宿主市场接口](references/market-host-integration.md) |
 | 知识库导入、解析/同步、范围选择、语义检索、文档引用、切片维护 | [知识库工作流](references/knowledge-workflows.md)；云接口或客户端集成按需读取链接 |
 | 视频生成、电商视频、产品演绎、视频复刻、自动导演、视频历史 | [电商视频](references/iyw-api-ecommerce-video.md)，按实际工具契约选择 generate 或 fetch |
 | 商品套图/A+、Listing、商品卖点、爆款复刻、图片版本 | [商品套图](references/iyw-api-product-kits.md) |
@@ -58,7 +60,7 @@ routing:
 | Material missing decision that cannot be resolved from context | Use the advertised question tool directly; [capability-families.md](references/capability-families.md) only for gateway fallback |
 | Final file, directory, URL, HTML/Markdown delivery, or image references in a document | [artifact-delivery.md](references/artifact-delivery.md) |
 | Channel discovery, targets, messages, credentials, QR authorization, or connection state | [channel-operations.md](references/channel-operations.md) |
-| 创建 Bot、查看成员、新建 Bot 群聊 | [Bot 与群聊](references/bot-groups.md) |
+| 创建、编辑或删除 Bot 和群聊，管理话题和成员，发起或停止多轮讨论 | [Bot 与群聊](references/bot-groups.md) |
 | 定时任务、指定 Bot 在群聊话题中定时执行、项目选择、cron、创建、编辑、暂停和删除 | [定时任务](references/automation.md) |
 | Independent subtask, parallel Agent, task ID, wait, or cancellation | [delegation.md](references/delegation.md) |
 | Required browser interaction, screenshot, page acceptance, audio, transcription, or image understanding | [browser-and-media.md](references/browser-and-media.md)，只读对应部分 |

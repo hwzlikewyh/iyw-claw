@@ -51,7 +51,7 @@ pub(crate) fn iyw_account_switch_guard(
 }
 
 const ACCOUNT_BASE_URL: &str = "https://account.iyw.cn";
-const FUSION_API_BASE_URL: &str = "https://gateway.iyw.cn/iyw-fusion-api";
+pub(crate) const FUSION_API_BASE_URL: &str = "https://gateway.iyw.cn/iyw-fusion-api";
 const DEFAULT_AVATAR_URL: &str =
     "https://chdesign.oss-cn-shanghai.aliyuncs.com/static/avatar/default.png";
 

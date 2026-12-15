@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashSet};
 
-use sea_orm::{DatabaseConnection, EntityTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 
 use crate::acp::types::PromptInputBlock;
-use crate::db::entities::bot_group::{profile, run_request, run_step};
+use crate::db::entities::bot_group::{profile, run, run_request, run_step};
 use crate::db::error::DbError;
 
 use crate::db::service::bot_group_service::MAX_GROUP_MEMBERS;
@@ -140,8 +140,31 @@ pub(super) async fn load(
             .entry("model".into())
             .or_insert_with(|| model.clone());
     }
-    Ok(MemberRequest {
-        prefs,
-        attachments: request.attachments,
-    })
+    let attachments = if !request.attachments.is_empty() && should_attach(conn, step).await? {
+        request.attachments
+    } else {
+        Vec::new()
+    };
+    Ok(MemberRequest { prefs, attachments })
+}
+
+// 原始附件只提供给本次原始收件人，每位成员至多投递一次。
+async fn should_attach(conn: &DatabaseConnection, step: &run_step::Model) -> Result<bool, DbError> {
+    if step.parent_step_id.is_none() {
+        return Ok(true);
+    }
+    let Some(row) = run::Entity::find_by_id(step.run_id).one(conn).await? else {
+        return Ok(false);
+    };
+    let plan = crate::db::service::bot_group_service::RoundPlan::load(row.round_plan.as_deref())?;
+    if !plan.is_some_and(|plan| plan.members.contains(&step.bot_id)) {
+        return Ok(false);
+    }
+    let previous = run_step::Entity::find()
+        .filter(run_step::Column::RunId.eq(step.run_id))
+        .filter(run_step::Column::BotId.eq(step.bot_id))
+        .filter(run_step::Column::Id.lt(step.id))
+        .one(conn)
+        .await?;
+    Ok(previous.is_none())
 }

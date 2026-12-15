@@ -190,7 +190,7 @@ impl CloudGateway {
     }
 }
 
-fn client() -> Result<&'static Client, AppCommandError> {
+pub(super) fn client() -> Result<&'static Client, AppCommandError> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
@@ -206,7 +206,7 @@ fn client() -> Result<&'static Client, AppCommandError> {
         .map_err(|_| AppCommandError::network("云端记忆连接暂时不可用"))
 }
 
-async fn decode_response<T: DeserializeOwned>(
+pub(super) async fn decode_response<T: DeserializeOwned>(
     mut response: Response,
 ) -> Result<T, AppCommandError> {
     let status = response.status();

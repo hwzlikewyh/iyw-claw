@@ -43,7 +43,7 @@ impl UserMemoryService {
             .iter()
             .find(|item| item.dedup_key() == request.dedup_key())
             .expect("submission was staged");
-        let result = harvest_store::submit(&self.db, staged).await?;
+        let result = harvest_store::submit(&self.db, staged, &self.account_scope()?).await?;
         pending
             .requests
             .retain(|item| item.dedup_key() != request.dedup_key());
@@ -64,7 +64,7 @@ impl UserMemoryService {
             .cloned()
             .collect::<Vec<_>>();
         for request in &batch {
-            harvest_store::submit(&self.db, request).await?;
+            harvest_store::submit(&self.db, request, &self.account_scope()?).await?;
             pending
                 .requests
                 .retain(|item| item.dedup_key() != request.dedup_key());

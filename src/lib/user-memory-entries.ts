@@ -11,6 +11,9 @@ export interface UserMemoryEntry {
   scopeType: string
   scopeKey: string
   generated: boolean
+  cloudKey?: string | null
+  cloudOnly?: boolean
+  cloudWithdrawn?: boolean
 }
 
 export interface UserMemoryEntryPage {
@@ -81,6 +84,7 @@ export type ClearUserMemoryScope = "memory" | "all"
 
 export interface ClearUserMemoryResult {
   clearedRecords: number
+  cloudPending: number
   purgedBackupPaths: string[]
   residualBackupPaths: string[]
   residualFilePaths: string[]
@@ -88,6 +92,7 @@ export interface ClearUserMemoryResult {
 
 export function clearUserMemory(request: {
   scope: ClearUserMemoryScope
+  cloudVersion?: string
   expectedRevision: string
   purgeBackups: boolean
   confirmation: string

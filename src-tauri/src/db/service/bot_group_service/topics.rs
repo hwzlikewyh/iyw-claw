@@ -8,7 +8,6 @@ use crate::db::entities::bot_group::{group, message, profile, topic};
 use crate::db::error::DbError;
 
 use super::groups::topic_info;
-use super::profiles::profile_info;
 use super::{BotGroupMessageInfo, BotGroupTopicInfo};
 
 pub async fn create_topic(
@@ -58,17 +57,24 @@ pub async fn list_messages(
         .order_by_asc(message::Column::Id)
         .all(conn)
         .await?;
+    let ids = rows
+        .iter()
+        .filter_map(|row| row.bot_id)
+        .collect::<std::collections::BTreeSet<_>>();
+    let bots = profile::Entity::find()
+        .filter(profile::Column::Id.is_in(ids))
+        .all(conn)
+        .await?
+        .into_iter()
+        .map(|bot| (bot.id, bot))
+        .collect::<std::collections::HashMap<_, _>>();
     let mut result = Vec::with_capacity(rows.len());
     for row in rows {
-        let bot_name = match row.bot_id {
-            Some(id) => profile::Entity::find_by_id(id)
-                .one(conn)
-                .await?
-                .map(|bot| profile_info(bot).map(|info| info.name))
-                .transpose()?,
-            None => None,
-        };
-        result.push(message_info(row, bot_name));
+        let bot = row.bot_id.and_then(|id| bots.get(&id));
+        let name = bot.map(|b| b.deleted_name.as_ref().unwrap_or(&b.name).clone());
+        let mut info = message_info(row, name);
+        info.bot_avatar = bot.map(|b| b.avatar);
+        result.push(info);
     }
     Ok(result)
 }
@@ -83,6 +89,7 @@ pub(super) fn message_info(row: message::Model, bot_name: Option<String>) -> Bot
         sender_kind: row.sender_kind,
         bot_id: row.bot_id,
         bot_name,
+        bot_avatar: None,
         content: row.content,
         created_at: row.created_at,
     }

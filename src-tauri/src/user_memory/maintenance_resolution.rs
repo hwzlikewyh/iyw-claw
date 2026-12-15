@@ -16,6 +16,7 @@ impl UserMemoryService {
         request: ResolveMemoryReviewRequest,
         agent: crate::models::AgentType,
     ) -> Result<(), AppCommandError> {
+        account_route!(self, resolve_memory_review_as_agent(request, agent));
         self.resolve_memory_review_inner(request, Some(agent)).await
     }
 

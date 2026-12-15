@@ -91,6 +91,7 @@ fn safe_metadata(result: &super::ImageResult) -> Value {
         "query",
         "poll_error",
         "output_errors",
+        "output_dimensions",
         "batch_id",
         "task_ids",
         "tasks",

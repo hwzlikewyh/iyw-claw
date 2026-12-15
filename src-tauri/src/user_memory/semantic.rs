@@ -80,6 +80,9 @@ impl UserMemoryService {
     }
 
     pub fn prepare_semantic_index(&self) -> Result<SemanticStatus, AppCommandError> {
+        if let Some(active) = self.account_target()? {
+            return active.prepare_semantic_index();
+        }
         #[cfg(all(feature = "memory-semantic", target_pointer_width = "64"))]
         {
             self.touch_semantic_activity();
@@ -96,6 +99,7 @@ impl UserMemoryService {
         &self,
         query: String,
     ) -> Result<SemanticPreview, AppCommandError> {
+        account_route!(self, preview_semantic_memory(query));
         let (query, _) = super::UserMemoryRecallRequest {
             query,
             limit: Some(PREVIEW_LIMIT),

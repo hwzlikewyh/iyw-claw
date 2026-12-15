@@ -16,6 +16,7 @@ use super::UserMemoryService;
 
 impl UserMemoryService {
     pub fn schedule_index_refresh(&self) {
+        self.account.changed.notify_one();
         self.schedule_index_refresh_inner(true);
     }
 

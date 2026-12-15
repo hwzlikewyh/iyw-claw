@@ -42,7 +42,7 @@ pub struct BackupInputs<'a> {
     pub conn: &'a DatabaseConnection,
     pub data_dir: &'a Path,
     pub uploads_root: PathBuf,
-    pub user_memory_root: PathBuf,
+    pub user_memory: &'a crate::user_memory::UserMemoryService,
     pub app_version: &'a str,
     pub runtime_label: &'static str,
 }
@@ -77,10 +77,8 @@ pub(crate) async fn create_backup_core(
     if cancel.is_cancelled() {
         return Err(cancelled_error());
     }
-    let user_memory_root = inputs.user_memory_root.clone();
-    let user_memory_service =
-        crate::user_memory::UserMemoryService::new(inputs.conn.clone(), user_memory_root.clone());
-    let user_memory_lock = user_memory_service.lock_for_backup_snapshot().await?;
+    let user_memory_root = inputs.user_memory.resolved_root()?.to_path_buf();
+    let user_memory_lock = inputs.user_memory.lock_for_backup_snapshot().await?;
     snapshot_db_to(inputs.conn, &db_snapshot).await?;
     let user_memory_snapshot_root = work.path().join("user-memory-snapshot");
     let memory_documents = tokio::task::spawn_blocking(move || {

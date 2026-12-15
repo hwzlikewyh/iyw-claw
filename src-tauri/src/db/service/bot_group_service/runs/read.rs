@@ -90,10 +90,13 @@ pub(super) async fn get_run(
         .all(conn)
         .await?;
     let steps = step_info(conn, step_rows).await?;
+    let plan = super::RoundPlan::load(row.round_plan.as_deref())?;
     Ok(BotGroupRunInfo {
         id: row.id,
         topic_id: row.topic_id,
         root_message_id: row.root_message_id,
+        rounds: plan.as_ref().map(|p| p.rounds),
+        members_per_round: plan.map(|p| p.members.len()),
         state: row.state,
         created_at: row.created_at,
         updated_at: row.updated_at,

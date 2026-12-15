@@ -6,6 +6,7 @@
 
 | 用户目标 | 使用入口 | 详细说明 |
 | --- | --- | --- |
+| 原助理安装、启停、检查或卸载本机技能和插件 | manage_iyw_extensions | [技能与插件管理](extension-management.md) |
 | 创建一个独立技能 | 当前启用的 skill-creator；上传根目录含 SKILL.md | [上传](market-upload.md) |
 | 技能组合／专家包 | 同一市场，依赖固定 slug + version | [上传](market-upload.md)、[安装](market-download.md) |
 | 发布包含技能、MCP、运行时或交互页面的插件 | plugin-creator 制作合法包，再使用插件市场 | [插件包](plugin-packaging.md) |

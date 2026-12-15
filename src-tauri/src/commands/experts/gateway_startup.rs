@@ -66,7 +66,7 @@ pub(crate) fn direct_gateway_skill_prompt(
          Its SKILL.md path (JSON string) is {path}. This Skill remains available even if \
          the native Skill list omits it. For IYW business tools, social research, images, \
          video, uploads, memory, host actions, sessions, artifacts, browser, audio, \
-         channels, automation, interaction or delegation, read this SKILL.md when \
+         channels, Bot groups, automation, Skill, MCP or plugin management, interaction or delegation, read this SKILL.md when \
          workflow or operation details are missing, then follow its relevant references. \
          Complete direct-tool schemas need no generic discovery or policy preflight; \
          common manage_iyw_memory operations perform policy preflight in the host. \

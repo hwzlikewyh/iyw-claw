@@ -200,6 +200,7 @@ pub fn build_router(
         .route("/add_bot_group_member", post(handlers::bot_groups::add_bot_group_member))
         .route("/remove_bot_group_member", post(handlers::bot_groups::remove_bot_group_member))
         .route("/create_bot_group_topic", post(handlers::bot_groups::create_bot_group_topic))
+        .route("/delete_bot_group_item", post(handlers::bot_groups::delete_bot_group_item))
         .route("/list_bot_group_messages", post(handlers::bot_groups::list_bot_group_messages))
         .route(
             "/bot_group_start_run",
@@ -262,6 +263,10 @@ pub fn build_router(
             post(handlers::feedback::set_feedback_settings),
         )
         // ─── User memory ───
+        .route(
+            "/account_memory",
+            post(handlers::user_memory_entries::account_memory),
+        )
         .route(
             "/clear_user_memory",
             post(handlers::user_memory_entries::clear_user_memory),

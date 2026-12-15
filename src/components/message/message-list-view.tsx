@@ -66,17 +66,11 @@ import { normalizeToolName } from "@/lib/tool-call-normalization"
 import { isDelegateToAgentToolName } from "@/lib/delegation-card"
 import type { DelegationCardSource } from "@/hooks/use-delegation-card-model"
 import { MessageThread } from "@/components/ai-elements/message-thread"
-import {
-  Message,
-  MessageContent,
-  MessageAction,
-} from "@/components/ai-elements/message"
+import { Message, MessageContent } from "@/components/ai-elements/message"
 import {
   AlertCircle,
-  CheckIcon,
   ChevronDown,
   ChevronRight,
-  CopyIcon,
   Info,
   Loader2,
   Plus,
@@ -95,7 +89,7 @@ import type {
   SessionStats,
 } from "@/lib/types"
 import type { GatewayModel } from "@/lib/gateway-model-parser"
-import { copyTextToClipboard } from "@/lib/utils"
+import { MessageCopyAction } from "./message-copy-action"
 import { isModelConfigOption } from "@/lib/model-config-groups"
 import { VirtualizedMessageThread } from "@/components/message/virtualized-message-thread"
 import { ConversationHistoryControls } from "./conversation-history-controls"
@@ -572,45 +566,17 @@ const UserMessageCopyButton = memo(function UserMessageCopyButton({
   parts: AdaptedContentPart[]
   imageNames: string[]
 }) {
-  const t = useTranslations("Folder.chat.messageList")
-  const [isCopied, setIsCopied] = useState(false)
-  const timeoutRef = useRef<number>(0)
-
-  const handleCopy = useCallback(async () => {
-    if (isCopied) return
-    // User text was Markdown-escaped by the composer on send (e.g. a Windows
-    // path `C:\…` became `C:\\…`); the transcript renders it back through a
-    // Markdown renderer, so the copy must reverse that escaping to match what
-    // the user sees. Assistant copies (TurnStats below) keep the raw Markdown.
-    const text = [
-      unescapeComposerText(extractTextFromParts(parts)),
-      ...imageNames,
-    ]
-      .filter((item) => item.length > 0)
-      .join("\n")
-    if (!text) return
-    const ok = await copyTextToClipboard(text)
-    if (!ok) return
-    setIsCopied(true)
-    timeoutRef.current = window.setTimeout(() => setIsCopied(false), 2000)
-  }, [parts, imageNames, isCopied])
-
-  useEffect(
-    () => () => {
-      window.clearTimeout(timeoutRef.current)
-    },
-    []
-  )
-
+  const text = [
+    unescapeComposerText(extractTextFromParts(parts)),
+    ...imageNames,
+  ]
+    .filter(Boolean)
+    .join("\n")
   return (
-    <MessageAction
-      tooltip={isCopied ? t("copied") : t("copyMessage")}
-      className="opacity-0 group-hover/user-msg:opacity-100 transition-opacity self-end"
-      onClick={handleCopy}
-      size="icon-xs"
-    >
-      {isCopied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-    </MessageAction>
+    <MessageCopyAction
+      text={text}
+      className="self-end transition-opacity group-hover/user-msg:opacity-100 focus-visible:opacity-100 sm:[@media(hover:hover)]:opacity-0"
+    />
   )
 })
 
@@ -1249,11 +1215,32 @@ export function MessageListView({
     [checkAnchors, verificationEntries]
   )
 
+  const botQuestionIndices = useMemo(() => {
+    const indices = new Map<number, number>()
+    threadItems.forEach((item, index) => {
+      if (
+        item.kind === "bot-message" &&
+        item.message.senderKind === "user" &&
+        item.message.runId !== null
+      )
+        indices.set(item.message.runId, index)
+    })
+    return indices
+  }, [threadItems])
   const renderThreadItem = useCallback(
     (item: ThreadRenderItem, index: number) => {
       switch (item.kind) {
         case "bot-message":
-          return <ConversationBotTurn item={item} />
+          return (
+            <ConversationBotTurn
+              item={item}
+              rootIndex={
+                item.message.runId === null
+                  ? undefined
+                  : botQuestionIndices.get(item.message.runId)
+              }
+            />
+          )
         case "turn": {
           const pt = item.isRoleTransition ? 16 : 0
           return (
@@ -1381,6 +1368,7 @@ export function MessageListView({
       session?.detail?.summary.status,
       sessionActions,
       editablePrompts,
+      botQuestionIndices,
       checks,
       checkAnchors,
       editMessage,

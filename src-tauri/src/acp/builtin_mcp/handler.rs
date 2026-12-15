@@ -219,6 +219,20 @@ impl BuiltinMcpHandler {
                 let turn_tracker = authority.memory_turn_tracker();
                 let request_id = serde_json::to_value(&context.id)
                     .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+                if invocation.tool_name == "manage_bot_groups"
+                    && invocation.arguments["action"] == "delete"
+                {
+                    let management = super::extension_management::Management {
+                        handler: self,
+                        authority: authority.clone(),
+                        delivery: delivery.clone(),
+                        request_id: request_id.clone(),
+                        request_cancel: request_cancel.clone(),
+                    };
+                    if !management.confirm_bot_delete(&invocation.arguments).await? {
+                        return Ok(super::connector_management::cancelled("delete"));
+                    }
+                }
                 let result = execute_invocation(
                     self.invocation_dependencies(),
                     InvocationContext {
@@ -334,6 +348,20 @@ impl BuiltinMcpHandler {
                     request_cancel,
                 )
                 .await;
+                log_direct_result(&trace, &result);
+                result
+            }
+            GatewayAction::ExtensionManagement(arguments) => {
+                let request_id = serde_json::to_value(&context.id)
+                    .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+                let management = super::extension_management::Management {
+                    handler: self,
+                    authority,
+                    delivery,
+                    request_id,
+                    request_cancel,
+                };
+                let result = management.execute(arguments).await;
                 log_direct_result(&trace, &result);
                 result
             }

@@ -4,9 +4,10 @@ use crate::app_error::AppCommandError;
 use sea_orm::DatabaseConnection;
 
 pub(super) async fn history_sources(
-    db: &DatabaseConnection,
+    service: &super::UserMemoryService,
     evidence: &[IndexEvidence],
 ) -> Result<Vec<MemoryHistorySource>, AppCommandError> {
+    let db = &service.db;
     let mut sources = Vec::new();
     for source in evidence {
         let id = match source
@@ -18,7 +19,10 @@ pub(super) async fn history_sources(
             None => harvest_conversation(db, source).await?,
         };
         let conversation = match id {
-            Some(id) => conversation(db, id).await?,
+            Some(id) if service.owns_memory_conversation(&id.to_string()).await? => {
+                conversation(db, id).await?
+            }
+            Some(_) => None,
             None => None,
         };
         let availability = if conversation.is_some() {

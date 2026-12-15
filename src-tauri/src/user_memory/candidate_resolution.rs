@@ -15,6 +15,7 @@ impl UserMemoryService {
         &self,
         request: UserMemoryCandidateResolveRequest,
     ) -> Result<UserMemoryCandidateResolutionResult, AppCommandError> {
+        account_route!(self, resolve_candidate(request));
         let (_guard, _file_guard) = self.acquire_locks().await?;
         self.recover_pending_transaction().await?;
         let mut state = self.read_learning_state()?;
@@ -46,6 +47,7 @@ impl UserMemoryService {
         &self,
         request: UserMemoryCandidateDeleteRequest,
     ) -> Result<UserMemoryCandidateDeleteResult, AppCommandError> {
+        account_route!(self, delete_candidate(request));
         let (_guard, _file_guard) = self.acquire_locks().await?;
         self.recover_pending_transaction().await?;
         let mut state = self.read_learning_state()?;

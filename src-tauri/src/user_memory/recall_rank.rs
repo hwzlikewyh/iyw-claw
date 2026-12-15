@@ -3,13 +3,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use sea_orm::QueryResult;
 
 const RRF_K: f64 = 60.0;
-pub(super) const RECALL_RANKING_VERSION: &str = "rrf-v1";
+pub(super) const RECALL_RANKING_VERSION: &str = "rrf-v2";
 
 #[derive(Default)]
 pub(super) struct Candidate {
     score: f64,
     lanes: BTreeSet<String>,
     strong_match: bool,
+}
+
+pub(super) fn preference_hint() -> Candidate {
+    const HINT_WEIGHT: f64 = 0.2;
+    Candidate {
+        score: HINT_WEIGHT / RRF_K,
+        lanes: BTreeSet::from(["preference".into()]),
+        strong_match: true,
+    }
 }
 
 pub(super) struct LaneScore<'a> {
@@ -28,6 +37,21 @@ pub(super) fn add_rows(
         entry.score += lane.weight / (RRF_K + rank as f64 + 1.0);
         entry.lanes.insert(lane.name.to_string());
         entry.strong_match |= strong_lane_match(lane.name, rank);
+    }
+}
+
+// 相对时间只给本来就能入选的条目加分，不扩大候选或改变冲突过滤。
+pub(super) fn boost_recent(rows: &[QueryResult], out: &mut BTreeMap<String, Candidate>) {
+    const RECENT_WEIGHT: f64 = 0.25;
+    for (rank, row) in rows.iter().enumerate() {
+        let Some(id) = row_id(row) else { continue };
+        if let Some(entry) = out
+            .get_mut(&id)
+            .filter(|entry| candidate_is_eligible(entry))
+        {
+            entry.score += RECENT_WEIGHT / (RRF_K + rank as f64 + 1.0);
+            entry.lanes.insert("recent".into());
+        }
     }
 }
 

@@ -1,12 +1,14 @@
+mod bot_management;
 mod bots;
 mod helpers;
 mod types;
 
 pub const LIST_SCHEDULED_TASK_PROJECTS_TOOL: &str = "list_scheduled_task_projects";
-pub const REQUIRED_SCHEDULED_TASK_TOOLS: [&str; 8] = [
+pub const REQUIRED_SCHEDULED_TASK_TOOLS: [&str; 9] = [
     "list_bot_profiles",
     "create_bot_profile",
     "create_bot_group",
+    "manage_bot_groups",
     LIST_SCHEDULED_TASK_PROJECTS_TOOL,
     "list_scheduled_tasks",
     "create_scheduled_task",
@@ -46,6 +48,10 @@ pub struct AutomationAgentService {
 }
 
 impl AutomationAgentService {
+    pub(super) fn emitter(&self) -> EventEmitter {
+        self.emitter.clone()
+    }
+
     pub fn new(db: Arc<AppDatabase>, emitter: EventEmitter, data_dir: PathBuf) -> Self {
         Self {
             db,
@@ -57,7 +63,7 @@ impl AutomationAgentService {
     pub async fn execute(
         &self,
         request: ScheduledTaskRequest,
-        has_session: bool,
+        session: (bool, Option<i32>),
     ) -> Result<Value, String> {
         let request_id = uuid::Uuid::new_v4();
         let started_at = Instant::now();
@@ -68,7 +74,7 @@ impl AutomationAgentService {
             caller_agent_type = ?request.caller_agent_type,
             "[automation-tool] request received"
         );
-        let result = self.dispatch(request, has_session).await;
+        let result = self.dispatch(request, session).await;
         let elapsed_ms = started_at.elapsed().as_millis();
         match &result {
             Ok(_) => tracing::info!(
@@ -91,12 +97,17 @@ impl AutomationAgentService {
     async fn dispatch(
         &self,
         request: ScheduledTaskRequest,
-        has_session: bool,
+        session: (bool, Option<i32>),
     ) -> Result<Value, String> {
+        let (has_session, current_conversation) = session;
         match request.operation {
             ScheduledTaskOperation::ListBots => bots::list(&self.db, request.input).await,
             ScheduledTaskOperation::CreateBot => bots::create(&self.db, request.input).await,
             ScheduledTaskOperation::CreateBotGroup => bots::group(&self.db, request.input).await,
+            ScheduledTaskOperation::ManageBots if has_session => {
+                bot_management::manage(&self.db, request.input, current_conversation).await
+            }
+            ScheduledTaskOperation::ManageBots => Err("INVALID_SESSION".into()),
             ScheduledTaskOperation::ListProjects => {
                 self.list_projects(parse_empty(request.input)?).await
             }

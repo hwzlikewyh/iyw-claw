@@ -43,6 +43,7 @@ impl UserMemoryService {
     pub async fn preview_memory_governance(
         &self,
     ) -> Result<MemoryGovernancePreview, AppCommandError> {
+        account_route!(self, preview_memory_governance());
         let (_guard, _file) = self.acquire_locks().await?;
         self.governance_preview_locked().await
     }
@@ -51,6 +52,7 @@ impl UserMemoryService {
         &self,
         request: ApplyMemoryGovernanceRequest,
     ) -> Result<ApplyMemoryGovernanceResult, AppCommandError> {
+        account_route!(self, apply_memory_governance(request));
         validate_apply_request(&request)?;
         let (_guard, _file) = self.acquire_locks().await?;
         let preview = self.governance_preview_locked().await?;

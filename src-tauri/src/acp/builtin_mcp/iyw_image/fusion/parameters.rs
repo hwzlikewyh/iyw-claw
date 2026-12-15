@@ -1,13 +1,14 @@
 use serde_json::{json, Map, Value};
 
-use super::super::{invalid, ImageRequest, PreparedImage};
+use super::super::{inspection, invalid, ImageRequest, PreparedImage};
 
 const MAX_IMAGES: usize = 16;
 const MAX_OUTPUT_COUNT: u64 = 10;
 const MAX_COMPRESSION: u64 = 100;
-const STRING_FIELDS: [&str; 10] = [
+const STRING_FIELDS: [&str; 11] = [
     "quality",
     "size",
+    "resolution",
     "background",
     "output_format",
     "response_format",
@@ -37,6 +38,7 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn validate(
     integer_range(parameters, "output_compression", 0..=MAX_COMPRESSION)?;
     validate_response_mode(parameters)?;
     validate_output(parameters)?;
+    validate_resolution(parameters)?;
     if ["image", "images", "image[]"]
         .iter()
         .any(|key| parameters.contains_key(*key))
@@ -58,6 +60,33 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn validate(
             return Err(invalid(
                 "edit accepts 1-16 source images and at most one mask",
             ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_resolution(parameters: &Map<String, Value>) -> Result<(), rmcp::ErrorData> {
+    if !inspection::eight_k_tier(parameters) {
+        return Ok(());
+    }
+    if inspection::requested_pixels(parameters)
+        .is_some_and(|size| !inspection::meets_uhd_floor(size))
+    {
+        return Err(invalid(
+            "Requested pixel dimensions are too small for the 8K tier",
+        ));
+    }
+    let size = parameters
+        .get("size")
+        .and_then(Value::as_str)
+        .map(str::trim);
+    let resolution = parameters
+        .get("resolution")
+        .and_then(Value::as_str)
+        .map(str::trim);
+    if let (Some(size), Some(resolution)) = (size, resolution) {
+        if size.to_ascii_uppercase().ends_with('K') && !size.eq_ignore_ascii_case(resolution) {
+            return Err(invalid("Conflicting size and resolution tiers"));
         }
     }
     Ok(())
@@ -115,7 +144,8 @@ fn validate_output(parameters: &Map<String, Value>) -> Result<(), rmcp::ErrorDat
 pub(in crate::acp::builtin_mcp) fn schema() -> Value {
     json!({
         "quality": {"type": ["string", "null"], "description": "generate/edit: low, medium, high or auto for compatible image models; legacy models may use standard/hd. Model-specific support comes from its contract; no default is forced."},
-        "size": {"type": ["string", "null"], "description": "generate/edit: auto or WIDTHxHEIGHT, e.g. 1024x1024, 1536x1024, 1024x1536; flexible/large dimensions require selected-model support. Platform operations retain their own ratio/size contract."},
+        "resolution": {"type": ["string", "null"], "description": "Use a tier such as 1K, 2K, 4K or 8K only when documented for this model and operation. Use size for explicit dimensions. Never downgrade in a fallback. Other operations retain their own options, including standard for model-scene/background."},
+        "size": {"type": ["string", "null"], "description": "generate/edit: auto or exact WIDTHxHEIGHT. Some models use named values such as 8K listed in their image_capabilities. A tier does not specify exact pixels. Preserve size and resolution in fallbacks. Check actual returned dimensions before describing the output as 8K."},
         "n": {"type": ["integer", "null"], "minimum": 1, "maximum": MAX_OUTPUT_COUNT, "description": "Single generate/edit upstream output count, if supported. For independent tasks use requests; for repeated executions use count. n cannot be combined with count, requests or fallbacks."},
         "background": {"type": ["string", "null"], "description": "generate/edit: transparent, opaque or auto where supported. Transparency requires png/webp and a model supporting it."},
         "output_format": {"type": ["string", "null"], "description": "generate/edit: png, jpeg or webp for compatible models."},

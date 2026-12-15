@@ -15,6 +15,7 @@ mod computer;
 mod deadline;
 mod delivery;
 mod diagnostics;
+mod extension_management;
 mod features;
 mod gateway;
 mod gateway_tools;

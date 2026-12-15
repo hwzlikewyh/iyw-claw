@@ -5,6 +5,14 @@ use serde_json::Value;
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Request {
     InstalledList,
+    ConversationStatus,
+    ImportLocal {
+        server_id: String,
+        config_path: String,
+    },
+    Check {
+        server_id: String,
+    },
     MarketSearch {
         query: Option<String>,
         provider_id: Option<String>,
@@ -49,10 +57,7 @@ pub(super) enum Request {
 
 impl Request {
     pub(super) fn is_mutation(&self) -> bool {
-        !matches!(
-            self,
-            Self::InstalledList | Self::MarketSearch { .. } | Self::MarketDetail { .. }
-        )
+        !self.is_read()
     }
 
     pub(super) fn is_publish(&self) -> bool {
@@ -68,7 +73,10 @@ impl Request {
     pub(super) fn is_read(&self) -> bool {
         matches!(
             self,
-            Self::InstalledList | Self::MarketSearch { .. } | Self::MarketDetail { .. }
+            Self::InstalledList
+                | Self::ConversationStatus
+                | Self::MarketSearch { .. }
+                | Self::MarketDetail { .. }
         )
     }
 }

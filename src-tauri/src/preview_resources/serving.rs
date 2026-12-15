@@ -174,6 +174,8 @@ fn response(status: StatusCode, body: Body) -> Result<Response, AppCommandError>
 fn mime(path: &std::path::Path) -> &'static str {
     match super::extension(path).as_str() {
         "pdf" => "application/pdf",
+        "ai" => "application/octet-stream",
+        "psd" => "image/vnd.adobe.photoshop",
         "gltf" => "model/gltf+json",
         "glb" => "model/gltf-binary",
         "mp4" | "m4v" => "video/mp4",

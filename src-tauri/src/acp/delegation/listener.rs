@@ -74,7 +74,7 @@ const STATUS_WAIT_MAX_MS: u64 = 60_000;
 const ASK_USER_QUESTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const MAX_COMPANION_VERSION_CHARS: usize = 128;
 const MAX_COMPANION_TOOL_NAME_CHARS: usize = 128;
-const MAX_COMPANION_TOOLS: usize = 64;
+const MAX_COMPANION_TOOLS: usize = 128;
 
 /// Pluggable "what conversation is this parent currently in?" lookup. The
 /// production impl wraps `ConnectionManager.get_state`; tests use an
@@ -126,7 +126,9 @@ pub trait UserProfileAccess: Send + Sync {
 /// connection teardown.
 #[derive(Debug, Clone)]
 pub struct TokenEntry {
+    pub memory_login_epoch: u64,
     pub parent_connection_id: String,
+    pub bot_member: bool,
     pub working_dir: PathBuf,
     /// Normalized host-derived workspace identity for read scope. The model
     /// cannot provide or override this value in a recall request.
@@ -539,6 +541,13 @@ fn bounded_companion_tools(tools: Vec<String>) -> Vec<String> {
 
 fn effective_token_entry(registered: &RegisteredToken) -> TokenEntry {
     let mut entry = registered.entry.clone();
+    if entry.memory_login_epoch != crate::user_memory::login_epoch() {
+        entry.memory_recall_enabled = false;
+        entry.memory_proposal_enabled = false;
+        entry.memory_management_enabled = false;
+        entry.memory_write_enabled = false;
+        entry.memory_documents_read_enabled = false;
+    }
     match &*registered.ready.borrow() {
         CompanionReadyState::NotRequired => {}
         CompanionReadyState::Ready(report) => {
@@ -677,6 +686,7 @@ fn automation_operation_mutates(operation: ScheduledTaskOperation) -> bool {
         operation,
         ScheduledTaskOperation::CreateBot
             | ScheduledTaskOperation::CreateBotGroup
+            | ScheduledTaskOperation::ManageBots
             | ScheduledTaskOperation::Create
             | ScheduledTaskOperation::Update
             | ScheduledTaskOperation::Delete
@@ -1354,17 +1364,28 @@ impl DelegationListener {
                 ScheduledTaskOperation::ListBots
                     | ScheduledTaskOperation::CreateBot
                     | ScheduledTaskOperation::CreateBotGroup
+                    | ScheduledTaskOperation::ManageBots
             ) || req.input.get("bot_target").is_some()
                 || req.input.pointer("/patch/bot_target").is_some())
         {
             return serde_json::json!({ "error": "INVALID_SESSION" });
         }
         let has_session = req.session_token.is_some();
+        let mut current_conversation = None;
         let _mutation = match req.session_token.take() {
             Some(token) => {
                 let Some(entry) = self.tokens.lookup(&token).await else {
                     return serde_json::json!({ "error": "INVALID_SESSION" });
                 };
+                if entry.bot_member {
+                    return serde_json::json!({ "error": "INVALID_SESSION" });
+                }
+                if matches!(req.operation, ScheduledTaskOperation::ManageBots) {
+                    current_conversation = self
+                        .parent_lookup
+                        .current_conversation_id(&entry.parent_connection_id)
+                        .await;
+                }
                 if automation_operation_mutates(req.operation) {
                     match self.tokens.acquire_mutation_commit(&token, &entry).await {
                         Some(lease) => Some(lease),
@@ -1377,7 +1398,7 @@ impl DelegationListener {
             None => None,
         };
         self.automation
-            .execute(req, has_session)
+            .execute(req, (has_session, current_conversation))
             .await
             .unwrap_or_else(|error| serde_json::json!({ "error": error }))
     }
@@ -1517,6 +1538,7 @@ impl DelegationListener {
             log_memory_unavailable("append", "authority_revoked", content_chars);
             return Err("User memory update is unavailable for this session.".into());
         };
+        require_memory_login(entry.memory_login_epoch)?;
         let result = self
             .user_memory
             .append_agent_memory_authorized(AgentMemoryAppend {
@@ -1597,6 +1619,7 @@ impl DelegationListener {
                 log_memory_unavailable("proposal", "authority_revoked", content_chars);
                 unavailable()
             })?;
+        require_memory_login(entry.memory_login_epoch)?;
         let turn_tracker = entry.memory_turn_tracker.clone();
         let result = self
             .user_memory
@@ -1654,6 +1677,7 @@ impl DelegationListener {
             .parent_lookup
             .current_conversation_id(&entry.parent_connection_id)
             .await;
+        require_memory_login(entry.memory_login_epoch)?;
         let result = self
             .user_memory
             .recall(
@@ -1667,6 +1691,7 @@ impl DelegationListener {
             )
             .await
             .map_err(|error| error.message)?;
+        require_memory_login(entry.memory_login_epoch)?;
         match self.user_memory.recalled_versions(&result).await {
             Ok(versions) => {
                 if let Err(error) = self
@@ -1681,6 +1706,7 @@ impl DelegationListener {
                 tracing::warn!(code = ?error.code, "[memory-recall] version capture unavailable")
             }
         }
+        require_memory_login(entry.memory_login_epoch)?;
         Ok(result)
     }
 
@@ -1707,6 +1733,7 @@ impl DelegationListener {
             .user_memory
             .read_documents_for_agent(&req.documents)
             .await;
+        require_memory_login(entry.memory_login_epoch)?;
         match &result {
             Ok(_) => tracing::info!(
                 target: "user_memory",
@@ -1932,10 +1959,12 @@ impl DelegationListener {
         token: &str,
         entry: &TokenEntry,
     ) -> Result<MutationLease, String> {
-        self.tokens
+        let lease = self.tokens
             .acquire_mutation_commit(token, entry)
             .await
-            .ok_or_else(|| "User memory administration authority was revoked.".to_string())
+            .ok_or_else(|| "User memory administration authority was revoked.".to_string())?;
+        require_memory_login(entry.memory_login_epoch)?;
+        Ok(lease)
     }
 
     async fn maybe_memory_admin_mutation(
@@ -2327,7 +2356,16 @@ fn memory_admin_response(result: Result<Value, String>) -> std::io::Result<Broke
     Ok(BrokerResponse { outcome })
 }
 
+fn require_memory_login(epoch: u64) -> Result<(), String> {
+    if epoch == crate::user_memory::login_epoch() {
+        Ok(())
+    } else {
+        Err("Account changed. Start a new session to use memory.".into())
+    }
+}
+
 fn require_memory_policy(entry: &TokenEntry) -> Result<(), String> {
+    require_memory_login(entry.memory_login_epoch)?;
     let nonce = entry.memory_turn_tracker.active_nonce().ok_or_else(|| {
         format!(
             "Memory policy preflight is required for the active turn ({})",

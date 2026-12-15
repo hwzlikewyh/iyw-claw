@@ -35,7 +35,7 @@ pub(super) fn timeout_for(tool_name: &str, arguments: Option<&Map<String, Value>
     if name.ends_with("upload_iyw_file") {
         return UPLOAD_TIMEOUT;
     }
-    if name.ends_with("manage_iyw_connectors") {
+    if name.ends_with("manage_iyw_connectors") || name.ends_with("manage_iyw_extensions") {
         return CONNECTOR_TIMEOUT;
     }
     if name.ends_with("fetch_iyw_url") {

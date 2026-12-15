@@ -33,6 +33,9 @@ pub(super) fn add_active_candidates(
                 item.add_alias("candidate_wording", wording);
             }
         }
+        if let Some(alias) = super::preference_signals::candidate_alias(candidate) {
+            item.add_alias("preference_topic", alias);
+        }
         add_observations(&mut item, candidate);
         items.push(item);
     }

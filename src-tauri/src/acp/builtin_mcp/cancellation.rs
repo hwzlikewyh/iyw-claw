@@ -248,6 +248,7 @@ fn mutation_may_outlive_request(tool_name: &str, arguments: &Value) -> bool {
             | "resolve_user_memory_review"
             | "create_bot_profile"
             | "create_bot_group"
+            | "manage_bot_groups"
             | "create_scheduled_task"
             | "update_scheduled_task"
             | "delete_scheduled_task"

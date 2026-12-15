@@ -6,6 +6,15 @@ use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
 use crate::commands::bot_groups as commands;
 
+pub async fn delete_bot_group_item(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(request): Json<InputRequest<commands::BotDeleteInput>>,
+) -> Result<Json<usize>, AppCommandError> {
+    Ok(Json(
+        commands::delete_bot_group_item_core(&state.db, request.input).await?,
+    ))
+}
+
 pub async fn list_bot_profiles(
     Extension(state): Extension<Arc<AppState>>,
 ) -> Result<Json<Vec<commands::BotProfileInfo>>, AppCommandError> {

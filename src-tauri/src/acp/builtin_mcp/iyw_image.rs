@@ -13,6 +13,7 @@ pub(super) mod errors;
 mod fission;
 mod fusion;
 mod input;
+mod inspection;
 pub(super) mod limits;
 mod native;
 mod poll;
@@ -163,7 +164,7 @@ fn execute_kind<'a>(
             custom_timeout_seconds = execution.request.wait.timeout_seconds,
             "[iyw-image] image execution timeout selected"
         );
-        match execution.kind {
+        let mut result = match execution.kind {
             kind if studio::supports(kind) => Box::pin(studio::generate(&service, execution)).await,
             kind if native::operation(kind).is_some() => {
                 Box::pin(native::generate(&service, execution)).await
@@ -172,7 +173,9 @@ fn execute_kind<'a>(
             "edit" => Box::pin(fusion::edit(&service, execution.request, execution.images)).await,
             "fission" => Box::pin(fission::generate(&service, execution.request)).await,
             _ => Box::pin(commerce::generate(&service, execution)).await,
-        }
+        }?;
+        inspection::check(&service, execution, &mut result).await;
+        Ok(result)
     })
 }
 

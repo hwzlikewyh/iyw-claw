@@ -15,6 +15,7 @@ impl UserMemoryService {
     pub async fn list_candidates(
         &self,
     ) -> Result<UserMemoryCandidateStateSnapshot, AppCommandError> {
+        account_route!(self, list_candidates());
         let (_guard, _file_guard) = self.acquire_locks().await?;
         self.recover_pending_transaction().await?;
         let state = self.read_learning_state()?;
@@ -39,6 +40,10 @@ impl UserMemoryService {
     where
         F: FnOnce() -> Option<L> + Send,
     {
+        account_route!(
+            self,
+            propose_agent_memory_authorized_with_lease(proposal, source, acquire_lease)
+        );
         let content = normalize_candidate(&proposal.content)?;
         if self.is_forgotten_content(&content).await? {
             return Err(AppCommandError::permission_denied(

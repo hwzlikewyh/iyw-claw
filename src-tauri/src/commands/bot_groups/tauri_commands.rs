@@ -6,6 +6,14 @@ use crate::db::AppDatabase;
 use super::*;
 
 #[tauri::command]
+pub async fn delete_bot_group_item(
+    db: State<'_, AppDatabase>,
+    input: BotDeleteInput,
+) -> Result<usize, AppCommandError> {
+    delete_bot_group_item_core(&db, input).await
+}
+
+#[tauri::command]
 pub async fn list_bot_profiles(
     db: State<'_, AppDatabase>,
 ) -> Result<Vec<BotProfileInfo>, AppCommandError> {

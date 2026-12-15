@@ -38,7 +38,11 @@ pub(super) fn super_resolution(payload: &mut Map<String, Value>) -> Result<(), r
 
 pub(super) fn split_layers(payload: &mut Map<String, Value>) -> Result<(), rmcp::ErrorData> {
     image_field(payload, "reference")?;
-    if payload.get("model").and_then(Value::as_str) != Some("extract_layers") {
+    const EXTRACT_LAYERS: &str = "extract_layers";
+    let model = payload
+        .entry("model")
+        .or_insert_with(|| Value::from(EXTRACT_LAYERS));
+    if model.as_str() != Some(EXTRACT_LAYERS) {
         return Err(invalid("split-layers model must be extract_layers"));
     }
     Ok(())

@@ -49,6 +49,7 @@ pub(super) async fn collect_fts<C: ConnectionTrait>(
             rows = collect_fts_variant(db, &query, fallback, lane, false).await?;
         }
     }
+    prioritize_preferences(query.query, &mut rows);
     let candidate_count = rows.len();
     add_rows(
         rows,
@@ -59,6 +60,32 @@ pub(super) async fn collect_fts<C: ConnectionTrait>(
         },
     );
     Ok(LaneCollection::collected(candidate_count))
+}
+
+fn prioritize_preferences(query: &str, rows: &mut [QueryResult]) {
+    const HINTS: &[&str] = &[
+        "我的偏好",
+        "我的喜好",
+        "我的习惯",
+        "我喜欢",
+        "按我的风格",
+        "my preferences",
+        "my usual style",
+    ];
+    let text = query.to_ascii_lowercase();
+    if !HINTS.iter().any(|hint| text.contains(*hint)) {
+        return;
+    }
+    // 仅在相近的全文匹配结果中优先已确认画像，不将推测提升为事实。
+    const WINDOW: usize = 3;
+    for group in rows.chunks_mut(WINDOW) {
+        group.sort_by_key(|row| {
+            let kind = row.try_get::<String>("", "kind").ok();
+            let trust = row.try_get::<String>("", "trust_class").ok();
+            !(matches!(kind.as_deref(), Some("profile" | "soul"))
+                && trust.as_deref() == Some("host_confirmed"))
+        });
+    }
 }
 
 async fn collect_fts_variant<C: ConnectionTrait>(
@@ -99,7 +126,7 @@ fn fast_fts_statement(
     let scope = query.scope.predicate("memory_item_current");
     let trust = trust_predicate(include_candidates);
     let sql = format!(
-        "SELECT memory_item_current.id FROM (SELECT {table}.rowid, rank AS fts_rank FROM {table} WHERE {table} MATCH ? LIMIT ?) AS matches CROSS JOIN memory_item_current ON memory_item_current.row_id = matches.rowid WHERE {scope} AND {trust} AND memory_item_current.sensitive = 0 AND memory_item_current.superseded_by IS NULL{validity} ORDER BY matches.fts_rank, memory_item_current.id LIMIT ?",
+        "SELECT memory_item_current.id, memory_item_current.kind, memory_item_current.trust_class FROM (SELECT {table}.rowid, rank AS fts_rank FROM {table} WHERE {table} MATCH ? LIMIT ?) AS matches CROSS JOIN memory_item_current ON memory_item_current.row_id = matches.rowid WHERE {scope} AND {trust} AND memory_item_current.sensitive = 0 AND memory_item_current.superseded_by IS NULL{validity} ORDER BY matches.fts_rank, memory_item_current.id LIMIT ?",
         table = query.table,
     );
     let mut values = vec![
@@ -135,7 +162,7 @@ fn filtered_fts_statement(
     let scope = query.scope.predicate("memory_item_current");
     let trust = trust_predicate(include_candidates);
     let sql = format!(
-        "SELECT memory_item_current.id FROM (SELECT {table}.rowid, rank AS fts_rank FROM {table} WHERE {table} MATCH ? AND EXISTS (SELECT 1 FROM memory_item_current WHERE memory_item_current.row_id = {table}.rowid AND {scope} AND {trust} AND memory_item_current.sensitive = 0 AND memory_item_current.superseded_by IS NULL{validity}) ORDER BY rank LIMIT ?) AS matches CROSS JOIN memory_item_current ON memory_item_current.row_id = matches.rowid ORDER BY matches.fts_rank, memory_item_current.id",
+        "SELECT memory_item_current.id, memory_item_current.kind, memory_item_current.trust_class FROM (SELECT {table}.rowid, rank AS fts_rank FROM {table} WHERE {table} MATCH ? AND EXISTS (SELECT 1 FROM memory_item_current WHERE memory_item_current.row_id = {table}.rowid AND {scope} AND {trust} AND memory_item_current.sensitive = 0 AND memory_item_current.superseded_by IS NULL{validity}) ORDER BY rank LIMIT ?) AS matches CROSS JOIN memory_item_current ON memory_item_current.row_id = matches.rowid ORDER BY matches.fts_rank, memory_item_current.id",
         table = query.table,
     );
     let mut values = vec![match_query.to_string().into()];

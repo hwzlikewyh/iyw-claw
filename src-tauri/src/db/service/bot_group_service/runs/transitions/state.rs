@@ -122,13 +122,20 @@ pub(super) async fn refresh_run_state<C: ConnectionTrait>(
         .filter(run_step::Column::RunId.eq(run_id))
         .all(conn)
         .await?;
-    let state = run_state(&steps);
     let row = run::Entity::find_by_id(run_id)
         .one(conn)
         .await?
         .ok_or_else(|| DbError::NotFound(format!("Bot group run {run_id}")))?;
+    let mut state = run_state(&steps);
+    let interrupted = row.round_plan.is_some()
+        && state == "completed"
+        && steps.iter().any(|step| step.status == "stopped");
     let now = Utc::now();
     let mut active = row.into_active_model();
+    if interrupted {
+        state = "stopped";
+        active.failure = Set(Some("BOT_ROUNDS_ROSTER_CHANGED".into()));
+    }
     active.state = Set(state.into());
     active.updated_at = Set(now);
     if matches!(state, "completed" | "failed" | "stopped") {

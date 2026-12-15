@@ -24,6 +24,7 @@ impl UserMemoryService {
         &self,
         request: RestoreMemoryAuthorityRequest,
     ) -> Result<MemoryReconciliationResult, AppCommandError> {
+        account_route!(self, restore_memory_authority(request));
         let (_guard, _file) = self.acquire_reconciliation_locks().await?;
         let preview = self.reconciliation_locked().await?;
         if preview.mode != "restore_required" || preview.revision != request.expected_revision {

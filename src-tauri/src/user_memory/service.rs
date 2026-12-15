@@ -31,6 +31,7 @@ pub(super) const POLICY_KEY: &str = "user_memory.settings";
 
 #[derive(Clone)]
 pub struct UserMemoryService {
+    pub(super) account: Arc<super::account::Runtime>,
     pub(super) db: DatabaseConnection,
     pub(super) root: Result<ResolvedUserMemoryRoot, UserMemoryPathError>,
     pub(super) io_lock: Arc<tokio::sync::Mutex<()>>,
@@ -78,6 +79,7 @@ impl UserMemoryService {
         root: Result<ResolvedUserMemoryRoot, UserMemoryPathError>,
     ) -> Self {
         Self {
+            account: Default::default(),
             db,
             root,
             io_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -169,8 +171,10 @@ impl UserMemoryService {
     }
 
     pub async fn snapshot(&self) -> Result<UserMemorySettingsSnapshot, AppCommandError> {
+        account_route!(self, snapshot());
         let (_guard, _file_guard) = self.acquire_locks().await?;
         let policy = self.load_policy().await?;
+        self.require_current_root()?;
         self.snapshot_locked(&policy)
     }
 
@@ -189,6 +193,7 @@ impl UserMemoryService {
         &self,
         ids: &[UserMemoryDocumentId],
     ) -> Result<super::UserMemoryDocumentsReadResult, AppCommandError> {
+        account_route!(self, read_documents_for_agent(ids));
         if ids.is_empty() || ids.len() > UserMemoryDocumentId::ALL.len() {
             return Err(AppCommandError::invalid_input(
                 "At least one and at most three user memory documents are required",
@@ -249,11 +254,13 @@ impl UserMemoryService {
                 document.content.push_str(&item.content);
             }
         }
+        self.merge_account_documents(&mut documents);
         for document in &mut documents {
             document.revision = hash_parts(&[document.content.as_bytes()]);
         }
         let inactive_entry_ids =
             super::retention::inactive_document_entries(&snapshot, learning.as_ref());
+        self.require_current_root()?;
         Ok(super::UserMemoryDocumentsReadResult {
             documents,
             revision: snapshot.revision,
@@ -265,6 +272,7 @@ impl UserMemoryService {
         &self,
         request: UserMemoryUpdateRequest,
     ) -> Result<UserMemorySettingsSnapshot, AppCommandError> {
+        account_route!(self, update(request));
         let (_guard, _file_guard) = self.acquire_locks().await?;
         let mut policy = self.load_policy().await?;
         let previous_policy = policy.clone();
@@ -325,7 +333,9 @@ impl UserMemoryService {
     pub(super) async fn acquire_reconciliation_locks(
         &self,
     ) -> Result<(tokio::sync::OwnedMutexGuard<()>, File), AppCommandError> {
+        self.require_current_root()?;
         let io_guard = self.io_lock.clone().lock_owned().await;
+        self.require_current_root()?;
         let root = self.resolved_root()?.to_path_buf();
         let guards = tokio::task::spawn_blocking(move || {
             fs::acquire_file_lock(&root).map(|file_guard| (io_guard, file_guard))
@@ -335,6 +345,7 @@ impl UserMemoryService {
             AppCommandError::task_execution_failed("User memory lock task failed")
                 .with_detail(error.to_string())
         })??;
+        self.require_current_root()?;
         Ok(guards)
     }
 }

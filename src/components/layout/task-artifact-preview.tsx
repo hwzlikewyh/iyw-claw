@@ -24,6 +24,7 @@ import {
 } from "@/components/message/workspace-file-preview"
 import { useArtifactSystemFullscreen } from "@/components/layout/use-artifact-system-fullscreen"
 import type { TaskArtifactInfo } from "@/lib/api"
+import { artworkFormat } from "@/lib/binary-preview"
 import { findOwningFolder } from "@/lib/file-open-target"
 import { cn } from "@/lib/utils"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
@@ -222,7 +223,7 @@ function TaskArtifactFilePreview({
   const preview = useArtifactPreviewState(artifact, target)
   const folders = useAppWorkspaceStore((store) => store.folders)
   const htmlRootPath = findOwningFolder(artifact.path, folders)?.rootPath
-  if (artifactVisualKind(artifact) === "image") {
+  if (preview.status !== "binary" && artifactVisualKind(artifact) === "image") {
     return (
       <ArtifactImagePreview
         state={preview}
@@ -251,6 +252,8 @@ function useArtifactPreviewState(
   if (
     artifact.kind === "url" &&
     artifact.status === "available" &&
+    !artworkFormat(artifact.path) &&
+    !artworkFormat(artifact.displayName) &&
     artifactVisualKind(artifact) === "image"
   ) {
     return {

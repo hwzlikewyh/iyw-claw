@@ -36,6 +36,10 @@ impl UserMemoryService {
     }
 
     pub async fn run_memory_maintenance(&self) -> Result<(), AppCommandError> {
+        if self.account_target().is_err() {
+            return Ok(());
+        }
+        account_route!(self, run_memory_maintenance());
         let Ok(_guard) = self.maintenance.task.try_lock() else {
             return Ok(());
         };
@@ -57,6 +61,7 @@ impl UserMemoryService {
     pub async fn memory_maintenance_status(
         &self,
     ) -> Result<MemoryMaintenanceStatus, AppCommandError> {
+        account_route!(self, memory_maintenance_status());
         let busy = self.maintenance.task.try_lock().is_err();
         let checked = self
             .maintenance

@@ -24,6 +24,7 @@ impl WorkspaceSwitchGuard {
 impl Drop for WorkspaceSwitchGuard {
     fn drop(&mut self) {
         WORKSPACE_SWITCHING.store(false, Ordering::Release);
+        crate::user_memory::account_available();
     }
 }
 

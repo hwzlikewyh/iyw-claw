@@ -11,6 +11,7 @@ use crate::db::error::DbError;
 use crate::models::{AgentType, DbConversationSummary};
 
 mod listing;
+pub(crate) use listing::recent_memory_tasks;
 pub use listing::{list_page, ConversationCursor, ConversationPage, ConversationPageRequest};
 
 pub async fn create<C: ConnectionTrait>(

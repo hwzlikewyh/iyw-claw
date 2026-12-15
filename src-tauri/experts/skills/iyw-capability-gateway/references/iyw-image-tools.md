@@ -9,7 +9,12 @@
 显式选型时工具在生成前检查目录声明；默认模型由服务端路由，参数支持交由对应上游校验。
 型号名、描述里的“高清”或编辑布尔标志不能代替尺寸、蒙版和透明能力声明。
 
+## 拆层与 8K
 
+- 需要独立图层时，向 `split-layers` 或 `separate-layers` 传一张原图。新创作先完成构图，再用结果图拆层。保留图层顺序，检查背景、前景透明度和画布是否对齐。不要用 `n`、`count` 或 `batchSize` 指定图层数。只有实际取得目标格式的文件，才能报告已交付分层 PSD、AI 或 SVG。
+- 8K 任务先查目录，选择支持对应画幅的模型。明确像素时使用 `size`，命名档位按文档使用 `resolution` 或 `size`。回退候选保留原来的尺寸要求。每个批量任务独立设置。
+- 8K 和拆层结果按 `metadata.output_dimensions` 的顺序核对 `[宽, 高]`。值为 `null` 时尚未确认，不能声称已经达到 8K。保留 `partial` 的可用输出和任务编号，避免重复提交。
+- 分层预览会读取 PSD 的图层、AI 内嵌 PDF 的可选内容组或 SVG 的分组。AI 需在保存时勾选「创建 PDF 兼容文件」。复杂 PSD 效果在切换显隐后可能与原稿有差异。
 
 图片生成、编辑和处理优先通过 `generate_iyw_image` 使用平台能力或图片模型；工具契约覆盖任务时不要改用 fetch。仅 [电商视频](iyw-api-ecommerce-video.md) 和 [商品套图](iyw-api-product-kits.md) 明确记录的不匹配或未封装操作用 fetch 调原接口，不为绕过校验虚构参数。任务查询、历史、素材、收藏和其他业务仍走 `fetch_iyw_url`，见 [图片任务管理](iyw-api-image-admin.md)。只读本次 type 对应行和示例；核对来源或契约差异时再读 [图片接口证据](iyw-image-api-source.md)。
 
@@ -67,7 +72,7 @@
 | `free-imitation` | `commerce/fission` | 单图；`model:free`，`stats.width/height/strength` 非负 |
 | `outpaint` | `commerce/outpainting` | 单图；`top/right/bottom/left` 各为 0-1 |
 | `super-resolution` | `commerce/SuperResolution` | 单图；`upscale` 为 2 或 4 |
-| `split-layers` / `separate-layers` | `commerce/f_tools` / `g_tools_generate_image` | 前者 `model:extract_layers`；后者主机设置 `toolName:seperate_layers` |
+| `split-layers` / `separate-layers` | `commerce/f_tools` / `g_tools_generate_image` | 单张源图，主机分别设置 `model:extract_layers` 和 `toolName:seperate_layers` |
 | `enhance` | `commerce/EnhanceImage` | 单图；`enhanceType` 为 1/2，`model` 为已知整数 |
 | `extract-pattern` / `repeat-horizontal` | `commerce/g_tools_generate_image` | 单图；前者需 prompt，后者左右连续 |
 | `convert` | `commerce/convert` | 单图；`inputFormat/outputFormat`，现有支持 png/jpg/jpeg/webp/gif/bmp |

@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::super::{ImageRequest, PreparedImage};
+use super::super::{inspection, ImageRequest, PreparedImage};
 use crate::acp::builtin_mcp::iyw_image_models::{image_capabilities, image_dimensions};
 
 pub(in crate::acp::builtin_mcp::iyw_image) fn validate(
@@ -10,6 +10,9 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn validate(
 ) -> Result<(), rmcp::ErrorData> {
     let capabilities = image_capabilities(model);
     let operation = &capabilities[kind];
+    if inspection::eight_k_tier(&request.parameters) {
+        validate_eight_k(&operation["parameters"])?;
+    }
     for (key, value) in &request.parameters {
         if !value.is_null() && !matches!(key.as_str(), "model" | "prompt" | "mask") {
             validate_parameter(&operation["parameters"][key], key, value)?;
@@ -23,6 +26,28 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn validate(
             .is_some_and(|value| !value.is_null())
     {
         validate_parameter(&operation["parameters"]["mask"], "mask", &json!(true))?;
+    }
+    Ok(())
+}
+
+fn validate_eight_k(parameters: &Value) -> Result<(), rmcp::ErrorData> {
+    let size = &parameters["size"];
+    // 固定尺寸与自定义规则是并集；高分辨率固定档可超出自定义边界。
+    let fixed = size["sizes"].as_array();
+    if fixed.is_some_and(|sizes| {
+        sizes.iter().filter_map(Value::as_str).any(|value| {
+            value == "8K" || image_dimensions(value).is_some_and(inspection::meets_uhd_floor)
+        })
+    }) {
+        return Ok(());
+    }
+    let custom = &size["custom"];
+    let max_edge = custom["max_edge"].as_u64();
+    let max_pixels = custom["max_pixels"].as_u64();
+    if max_edge.is_some_and(|edge| edge < inspection::UHD_8K_WIDTH)
+        || max_pixels.is_some_and(|pixels| pixels < inspection::UHD_8K_PIXELS)
+    {
+        return Err(reject("resolution"));
     }
     Ok(())
 }

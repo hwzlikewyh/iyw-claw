@@ -47,3 +47,16 @@ pub(super) fn worth_extracting(input: &str) -> bool {
         .iter()
         .any(|marker| lowered.contains(marker))
 }
+
+pub(super) fn eligible_input(request: &super::MemoryHarvestRequest, enabled: bool) -> Option<&str> {
+    if enabled
+        && matches!(
+            request.stop_reason.as_deref(),
+            Some("end_turn" | "recovered_user_input")
+        )
+    {
+        request.user_input_ref.as_deref()
+    } else {
+        None
+    }
+}

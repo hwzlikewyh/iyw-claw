@@ -12,6 +12,10 @@ pub(crate) fn record(id: Option<i32>, revision: u64) {
 }
 
 pub(crate) fn needs_reconnect(id: Option<i32>, revision: u64) -> bool {
-    id.and_then(|id| APPLIED.lock().ok()?.get(&id).copied())
+    id.and_then(applied_revision)
         .is_some_and(|applied| applied != revision)
+}
+
+pub(crate) fn applied_revision(id: i32) -> Option<u64> {
+    APPLIED.lock().ok()?.get(&id).copied()
 }

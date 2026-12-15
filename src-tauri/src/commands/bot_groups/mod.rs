@@ -19,8 +19,8 @@ use crate::db::AppDatabase;
 use crate::models::AgentType;
 
 pub use bot_group_service::{
-    BotCapabilityCeiling, BotGroupInfo, BotGroupMessageInfo, BotGroupReplyMode, BotGroupRunInfo,
-    BotGroupTopicInfo, BotProfileInfo,
+    BotCapabilityCeiling, BotDeleteTarget, BotGroupInfo, BotGroupMessageInfo, BotGroupReplyMode,
+    BotGroupRunInfo, BotGroupTopicInfo, BotProfileInfo,
 };
 pub(crate) use runtime::start_targeted;
 pub use runtime::{
@@ -100,6 +100,8 @@ pub struct BotGroupTopicInput {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BotGroupRunStartInput {
+    pub rounds: Option<usize>,
+    pub replay_from: Option<i32>,
     #[serde(default)]
     pub conversation_id: Option<i32>,
     #[serde(default)]
@@ -261,4 +263,22 @@ pub async fn list_bot_group_messages_core(
     bot_group_service::list_messages(&db.conn, topic_id)
         .await
         .map_err(AppCommandError::from)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BotDeleteInput {
+    pub target: BotDeleteTarget,
+    pub expected_name: String,
+}
+
+pub async fn delete_bot_group_item_core(
+    db: &AppDatabase,
+    input: BotDeleteInput,
+) -> Result<usize, AppCommandError> {
+    let paused =
+        bot_group_service::delete_bot_item(&db.conn, input.target, &input.expected_name).await?;
+    let count = paused.len();
+    runtime::items_deleted(paused);
+    Ok(count)
 }

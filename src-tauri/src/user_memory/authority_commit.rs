@@ -11,6 +11,8 @@ pub(super) struct AuthorityPurge {
     pub tombstones: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harvest_cutoff: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub harvest_scope: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_harvest: Vec<super::MemoryHarvestRequest>,
 }
@@ -92,8 +94,8 @@ pub(super) async fn apply_purge(
     }
     if let Some(cutoff) = purge.harvest_cutoff {
         sql::execute(txn,
-            "UPDATE memory_harvest_outbox SET state='noop', noop_reason='memory_cleared', user_input_ref=NULL, assistant_input_ref=NULL, tool_outcome_ref=NULL, candidate_ids=NULL, experience_ids=NULL, failure_kind=NULL, failure_detail=NULL, next_attempt_at=NULL, updated_at=? WHERE id<=?",
-            vec![chrono::Utc::now().to_rfc3339().into(), cutoff.into()]).await?;
+            owned_harvest!("UPDATE memory_harvest_outbox SET state='noop', noop_reason='memory_cleared', user_input_ref=NULL, assistant_input_ref=NULL, tool_outcome_ref=NULL, candidate_ids=NULL, experience_ids=NULL, failure_kind=NULL, failure_detail=NULL, next_attempt_at=NULL, updated_at=? WHERE id<=? AND",""),
+            vec![chrono::Utc::now().to_rfc3339().into(), cutoff.into(),purge.harvest_scope.clone().into()]).await?;
     }
     for request in &purge.pending_harvest {
         sql::execute(txn,

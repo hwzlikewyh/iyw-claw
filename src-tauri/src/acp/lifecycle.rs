@@ -567,7 +567,8 @@ pub(crate) async fn handle_event(
             if let Some(harvest) = harvest_service {
                 let capture = {
                     let mut snap = state_arc.write().await;
-                    snap.last_completed_turn_harvest.take()
+                    let current = snap.user_memory_context.owns_active_login();
+                    snap.last_completed_turn_harvest.take().filter(|_| current)
                 };
                 if let Some(capture) = capture {
                     let state = state_arc.read().await;

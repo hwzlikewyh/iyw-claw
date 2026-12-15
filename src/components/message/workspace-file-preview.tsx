@@ -3,7 +3,6 @@
 import { AlertCircle, FileCode2, Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useState } from "react"
-import dynamic from "next/dynamic"
 import { DiagramOrHtmlPreview } from "@/components/ai-elements/diagram-or-html-preview"
 import { isPlantUmlFile } from "@/lib/language-detect"
 import { HtmlPreview } from "@/components/files/html-preview"
@@ -12,32 +11,31 @@ import { EditableImagePreview } from "@/components/ui/editable-image-preview"
 import { DocumentMarkdownPreview } from "@/components/files/document-markdown-preview"
 import { joinRootRel } from "@/lib/file-open-target"
 import type { BinaryPreviewKind } from "@/lib/binary-preview"
-import { BinaryFilePreview } from "@/components/files/binary-file-preview"
+import {
+  BinaryFilePreview,
+  BinaryRenderer,
+} from "@/components/files/binary-file-preview"
 import { MediaPreview } from "@/components/files/media-preview"
 import { CsvPreview } from "@/components/files/csv-preview"
-
-const PdfPreview = dynamic(
-  () => import("@/components/files/pdf-preview").then((mod) => mod.PdfPreview),
-  { ssr: false }
-)
-const ModelPreview = dynamic(
-  () =>
-    import("@/components/files/model-preview").then((mod) => mod.ModelPreview),
-  { ssr: false }
-)
 
 export type PreviewState =
   | { status: "idle" }
   | { status: "loading"; path: string }
   | { status: "text"; path: string; content: string; truncated: boolean }
-  | { status: "csv"; path: string; content: string; truncated: boolean; delimiter: "," | "\t" }
+  | {
+      status: "csv"
+      path: string
+      content: string
+      truncated: boolean
+      delimiter: "," | "\t"
+    }
   | { status: "image"; path: string; content: string }
   | { status: "office"; path: string }
   | { status: "markdown"; path: string; content: string; truncated: boolean }
   | { status: "html"; path: string; content: string; truncated: boolean }
   | { status: "html-too-large"; path: string; maxMegabytes: number }
   | { status: "pdf"; path: string; src: string }
-  | { status: "binary"; path: string; kind: BinaryPreviewKind }
+  | { status: "binary"; path: string; kind: BinaryPreviewKind; src?: string }
   | { status: "model"; path: string; src: string }
   | { status: "url"; path: string; src: string }
   | {
@@ -152,31 +150,28 @@ export function WorkspaceFilePreview({
   if (state.status === "office") {
     return <OfficePreview rootPath={rootPath} relPath={state.path} />
   }
-  if (state.status === "binary")
-    return (
+  if (
+    state.status === "pdf" ||
+    state.status === "model" ||
+    state.status === "binary"
+  ) {
+    const kind = state.status === "binary" ? state.kind : state.status
+    return state.src ? (
+      <BinaryRenderer
+        key={state.src}
+        kind={kind}
+        src={state.src}
+        title={displayName || fileName(state.path)}
+      />
+    ) : (
       <BinaryFilePreview
         key={state.path}
         rootPath={htmlRootPath ?? rootPath}
         path={joinRootRel(rootPath, state.path)}
-        kind={state.kind}
+        kind={kind}
       />
     )
-  if (state.status === "pdf")
-    return (
-      <PdfPreview
-        key={state.src}
-        src={state.src}
-        title={fileName(state.path)}
-      />
-    )
-  if (state.status === "model")
-    return (
-      <ModelPreview
-        key={state.src}
-        src={state.src}
-        title={fileName(state.path)}
-      />
-    )
+  }
   if (state.status === "url") {
     return <RemoteUrlPreview path={state.path} src={state.src} />
   }

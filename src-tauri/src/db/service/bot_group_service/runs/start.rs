@@ -7,32 +7,13 @@ use sea_orm::{
 use crate::db::entities::bot_group::{group, message, run, run_request, run_step, topic};
 use crate::db::error::DbError;
 
-use super::super::audience;
 use super::super::topics::message_info;
 use super::super::{BotGroupMessageInfo, BotGroupRunInfo};
 use super::member_session::ensure_member_session;
-use super::validate_content;
 
-pub struct StartRunInput {
-    pub scheduled_bot: Option<(i32, i32)>,
-    pub conversation_id: Option<i32>,
-    pub expected_recipients: Vec<i32>,
-    pub request_json: String,
-    pub topic_id: i32,
-    pub content: String,
-    pub client_message_id: String,
-}
-
-struct PreparedRun {
-    scheduled_bot: Option<(i32, i32)>,
-    conversation_id: Option<i32>,
-    expected_recipients: Vec<i32>,
-    request_json: String,
-    topic_id: i32,
-    content: String,
-    client_message_id: String,
-    bot_ids: Vec<i32>,
-}
+mod prepare;
+pub use prepare::StartRunInput;
+use prepare::{prepare_dispatch, prepare_run, PreparedRun};
 
 struct RunTopicContext {
     topic: topic::Model,
@@ -46,6 +27,10 @@ pub async fn start_run(
     let mut input = prepare_run(input)?;
     let txn = crate::db::begin_sqlite_write(conn).await?;
     let context = load_topic_context(&txn, &input).await?;
+    let replay = input.replay_from.is_some();
+    if replay {
+        prepare_dispatch(&txn, &context, &mut input).await?;
+    }
     if let Some(existing) = message::Entity::find()
         .filter(message::Column::ClientMessageId.eq(input.client_message_id.clone()))
         .one(&txn)
@@ -60,12 +45,9 @@ pub async fn start_run(
         return replay_existing(conn, existing).await;
     }
     ensure_topic_idle(&txn, context.topic.id).await?;
-    input.bot_ids = match input.scheduled_bot {
-        // ensure_member_session 在同一事务里校验成员关系与启用状态。
-        Some((_, id)) => vec![id],
-        None => audience::for_user(&txn, &context.group, &input.content).await?,
-    };
-    validate_recipients(&input)?;
+    if !replay {
+        prepare_dispatch(&txn, &context, &mut input).await?;
+    }
     let now = Utc::now();
     super::super::groups::conversation::touch_parent(&txn, &context.group).await?;
     let (created_run, user_message) = create_run_rows(&txn, &input, &context, now).await?;
@@ -81,35 +63,6 @@ pub async fn start_run(
     txn.commit().await?;
     let result_run = super::read::get_run(conn, created_run.id).await?;
     Ok((result_run, message_info(user_message, None)))
-}
-
-fn prepare_run(input: StartRunInput) -> Result<PreparedRun, DbError> {
-    Ok(PreparedRun {
-        scheduled_bot: input.scheduled_bot,
-        conversation_id: input.conversation_id,
-        expected_recipients: input.expected_recipients,
-        request_json: input.request_json,
-        topic_id: input.topic_id,
-        content: validate_content(input.content)?,
-        client_message_id: validate_client_id(input.client_message_id)?,
-        bot_ids: Vec::new(),
-    })
-}
-
-// 普通对话仅提交本轮收件人的设置。名单变化或解析结果不一致时整轮拒绝，避免误投。
-fn validate_recipients(input: &PreparedRun) -> Result<(), DbError> {
-    if input.conversation_id.is_none() {
-        return Ok(());
-    }
-    let expected = &input.expected_recipients;
-    if expected.len() != input.bot_ids.len()
-        || input.bot_ids.iter().any(|id| !expected.contains(id))
-    {
-        return Err(DbError::Validation(
-            "Bot 收件人已变化，请重新核对提及的成员".into(),
-        ));
-    }
-    Ok(())
 }
 
 async fn load_topic_context<C: ConnectionTrait>(
@@ -154,7 +107,13 @@ async fn create_run_rows<C: ConnectionTrait>(
     now: chrono::DateTime<Utc>,
 ) -> Result<(run::Model, message::Model), DbError> {
     let user_message = insert_user_message(conn, input, context.topic.id, now).await?;
-    let created_run = insert_run(conn, context.topic.id, user_message.id, now).await?;
+    let round_plan = input
+        .round_plan
+        .as_ref()
+        .map(super::RoundPlan::save)
+        .transpose()?;
+    let created_run =
+        insert_run(conn, (context.topic.id, user_message.id), (round_plan, now)).await?;
     let user_message = attach_message_to_run(conn, user_message, created_run.id).await?;
     create_initial_steps(conn, input, context, &created_run, now).await?;
     update_topic_activity(conn, context.topic.clone(), now).await?;
@@ -184,14 +143,14 @@ async fn insert_user_message<C: ConnectionTrait>(
 
 async fn insert_run<C: ConnectionTrait>(
     conn: &C,
-    topic_id: i32,
-    root_message_id: i32,
-    now: chrono::DateTime<Utc>,
+    (topic_id, root_message_id): (i32, i32),
+    (round_plan, now): (Option<String>, chrono::DateTime<Utc>),
 ) -> Result<run::Model, DbError> {
     Ok(run::ActiveModel {
         id: NotSet,
         topic_id: Set(topic_id),
         root_message_id: Set(root_message_id),
+        round_plan: Set(round_plan),
         state: Set("running".into()),
         created_at: Set(now),
         updated_at: Set(now),
@@ -279,12 +238,4 @@ async fn insert_step<C: ConnectionTrait>(
     }
     .insert(conn)
     .await?)
-}
-
-fn validate_client_id(value: String) -> Result<String, DbError> {
-    let value = value.trim().to_string();
-    if value.is_empty() || value.chars().count() > 160 {
-        return Err(DbError::Validation("Invalid Bot group message id".into()));
-    }
-    Ok(value)
 }
