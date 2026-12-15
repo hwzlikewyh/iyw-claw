@@ -1,4 +1,5 @@
 import { Box } from "lucide-react"
+import { useTranslations } from "next-intl"
 import { ModelIcon } from "@/components/chat/model-icon"
 import type { GatewayModel } from "@/lib/gateway-model-parser"
 import { findUsageModel } from "@/lib/session-usage-display"
@@ -8,11 +9,21 @@ import {
   modelDisplayName,
 } from "@/lib/model-config-groups"
 
+function publishedName(id?: string, label?: string) {
+  const name = label?.trim()
+  if (!id || !name) return null
+  const normalize = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/^iyw-claw\//, "")
+  return normalize(id) === normalize(name) ? null : name
+}
+
 function findModelAlias(
   models: GatewayModel[],
   value: string,
-  promptModel?: string | null,
-  billedNames?: string[]
+  { promptModel, billedNames }: Pick<LabelProps, "promptModel" | "billedNames">
 ) {
   const terms = value.toLowerCase().match(/[a-z0-9]+/g) ?? []
   if (terms.length < 2) return null
@@ -32,19 +43,18 @@ function findModelAlias(
   return findUsageModel(matches, promptModel ?? null)
 }
 
-export function TurnModelLabel({
-  model,
-  options,
-  gatewayModels,
-  promptModel,
-  billedNames,
-}: {
+interface LabelProps {
   model: string
   options?: SessionConfigOptionInfo[]
   gatewayModels?: GatewayModel[]
   promptModel?: string | null
   billedNames?: string[]
-}) {
+}
+
+export function TurnModelLabel(props: LabelProps) {
+  const t = useTranslations("ChatChannelSettings.runtime")
+  const { options, gatewayModels = [] } = props
+  const model = props.model.trim().replace(/^iyw-claw\//i, "")
   const config = options?.find(isModelConfigOption)
   const choices = config
     ? [
@@ -52,30 +62,32 @@ export function TurnModelLabel({
         ...config.kind.groups.flatMap((group) => group.options),
       ]
     : []
+  const resolvedName = modelDisplayName(options, model)
   const selected =
     choices.find((option) => option.value === model || option.name === model) ??
     [...choices]
       .sort((a, b) => b.value.length - a.value.length)
-      .find((option) => model.startsWith(option.value + "-"))
-  const catalog = gatewayModels ?? []
+      .find((option) => model.startsWith(option.value + "-")) ??
+    choices.find((option) => option.name === resolvedName)
   const catalogModel =
-    findUsageModel(catalog, model.trim()) ??
-    findModelAlias(catalog, model, promptModel, billedNames)
-  const selectedName = selected?.name.trim()
+    findUsageModel(gatewayModels, model) ??
+    gatewayModels.find((item) => item.name === model) ??
+    findModelAlias(gatewayModels, model, props)
+  // 多个版本共用上游简称时保留系列名，不把当前选择或原始 ID 当成回复名称。
   const displayName =
-    (selectedName && selectedName !== selected?.value ? selectedName : null) ||
-    catalogModel?.name ||
-    modelDisplayName(options, model)
+    publishedName(catalogModel?.id, catalogModel?.name) ??
+    publishedName(selected?.value, selected?.name) ??
+    (model.toLowerCase() === "deepseek-flash"
+      ? "DeepSeek Flash"
+      : t("unknownModel"))
+  const iconUrl = catalogModel?.iconUrl || selected?.iconUrl
   return (
     <span
       className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 px-1"
       translate="no"
     >
-      {selected?.iconUrl || catalogModel?.iconUrl ? (
-        <ModelIcon
-          src={selected?.iconUrl || catalogModel?.iconUrl || ""}
-          className="size-3.5"
-        />
+      {iconUrl ? (
+        <ModelIcon src={iconUrl} className="size-3.5" />
       ) : (
         <Box aria-hidden="true" className="size-3.5 shrink-0" />
       )}
