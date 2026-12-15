@@ -4263,6 +4263,7 @@
           "requestTooLarge": "本次消息或附件过大，请减少内容、缩小附件或分批发送。",
           "contentRejected": "模型服务因内容限制拒绝了本次请求，请调整输入或附件后重试。",
           "modelOverloaded": "模型当前繁忙，请稍后重试或更换模型。",
+          "sessionBindingUnavailable": "当前会话绑定的模型通道暂时不可用。请稍后重试，或新建会话继续。",
           "sessionUnavailable": "当前会话已失效或无法恢复，请重新打开会话；仍失败时请新建会话。",
           "toolProtocolError": "模型返回的工具调用格式不兼容，请重试，或更换支持工具调用的模型。",
           "outputLimitReached": "本轮回复已达到长度上限，可以继续生成，或将任务拆成多次完成。",
@@ -4383,6 +4384,7 @@
               "timeout": "原助理模型网关发往云端的请求已超时。"
             }
           },
+          "checkingPoints": "正在自动重新查询点数余额，无需重复发送消息。",
           "reconnectWait": "第 {attempt}/{max} 次重连",
           "retryIn": "{seconds} 秒后重试",
           "reconnectNow": "正在第 {attempt}/{max} 次重连…",

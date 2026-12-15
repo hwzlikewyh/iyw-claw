@@ -48,6 +48,7 @@ function useTranscriptMessages(detail: ConversationDetail | null) {
           requestTooLarge: errors("requestTooLarge"),
           contentRejected: errors("contentRejected"),
           modelOverloaded: errors("modelOverloaded"),
+          sessionBindingUnavailable: errors("sessionBindingUnavailable"),
           sessionUnavailable: errors("sessionUnavailable"),
           toolProtocolError: errors("toolProtocolError"),
           outputLimitReached: errors("outputLimitReached"),
