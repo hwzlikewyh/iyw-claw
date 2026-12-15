@@ -41,6 +41,7 @@ impl UserMemoryService {
         request: UserMemoryRecallRequest,
         scope: UserMemoryRecallScope,
     ) -> Result<UserMemoryRecallResult, AppCommandError> {
+        account_route!(self, recall(request, scope));
         self.recall_with_mode(request, scope, false).await
     }
 
@@ -49,6 +50,7 @@ impl UserMemoryService {
         request: UserMemoryRecallRequest,
         scope: UserMemoryRecallScope,
     ) -> Result<UserMemoryRecallResult, AppCommandError> {
+        account_route!(self, recall_prefetch(request, scope));
         self.recall_with_mode(request, scope, true).await
     }
 
@@ -76,23 +78,27 @@ impl UserMemoryService {
         } else {
             COLD_RECALL_TIMEOUT
         };
-        match tokio::time::timeout(timeout, self.recall_normalized(attempt, !prefetch)).await {
-            // 自动注入只消费本地结果；完整语义检索由显式记忆调用按需执行。
-            Ok(Ok(result)) if prefetch => Ok(result),
-            Ok(Ok(result)) => Ok(self
-                .augment_semantic_recall(result, (semantic_scope, limit, false))
-                .await),
-            Ok(Err(error)) => Err(error),
-            Err(_) => {
-                tracing::info!(
-                    query_chars,
-                    timeout_ms = timeout.as_millis(),
-                    "[memory-recall] local recall timed out; abstaining"
-                );
-                RecallShadow::new(started_at).log("timeout", &[], "recall_timeout");
-                Ok(empty_result(timeout_query, "timeout", "recall_timeout"))
-            }
-        }
+        let result =
+            match tokio::time::timeout(timeout, self.recall_normalized(attempt, !prefetch)).await {
+                // 自动注入只消费本地结果；完整语义检索由显式记忆调用按需执行。
+                Ok(Ok(result)) if prefetch => Ok(result),
+                Ok(Ok(result)) => Ok(self
+                    .augment_semantic_recall(result, (semantic_scope, limit, false))
+                    .await),
+                Ok(Err(error)) => Err(error),
+                Err(_) => {
+                    tracing::info!(
+                        query_chars,
+                        timeout_ms = timeout.as_millis(),
+                        "[memory-recall] local recall timed out; abstaining"
+                    );
+                    RecallShadow::new(started_at).log("timeout", &[], "recall_timeout");
+                    Ok(empty_result(timeout_query, "timeout", "recall_timeout"))
+                }
+            }?;
+        let merged = self.with_account_hits(result, limit, prefetch).await;
+        self.require_current_root()?;
+        Ok(merged)
     }
 
     async fn recall_normalized(

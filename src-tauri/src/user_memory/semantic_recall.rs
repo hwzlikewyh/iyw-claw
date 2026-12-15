@@ -126,8 +126,9 @@ impl UserMemoryService {
         }
         let identity = super::semantic_cloud_index::index_identity(&gateway, &config);
         let vector = self
-            .cloud_query_vector(gateway, config.embedding_model, query)
+            .cloud_query_vector(gateway, config.embedding_model.clone(), query.clone())
             .await?;
+        self.cache_account_vector(&query, config.embedding_model, &vector.values);
         let model_identity = identity;
         let identity = super::semantic_cloud_index::space_identity(&model_identity, &vector.space);
         self.query_cloud_index(super::semantic_cloud_index::CloudSearch {

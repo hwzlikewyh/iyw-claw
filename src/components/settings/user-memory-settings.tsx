@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { MemoryFeedbackContext } from "./user-memory-evidence"
 import { UserMemoryClearDialog } from "./user-memory-clear-dialog"
+import { CloudMemoryProvider, CloudSummary } from "./user-memory-cloud"
 import { RecentWork } from "./user-memory-recent-work"
 import { Brain, Loader2, RefreshCw, Save } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -187,6 +188,7 @@ function LoadedMemorySettings({ state, health }: LoadedProps) {
         description={t("description")}
         action={<HeaderActions state={state} health={health} />}
       />
+      <CloudSummary />
       {!health.healthy && (
         <ErrorNotice message={health.detail ?? t("status.unavailable")} />
       )}
@@ -266,11 +268,22 @@ function LoadedMemorySettings({ state, health }: LoadedProps) {
 }
 
 export function UserMemorySettings() {
+  return (
+    <CloudMemoryProvider>
+      <AccountSettings />
+    </CloudMemoryProvider>
+  )
+}
+
+function AccountSettings() {
   const state = useUserMemorySettingsState()
   if (state.loading) return <LoadingMemorySettings />
   if (!state.settings || !state.draft) {
     return (
-      <UnavailableMemorySettings error={state.error} reload={state.reload} />
+      <>
+        <CloudSummary />
+        <UnavailableMemorySettings error={state.error} reload={state.reload} />
+      </>
     )
   }
   const loaded = { ...state, settings: state.settings, draft: state.draft }

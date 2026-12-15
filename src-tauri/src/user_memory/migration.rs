@@ -31,6 +31,7 @@ impl UserMemoryService {
         &self,
         sources: Vec<UserMemoryMigrationSource>,
     ) -> Result<UserMemoryMigrationReport, AppCommandError> {
+        account_route!(self, migrate_legacy_documents(sources));
         let outcome = self.migrate_legacy_documents_inner(sources).await;
         let blocked = match &outcome {
             Ok(report) => retryable_documents(&report.receipt),

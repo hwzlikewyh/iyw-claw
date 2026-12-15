@@ -22,6 +22,7 @@ JOIN memory_harvest_outbox h ON h.conversation_id=CAST(p.conversation_id AS TEXT
 WHERE dest.id=? AND c.id!=dest.id AND dest.kind='regular' AND dest.deleted_at IS NULL
 AND c.kind='regular' AND c.parent_id IS NULL AND dest.parent_id IS NULL AND c.deleted_at IS NULL
 AND c.status!='cancelled' AND p.workspace_key=? AND p.occurred_at>=? AND p.intent!=''
+AND COALESCE((SELECT value FROM app_metadata WHERE key='account-memory.owner.' || c.id),'')=?
 AND COALESCE(h.noop_reason,'') NOT IN ('memory_cleared','memory learning is disabled','isolated conversation') AND p.status!='input_only'
 AND NOT EXISTS (SELECT 1 FROM automation_run a WHERE a.conversation_id IN (c.id,dest.id))
 AND NOT EXISTS (SELECT 1 FROM session_task_projection n WHERE n.conversation_id=c.id AND n.turn_generation>p.turn_generation)
@@ -112,6 +113,7 @@ impl UserMemoryService {
         key: &str,
         query: &str,
     ) -> Result<Option<String>, AppCommandError> {
+        account_route!(self, resume_workspace_task(id, key, query));
         if key.is_empty() || !resume_intent(query) {
             return Ok(None);
         }
@@ -130,7 +132,13 @@ impl UserMemoryService {
         let rows = query_all(
             &self.db,
             RECENT,
-            [id.into(), key.into(), since.into(), MAX_TASKS.into()],
+            [
+                id.into(),
+                key.into(),
+                since.into(),
+                self.account_scope()?.into(),
+                MAX_TASKS.into(),
+            ],
         )
         .await?;
         let mut tasks = Vec::new();

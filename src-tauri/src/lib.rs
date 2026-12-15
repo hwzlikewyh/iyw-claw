@@ -1824,6 +1824,7 @@ mod tauri_app {
                 user_memory_commands::append_user_memory_direct,
                 user_memory_commands::correct_user_memory,
                 user_memory_commands::get_user_memory_settings,
+                crate::commands::user_memory_entries::account_memory,
                 crate::commands::user_memory_entries::list_user_memory_entries,
                 crate::commands::user_memory_entries::set_user_memory_entry_status,
                 crate::commands::user_memory_entries::preview_memory_governance,

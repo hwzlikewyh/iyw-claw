@@ -26,6 +26,7 @@ impl UserMemoryService {
         agent_type: AgentType,
         origin: UserMemoryOrigin,
     ) -> Result<UserMemoryContextSnapshot, AppCommandError> {
+        account_route!(self, launch_context_for(agent_type, origin));
         if origin == UserMemoryOrigin::Probe {
             return Ok(UserMemoryContextSnapshot::pending(origin));
         }

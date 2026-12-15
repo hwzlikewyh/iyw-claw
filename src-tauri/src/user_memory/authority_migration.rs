@@ -39,6 +39,7 @@ impl UserMemoryService {
     }
 
     pub async fn prepare_memory_authority(&self) -> Result<MemoryAuthorityStatus, AppCommandError> {
+        account_route!(self, prepare_memory_authority());
         let (_guard, _file) = self.acquire_locks().await?;
         self.recover_pending_transaction().await?;
         if self.active_authority().is_some() {
@@ -92,6 +93,7 @@ impl UserMemoryService {
         &self,
         request: ActivateMemoryAuthorityRequest,
     ) -> Result<MemoryAuthorityStatus, AppCommandError> {
+        account_route!(self, activate_memory_authority(request));
         let (_guard, _file) = self.acquire_locks().await?;
         let mut snapshot = self
             .authority_snapshot()
@@ -170,6 +172,7 @@ impl UserMemoryService {
     }
 
     pub async fn memory_authority_status(&self) -> Result<MemoryAuthorityStatus, AppCommandError> {
+        account_route!(self, memory_authority_status());
         let (_guard, _file) = self.acquire_locks().await?;
         self.authority_status_locked().await
     }

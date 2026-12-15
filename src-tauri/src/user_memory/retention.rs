@@ -47,6 +47,7 @@ impl UserMemoryService {
         request: RetireMemoryRequest,
         scope: UserMemoryRecallScope,
     ) -> Result<RetireMemoryResult, AppCommandError> {
+        account_route!(self, retire_memory(request, scope));
         let (_guard, _file_guard) = self.acquire_locks().await?;
         let now = Utc::now();
         let retention = prepare_retention(&request, now)?;

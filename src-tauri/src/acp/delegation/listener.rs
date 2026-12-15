@@ -126,6 +126,7 @@ pub trait UserProfileAccess: Send + Sync {
 /// connection teardown.
 #[derive(Debug, Clone)]
 pub struct TokenEntry {
+    pub memory_login_epoch: u64,
     pub parent_connection_id: String,
     pub working_dir: PathBuf,
     /// Normalized host-derived workspace identity for read scope. The model
@@ -539,6 +540,13 @@ fn bounded_companion_tools(tools: Vec<String>) -> Vec<String> {
 
 fn effective_token_entry(registered: &RegisteredToken) -> TokenEntry {
     let mut entry = registered.entry.clone();
+    if entry.memory_login_epoch != crate::user_memory::login_epoch() {
+        entry.memory_recall_enabled = false;
+        entry.memory_proposal_enabled = false;
+        entry.memory_management_enabled = false;
+        entry.memory_write_enabled = false;
+        entry.memory_documents_read_enabled = false;
+    }
     match &*registered.ready.borrow() {
         CompanionReadyState::NotRequired => {}
         CompanionReadyState::Ready(report) => {

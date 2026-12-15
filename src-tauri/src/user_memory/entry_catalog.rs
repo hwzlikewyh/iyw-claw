@@ -33,6 +33,9 @@ pub struct UserMemoryEntry {
     pub scope_type: String,
     pub scope_key: String,
     pub generated: bool,
+    pub cloud_key: Option<String>,
+    pub cloud_only: bool,
+    pub cloud_withdrawn: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,6 +62,7 @@ impl UserMemoryService {
         &self,
         request: UserMemoryEntryListRequest,
     ) -> Result<UserMemoryEntryPage, AppCommandError> {
+        account_route!(self, list_memory_entries(request));
         if request.query.chars().count() > super::USER_MEMORY_MAX_RECALL_QUERY_CHARS {
             return Err(AppCommandError::invalid_input(
                 "Memory entry query is too long",
@@ -77,6 +81,10 @@ impl UserMemoryService {
         }
         let snapshot = management_snapshot(&settings, &learning);
         let mut entries = matching_entries(snapshot, &request);
+        if policy.enabled && document.enabled {
+            self.merge_account_entries(&mut entries, request.document, &request.query);
+        }
+        self.require_current_root()?;
         let total = entries.len();
         entries = entries
             .into_iter()
@@ -96,6 +104,7 @@ impl UserMemoryService {
         &self,
         request: UserMemoryEntryStatusRequest,
     ) -> Result<(), AppCommandError> {
+        account_route!(self, set_memory_entry_status(request));
         let (_guard, _file_guard) = self.acquire_locks().await?;
         let policy = self.load_policy().await?;
         ensure_manual_document_write_allowed(&policy, request.document)?;
@@ -182,7 +191,7 @@ pub(super) fn management_snapshot(
     snapshot
 }
 
-fn matching_entries(
+pub(super) fn matching_entries(
     snapshot: IndexSnapshot,
     request: &UserMemoryEntryListRequest,
 ) -> Vec<UserMemoryEntry> {
@@ -228,6 +237,9 @@ fn matching_entries(
                 scope_type: item.scope_type,
                 scope_key: item.scope_key,
                 generated,
+                cloud_key: None,
+                cloud_only: false,
+                cloud_withdrawn: false,
             })
         })
         .collect()

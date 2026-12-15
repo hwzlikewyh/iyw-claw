@@ -1,3 +1,22 @@
+// 首个已认证账号绑定原有本地目录。其他账号的操作在各自的服务实例内执行。
+macro_rules! account_route {
+    ($service:expr, $method:ident($($arg:expr),* $(,)?)) => {
+        if let Some(active) = $service.account_target()? {
+            return Box::pin(active.$method($($arg),*)).await;
+        }
+    };
+}
+
+// 只有本机未绑定的旧会话使用空归属。后台任务筛选要在 LIMIT 之前生效。
+macro_rules! owned_harvest {
+    ($prefix:literal, $suffix:literal) => {
+        concat!($prefix, " COALESCE((SELECT value FROM app_metadata WHERE key='account-memory.owner.' || memory_harvest_outbox.conversation_id),'')=? ", $suffix)
+    };
+}
+
+mod account;
+pub(crate) use account::{account_available, account_changed, login_epoch};
+pub use account::{AccountMemoryAction, AccountMemoryStatus};
 mod append;
 mod authority;
 mod authority_backup;

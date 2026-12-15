@@ -50,6 +50,7 @@ pub(super) async fn collect(
         purge: AuthorityPurge {
             record_ids: ids.into_iter().collect(),
             tombstones,
+            harvest_scope: service.account_scope()?,
             harvest_cutoff: Some(sql::field(&cutoff[0], "cutoff")?),
             pending_harvest: super::harvest_pending::pending_for_clear(service.resolved_root()?)?,
         },

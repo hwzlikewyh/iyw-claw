@@ -7363,7 +7363,37 @@
     }
   },
   "UserMemorySettings": {
+    "cloud": {
+      "protected": "Signed out. Account memory is hidden.",
+      "locked": "Sign in and verify your identity to view memories for this account.",
+      "excluded": "{count} entries are local only, inactive, or ineligible for sync.",
+      "title": "Account memory",
+      "ready": "{count} synced",
+      "connecting": "Connecting",
+      "signed_out": "Signed out · Local only",
+      "offline": "Offline",
+      "disabled": "Memory is off",
+      "sync": "Sync now",
+      "pending": "{count} changes pending",
+      "hint": "Memories, profile and values sync across devices. The assistant can retain repeated preferences. Temporary work, group chats and sensitive entries stay local.",
+      "restore": "Resume sync",
+      "withdraw": "Withdraw from cloud",
+      "remote": "From another device",
+      "local": "Local only",
+      "synced": "Synced",
+      "withdrawPrompt": "Withdraw this entry from your account? Original local records will be retained.",
+      "restorePrompt": "Upload this memory again for use on other devices?"
+    },
     "map": {
+      "profile": "Profile",
+      "soul": "Values",
+      "source": "Same source",
+      "derived_from": "Derived from",
+      "derived": "Summarized in",
+      "topic": "Related topic",
+      "connectionCount": "Connections {shown} / {count}",
+      "cloud": "Cloud",
+      "topics": "Shared words · {keywords}",
       "used": "Useful",
       "irrelevant": "Irrelevant",
       "outdated": "Retire outdated memory",
@@ -7470,6 +7500,8 @@
       "sourceView": "Markdown source"
     },
     "clear": {
+      "cloudScope": "This will also withdraw the selected memories from this account. Originals written on other devices stay on those devices.",
+      "cloudPending": "{count} cloud removals are pending and will resume online.",
       "trigger": "Clear memory",
       "title": "What should be cleared?",
       "description": "Permanently removes the selected content, revision history, recall records and local indexes. Conversations and application settings are kept.",

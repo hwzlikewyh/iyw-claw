@@ -37,6 +37,7 @@ impl UserMemoryService {
         &self,
         request: CorrectUserMemoryRequest,
     ) -> Result<CorrectUserMemoryResult, AppCommandError> {
+        account_route!(self, correct_user_memory(request));
         let correction = normalize_correction(&request)?;
         let (_guard, _file_guard) = self.acquire_locks().await?;
         self.recover_pending_transaction().await?;

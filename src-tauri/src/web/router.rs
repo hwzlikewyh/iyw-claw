@@ -260,6 +260,10 @@ pub fn build_router(
         )
         // ─── User memory ───
         .route(
+            "/account_memory",
+            post(handlers::user_memory_entries::account_memory),
+        )
+        .route(
             "/clear_user_memory",
             post(handlers::user_memory_entries::clear_user_memory),
         )

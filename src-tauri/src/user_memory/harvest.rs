@@ -244,14 +244,17 @@ impl UserMemoryService {
         self: &Arc<Self>,
         request: MemoryHarvestRequest,
     ) -> Result<UserMemoryHarvestSubmitResult, AppCommandError> {
+        account_route!(self, submit_turn_harvest(request));
         validate_harvest_request(&request)?;
+        self.bind_memory_conversation(&request.conversation).await?;
         let result = self.persist_harvest_submission(&request).await;
         self.ensure_harvest_worker();
         result
     }
 
     pub async fn harvest_status(&self) -> Result<UserMemoryHarvestStatus, AppCommandError> {
-        let mut status = harvest_store::status(&self.db).await?;
+        account_route!(self, harvest_status());
+        let mut status = harvest_store::status(&self.db, &self.account_scope()?).await?;
         status.pending_submissions = self.pending_harvest_submissions().await?;
         let discovery = super::harvest_reconcile::discover(self).await?;
         status.discovered_unqueued = discovery.requests.len() as u32;
@@ -270,14 +273,15 @@ impl UserMemoryService {
         self: &Arc<Self>,
         execute: bool,
     ) -> Result<UserMemoryHarvestRescanResult, AppCommandError> {
+        account_route!(self, rescan_harvest(execute));
         let discovery = super::harvest_reconcile::discover(self).await?;
-        let mut result = harvest_store::rescan(&self.db, execute).await?;
+        let mut result = harvest_store::rescan(&self.db, execute, &self.account_scope()?).await?;
         result.preview.discovered_unqueued = discovery.requests.len() as u32;
         result.preview.skipped_sensitive = discovery.skipped_sensitive;
         result.preview.skipped_context_poor = discovery.skipped_context_poor;
         if execute {
             let staged = self.pending_harvest_submissions().await? as usize;
-            let available = harvest_store::available_slots(&self.db)
+            let available = harvest_store::available_slots(&self.db, &self.account_scope()?)
                 .await?
                 .saturating_sub(staged);
             for request in discovery.requests.into_iter().take(available) {
@@ -297,6 +301,7 @@ impl UserMemoryService {
         &self,
         execute: bool,
     ) -> Result<UserMemoryCandidateIndexRebuildResult, AppCommandError> {
+        account_route!(self, rebuild_candidate_index(execute));
         let (_io_guard, _file_guard) = self.acquire_locks().await?;
         self.recover_pending_transaction().await?;
         let mut state = self.read_learning_state()?;
@@ -334,6 +339,21 @@ impl UserMemoryService {
     /// Background loop: drain recoverable checkpoint records and process new
     /// submissions until the runtime tears down. The wake notify carries a
     /// permit when no worker is waiting, so a submit before spawn is not lost.
+    pub(super) fn notify_account_ready(&self, other: Option<&Self>) {
+        let current = other.unwrap_or(self);
+        current.mark_index_unverified();
+        current.schedule_index_refresh();
+        self.harvest.inner.wake.notify_one();
+    }
+
+    async fn harvest_retry_delay(&self) -> Result<Option<std::time::Duration>, AppCommandError> {
+        let Ok(other) = self.account_target() else {
+            return Ok(None);
+        };
+        let scope = other.as_deref().unwrap_or(self).account_scope()?;
+        harvest_store::next_retry_delay(&self.db, &scope).await
+    }
+
     fn ensure_harvest_worker(self: &Arc<Self>) {
         let _ = self.harvest.inner.worker_spawned.get_or_init(|| {
             let weak: Weak<Self> = Arc::downgrade(self);
@@ -346,7 +366,7 @@ impl UserMemoryService {
                     };
                     loop {
                         match service.process_recoverable_harvest().await {
-                            Ok(0) => match harvest_store::next_retry_delay(&service.db).await {
+                            Ok(0) => match service.harvest_retry_delay().await {
                                 Ok(Some(delay)) if delay.is_zero() => continue,
                                 Ok(Some(delay)) => {
                                     tokio::select! {
@@ -385,6 +405,7 @@ impl UserMemoryService {
     /// Start the harvest worker during application startup so records left by a
     /// previous process are drained even before the next completed turn.
     pub fn start_background_workers(self: &Arc<Self>) {
+        self.start_account_memory();
         self.ensure_harvest_worker();
         self.start_maintenance_worker();
         let service = Arc::clone(self);
@@ -407,8 +428,14 @@ impl UserMemoryService {
     }
 
     async fn process_recoverable_harvest(self: &Arc<Self>) -> Result<usize, AppCommandError> {
+        let Ok(other) = self.account_target() else {
+            return Ok(0);
+        };
+        if let Some(active) = other {
+            return Box::pin(active.process_recoverable_harvest()).await;
+        }
         let pending_error = self.replay_pending_harvest().await.err();
-        let recoverable = harvest_store::recoverable(&self.db).await?;
+        let recoverable = harvest_store::recoverable(&self.db, &self.account_scope()?).await?;
         if recoverable.is_empty() {
             if let Some(error) = pending_error {
                 return Err(error);
@@ -434,7 +461,7 @@ impl UserMemoryService {
         if !harvest_store::claim(&self.db, &key).await? {
             return Ok(());
         }
-        let outcome = match self.is_user_conversation(&request.conversation).await {
+        let outcome = match self.verify_memory_source(&request.conversation).await {
             Ok(true) => {
                 if let Err(error) = super::task_history_store::project(&self.db, &request).await {
                     tracing::warn!(code=?error.code,"[memory] task projection unavailable");

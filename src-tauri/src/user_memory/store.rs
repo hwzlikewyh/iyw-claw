@@ -35,7 +35,7 @@ impl UserMemoryService {
         if let Some(snapshot) = self.active_authority() {
             return Ok(snapshot.data.policy);
         }
-        let raw = app_metadata_service::get_value(&self.db, POLICY_KEY)
+        let raw = app_metadata_service::get_value(&self.db, &self.account_setting(POLICY_KEY))
             .await
             .map_err(AppCommandError::from)?;
         let mut policy = match raw {
@@ -71,7 +71,7 @@ impl UserMemoryService {
         }
         let value = serde_json::to_string(&normalized)
             .map_err(|error| AppCommandError::configuration_invalid(error.to_string()))?;
-        app_metadata_service::upsert_value(&self.db, POLICY_KEY, &value)
+        app_metadata_service::upsert_value(&self.db, &self.account_setting(POLICY_KEY), &value)
             .await
             .map_err(AppCommandError::from)
     }

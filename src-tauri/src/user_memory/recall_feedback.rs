@@ -30,6 +30,7 @@ impl UserMemoryService {
         &self,
         request: RecordMemoryRecallFeedbackRequest,
     ) -> Result<(), AppCommandError> {
+        account_route!(self, record_memory_recall_feedback(request));
         validate_request(&request)?;
         let (_guard, _file) = self.acquire_locks().await?;
         let key = self.authority_key()?;
@@ -46,6 +47,7 @@ impl UserMemoryService {
     pub async fn memory_effectiveness_status(
         &self,
     ) -> Result<MemoryEffectivenessStatus, AppCommandError> {
+        account_route!(self, memory_effectiveness_status());
         let key = self.authority_key()?;
         let receipts = sql::rows(
             &self.db,

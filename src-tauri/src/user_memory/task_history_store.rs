@@ -50,6 +50,13 @@ impl super::UserMemoryService {
         &self,
         conversation_id: i32,
     ) -> Result<Option<ContinuationTaskContext>, AppCommandError> {
+        account_route!(self, continuation_task_context(conversation_id));
+        if !self
+            .owns_memory_conversation(&conversation_id.to_string())
+            .await?
+        {
+            return Ok(None);
+        }
         continuation_context(&self.db, conversation_id).await
     }
 }

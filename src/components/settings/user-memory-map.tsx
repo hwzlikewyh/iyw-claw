@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { Relations } from "./user-memory-links"
+import { useEffect, useState } from "react"
 import {
   ArrowUpRight,
   BookOpen,
@@ -11,6 +12,14 @@ import {
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
+import {
+  memoryGraph,
+  type GraphNode,
+  type GraphResult,
+} from "@/lib/account-memory"
+import type { UserMemoryDocumentId } from "@/lib/user-memory-documents"
+import { toErrorMessage } from "@/lib/app-error"
+import { CloudEntryAction } from "./user-memory-cloud"
 import type { UserMemoryEntry } from "@/lib/user-memory-entries"
 import type { MemoryRevisionEntry } from "@/lib/user-memory-authority"
 import { MemoryHistoryButton } from "./user-memory-history"
@@ -18,17 +27,80 @@ import { conversationLink, useMemoryEvidence } from "./user-memory-evidence"
 
 type Entry = UserMemoryEntry
 const NODE_LIMIT = 3
+const TRAIL_LIMIT = 12
 
-export function MemoryMap({ entries }: { entries: Entry[] }) {
+type Selection = { document: UserMemoryDocumentId; id: string }
+function useRelations(selected: Selection) {
+  const [state, set] = useState<{
+    id: string
+    data?: GraphResult
+    error?: string
+  }>()
+  const [attempt, retry] = useState(0)
+  const { document, id } = selected
+  useEffect(() => {
+    let live = true
+    memoryGraph(document, id)
+      .then((data) => {
+        if (live && data?.id === id) set({ id, data })
+      })
+      .catch((reason) => {
+        if (live) set({ id, error: toErrorMessage(reason) })
+      })
+    return () => {
+      live = false
+    }
+  }, [id, document, attempt])
+  return {
+    ...(state?.id === id ? state : undefined),
+    retry: () => {
+      set(undefined)
+      retry((v) => v + 1)
+    },
+  }
+}
+export function MemoryMap({
+  entries,
+  document,
+}: {
+  entries: Entry[]
+  document: UserMemoryDocumentId
+}) {
   const t = useTranslations("UserMemorySettings.map")
   const scope = useTranslations("UserMemorySettings.overview")
   const status = useTranslations("UserMemorySettings.entries")
-  const [selected, select] = useState<string>()
-  const current = entries.find((item) => item.id === selected) ?? entries[0]
-  if (!current) return null
+  const [trail, setTrail] = useState<Selection[]>([])
+  const selected = trail[trail.length - 1] ?? { document, id: entries[0].id }
+  const relation = useRelations(selected)
+  const current =
+    relation.data?.focus ?? entries.find((item) => item.id === selected.id)
+  const select = (id: string) =>
+    setTrail(id === entries[0].id ? [] : [{ id, document }])
+  const follow = (node: GraphNode) =>
+    setTrail((history) => [
+      ...history.slice(1 - TRAIL_LIMIT),
+      { document: node.document, id: node.id },
+    ])
+  const back = () => setTrail((history) => history.slice(0, -1))
+  if (!current)
+    return (
+      <div role="status" className="text-sm">
+        <Button variant="ghost" onClick={back}>
+          {t("back")}
+        </Button>
+        {relation.error ?? status("loading")}
+      </div>
+    )
   return (
     <section aria-label={t("title")} className="space-y-3">
-      <p className="text-xs text-muted-foreground">{t("hint")}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>{t("hint")}</span>
+        {trail.length > 0 && (
+          <Button size="sm" variant="ghost" onClick={back}>
+            {t("back")}
+          </Button>
+        )}
+      </div>
       <div className="grid items-center gap-y-3 rounded-lg border bg-muted/20 p-3 lg:grid-cols-[minmax(0,1fr)_5%_minmax(0,1fr)_5%_minmax(0,1fr)] lg:p-5">
         <ul className="max-h-36 min-w-0 space-y-1 overflow-y-auto lg:max-h-80">
           {entries.map((entry) => (
@@ -59,23 +131,36 @@ export function MemoryMap({ entries }: { entries: Entry[] }) {
           aria-live="polite"
         >
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Network className="size-4 text-primary" />
-            {scope(
-              current.scopeType === "global" ? "global" : "workspace"
-            )} · {status(current.active ? "active" : "inactive")}
+            <Network className="size-4 shrink-0 text-primary" />
+            {t(selected.document)} ·{" "}
+            {scope(current.scopeType === "global" ? "global" : "workspace")} ·{" "}
+            {status(current.active ? "active" : "inactive")}
           </p>
           <p className="max-h-40 overflow-auto whitespace-pre-wrap text-sm font-medium leading-6 [overflow-wrap:anywhere]">
             {current.content}
           </p>
-          <MemoryHistoryButton
-            key={current.id}
-            id={current.id}
-            content={current.content}
-            label={t("more")}
-          />
+          <CloudEntryAction entry={current} disabled={false} />
+          {!current.cloudOnly && (
+            <MemoryHistoryButton
+              key={current.id}
+              id={current.id}
+              content={current.content}
+              label={t("more")}
+            />
+          )}
         </div>
         <Connector />
-        <EvidenceNodes current={current} entries={entries} select={select} />
+        <div className="min-w-0 space-y-3">
+          <Relations state={relation} onSelect={follow} />
+          {!current.cloudOnly && (
+            <EvidenceNodes
+              current={current}
+              entries={entries}
+              select={select}
+              hasLinks={!!relation.data?.nodes.length}
+            />
+          )}
+        </div>
       </div>
       <p className="text-xs text-muted-foreground">{t("bot")}</p>
     </section>
@@ -92,11 +177,13 @@ function Connector() {
 }
 
 function EvidenceNodes({
+  hasLinks,
   current,
   entries,
   select,
 }: {
   current: Entry
+  hasLinks: boolean
   entries: Entry[]
   select: (id: string) => void
 }) {
@@ -138,7 +225,7 @@ function EvidenceNodes({
       aria-live="polite"
     >
       <SourceNode revision={latest} count={sources.size} />
-      {related.length > 0 && (
+      {!hasLinks && related.length > 0 && (
         <div className="space-y-1 rounded-md border bg-background p-3">
           {related.slice(0, NODE_LIMIT).map((item) => (
             <button

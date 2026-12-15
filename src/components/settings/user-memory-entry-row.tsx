@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import type { UserMemoryEntry } from "@/lib/user-memory-entries"
 import type { ForgetUserMemoryResult } from "@/lib/user-memory-entries"
+import { CloudEntryAction } from "./user-memory-cloud"
 import { MemoryHistoryButton } from "./user-memory-history"
 import { UserMemoryForgetDialog } from "./user-memory-forget-dialog"
 
@@ -51,7 +52,7 @@ export function UserMemoryEntryRow(props: EntryRowProps) {
             onSave={() => void save()}
             onCancel={() => setEditing(false)}
           />
-        ) : (
+        ) : props.entry.cloudOnly ? null : (
           <EntryActions
             {...props}
             onEdit={() => {
@@ -62,6 +63,7 @@ export function UserMemoryEntryRow(props: EntryRowProps) {
         )}
       </div>
       <EntryMetadata entry={props.entry} />
+      <CloudEntryAction entry={props.entry} disabled={props.disabled} />
     </li>
   )
 }

@@ -6,6 +6,7 @@ impl UserMemoryService {
         &self,
         id: String,
     ) -> Result<Vec<MemoryRevisionEntry>, AppCommandError> {
+        account_route!(self, memory_revision_history(id));
         if id.is_empty() || id.len() > 128 {
             return Err(AppCommandError::invalid_input(
                 "Invalid memory history identity",
@@ -23,7 +24,7 @@ impl UserMemoryService {
             let payload: super::authority_records::RecordPayload = serde_json::from_str(&raw)
                 .map_err(|_| AppCommandError::configuration_invalid("Invalid memory revision"))?;
             let sources =
-                super::authority_sources::history_sources(&self.db, &payload.item.evidence).await?;
+                super::authority_sources::history_sources(self, &payload.item.evidence).await?;
             let item = if payload.item.sensitive || super::helpers::contains_potential_secret(&raw)
             {
                 serde_json::json!({"redacted":true})

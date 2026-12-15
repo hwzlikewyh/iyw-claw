@@ -81,6 +81,7 @@ impl UserMemoryService {
         &self,
         request: ReconcileMemoryMigrationRequest,
     ) -> Result<ReconcileMemoryMigrationResult, AppCommandError> {
+        account_route!(self, reconcile_memory_migration(request));
         let (_guard, _file_guard) = self.acquire_locks().await?;
         if self.active_authority().is_some() {
             return Err(AppCommandError::invalid_input(

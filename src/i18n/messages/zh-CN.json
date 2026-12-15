@@ -7363,7 +7363,37 @@
     }
   },
   "UserMemorySettings": {
+    "cloud": {
+      "protected": "已退出，账号记忆已隐藏",
+      "locked": "登录并完成身份验证后，可查看当前账号的记忆。",
+      "excluded": "{count} 条未同步，包含仅本机、停用或不符合条件的条目。",
+      "title": "账号记忆",
+      "ready": "已同步 {count} 条",
+      "connecting": "正在连接",
+      "signed_out": "未登录，仅本机",
+      "offline": "暂时离线",
+      "disabled": "记忆已关闭",
+      "sync": "立即同步",
+      "pending": "本机有 {count} 项变更待同步",
+      "hint": "用户记忆、用户画像和灵魂随账号同步。助理可保留重复出现的偏好。临时任务、群聊与敏感条目仅留本机。",
+      "restore": "恢复同步",
+      "withdraw": "从云端撤回",
+      "remote": "来自其他设备",
+      "local": "仅本机",
+      "synced": "已同步",
+      "withdrawPrompt": "从账号记忆中撤回这条内容？其他设备将停止接收，原设备的本地记录仍保留。",
+      "restorePrompt": "恢复上传这条记忆，让同账号的其他设备也能使用？"
+    },
     "map": {
+      "profile": "用户画像",
+      "soul": "灵魂",
+      "source": "共同来源",
+      "derived_from": "归纳自",
+      "derived": "归纳为",
+      "topic": "主题相近",
+      "connectionCount": "关联记忆 {shown} / {count}",
+      "cloud": "云端",
+      "topics": "共同词语 · {keywords}",
       "used": "有用",
       "irrelevant": "无关",
       "outdated": "过期并停用",
@@ -7470,6 +7500,8 @@
       "sourceView": "Markdown源码"
     },
     "clear": {
+      "cloudScope": "本机会同时从当前账号云端撤回所选内容。其他设备上自行编写的原文仍保留。",
+      "cloudPending": "{count} 条待从云端撤回，联网后会继续同步。",
       "trigger": "清空记忆",
       "title": "清空哪些内容？",
       "description": "此操作将删除选定范围的正文、历史版本、召回记录和本地索引，无法撤销。会话记录与应用设置会保留。",

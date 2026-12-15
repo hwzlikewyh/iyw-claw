@@ -10,6 +10,15 @@ use crate::user_memory::{
     UserMemoryService,
 };
 
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn account_memory(
+    service: tauri::State<'_, Arc<UserMemoryService>>,
+    request: crate::user_memory::AccountMemoryAction,
+) -> Result<serde_json::Value, AppCommandError> {
+    service.account_memory(request).await
+}
+
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn get_user_memory_retrieval_models(
     #[cfg(feature = "tauri-runtime")] service: tauri::State<'_, Arc<UserMemoryService>>,

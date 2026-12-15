@@ -107,7 +107,7 @@ function EntryListContent({
           {t(state.query || facet !== "all" ? "noMatches" : "empty")}
         </p>
       ) : showMap ? (
-        <MemoryMap entries={entries} />
+        <MemoryMap entries={entries} document={state.document} />
       ) : (
         <ul>
           {entries.map((entry) => (

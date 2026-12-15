@@ -77,10 +77,23 @@ pub(super) fn publish(session: &StoredSession) {
     });
     let cancellation = unchanged.map(|snapshot| snapshot.cancellation.clone());
     if cancellation.is_none() {
+        let same_account = state.current.as_ref().is_some_and(|s| {
+            !session.session_id.is_empty()
+                && session.session_id == s.session.session_id
+                && session.org_code == s.session.org_code
+                && session.workspace_pending == s.session.workspace_pending
+                && s.session.token.is_some()
+                && session.token.is_some()
+        });
         if let Some(previous) = state.current.take() {
             previous.cancellation.cancel();
         }
         state.revision = state.revision.wrapping_add(1);
+        if same_account {
+            crate::user_memory::account_available()
+        } else {
+            crate::user_memory::account_changed()
+        }
         tracing::debug!(
             revision = state.revision,
             "[remote-mcp] account credentials published"
@@ -99,6 +112,7 @@ pub(super) fn invalidate() {
     if let Some(previous) = state.current.take() {
         previous.cancellation.cancel();
         state.revision = state.revision.wrapping_add(1);
+        crate::user_memory::account_changed();
         tracing::warn!(
             revision = state.revision,
             "[remote-mcp] account credentials revoked"
@@ -199,5 +213,6 @@ fn invalidate_if_current(before: &Snapshot) {
             previous.cancellation.cancel();
         }
         state.revision = state.revision.wrapping_add(1);
+        crate::user_memory::account_changed();
     }
 }

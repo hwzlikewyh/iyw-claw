@@ -7,6 +7,7 @@ use crate::app_error::AppCommandError;
 
 impl UserMemoryService {
     pub async fn memory_reconciliation(&self) -> Result<MemoryReconciliation, AppCommandError> {
+        account_route!(self, memory_reconciliation());
         let (_guard, _file) = self.acquire_reconciliation_locks().await?;
         self.reconciliation_locked().await
     }
@@ -57,6 +58,7 @@ impl UserMemoryService {
         &self,
         request: ResolveMemoryFileRequest,
     ) -> Result<MemoryReconciliationResult, AppCommandError> {
+        account_route!(self, resolve_memory_file(request));
         let (_guard, _file) = self.acquire_locks().await?;
         let preview = self.reconciliation_locked().await?;
         if preview.revision != request.expected_revision {

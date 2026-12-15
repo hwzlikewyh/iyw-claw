@@ -10,6 +10,9 @@ const { getUserMemorySettings, updateUserMemorySettings } = vi.hoisted(() => ({
   updateUserMemorySettings: vi.fn(),
 }))
 
+vi.mock("@/contexts/iyw-account-context", () => ({
+  useOptionalIywAccount: () => null,
+}))
 vi.mock("next-intl", () => ({
   useTranslations:
     () => (key: string, values?: Record<string, string | number>) =>
@@ -31,6 +34,8 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/lib/transport", () => ({
   getTransport: () => ({
     call: async (command: string) => {
+      if (command === "account_memory")
+        return { state: "signed_out", locked: false, version: "", count: 0 }
       if (command === "get_memory_effectiveness")
         return { reviewed: 0, used: 0 }
       if (command === "list_user_memory_entries")

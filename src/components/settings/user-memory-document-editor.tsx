@@ -15,6 +15,7 @@ import {
   type UserMemoryDraft,
   type UserMemorySettingsSnapshot,
 } from "@/lib/user-memory-documents"
+import { useCloudVersion } from "./user-memory-cloud"
 import { UserMemoryEntriesPanel } from "./user-memory-entries-panel"
 
 interface UserMemoryDocumentEditorProps {
@@ -139,6 +140,7 @@ function DocumentEditorBody(view: EditorView) {
 type View = "entries" | "map" | "source"
 
 export function UserMemoryDocumentEditor(props: UserMemoryDocumentEditorProps) {
+  const version = useCloudVersion()
   const [view, setView] = useState<View>("entries")
   const editor: EditorView = {
     ...props,
@@ -162,7 +164,7 @@ export function UserMemoryDocumentEditor(props: UserMemoryDocumentEditorProps) {
       />
       {view !== "source" ? (
         <UserMemoryEntriesPanel
-          key={`${props.activeDocumentId}:${props.settings.revision}`}
+          key={`${props.activeDocumentId}:${props.settings.revision}:${version}`}
           showMap={view === "map"}
           document={props.activeDocumentId}
           disabled={props.saving || props.dirty}

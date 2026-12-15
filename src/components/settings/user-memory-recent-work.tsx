@@ -4,12 +4,11 @@ import { useEffect, useState } from "react"
 import { useTranslations } from "next-intl"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
 import { History } from "lucide-react"
-import { listConversationsPage } from "@/lib/conversation-pages"
+import { recentMemoryTasks } from "@/lib/account-memory"
 import { toErrorMessage } from "@/lib/app-error"
-import type { DbConversationSummary } from "@/lib/types"
+import type { RecentMemoryTask } from "@/lib/account-memory"
 import { Button } from "@/components/ui/button"
 
-const PAGE_SIZE = 12
 const statuses: Record<string, "active" | "review" | "done" | "cancelled"> = {
   in_progress: "active",
   pending_review: "review",
@@ -37,19 +36,14 @@ export function RecentWork() {
 function WorkList() {
   const t = useTranslations("UserMemorySettings.map")
   const loading = useTranslations("UserMemorySettings")
-  const [items, setItems] = useState<DbConversationSummary[] | null>(null)
+  const [items, setItems] = useState<RecentMemoryTask[] | null>(null)
   const [error, setError] = useState("")
   const [attempt, retry] = useState(0)
   useEffect(() => {
     let live = true
-    listConversationsPage({ pageSize: PAGE_SIZE, includeChildren: false })
-      .then((page) => {
-        if (live)
-          setItems(
-            page.items.filter(
-              (item) => item.kind === "regular" && !item.parent_id && item.title
-            )
-          )
+    recentMemoryTasks()
+      .then((items) => {
+        if (live) setItems(items)
       })
       .catch((cause) => {
         if (live) setError(toErrorMessage(cause))

@@ -33,12 +33,14 @@ pub struct ClearUserMemoryRequest {
     pub expected_revision: String,
     pub purge_backups: bool,
     pub confirmation: String,
+    pub cloud_version: Option<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClearUserMemoryResult {
     pub cleared_records: usize,
+    pub cloud_pending: usize,
     pub purged_backup_paths: Vec<String>,
     pub residual_backup_paths: Vec<String>,
     pub residual_file_paths: Vec<String>,
@@ -49,6 +51,7 @@ impl UserMemoryService {
         &self,
         request: ClearUserMemoryRequest,
     ) -> Result<ClearUserMemoryResult, AppCommandError> {
+        account_route!(self, clear_user_memory(request));
         if request.confirmation != "CLEAR" {
             return Err(AppCommandError::invalid_input(
                 "Clearing memory requires confirmation CLEAR",
@@ -76,6 +79,7 @@ impl UserMemoryService {
         request: ClearUserMemoryRequest,
     ) -> Result<ClearUserMemoryResult, AppCommandError> {
         let current = self.prepare_memory_clear(&request).await?;
+        let withdrawal = self.prepare_cloud_clear(&request)?;
         let sources = super::clear_sources::collect(self, &current, request.scope).await?;
         let backups = super::forget_backups::prepare_clear(
             self,
@@ -92,6 +96,7 @@ impl UserMemoryService {
             .write()
             .unwrap_or_else(|error| error.into_inner()) = Some(next.clone());
         let residual_file_paths = self.finish_memory_clear(&next).await;
+        let cloud_pending = self.record_cloud_clear(withdrawal)?;
         let backups = super::forget_backups::finish(backups, request.purge_backups);
         self.schedule_index_refresh();
         tracing::info!(scope=?request.scope, cleared=sources.purge.record_ids.len(),
@@ -99,6 +104,7 @@ impl UserMemoryService {
             residual_files=residual_file_paths.len(), "[memory-clear] memory authority cleared");
         Ok(ClearUserMemoryResult {
             cleared_records: sources.purge.record_ids.len(),
+            cloud_pending,
             purged_backup_paths: backups.purged,
             residual_backup_paths: backups.residual,
             residual_file_paths,

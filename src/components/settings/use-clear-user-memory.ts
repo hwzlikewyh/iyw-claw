@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
+import { useCloudVersion } from "./user-memory-cloud"
 
 import { toErrorMessage } from "@/lib/app-error"
 import {
@@ -62,6 +63,8 @@ function useClearAction(onUpdated: () => void) {
       const description = residual
         ? t("residual", { count: residual })
         : t("complete")
+      if (result.cloudPending)
+        toast.info(t("cloudPending", { count: result.cloudPending }))
       if (residual) toast.warning(t("cleared"), { description })
       else toast.success(t("cleared"), { description })
       onUpdated()
@@ -102,11 +105,14 @@ function useClearChoices() {
 
 export function useClearUserMemory(onUpdated: () => void) {
   const [open, setOpen] = useState(false)
+  const version = useCloudVersion()
+  const [cloudVersion, setCloudVersion] = useState("")
   const choices = useClearChoices()
   const [generation, setGeneration] = useState(0)
   const response = useClearRevision(open, generation)
   const action = useClearAction(onUpdated)
   const refresh = () => {
+    setCloudVersion(version)
     choices.setConfirmed(false)
     action.setError(null)
     setGeneration((value) => value + 1)
@@ -114,6 +120,7 @@ export function useClearUserMemory(onUpdated: () => void) {
   const changeOpen = (value: boolean) => {
     if (action.pending.current) return
     choices.reset()
+    setCloudVersion(version)
     refresh()
     setOpen(value)
   }
@@ -123,12 +130,14 @@ export function useClearUserMemory(onUpdated: () => void) {
       scope: choices.scope,
       purgeBackups: choices.purgeBackups,
       expectedRevision: response.revision,
+      ...(cloudVersion ? { cloudVersion } : {}),
       confirmation: "CLEAR",
     })
     if (success) setOpen(false)
   }
   return {
     ...choices,
+    cloudVersion,
     open,
     changeOpen,
     refresh,

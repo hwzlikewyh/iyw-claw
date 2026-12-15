@@ -42,6 +42,7 @@ impl UserMemoryService {
         &self,
         request: ForgetUserMemoryRequest,
     ) -> Result<ForgetUserMemoryResult, AppCommandError> {
+        account_route!(self, forget_user_memory(request));
         validate_request(&request)?;
         self.ensure_forget_authority(&request.expected_revision).await?;
         self.semantic.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -144,6 +145,7 @@ impl UserMemoryService {
         let purge = super::authority_commit::AuthorityPurge {
             record_ids: vec![prepared.stable_id.clone()],
             tombstones,
+            harvest_scope: String::new(),
             harvest_cutoff: None,
             pending_harvest: Vec::new(),
         };

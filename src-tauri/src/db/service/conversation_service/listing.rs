@@ -99,8 +99,31 @@ pub async fn list_page(
     conn: &DatabaseConnection,
     request: &ConversationPageRequest,
 ) -> Result<ConversationPage, DbError> {
+    fetch_page(conn, request, ordered_query(request)).await
+}
+
+pub(crate) async fn recent_memory_tasks(
+    conn: &DatabaseConnection,
+    scope: &str,
+) -> Result<ConversationPage, DbError> {
+    const RECENT_LIMIT: u64 = 12;
+    let request = ConversationPageRequest {
+        page_size: Some(RECENT_LIMIT),
+        ..Default::default()
+    };
+    let query=ordered_query(&request)
+        .filter(conversation::Column::Kind.eq(ConversationKind::Regular))
+        .filter(Expr::cust_with_values("COALESCE((SELECT value FROM app_metadata WHERE key='account-memory.owner.' || conversation.id),'')=?", [scope.to_owned()]));
+    fetch_page(conn, &request, query).await
+}
+
+async fn fetch_page(
+    conn: &DatabaseConnection,
+    request: &ConversationPageRequest,
+    query: Select<conversation::Entity>,
+) -> Result<ConversationPage, DbError> {
     let limit = request.limit();
-    let mut rows = ordered_query(request)
+    let mut rows = query
         .limit(limit + 1)
         .into_model::<PageRow>()
         .all(conn)

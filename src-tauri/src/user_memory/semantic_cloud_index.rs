@@ -116,9 +116,11 @@ impl UserMemoryService {
             .as_ref()
             .is_some_and(|index| index.model_identity == identity && index.contains(&chunk.id));
         if exists {
+            self.offer_stored_vector(model, identity, &chunk).await;
             return Ok(());
         }
         let vector = gateway.embed(model, &chunk.text).await?;
+        self.offer_account_vector(model, &chunk.text, &vector.values);
         let space = space_identity(identity, &vector.space);
         self.ensure_cloud_index((identity.to_string(), space), vector.values.len())
             .await?;
