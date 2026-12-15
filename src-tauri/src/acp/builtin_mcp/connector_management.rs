@@ -12,6 +12,7 @@ use super::invocation::{ensure_active, execute_invocation, InvocationContext};
 use super::plugin_control_support::approved;
 
 mod dispatch;
+mod local;
 mod market;
 mod publish;
 mod request;
@@ -28,8 +29,22 @@ pub(super) async fn execute(
 ) -> Result<CallToolResult, ErrorData> {
     let request = serde_json::from_value::<Request>(arguments)
         .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
+    ensure_active(&authority, &request_cancel)?;
     if request.is_mutation() {
         super::policy::require_call(&authority).await?;
+    }
+    if matches!(
+        &request,
+        Request::ConversationStatus | Request::Check { .. } | Request::ImportLocal { .. }
+    ) {
+        let context = super::extension_management::Management {
+            handler,
+            authority,
+            delivery,
+            request_id,
+            request_cancel,
+        };
+        return local::execute(&context, request).await;
     }
     dispatch::execute(
         handler,
@@ -62,6 +77,13 @@ async fn set_current_conversation(
         .iter()
         .find(|choice| choice.id == server_id)
         .ok_or_else(|| ErrorData::invalid_params("未检测到该连接器", None))?;
+    if current.selected.contains(&server_id) == enabled {
+        return Ok(CallToolResult::structured(json!({
+            "success":true,"operation":"set_current_conversation","server_id":server_id,
+            "enabled":enabled,"migrated":[],"reconnect_required":current.reconnect_required,
+            "changed":false
+        })));
+    }
     if enabled && !choice.compatible {
         return Err(ErrorData::invalid_params(
             choice
@@ -100,17 +122,24 @@ async fn set_current_conversation(
     ensure_active(&authority, &request_cancel)?;
     let result =
         update_current_selection(database, conversation_id, current, &server_id, enabled).await?;
+    let emitter = handler.gateway_service().listener().automation.emitter();
+    crate::web::event_bridge::emit_event(
+        &emitter,
+        "mcp://conversation-selection",
+        json!({"conversationId":conversation_id,"revision":result.revision}),
+    );
     Ok(CallToolResult::structured(json!({
         "success": true,
         "operation": "set_current_conversation",
         "server_id": server_id,
         "enabled": enabled,
+        "changed": true,
         "migrated": result.migrated,
         "reconnect_required": result.reconnect_required
     })))
 }
 
-async fn active_conversation_id(
+pub(super) async fn active_conversation_id(
     handler: &BuiltinMcpHandler,
     authority: &SessionContext,
 ) -> Result<i32, ErrorData> {
@@ -161,11 +190,11 @@ pub(super) async fn confirm(
         tool_name: "ask_user_question".into(),
         arguments: json!({"questions": [{
             "id": "connector-management-approval",
-            "header": "Manage connectors",
+            "header": "确认管理操作",
             "question": question,
             "options": [
-                {"label": approve_label, "description": "Apply the requested connector change."},
-                {"label": "Cancel", "description": "Leave connector settings unchanged."}
+                {"label": approve_label, "description": "仅执行上述操作。"},
+                {"label": "取消", "description": "保留现有状态。"}
             ]
         }]}),
         delivery_ack: None,

@@ -20,7 +20,8 @@ pub(super) async fn list(db: &AppDatabase, input: Value) -> Result<Value, String
         .iter()
         .map(|bot| {
             json!({
-                "id":bot.id,"name":bot.name,"agentType":bot.agent_type,"enabled":bot.enabled
+                "id":bot.id,"name":bot.name,"agentType":bot.agent_type,"enabled":bot.enabled,
+                "avatar":bot.avatar,"modelId":bot.model_id
             })
         })
         .collect();
@@ -44,7 +45,9 @@ pub(super) async fn list(db: &AppDatabase, input: Value) -> Result<Value, String
                         .iter()
                         .map(|t| json!({"id": t.id, "title": t.title}))
                         .collect();
-                    json!({"id": group.id, "name": group.name, "botIds": bot_ids, "topics": topics})
+                    json!({"id": group.id, "name": group.name, "botIds": bot_ids,
+                        "memberIds": group.members.iter().map(|m|m.bot.id).collect::<Vec<_>>(),
+                        "replyMode": group.reply_mode, "selectedBotId": group.selected_bot_id, "topics": topics})
                 })
                 .collect(),
         );

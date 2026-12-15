@@ -231,6 +231,7 @@ fn token_entry(
     TokenEntry {
         memory_login_epoch: crate::user_memory::login_epoch(),
         parent_connection_id: connection_id.to_string(),
+        bot_member: authority.features().companion_features().bot_member,
         working_dir,
         memory_workspace_key,
         agent_type: authority.agent_type(),

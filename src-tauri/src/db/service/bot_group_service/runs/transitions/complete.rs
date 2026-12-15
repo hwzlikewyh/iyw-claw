@@ -12,6 +12,7 @@ use super::super::super::topics::message_info;
 use super::super::super::{BotGroupMessageInfo, BotGroupRunInfo};
 use super::super::member_session::ensure_member_session;
 use super::super::read::get_run;
+use super::super::RoundPlan;
 use super::handoffs::{handoff_limit_reached, insert_handoff_step};
 use super::state::{refresh_run_state, update_run_failure};
 
@@ -19,6 +20,7 @@ struct StepContext {
     step: run_step::Model,
     topic: topic::Model,
     group: group::Model,
+    plan: Option<RoundPlan>,
 }
 
 pub async fn complete_step(
@@ -35,7 +37,7 @@ pub async fn complete_step(
     let txn = crate::db::begin_sqlite_write(conn).await?;
     let context = load_step_context(&txn, run_id, step_id).await?;
     if context.step.status == "completed" {
-        return completed_result(conn, txn, run_id, step_id, context.step.bot_id).await;
+        return completed_result(conn, txn, &context.step).await;
     }
     if !is_active_step(&context.step.status) {
         return Err(DbError::Validation("Bot run step is not active".into()));
@@ -45,34 +47,19 @@ pub async fn complete_step(
         (context.step.conversation_id, context.step.bot_id),
     )
     .await?;
-    let targets = if context.group.conversation_id.is_some() {
-        super::super::super::groups::conversation::touch_parent(&txn, &context.group).await?;
-        Vec::new()
-    } else if output.contains('@') && super::super::scheduled::is_scheduled(&txn, run_id).await? {
-        // 指定 Bot 的定时任务只投递给该成员，回复中引用其他人不触发接力。
-        Vec::new()
-    } else {
-        super::super::super::audience::for_reply(&txn, &context.group, &output).await?
-    };
-    let targets = super::handoffs::unaddressed_targets(&txn, run_id, targets).await?;
-    let step_count = count_run_steps(&txn, run_id).await?;
-    let limit_reached = handoff_limit_reached(&context.step, step_count, &targets);
-    let now = Utc::now();
-    let (output_message, bot_name) = write_completion(
-        &txn,
+    let (targets, notice) = reply_targets(&txn, &context, &output).await?;
+    let (output_message, bot_name) =
+        write_completion(&txn, &context, (output, targets, notice)).await?;
+    refresh_run_state(&txn, run_id).await?;
+    if let Some(notice) = notice {
+        update_run_failure(&txn, run_id, notice).await?;
+    }
+    tracing::info!(
         run_id,
         step_id,
-        &context,
-        output,
-        targets,
-        limit_reached,
-        now,
-    )
-    .await?;
-    refresh_run_state(&txn, run_id).await?;
-    if limit_reached {
-        update_run_failure(&txn, run_id, "Bot handoff limit reached").await?;
-    }
+        ?notice,
+        "[bot-groups] Reply and handoffs recorded"
+    );
     txn.commit().await?;
     Ok((
         get_run(conn, run_id).await?,
@@ -80,13 +67,39 @@ pub async fn complete_step(
     ))
 }
 
+async fn reply_targets(
+    conn: &impl ConnectionTrait,
+    context: &StepContext,
+    output: &str,
+) -> Result<(Vec<i32>, Option<&'static str>), DbError> {
+    use super::super::super::{audience, groups};
+    let step = &context.step;
+    if context.group.conversation_id.is_some() {
+        groups::conversation::touch_parent(conn, &context.group).await?;
+        return Ok((vec![], None));
+    }
+    if super::super::scheduled::is_scheduled(conn, step.run_id).await? {
+        return Ok((vec![], None));
+    }
+    if let Some(plan) = &context.plan {
+        return plan.next(conn, (&context.group, step, output)).await;
+    }
+    let targets = audience::for_reply(conn, &context.group, output).await?;
+    let targets = super::handoffs::next_targets(conn, step, targets).await?;
+    if !targets.is_empty()
+        && handoff_limit_reached(step, count_run_steps(conn, step.run_id).await?, &targets)
+    {
+        return Ok((vec![], Some(super::handoffs::HANDOFF_LIMIT_REASON)));
+    }
+    Ok((targets, None))
+}
+
 async fn completed_result(
     conn: &DatabaseConnection,
     txn: sea_orm::DatabaseTransaction,
-    run_id: i32,
-    step_id: i32,
-    bot_id: i32,
+    step: &run_step::Model,
 ) -> Result<(BotGroupRunInfo, BotGroupMessageInfo), DbError> {
+    let (run_id, step_id, bot_id) = (step.run_id, step.id, step.bot_id);
     let output = message::Entity::find()
         .filter(message::Column::RunStepId.eq(step_id))
         .one(&txn)
@@ -128,7 +141,13 @@ async fn load_step_context<C: ConnectionTrait>(
         .one(conn)
         .await?
         .ok_or_else(|| DbError::NotFound(format!("Bot group {}", topic.group_id)))?;
-    Ok(StepContext { step, topic, group })
+    let plan = RoundPlan::load(run.round_plan.as_deref())?;
+    Ok(StepContext {
+        step,
+        topic,
+        group,
+        plan,
+    })
 }
 
 async fn count_run_steps<C: ConnectionTrait>(conn: &C, run_id: i32) -> Result<usize, DbError> {
@@ -140,100 +159,41 @@ async fn count_run_steps<C: ConnectionTrait>(conn: &C, run_id: i32) -> Result<us
 
 async fn write_completion<C: ConnectionTrait>(
     conn: &C,
-    run_id: i32,
-    step_id: i32,
     context: &StepContext,
-    output: String,
-    targets: Vec<i32>,
-    limit_reached: bool,
-    now: chrono::DateTime<Utc>,
+    (content, targets, notice): (String, Vec<i32>, Option<&str>),
 ) -> Result<(message::Model, String), DbError> {
-    let bot = profile::Entity::find_by_id(context.step.bot_id)
+    let step = &context.step;
+    let bot = profile::Entity::find_by_id(step.bot_id)
         .one(conn)
         .await?
-        .ok_or_else(|| DbError::NotFound(format!("Bot profile {}", context.step.bot_id)))?;
-    update_step_as_finished(conn, &context.step, step_id, limit_reached, now).await?;
-    let output = insert_output(
-        conn,
-        run_id,
-        step_id,
-        context.topic.id,
-        context.step.bot_id,
-        output,
-        now,
-    )
-    .await?;
-    if !limit_reached {
-        create_handoffs(conn, run_id, step_id, context, targets, now).await?;
-    }
-    update_topic_activity(conn, context.topic.clone(), now).await?;
-    Ok((output, bot.name))
-}
-
-async fn update_step_as_finished<C: ConnectionTrait>(
-    conn: &C,
-    step: &run_step::Model,
-    step_id: i32,
-    limit_reached: bool,
-    now: chrono::DateTime<Utc>,
-) -> Result<(), DbError> {
+        .ok_or_else(|| DbError::NotFound(format!("Bot profile {}", step.bot_id)))?;
+    let now = Utc::now();
     let mut active = step.clone().into_active_model();
-    active.status = Set(if limit_reached { "failed" } else { "completed" }.into());
-    active.error = Set(limit_reached.then(|| "Bot handoff limit reached".into()));
+    active.status = Set("completed".into());
+    active.error = Set(notice.map(str::to_owned));
     active.updated_at = Set(now);
     active.completed_at = Set(Some(now));
-    active.id = Set(step_id);
     active.update(conn).await?;
-    Ok(())
-}
-
-async fn insert_output<C: ConnectionTrait>(
-    conn: &C,
-    run_id: i32,
-    step_id: i32,
-    topic_id: i32,
-    bot_id: i32,
-    content: String,
-    now: chrono::DateTime<Utc>,
-) -> Result<message::Model, DbError> {
-    Ok(message::ActiveModel {
+    let output = message::ActiveModel {
         id: NotSet,
-        topic_id: Set(topic_id),
-        run_id: Set(Some(run_id)),
-        run_step_id: Set(Some(step_id)),
+        topic_id: Set(context.topic.id),
+        run_id: Set(Some(step.run_id)),
+        run_step_id: Set(Some(step.id)),
         client_message_id: Set(None),
         sender_kind: Set("bot".into()),
-        bot_id: Set(Some(bot_id)),
+        bot_id: Set(Some(step.bot_id)),
         content: Set(content),
         created_at: Set(now),
     }
     .insert(conn)
-    .await?)
-}
-
-async fn create_handoffs<C: ConnectionTrait>(
-    conn: &C,
-    run_id: i32,
-    step_id: i32,
-    context: &StepContext,
-    targets: Vec<i32>,
-    now: chrono::DateTime<Utc>,
-) -> Result<(), DbError> {
+    .await?;
     for bot_id in targets {
         let conversation_id =
             ensure_member_session(conn, &context.group, &context.topic, bot_id).await?;
-        insert_handoff_step(
-            conn,
-            run_id,
-            bot_id,
-            conversation_id,
-            step_id,
-            context.step.handoff_depth + 1,
-            now,
-        )
-        .await?;
+        insert_handoff_step(conn, step, (bot_id, conversation_id, now)).await?;
     }
-    Ok(())
+    update_topic_activity(conn, context.topic.clone(), now).await?;
+    Ok((output, bot.name))
 }
 
 async fn update_topic_activity<C: ConnectionTrait>(

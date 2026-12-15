@@ -32,7 +32,10 @@ pub async fn list_groups(conn: &DatabaseConnection) -> Result<Vec<BotGroupInfo>,
     Ok(result)
 }
 
-pub async fn get_group(conn: &DatabaseConnection, group_id: i32) -> Result<BotGroupInfo, DbError> {
+pub async fn get_group(
+    conn: &impl sea_orm::ConnectionTrait,
+    group_id: i32,
+) -> Result<BotGroupInfo, DbError> {
     let row = group::Entity::find_by_id(group_id)
         .one(conn)
         .await?

@@ -19,6 +19,7 @@ import {
   updateBotGroup,
 } from "@/lib/bot-group-api"
 import { toErrorMessage } from "@/lib/app-error"
+import { useBotGroups } from "@/contexts/bot-groups-context"
 import type { BotGroup, BotGroupReplyMode, BotProfile } from "@/lib/types"
 
 interface BotGroupSettingsDialogProps {
@@ -37,6 +38,7 @@ export function BotGroupSettingsDialog({
   onUpdated,
 }: BotGroupSettingsDialogProps) {
   const t = useTranslations("BotGroups")
+  const { requestDelete } = useBotGroups()
   const [name, setName] = useState(group.name)
   const [replyMode, setReplyMode] = useState(group.replyMode)
   const [selectedBotId, setSelectedBotId] = useState(group.selectedBotId)
@@ -231,6 +233,17 @@ export function BotGroupSettingsDialog({
             </p>
           ) : null}
           <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={saving}
+              className="text-destructive sm:mr-auto"
+              onClick={() =>
+                requestDelete({ kind: "group", id: group.id, name: group.name })
+              }
+            >
+              {t("deleteGroup")}
+            </Button>
             <Button
               type="button"
               variant="outline"

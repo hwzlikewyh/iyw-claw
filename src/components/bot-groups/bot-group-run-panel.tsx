@@ -56,14 +56,29 @@ export function BotGroupRunPanel(props: BotGroupRunPanelProps) {
         <div key={run.id} className="border-b border-border last:border-b-0">
           <div className="flex items-center justify-between gap-3 px-3 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-xs font-medium">{t("runInProgress")}</span>
-              {run.steps.map((step) => (
-                <StepStatus
-                  key={step.id}
-                  step={step}
-                  snapshot={props.snapshots[step.id]}
-                />
-              ))}
+              <span className="text-xs font-medium">
+                {run.rounds && run.membersPerRound
+                  ? t("roundProgress", {
+                      current: Math.min(
+                        run.rounds,
+                        Math.ceil(run.steps.length / run.membersPerRound)
+                      ),
+                      total: run.rounds,
+                    })
+                  : t("runInProgress")}
+              </span>
+              {run.steps
+                .filter(
+                  (step) =>
+                    step.status !== "completed" && step.status !== "stopped"
+                )
+                .map((step) => (
+                  <StepStatus
+                    key={step.id}
+                    step={step}
+                    snapshot={props.snapshots[step.id]}
+                  />
+                ))}
             </div>
             <Button
               disabled={props.readOnly}
@@ -125,7 +140,11 @@ export function RunOutcome({ run }: { run: BotGroupRun }) {
       />
       <div className="min-w-0">
         <p className="text-xs font-medium">
-          {failed ? t("runFailed") : t("runStopped")}
+          {run.failure === "BOT_ROUNDS_ROSTER_CHANGED"
+            ? t("roundRosterChanged")
+            : failed
+              ? t("runFailed")
+              : t("runStopped")}
         </p>
         {failedSteps.map((step) => (
           <p
@@ -138,6 +157,21 @@ export function RunOutcome({ run }: { run: BotGroupRun }) {
         ))}
       </div>
     </div>
+  )
+}
+
+export function DiscussionLimit({ run }: { run: BotGroupRun }) {
+  const t = useTranslations("BotGroups")
+  const changed = run.failure === "BOT_ROUNDS_ROSTER_CHANGED"
+  if (
+    run.state !== "completed" ||
+    (!changed && run.failure !== "Bot handoff limit reached")
+  )
+    return null
+  return (
+    <p role="status" className="mt-2 text-xs text-muted-foreground">
+      {t(changed ? "roundRosterChanged" : "handoffLimit")}
+    </p>
   )
 }
 

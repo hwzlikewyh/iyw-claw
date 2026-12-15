@@ -34,6 +34,7 @@ pub(super) enum GatewayAction {
     Knowledge(Value),
     MemoryGroup(MemoryGroupRequest),
     ConnectorManagement(Value),
+    ExtensionManagement(Value),
     RemoteRead(String),
     RemoteInvoke(ResolvedCapability),
 }
@@ -110,7 +111,13 @@ pub(super) fn dispatch(
         GatewayTool::Upload => direct_request(arguments, GatewayDirectRequest::Upload),
         GatewayTool::Knowledge => direct_request(arguments, GatewayDirectRequest::Knowledge),
         GatewayTool::Memory => memory_group(arguments, &catalog, session),
+        GatewayTool::Connectors | GatewayTool::Extensions
+            if session.features.companion_features().bot_member =>
+        {
+            Err(ErrorData::invalid_request("群成员不能管理宿主扩展", None))
+        }
         GatewayTool::Connectors => direct_request(arguments, GatewayDirectRequest::Connectors),
+        GatewayTool::Extensions => direct_request(arguments, GatewayDirectRequest::Extensions),
     }
 }
 
@@ -121,6 +128,7 @@ enum GatewayDirectRequest {
     Upload,
     Knowledge,
     Connectors,
+    Extensions,
 }
 
 fn direct_request(
@@ -135,6 +143,7 @@ fn direct_request(
         GatewayDirectRequest::Upload => Ok(GatewayAction::Upload(value)),
         GatewayDirectRequest::Knowledge => Ok(GatewayAction::Knowledge(value)),
         GatewayDirectRequest::Connectors => Ok(GatewayAction::ConnectorManagement(value)),
+        GatewayDirectRequest::Extensions => Ok(GatewayAction::ExtensionManagement(value)),
     }
 }
 
@@ -199,6 +208,7 @@ fn search_local(
     let limit = params.limit.unwrap_or(8);
     let controls = plugin_control::search_summaries(&params.query)
         .into_iter()
+        .filter(|_| !session.features.companion_features().bot_member)
         .take(limit)
         .collect::<Vec<_>>();
     let channel_values = if session.features.companion_features().channels {
@@ -240,6 +250,9 @@ fn read(
         return Ok(GatewayAction::RemoteRead(capability_id.to_string()));
     }
     if let Some(detail) = plugin_control::read_detail(capability_id) {
+        if session.features.companion_features().bot_member {
+            return Err(ErrorData::invalid_request("群成员不能管理宿主扩展", None));
+        }
         return Ok(GatewayAction::Return(CallToolResult::structured(detail)));
     }
     let detail = catalog
@@ -301,6 +314,9 @@ fn invoke(
         )));
     }
     if let Some(request) = plugin_control::parse_request(capability_id, params.arguments.clone())? {
+        if session.features.companion_features().bot_member {
+            return Err(ErrorData::invalid_request("群成员不能管理宿主扩展", None));
+        }
         if params.delivery_ack.is_some() {
             return Err(ErrorData::invalid_params(
                 "delivery_ack is not supported for plugin control requests",

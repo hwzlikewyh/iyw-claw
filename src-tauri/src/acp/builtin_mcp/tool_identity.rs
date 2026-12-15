@@ -14,6 +14,7 @@ pub(super) const UPLOAD_TOOL: &str = "upload_iyw_file";
 pub(super) const KNOWLEDGE_TOOL: &str = "search_iyw_knowledge";
 pub(super) const MEMORY_TOOL: &str = "manage_iyw_memory";
 pub(super) const CONNECTOR_TOOL: &str = "manage_iyw_connectors";
+pub(super) const EXTENSION_TOOL: &str = "manage_iyw_extensions";
 pub(super) const ARTIFACTS_TOOL: &str = "present_task_files";
 pub(super) const CAPABILITY_ID_MAX_CHARS: usize = 128;
 
@@ -34,6 +35,7 @@ pub(super) enum GatewayTool {
     Knowledge,
     Memory,
     Connectors,
+    Extensions,
 }
 
 impl GatewayTool {
@@ -52,6 +54,7 @@ impl GatewayTool {
             Self::Knowledge => KNOWLEDGE_TOOL,
             Self::Memory => MEMORY_TOOL,
             Self::Connectors => CONNECTOR_TOOL,
+            Self::Extensions => EXTENSION_TOOL,
         }
     }
 }
@@ -180,6 +183,7 @@ fn bare_gateway_tool(name: &str) -> Option<GatewayTool> {
         KNOWLEDGE_TOOL => Some(GatewayTool::Knowledge),
         MEMORY_TOOL => Some(GatewayTool::Memory),
         CONNECTOR_TOOL => Some(GatewayTool::Connectors),
+        EXTENSION_TOOL => Some(GatewayTool::Extensions),
         _ => None,
     }
 }

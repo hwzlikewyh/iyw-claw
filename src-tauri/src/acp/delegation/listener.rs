@@ -74,7 +74,7 @@ const STATUS_WAIT_MAX_MS: u64 = 60_000;
 const ASK_USER_QUESTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const MAX_COMPANION_VERSION_CHARS: usize = 128;
 const MAX_COMPANION_TOOL_NAME_CHARS: usize = 128;
-const MAX_COMPANION_TOOLS: usize = 64;
+const MAX_COMPANION_TOOLS: usize = 128;
 
 /// Pluggable "what conversation is this parent currently in?" lookup. The
 /// production impl wraps `ConnectionManager.get_state`; tests use an
@@ -128,6 +128,7 @@ pub trait UserProfileAccess: Send + Sync {
 pub struct TokenEntry {
     pub memory_login_epoch: u64,
     pub parent_connection_id: String,
+    pub bot_member: bool,
     pub working_dir: PathBuf,
     /// Normalized host-derived workspace identity for read scope. The model
     /// cannot provide or override this value in a recall request.
@@ -685,6 +686,7 @@ fn automation_operation_mutates(operation: ScheduledTaskOperation) -> bool {
         operation,
         ScheduledTaskOperation::CreateBot
             | ScheduledTaskOperation::CreateBotGroup
+            | ScheduledTaskOperation::ManageBots
             | ScheduledTaskOperation::Create
             | ScheduledTaskOperation::Update
             | ScheduledTaskOperation::Delete
@@ -1362,17 +1364,28 @@ impl DelegationListener {
                 ScheduledTaskOperation::ListBots
                     | ScheduledTaskOperation::CreateBot
                     | ScheduledTaskOperation::CreateBotGroup
+                    | ScheduledTaskOperation::ManageBots
             ) || req.input.get("bot_target").is_some()
                 || req.input.pointer("/patch/bot_target").is_some())
         {
             return serde_json::json!({ "error": "INVALID_SESSION" });
         }
         let has_session = req.session_token.is_some();
+        let mut current_conversation = None;
         let _mutation = match req.session_token.take() {
             Some(token) => {
                 let Some(entry) = self.tokens.lookup(&token).await else {
                     return serde_json::json!({ "error": "INVALID_SESSION" });
                 };
+                if entry.bot_member {
+                    return serde_json::json!({ "error": "INVALID_SESSION" });
+                }
+                if matches!(req.operation, ScheduledTaskOperation::ManageBots) {
+                    current_conversation = self
+                        .parent_lookup
+                        .current_conversation_id(&entry.parent_connection_id)
+                        .await;
+                }
                 if automation_operation_mutates(req.operation) {
                     match self.tokens.acquire_mutation_commit(&token, &entry).await {
                         Some(lease) => Some(lease),
@@ -1385,7 +1398,7 @@ impl DelegationListener {
             None => None,
         };
         self.automation
-            .execute(req, has_session)
+            .execute(req, (has_session, current_conversation))
             .await
             .unwrap_or_else(|error| serde_json::json!({ "error": error }))
     }

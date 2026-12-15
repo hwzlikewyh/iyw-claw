@@ -2,6 +2,7 @@
 
 import { BotAvatar, avatars } from "./bot-avatar"
 import { BotModel } from "./bot-model"
+import { useBotGroups } from "@/contexts/bot-groups-context"
 import { useMemo, useState, type FormEvent } from "react"
 import { BotStyleField, useBotStyle, PERSONA_LIMIT } from "./bot-style-field"
 import { useTranslations } from "next-intl"
@@ -48,6 +49,7 @@ export function BotProfileDialog({
   onSaved,
 }: BotProfileDialogProps) {
   const t = useTranslations("BotGroups")
+  const { requestDelete } = useBotGroups()
   const availableAgents = useMemo(
     () => agents.filter((agent) => agent.available && agent.enabled),
     [agents]
@@ -248,6 +250,23 @@ export function BotProfileDialog({
             </p>
           ) : null}
           <DialogFooter>
+            {profile && (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={saving}
+                className="text-destructive sm:mr-auto"
+                onClick={() =>
+                  requestDelete({
+                    kind: "profile",
+                    id: profile.id,
+                    name: profile.name,
+                  })
+                }
+              >
+                {t("deleteBot")}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"

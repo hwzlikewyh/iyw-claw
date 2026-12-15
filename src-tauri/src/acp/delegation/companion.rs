@@ -164,6 +164,7 @@ pub fn err(id: Value, code: i64, message: impl Into<String>) -> JsonRpcResponse 
 /// `tools/list` and rejected on `tools/call`.
 #[derive(Debug, Clone, Copy)]
 pub struct CompanionFeatures {
+    pub bot_member: bool,
     pub delegation: bool,
     pub feedback: bool,
     pub ask: bool,
@@ -182,6 +183,7 @@ pub struct CompanionFeatures {
 impl CompanionFeatures {
     pub const fn all_enabled() -> Self {
         Self {
+            bot_member: false,
             delegation: true,
             feedback: true,
             ask: true,
@@ -206,6 +208,7 @@ impl CompanionFeatures {
     pub fn parse(raw: Option<&str>) -> Self {
         let Some(s) = raw else {
             return Self {
+                bot_member: false,
                 delegation: true,
                 feedback: false,
                 ask: false,
@@ -222,6 +225,7 @@ impl CompanionFeatures {
             };
         };
         let mut f = Self {
+            bot_member: false,
             delegation: false,
             feedback: false,
             ask: false,
@@ -296,11 +300,12 @@ impl CompanionFeatures {
             name if crate::acp::channel_tools::CHANNEL_TOOL_NAMES.contains(&name) => self.channels,
             name if crate::browser::BROWSER_AGENT_TOOL_NAMES.contains(&name) => self.browser,
             "list_bot_profiles" | "create_bot_profile" | "create_bot_group"
+            | "manage_bot_groups"
             | "list_scheduled_task_projects"
             | "list_scheduled_tasks"
             | "create_scheduled_task"
             | "update_scheduled_task"
-            | "delete_scheduled_task" => true,
+            | "delete_scheduled_task" => !self.bot_member,
             "delegate_to_agent" | "get_delegation_status" | "cancel_delegation" => self.delegation,
             _ => false,
         }
@@ -767,6 +772,7 @@ fn tool_family(name: &str) -> ToolFamily {
         | "transcribe_audio_flash"
         | "query_audio_transcription" => ToolFamily::Media,
         "list_bot_profiles" | "create_bot_profile" | "create_bot_group"
+        | "manage_bot_groups"
         | "list_scheduled_task_projects"
         | "list_scheduled_tasks"
         | "create_scheduled_task"
@@ -902,11 +908,13 @@ async fn dispatch_automation_tool(bridge: CompanionBridge, call: ToolInvocation)
         "list_bot_profiles" => ScheduledTaskOperation::ListBots,
         "create_bot_profile" => ScheduledTaskOperation::CreateBot,
         "create_bot_group" => ScheduledTaskOperation::CreateBotGroup,
+        "manage_bot_groups" => ScheduledTaskOperation::ManageBots,
         "list_scheduled_task_projects" => ScheduledTaskOperation::ListProjects,
         "list_scheduled_tasks" => ScheduledTaskOperation::List,
         "create_scheduled_task" => ScheduledTaskOperation::Create,
         "update_scheduled_task" => ScheduledTaskOperation::Update,
-        _ => ScheduledTaskOperation::Delete,
+        "delete_scheduled_task" => ScheduledTaskOperation::Delete,
+        _ => unreachable!("unexpected automation tool"),
     };
     let request = ScheduledTaskRequest {
         operation,

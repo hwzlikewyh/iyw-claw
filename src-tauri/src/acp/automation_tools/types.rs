@@ -8,6 +8,7 @@ pub enum ScheduledTaskOperation {
     ListBots,
     CreateBot,
     CreateBotGroup,
+    ManageBots,
     List,
     Create,
     Update,

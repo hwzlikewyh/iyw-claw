@@ -86,6 +86,7 @@ function useParticipants(props: Props) {
   const [saving, setSaving] = useState(false)
   const mutation = useRef(false)
   const [mention, setMention] = useState<BotProfile | null>(null)
+  const [quote, setQuote] = useState<string | null>(null)
   const t = useTranslations("BotGroups")
   const change = async (bot: BotProfile, remove: boolean) => {
     if (!enabled || readOnly || mutation.current || (remove && !group)) return
@@ -127,6 +128,8 @@ function useParticipants(props: Props) {
     open,
     setOpen,
     mention,
+    quote,
+    setQuote,
     address,
     clearMention: () => setMention(null),
     onSent: props.onSent,

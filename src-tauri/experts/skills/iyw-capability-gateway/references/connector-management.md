@@ -1,12 +1,15 @@
 # 连接器：发现、安装、配置、授权、启停与插件发布
 
-直接工具为 manage_iyw_connectors，使用当前可见身份及完整内联 schema，无需先走能力三件套。下表覆盖当前11个 operation。工具未提供时再查本机目录／管理界面，不编造同名工具。客户端安装任务、OAuth／CLI调用见 [宿主对接](connector-host-integration.md)。
+直接工具为 manage_iyw_connectors，使用当前可见身份及完整内联 schema，无需先走能力三件套。下表覆盖当前 14 个 operation。工具未提供时再查本机目录／管理界面，不编造同名工具。客户端安装任务、OAuth／CLI调用见 [宿主对接](connector-host-integration.md)。
 
 ## 操作总表
 
 | operation | 参数 | 行为／结果 |
 | --- | --- | --- |
 | installed_list | 无其他参数 | 当前主机连接器；结果 result.connectors |
+| conversation_status | 无其他参数 | 当前对话可选项、兼容性、已选项、配置投影版本及重连状态 |
+| import_local | server_id、config_path | 从宿主本机 JSON 导入指定的 mcpServers 条目，默认全局关闭，不覆盖同名配置 |
+| check | server_id | 经确认后独立检查连接与工具数量，可能启动进程 |
 | market_search | query可选、provider_id可选、limit=1..50、offset≥0 | 搜索市场；默认provider为iyw_gateway |
 | market_detail | provider_id、server_id | 返回接入方式、非敏感参数声明及版本 |
 | install_market | provider_id、server_id、option_id、protocol；parameter_values可选 | 按实际接入方式安装；宿主批准后执行 |
@@ -19,6 +22,33 @@
 | delete_market_item | market_id | 删除含连接器的市场插件；不是本地卸载 |
 
 只提交该 operation 允许的字段。结果通常为 {success,operation,result}，取消为 {success:false,cancelled:true,operation}；同时检查 MCP isError，不从“工具返回了JSON”推断成功。
+
+### 已有本机 MCP 配置时
+
+用户说“装到原助理”“把这个服务接进当前对话”时，优先查询 installed_list 与 conversation_status。若只给了本机配置文件，使用 import_local 读取指定名称。不要要求用户把配置复制到另一个客户端。已有同名项时先核实，不能先卸载再覆盖。
+
+以下以宿主上已存在的日历连接器为例，每次只传一个对象。实际路径、名称和操作范围取自用户要求与宿主清单。
+
+```json
+{"operation":"import_local","server_id":"calendar","config_path":"C:\\Work\\calendar-mcp.json"}
+```
+
+```json
+{"operation":"set_current_conversation","server_id":"calendar","enabled":true}
+```
+
+```json
+{"operation":"conversation_status"}
+```
+
+```json
+{"operation":"check","server_id":"calendar"}
+```
+
+- 仅要求安装时，导入后回读库存即可。要求接入当前对话时，核对 compatible 和 reason，再选中该项。不要默认全局开通。已有本机技能同时需要启用时，另查[技能和插件](extension-management.md)。
+- 文件需要是宿主本机的 JSON，最多 1 MiB。只导入 mcpServers 下指定的一项。不要把原文放入对话或参数。含凭据、非空 env、headers、URL 查询参数或不支持的字段时用设置页完成配置。非可信服务不要启动。
+- 检查 result.state。ready 和 tool_count 只证明独立检查时可连接和发现工具。unverified 表示环境无法独立验证，authentication_required 需要登录，failed 表示失败。先处理具体问题。
+- 选中后核对 selected 和 reconnect_required。projected_revision 为 null 时尚无运行时投影证据，两种 revision 不一致时需要重连。相等只代表选择配置已投影。实际可调用性仍须以当前会话真实工具清单为准。若未加载，说明已经保存的范围和仍需重连的对话。原助理更新当前对话的选择后，页面会提示重连。在生成结束后点击「重连」应用，无需重启整个应用。不要自行中断用户的活动会话或承诺重连后必定可用。
 
 ### 搜索与详情
 
@@ -143,4 +173,4 @@ MCP OAuth 与供应商业务登录可能分开。插件还可声明自己的 sta
 - 插件托管连接器：遵守归属和依赖，优先插件准备／卸载入口，不删其共用文件。
 - 写请求超时或结果未知：查 installed_list、原市场版本或元数据；不自动重放安装／发布。
 
-来源：builtin_mcp/gateway_tools.rs、connector_management/{request,market,publish}.rs、commands/mcp/{market,market_types,market_install}.rs。
+来源：builtin_mcp/gateway_tools.rs、connector_management/{request,market,local,publish}.rs、commands/mcp/{market,market_types,market_install}.rs。

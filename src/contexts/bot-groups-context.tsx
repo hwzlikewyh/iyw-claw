@@ -17,12 +17,16 @@ import { toErrorMessage } from "@/lib/app-error"
 import { listBotGroups, watchBotGroups } from "@/lib/bot-group-api"
 import { useBrandVisibility } from "@/lib/brand-visibility"
 import type { BotGroup, BotGroupTopic, BotProfile } from "@/lib/types"
+import {
+  BotDeleteDialog,
+  type BotDeleteSelection,
+} from "@/components/bot-groups/bot-delete-dialog"
 
 const GROUP_KEY = "iyw-claw.bot-groups.group"
 const TOPIC_KEY = "iyw-claw.bot-groups.topic"
 
 type Selection = { groupId: number | null; topicId: number | null }
-type Dialog = "create" | "profile" | "topic" | "settings" | null
+type Dialog = "create" | "profile" | "topic" | "settings" | "manageBots" | null
 
 function readSelection(): Selection {
   try {
@@ -80,6 +84,7 @@ function useBotNavigation() {
   const mobile = useIsMobile()
   const [selection, select] = useState(readSelection)
   const [dialog, setDialog] = useState<Dialog>(null)
+  const [deleting, setDeleting] = useState<BotDeleteSelection | null>(null)
   const [editingBot, setEditingBot] = useState<BotProfile | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set())
   const group =
@@ -133,6 +138,9 @@ function useBotNavigation() {
     open(target, group?.id === target.id ? topic?.id : undefined)
     setDialog("topic")
   }
+  const requestDelete = (item: BotDeleteSelection) => {
+    setDeleting(item)
+  }
   const handleGroupCreated = (created: BotGroup) => {
     list.updateGroup(created)
     open(created)
@@ -181,6 +189,9 @@ function useBotNavigation() {
     dialog,
     setDialog,
     editingBot,
+    deleting,
+    setDeleting,
+    requestDelete,
     handleGroupCreated,
     handleTopicCreated,
     createTopic,
@@ -200,6 +211,18 @@ export function BotGroupsProvider({ children }: { children: ReactNode }) {
   return (
     <BotGroupsContext.Provider value={value}>
       {children}
+      {value.deleting && (
+        <BotDeleteDialog
+          item={value.deleting}
+          onClose={() => value.setDeleting(null)}
+          onDeleted={() => {
+            if (value.dialog === "profile" || value.dialog === "settings")
+              value.setDialog(null)
+            value.setDeleting(null)
+            void value.reload()
+          }}
+        />
+      )}
     </BotGroupsContext.Provider>
   )
 }

@@ -48,6 +48,23 @@ pub(super) fn catalog_changed() {
     }
 }
 
+pub(super) fn items_deleted(paused: Vec<i32>) {
+    if let Some(host) = HOST.get() {
+        use crate::web::event_bridge::{AutomationChange, AUTOMATION_CHANGED_EVENT};
+        for id in paused {
+            emit_event(
+                &host.emitter,
+                AUTOMATION_CHANGED_EVENT,
+                AutomationChange::Upsert { id },
+            );
+        }
+        #[cfg(feature = "tauri-runtime")]
+        crate::automation::keep_awake::notify_changed();
+    }
+    catalog_changed();
+    changed();
+}
+
 // 两种启动入口都在取得同一数据库的独占执行锁之后启动。客户端刷新不会重建工作任务。
 pub async fn run_worker(
     conn: DatabaseConnection,
@@ -152,6 +169,8 @@ pub(crate) async fn start_targeted(
         &db.conn,
         StartRunInput {
             scheduled_bot,
+            rounds: input.rounds,
+            replay_from: input.replay_from,
             conversation_id: input.conversation_id,
             expected_recipients: input.preferences.iter().map(|item| item.bot_id).collect(),
             request_json: super::request::encode(input.preferences, input.attachments)?,

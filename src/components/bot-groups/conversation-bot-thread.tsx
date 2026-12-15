@@ -1,10 +1,17 @@
 "use client"
 
 import { useMemo } from "react"
+import { useTranslations } from "next-intl"
+import { useMessageScroll } from "@/components/message/message-scroll-context"
 import type { BotGroupMessage, BotGroupRun } from "@/lib/types"
 import { useConversationBots } from "./conversation-bots-context"
 import { BotGroupMessageRow } from "./bot-group-chat-view"
 import { RunOutcome } from "./bot-group-run-panel"
+import {
+  botMessageAnchor,
+  quoteBotMessage,
+  replayControls,
+} from "./bot-message-actions"
 
 export type ConversationBotItem = {
   kind: "bot-message"
@@ -66,19 +73,77 @@ export function mergeBotThread<T extends NativeItem>(
   return result
 }
 
-export function ConversationBotTurn({ item }: { item: ConversationBotItem }) {
-  const members = useConversationBots()?.group?.members
+export function ConversationBotTurn({
+  item,
+  rootIndex,
+}: {
+  item: ConversationBotItem
+  rootIndex?: number
+}) {
+  const scroll = useMessageScroll()
+  const t = useTranslations("BotGroups")
+  const participants = useConversationBots()
+  const members = participants?.group?.members
+  const { message } = item
+  const root =
+    message.runId === null
+      ? undefined
+      : participants?.runner.messages.find(
+          (candidate) =>
+            candidate.senderKind === "user" && candidate.runId === message.runId
+        )
+  const editable = participants && !participants.readOnly
   const avatar = members?.find(({ bot }) => bot.id === item.message.botId)?.bot
     .avatar
   return (
     <div
+      id={botMessageAnchor(message.id)}
+      tabIndex={-1}
       className="mx-auto w-full min-w-0 max-w-4xl py-2"
       data-conversation-bot-message={item.message.id}
     >
       <BotGroupMessageRow
         members={members}
         avatar={avatar}
-        message={item.message}
+        message={message}
+        controls={replayControls(message, root, {
+          jump:
+            scroll && rootIndex !== undefined
+              ? () => scroll.scrollToIndex(rootIndex, { align: "center" })
+              : undefined,
+          busy:
+            !participants?.runner.ready ||
+            participants.saving ||
+            participants.runner.sending ||
+            !!participants.runner.activeRuns.length,
+          send:
+            editable && participants.conversationId != null
+              ? async (id, content) => {
+                  const ok = await participants.runner.replay(id, {
+                    content,
+                    conversationId: participants.conversationId ?? undefined,
+                  })
+                  if (ok) participants.onSent()
+                  return ok
+                }
+              : undefined,
+          quote: editable
+            ? () =>
+                participants.setQuote(
+                  quoteBotMessage(
+                    message,
+                    message.botName ??
+                      t(
+                        message.senderKind === "user"
+                          ? "you"
+                          : message.senderKind === "bot"
+                            ? "bot"
+                            : "system"
+                      )
+                  )
+                )
+            : undefined,
+        })}
       />
       {item.outcome && <RunOutcome run={item.outcome} />}
     </div>

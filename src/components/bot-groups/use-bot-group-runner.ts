@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
+import { useTranslations } from "next-intl"
 import { toErrorMessage } from "@/lib/app-error"
 import { randomUUID } from "@/lib/utils"
 import {
@@ -85,15 +86,18 @@ function useLiveSnapshots(state: TopicState | null) {
 }
 
 export function useBotGroupRunner(topicId: number | null) {
+  const t = useTranslations("BotGroups")
   const { state, error, refresh } = useTopicState(topicId)
   const snapshots = useLiveSnapshots(state)
   const submitting = useRef(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
   const activeRuns = state?.activeRuns ?? []
   const start = async (draft: BotGroupRequest) => {
     if (!topicId || submitting.current || !state || activeRuns.length)
       return false
     submitting.current = true
+    setSending(true)
     setActionError(null)
     try {
       await startBotGroupRun({
@@ -104,12 +108,35 @@ export function useBotGroupRunner(topicId: number | null) {
       await refresh()
       return true
     } catch (cause) {
-      setActionError(toErrorMessage(cause))
+      const reason = toErrorMessage(cause)
+      const messages = {
+        BOT_REPLAY_SCHEDULED: t("retryScheduled"),
+        BOT_REPLAY_MEMBER_CHANGED: t("replayFailed"),
+        BOT_ROUNDS_MEMBERS: t("roundMembers"),
+        BOT_ROUNDS_MENTION: t("roundMembers"),
+        BOT_ROUNDS_LIMIT: t("roundLimit"),
+      }
+      setActionError(
+        Object.entries(messages).find(([code]) => reason.includes(code))?.[1] ??
+          reason
+      )
       return false
     } finally {
       submitting.current = false
+      setSending(false)
     }
   }
+  const replay = (
+    rootId: number,
+    options?: { content?: string; conversationId?: number }
+  ) =>
+    start({
+      replayFrom: rootId,
+      conversationId: options?.conversationId,
+      content: options?.content ?? "",
+      preferences: [],
+      attachments: [],
+    })
   const stop = async (runId: number) => {
     if (!activeRuns.some((run) => run.id === runId)) return
     setActionError(null)
@@ -128,6 +155,8 @@ export function useBotGroupRunner(topicId: number | null) {
     historyRuns: state?.historyRuns ?? [],
     snapshots,
     error: actionError ?? error,
+    replay,
+    sending,
     start,
     stop,
     setError: setActionError,

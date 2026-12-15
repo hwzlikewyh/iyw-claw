@@ -67,12 +67,25 @@ pub(crate) async fn fingerprint(conn: &DatabaseConnection) -> Result<String, App
 }
 
 pub async fn check(conn: &DatabaseConnection, id: &str) -> Result<ConnectorCheck, AppCommandError> {
+    check_expected(conn, id, None).await
+}
+
+pub(crate) async fn check_expected(
+    conn: &DatabaseConnection,
+    id: &str,
+    expected: Option<&Value>,
+) -> Result<ConnectorCheck, AppCommandError> {
     let _permit = CHECKS
         .try_acquire()
         .map_err(|_| AppCommandError::invalid_input("连接检查正在进行，请稍后重试"))?;
     let _storage = crate::acp::agent_storage_work::begin_agent_storage_read().await;
     let owner = fingerprint(conn).await?;
     let spec = snapshot(conn, id).await?;
+    if expected.is_some_and(|approved| *approved != spec) {
+        return Err(AppCommandError::invalid_input(
+            "连接器配置已变化，请重新核对后检查",
+        ));
+    }
     let view = inspect(&spec, id).await?;
     require_current(conn, (id, &spec, &owner)).await?;
     tracing::info!(connector=%id, state=%view.state, "[MCP] 连接检查结束");
