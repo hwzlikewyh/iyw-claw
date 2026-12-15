@@ -53,7 +53,8 @@ async fn load(
             "Fusion edit inputs must be PNG/JPEG/WebP; masks must be PNG",
         ));
     }
-    let (dimensions, byte_size) = (dimensions(&loaded.bytes), Some(loaded.bytes.len()));
+    let dimensions = super::super::inspection::dimensions(&loaded.bytes);
+    let byte_size = Some(loaded.bytes.len());
     let url = if remote {
         credential_free_https(source)?
     } else if editing {
@@ -76,14 +77,6 @@ async fn load(
         dimensions,
         byte_size,
     })
-}
-
-fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()
 }
 
 fn hex_digest(source: &str) -> String {

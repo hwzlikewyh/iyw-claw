@@ -25,7 +25,7 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
 fn byte_limit(path: &Path) -> u64 {
     match extension(path).as_str() {
-        "pdf" => MAX_DOCUMENT_BYTES,
+        "pdf" | "ai" | "psd" => MAX_DOCUMENT_BYTES,
         "glb" | "gltf" | "bin" => MAX_MODEL_BYTES,
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg" | "ktx2" => MAX_IMAGE_BYTES,
         _ => MAX_PREVIEW_BYTES,
@@ -85,6 +85,8 @@ fn is_preview(path: &Path) -> bool {
     matches!(
         extension(path).as_str(),
         "pdf"
+            | "ai"
+            | "psd"
             | "mp4"
             | "webm"
             | "mov"

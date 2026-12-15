@@ -10,9 +10,11 @@ const LIMIT_FIELDS: [&str; 5] = [
     "max_masks",
     "max_input_bytes",
 ];
-const PARAMETER_FIELDS: [&str; 14] = [
+const RESOLUTIONS: &[&str] = &["1080p", "1K", "2K", "4K", "8K"];
+const PARAMETER_FIELDS: [&str; 15] = [
     "quality",
     "size",
+    "resolution",
     "n",
     "background",
     "output_format",
@@ -79,7 +81,9 @@ fn parameter_summary(key: &str, rule: &Map<String, Value>) -> Value {
             let sizes = sizes
                 .iter()
                 .filter_map(Value::as_str)
-                .filter(|size| *size == "auto" || dimensions(size).is_some())
+                .filter(|size| {
+                    *size == "auto" || RESOLUTIONS.contains(size) || dimensions(size).is_some()
+                })
                 .take(64)
                 .collect::<Vec<_>>();
             if !sizes.is_empty() {
@@ -137,6 +141,7 @@ fn copy_enums(
 
 fn allowed_values(key: &str) -> &'static [&'static str] {
     match key {
+        "resolution" => RESOLUTIONS,
         "quality" => &["auto", "low", "medium", "high", "standard", "hd"],
         "background" => &["auto", "opaque", "transparent"],
         "output_format" => &["png", "jpeg", "webp"],

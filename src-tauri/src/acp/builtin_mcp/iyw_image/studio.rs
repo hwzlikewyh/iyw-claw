@@ -67,8 +67,12 @@ pub(super) async fn generate(
     );
     let result = service.post_image_gateway(prefix, path, body).await?;
     if execution.kind == "a-plus-edit" {
-        return super::commerce::wait_for_task(service, path, result, &execution.request.wait)
-            .await;
+        return super::commerce::wait_for_task(
+            service,
+            (execution.kind, path),
+            (result, &execution.request.wait),
+        )
+        .await;
     }
     Ok(output::product_result(execution.kind, path, result))
 }

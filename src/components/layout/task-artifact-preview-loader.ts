@@ -8,6 +8,7 @@ import {
   revokeWorkspacePreviewResource,
 } from "@/components/message/workspace-file-preview-loader"
 import type { TaskArtifactInfo } from "@/lib/api"
+import { artworkFormat } from "@/lib/binary-preview"
 import { isOfficePreviewable } from "@/lib/language-detect"
 
 export interface LoadedArtifactPreview {
@@ -108,6 +109,15 @@ function resolveRemoteArtifactPreview(
   loaded: LoadedArtifactPreview | null
 ): PreviewState {
   if (loaded?.key === artifactPreviewKey(artifact)) return loaded.state
+  const artwork =
+    artworkFormat(artifact.path) ?? artworkFormat(artifact.displayName)
+  if (artwork)
+    return {
+      status: "binary",
+      path: artifact.path,
+      kind: artwork,
+      src: artifact.path,
+    }
   if (isRemoteMarkdown(artifact.path)) {
     return { status: "loading", path: artifact.path }
   }

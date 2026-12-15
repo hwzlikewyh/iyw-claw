@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use super::super::{
-    fusion, invalid, preflight_kind, validate_request, ImageRequest, IywGatewayService,
-    PreparedImage,
+    fusion, invalid, preflight_kind, result::is_layer_operation, validate_request, ImageRequest,
+    IywGatewayService, PreparedImage,
 };
 use crate::acp::builtin_mcp::iyw_tool_policy::ensure_image_enabled;
 
@@ -43,7 +43,7 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn prepare_candidates(
         if !request.fallbacks.is_empty() {
             validate_counts(&candidate)?;
         }
-        validate_preserved_inputs(request, &candidate)?;
+        validate_preserved_inputs(request, &candidate, kind)?;
         preflight_kind(&candidate, &fallback.kind, images)?;
         if same_route(request, kind, &candidate)
             || candidates.iter().any(|previous| {
@@ -66,7 +66,17 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn prepare_candidates(
 fn validate_preserved_inputs(
     request: &ImageRequest,
     candidate: &ImageRequest,
+    kind: &str,
 ) -> Result<(), rmcp::ErrorData> {
+    let next = candidate.kind.as_deref().unwrap_or_default();
+    if is_layer_operation(kind) && !is_layer_operation(next) {
+        return Err(invalid(
+            "Layer separation requires a split-layers or separate-layers fallback",
+        ));
+    }
+    if matches!(kind, "generate" | "edit") {
+        validate_resolution(request, candidate, next)?;
+    }
     if request.parameters.get("background").and_then(Value::as_str) == Some("transparent")
         && (!matches!(candidate.kind.as_deref(), Some("generate" | "edit"))
             || candidate
@@ -83,6 +93,29 @@ fn validate_preserved_inputs(
             .any(|key| candidate.parameters.contains_key(*key))
     {
         return Err(invalid("fallbacks inherit the original prompt, images and mask; do not replace them in parameters"));
+    }
+    Ok(())
+}
+
+fn validate_resolution(
+    request: &ImageRequest,
+    candidate: &ImageRequest,
+    next: &str,
+) -> Result<(), rmcp::ErrorData> {
+    for key in ["resolution", "size"] {
+        let Some(value) = request.parameters.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        if value == "auto" {
+            continue;
+        }
+        if !matches!(next, "generate" | "edit")
+            || candidate.parameters.get(key).and_then(Value::as_str) != Some(value)
+        {
+            return Err(invalid(format!(
+                "fallbacks must preserve the requested parameters.{key}"
+            )));
+        }
     }
     Ok(())
 }
