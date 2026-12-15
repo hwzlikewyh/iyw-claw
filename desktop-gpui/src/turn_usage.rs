@@ -31,6 +31,17 @@ struct Stage {
     actual_points: Option<String>,
 }
 
+impl Stage {
+    fn purpose(&self) -> &str {
+        match self.purpose.as_deref() {
+            Some(purpose) => purpose,
+            None if self.stage_key == "tool" => "tool",
+            None if self.stage_key.starts_with("vision_") => "image_analysis",
+            None => "generation",
+        }
+    }
+}
+
 impl Usage {
     pub fn read(raw: &Value, page: &Value) -> Option<Self> {
         let key = raw["fork_message_id"].as_str().or(raw["id"].as_str())?;
@@ -112,6 +123,16 @@ impl Usage {
                     .map(|_| "统计中".into())
             })
     }
+    pub(super) fn generation_name(&self) -> Option<&str> {
+        let stages = self.confirmed_points.as_ref()?.records.as_ref()?;
+        let mut names = stages
+            .iter()
+            .filter(|stage| stage.purpose() == "generation")
+            .filter_map(|stage| stage.display_name.as_deref().map(str::trim))
+            .filter(|name| !name.is_empty());
+        let first = names.next()?;
+        names.all(|name| name == first).then_some(first)
+    }
     pub fn breakdown(&self) -> Vec<(String, String)> {
         let mut groups = BTreeMap::new();
         let Some(stages) = self
@@ -122,16 +143,7 @@ impl Usage {
             return Vec::new();
         };
         for record in unique(stages) {
-            let purpose = record.purpose.as_deref().unwrap_or_else(|| {
-                if record.stage_key == "tool" {
-                    "tool"
-                } else if record.stage_key.starts_with("vision_") {
-                    "image_analysis"
-                } else {
-                    "generation"
-                }
-            });
-            let purpose = match purpose {
+            let purpose = match record.purpose() {
                 "image_generation" => "图片生成",
                 "image_editing" => "图片编辑",
                 "image_analysis" => "图片分析",
