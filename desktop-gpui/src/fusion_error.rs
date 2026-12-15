@@ -12,7 +12,9 @@ const ERROR_KEYS: [&str; 9] = [
     "message",
     "code",
 ];
-const CODES: [&str; 7] = [
+const SESSION_BINDING_UNAVAILABLE: &str = "strict_session_binding_unavailable";
+const CODES: [&str; 8] = [
+    SESSION_BINDING_UNAVAILABLE,
     "insufficient_points",
     "points_quota_exceeded",
     "points_balance_unavailable",
@@ -54,6 +56,12 @@ fn parse_text(text: &str, depth: usize) -> Option<&'static str> {
         return None;
     }
     let text = text.trim();
+    if text
+        .strip_prefix(SESSION_BINDING_UNAVAILABLE)
+        .is_some_and(|tail| tail.starts_with(" (request id: ") && tail.ends_with(')'))
+    {
+        return Some(SESSION_BINDING_UNAVAILABLE);
+    }
     if let Some(code) = known(text) {
         return Some(code);
     }
@@ -101,6 +109,9 @@ fn parse_text(text: &str, depth: usize) -> Option<&'static str> {
 }
 pub(crate) fn title(code: &str) -> &'static str {
     match code {
+        SESSION_BINDING_UNAVAILABLE => {
+            "当前会话绑定的模型通道暂时不可用。请稍后重试，或新建会话继续。"
+        }
         "insufficient_points" => "可用点数不足，请补充点数或联系空间管理员。",
         "points_quota_exceeded" => "可用额度已用完，请调整额度、切换空间或联系空间管理员。",
         "points_balance_unavailable" => "点数余额暂时无法查询，请稍后重试。",

@@ -67,6 +67,7 @@ export const REQUEST_ERROR_PATTERNS = [
       /(?:模型|服务).{0,10}(?:繁忙|过载)|服务器负载过高/,
     ],
   ],
+  ["sessionBindingUnavailable", [/\bstrict_session_binding_unavailable\b/i]],
   [
     "sessionUnavailable",
     [

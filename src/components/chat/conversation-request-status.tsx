@@ -29,6 +29,7 @@ function useRuntimeErrorMessages() {
     requestTooLarge: t("requestTooLarge"),
     contentRejected: t("contentRejected"),
     modelOverloaded: t("modelOverloaded"),
+    sessionBindingUnavailable: t("sessionBindingUnavailable"),
     sessionUnavailable: t("sessionUnavailable"),
     toolProtocolError: t("toolProtocolError"),
     outputLimitReached: t("outputLimitReached"),

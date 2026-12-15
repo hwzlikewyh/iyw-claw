@@ -240,7 +240,15 @@ fn stream_response(
     stop: tokio_util::sync::CancellationToken,
 ) -> Response {
     let status = response.status();
-    let response_headers = headers::filtered(response.headers());
+    let mut response_headers = headers::filtered(response.headers());
+    // 仅在本机重试已经结束后通知 SDK，不影响网关内的余额刷新重试。
+    if response
+        .extensions()
+        .get::<super::error_response::PointError>()
+        .is_some_and(|error| error.0 == "points_balance_unavailable")
+    {
+        super::error_response::stop_sdk_retry(&mut response_headers);
+    }
     let stream = response.bytes_stream();
     let guarded = stream::unfold(
         (Box::pin(stream), permit, stop),

@@ -7,6 +7,7 @@ use tokio::time::{timeout_at, Instant};
 
 const MAX_ERROR_BYTES: usize = 8 * 1024;
 const ERROR_READ_TIMEOUT: Duration = Duration::from_millis(500);
+const SESSION_BINDING_UNAVAILABLE: &str = "strict_session_binding_unavailable";
 
 #[derive(Clone)]
 pub(super) struct PointError(pub &'static str);
@@ -38,7 +39,10 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
     }
     let mut response = replay(response, prefix);
     let Some(error) = error else { return response };
-    if response.status() == StatusCode::BAD_REQUEST {
+    if session_binding_unavailable(&error) {
+        // 兼容旧版云端，避免网关和外层 SDK 分别重放同一条会话请求。
+        stop_sdk_retry(response.headers_mut());
+    } else if response.status() == StatusCode::BAD_REQUEST {
         if let Some(location) = super::image_fallback::RejectedImage::parse(&error) {
             response.extensions_mut().insert(location);
         }
@@ -50,6 +54,31 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
         }
     }
     response
+}
+
+pub(super) fn stop_sdk_retry(headers: &mut axum::http::HeaderMap) {
+    headers.remove("retry-after");
+    headers.remove("retry-after-ms");
+    headers.insert(
+        "x-should-retry",
+        axum::http::HeaderValue::from_static("false"),
+    );
+}
+
+fn session_binding_unavailable(value: &serde_json::Value) -> bool {
+    let error = &value["error"];
+    if error["code"].as_str() == Some(SESSION_BINDING_UNAVAILABLE) {
+        return true;
+    }
+    let Some(message) = error["message"].as_str().or_else(|| error.as_str()) else {
+        return false;
+    };
+    message
+        .trim()
+        .strip_prefix(SESSION_BINDING_UNAVAILABLE)
+        .is_some_and(|tail| {
+            tail.is_empty() || (tail.starts_with(" (request id: ") && tail.ends_with(')'))
+        })
 }
 
 async fn read_error(

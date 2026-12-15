@@ -118,8 +118,9 @@ impl CloudRequest<'_> {
     }
 
     pub(super) async fn send_recovered(&self, body: UploadBody) -> Result<Response, GatewayError> {
-        self.send_once(body.open(), Instant::now() + HEADER_TIMEOUT)
-            .await
+        let deadline = Instant::now() + HEADER_TIMEOUT;
+        let response = self.send_once(body.open(), deadline).await?;
+        Ok(super::error_response::inspect(response, deadline).await)
     }
 
     async fn send_once(
@@ -173,6 +174,13 @@ fn allows_retry(method: &Method, path: &str) -> bool {
 }
 
 fn retry_delay(response: &Response, attempt: u32, previous: Duration) -> Option<Duration> {
+    if response
+        .headers()
+        .get("x-should-retry")
+        .is_some_and(|value| value == "false")
+    {
+        return None;
+    }
     if !matches!(
         response.status(),
         StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
