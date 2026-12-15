@@ -22,6 +22,9 @@ impl UserMemoryService {
             return Err(expired());
         }
         if let Err(err) = &result {
+            if err.code == AppErrorCode::Conflict {
+                return result;
+            }
             if err.code == AppErrorCode::AuthenticationFailed
                 || err.code == AppErrorCode::ConfigurationInvalid
             {
@@ -53,7 +56,10 @@ impl UserMemoryService {
         let target = other.as_deref().unwrap_or(self);
         let mut state = target.selection(&remote.scope).await?;
         if let Some(command) = action {
-            state.apply_user_action(command, &remote)?;
+            if let Err(err) = state.apply_user_action(command, &remote) {
+                self.account.changed.notify_one();
+                return Err(err);
+            }
         }
         state.plan(&remote);
         let change = state.changes(&remote);
@@ -117,13 +123,13 @@ impl UserMemoryService {
             )
             .await?;
         if remote.unchanged {
-            let space = remote.vector_space.take();
+            let spaces = std::mem::take(&mut remote.vector_spaces);
             remote = cached
                 .as_deref()
                 .filter(|s| s.version == remote.version)
                 .cloned()
                 .ok_or_else(expired)?;
-            remote.vector_space = space;
+            remote.vector_spaces = spaces;
         }
         Ok(remote)
     }
@@ -199,7 +205,7 @@ impl UserMemoryService {
         if current.scope != data.scope {
             return Err(expired());
         }
-        if current.remote.vector_space != data.vector_space {
+        if current.remote.vector_spaces != data.vector_spaces {
             current.query_vector = None;
             current.vectors.clear();
         }
@@ -209,7 +215,7 @@ impl UserMemoryService {
                 .iter()
                 .map(|i| i.key.as_str())
                 .collect::<std::collections::BTreeSet<_>>();
-            current.vectors.retain(|id| keys.contains(id.as_str()));
+            current.vectors.retain(|(id, _)| keys.contains(id.as_str()));
         }
         current.visible = visible;
         current.remote = data;

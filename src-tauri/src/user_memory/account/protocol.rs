@@ -89,7 +89,7 @@ pub(super) struct VectorSpace {
 #[derive(Default, Clone, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Snapshot {
-    pub vector_space: Option<VectorSpace>,
+    pub vector_spaces: Vec<VectorSpace>,
     pub scope: String,
     pub version: String,
     pub items: Vec<Item>,
@@ -204,7 +204,10 @@ impl Access {
         ) {
             return Err(expired());
         }
-        let answer: Envelope = super::super::cloud_retrieval::decode_response(response).await?;
+        let answer: Envelope = tokio::select! {
+            _=self.cancel.cancelled()=>return Err(expired()),
+            answer=super::super::cloud_retrieval::decode_response(response)=>answer?
+        };
         if !self.current() {
             return Err(expired());
         }

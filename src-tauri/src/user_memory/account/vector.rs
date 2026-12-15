@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 impl Snapshot {
     fn supports(&self, model: &str, dim: usize) -> bool {
-        self.vector_space.as_ref().is_some_and(|s| {
+        self.vector_spaces.iter().any(|s| {
             s.metric == "COSINE"
                 && s.model == model
                 && s.dimensions == dim
@@ -47,7 +47,7 @@ impl UserMemoryService {
         else {
             return;
         };
-        let id = entry.key.clone();
+        let id = (entry.key.clone(), model.to_owned());
         let account = self.account.clone();
         {
             let mut state = account.lock();
@@ -58,7 +58,8 @@ impl UserMemoryService {
                 return;
             }
         }
-        let body = serde_json::json!({"key":id,"scope":remote.scope,"model":model,"values":values});
+        let body =
+            serde_json::json!({"key":id.0,"scope":remote.scope,"model":model,"values":values});
         tokio::spawn(async move {
             let _permit = permit;
             if let Err(error) = auth.request("vector", &body, &remote.scope).await {
@@ -81,16 +82,22 @@ impl UserMemoryService {
         let Some(remote) = self.account.data() else {
             return;
         };
-        let Some(space) = &remote.vector_space else {
+        let Some(space) = remote
+            .vector_spaces
+            .iter()
+            .find(|s| s.model == model && s.metric == "COSINE")
+        else {
             return;
         };
-        if space.model != model {
-            return;
-        }
         let Some(entry) = remote.items.iter().find(|i| i.content == chunk.text) else {
             return;
         };
-        if self.account.lock().vectors.contains(&entry.key) {
+        if self
+            .account
+            .lock()
+            .vectors
+            .contains(&(entry.key.clone(), model.to_owned()))
+        {
             return;
         }
         let runtime = self.semantic.clone();
@@ -133,5 +140,24 @@ impl UserMemoryService {
                 req["values"] = serde_json::json!(values);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn require_exact_model_and_dimensions() {
+        let remote: Snapshot = serde_json::from_value(serde_json::json!({"vectorSpaces":[
+            {"model":"default","dimensions":1024,"metric":"COSINE"},
+            {"model":"compatible","dimensions":768,"metric":"COSINE"}
+        ]}))
+        .unwrap();
+        assert!(remote.supports("compatible", 768));
+        assert!(remote.supports("default", 1024));
+        assert!(!remote.supports("compatible", 1024));
+        assert!(!remote.supports("default", 768));
+        assert!(!remote.supports("other", 768));
+        assert!(!Snapshot::default().supports("default", 1024));
     }
 }

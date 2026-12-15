@@ -10,7 +10,9 @@ use serde_json::json;
 use std::path::Path;
 
 mod fixture;
+mod vector_protocol;
 use fixture::{exchange, Storage};
+use vector_protocol::verify_vector_protocol;
 async fn login(db: &DatabaseConnection, user: &str) {
     let session = if user.is_empty() {
         json!({})
@@ -78,6 +80,9 @@ async fn sync_two_devices_and_revoke_on_identity_change() {
     .await
     .unwrap();
     a.sync_account(None).await.unwrap();
+    if std::env::var("IYW_MEMORY_CONTRACT_TEST_PORT").is_ok() {
+        verify_vector_protocol(&a).await;
+    }
     a.bind_memory_conversation("123").await.unwrap();
     assert!(a.owns_memory_conversation("123").await.unwrap());
     b.sync_account(None).await.unwrap();
@@ -97,13 +102,20 @@ async fn sync_two_devices_and_revoke_on_identity_change() {
     verify_switch(&a, &b).await;
     verify_withdrawal(&a, &b, content).await;
     verify_documents(&a, &b).await;
+    verify_stale_and_disabled(&a, &b).await;
     task.abort();
 }
 
 async fn verify_switch(a: &UserMemoryService, b: &UserMemoryService) {
     let original = protocol::access().unwrap();
+    let prior_context = a
+        .context_for(AgentType::Codex, UserMemoryOrigin::Root)
+        .await
+        .unwrap();
+    assert!(prior_context.owns_active_login());
     login(&b.db, "").await;
     assert!(!original.current());
+    assert!(!prior_context.owns_active_login());
     assert!(b.account_status().locked);
     assert!(b.sync_account(None).await.is_err());
     assert!(b.account_visible().is_none());
@@ -250,4 +262,27 @@ async fn verify_recall(b: &UserMemoryService) {
         .await
         .unwrap();
     assert!(hits.items.iter().any(|i| i.content.contains("长途徒步")));
+}
+
+async fn verify_stale_and_disabled(a: &UserMemoryService, b: &UserMemoryService) {
+    let old = a.account.data().unwrap();
+    let entry = old.items.first().unwrap().key.clone();
+    assert!(a
+        .sync_account(Some(AccountMemoryAction::Withdraw {
+            key: entry,
+            version: "0".into()
+        }))
+        .await
+        .is_err());
+    assert_eq!(a.account.data().unwrap().version, old.version);
+    let snapshot = b.snapshot().await.unwrap();
+    let params =
+        serde_json::from_value(json!({"expectedRevision":snapshot.revision,"enabled":false}))
+            .unwrap();
+    b.update(params).await.unwrap();
+    let status = b.sync_account(None).await.unwrap();
+    assert_eq!(status.state, "disabled");
+    assert!(b.account_visible().is_none());
+    assert!(b.account.data().is_none());
+    assert!(!b.account_status().locked);
 }

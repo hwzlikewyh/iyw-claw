@@ -42,7 +42,7 @@ impl UserMemoryService {
             disabled: BTreeSet::new(),
         };
         result.add_plain_text(&settings.documents[&super::super::UserMemoryDocumentId::Memory]);
-        result.add_records(snapshot, (&learning, &policy));
+        result.add_records(snapshot, &policy);
         Ok(result)
     }
     pub(super) fn read_ledger(&self) -> Result<Ledger, AppCommandError> {
@@ -78,12 +78,8 @@ impl Selection {
     fn add_records(
         &mut self,
         snapshot: super::super::index_types::IndexSnapshot,
-        inputs: (
-            &super::super::UserMemoryLearningState,
-            &super::super::UserMemoryPolicy,
-        ),
+        policy: &super::super::UserMemoryPolicy,
     ) {
-        let (learning, policy) = inputs;
         let now = chrono::Utc::now();
         for item in snapshot.items {
             let active = recall_validity::item_is_current_at(&item, &now);
@@ -99,10 +95,10 @@ impl Selection {
             let kind = match item.kind.as_str() {
                 "memory" | "profile" | "soul" => item.kind.as_str(),
                 "candidate"
-                    if learning.candidates.iter().any(|c| {
-                        c.id == item.id
-                            && super::super::preference_signals::candidate_alias(c).is_some()
-                    }) =>
+                    if item
+                        .aliases
+                        .iter()
+                        .any(|alias| alias.kind == "preference_topic") =>
                 {
                     "preference"
                 }

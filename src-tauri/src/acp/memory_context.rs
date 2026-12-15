@@ -32,15 +32,21 @@ pub(super) struct PreparedMemory {
 
 impl PreparedMemory {
     pub(super) fn for_launch(self, state: &SessionState) -> Option<Arc<str>> {
-        (state.bot_capabilities.is_none() && state.user_memory_context.effective_fingerprint == self.fingerprint
+        (state.bot_capabilities.is_none()
+            && state.user_memory_context.owns_active_login()
+            && state.user_memory_context.effective_fingerprint == self.fingerprint
             && state.user_memory_context.origin == UserMemoryOrigin::Root
             && state.user_memory_capabilities.read_context.available
             && state.user_memory_capabilities.read_documents.available)
             .then(|| {
+                let login = state.user_memory_context.login_epoch;
                 let service = self.service;
                 let versions = self.versions;
                 let context = (state.conversation_id, state.memory_turn_tracker.active_nonce());
                 tokio::spawn(async move {
+                    if login != crate::user_memory::login_epoch() {
+                        return;
+                    }
                     if let Err(error) = service.record_recall_delivery(versions, context).await {
                         tracing::warn!(code = ?error.code, "[memory-context] delivery receipt unavailable");
                     }
@@ -207,6 +213,7 @@ fn recall_state_label(state: UserMemoryRecallState) -> &'static str {
 
 fn can_prefetch(state: &SessionState) -> bool {
     state.bot_capabilities.is_none()
+        && state.user_memory_context.owns_active_login()
         && !state.turn_in_flight
         && !state.turn_completion_pending
         && state.user_memory_context.origin == UserMemoryOrigin::Root
@@ -283,6 +290,7 @@ fn render_item(item: &UserMemoryRecallItem) -> serde_json::Value {
 
 pub(super) fn turn_reminder(state: &SessionState, blocks: &[PromptInputBlock]) -> Option<Arc<str>> {
     if state.bot_capabilities.is_some()
+        || !state.user_memory_context.owns_active_login()
         || !state.user_memory_capabilities.read_context.available
         || !state.user_memory_capabilities.read_documents.available
     {

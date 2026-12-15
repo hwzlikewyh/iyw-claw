@@ -1538,6 +1538,7 @@ impl DelegationListener {
             log_memory_unavailable("append", "authority_revoked", content_chars);
             return Err("User memory update is unavailable for this session.".into());
         };
+        require_memory_login(entry.memory_login_epoch)?;
         let result = self
             .user_memory
             .append_agent_memory_authorized(AgentMemoryAppend {
@@ -1618,6 +1619,7 @@ impl DelegationListener {
                 log_memory_unavailable("proposal", "authority_revoked", content_chars);
                 unavailable()
             })?;
+        require_memory_login(entry.memory_login_epoch)?;
         let turn_tracker = entry.memory_turn_tracker.clone();
         let result = self
             .user_memory
@@ -1675,6 +1677,7 @@ impl DelegationListener {
             .parent_lookup
             .current_conversation_id(&entry.parent_connection_id)
             .await;
+        require_memory_login(entry.memory_login_epoch)?;
         let result = self
             .user_memory
             .recall(
@@ -1688,6 +1691,7 @@ impl DelegationListener {
             )
             .await
             .map_err(|error| error.message)?;
+        require_memory_login(entry.memory_login_epoch)?;
         match self.user_memory.recalled_versions(&result).await {
             Ok(versions) => {
                 if let Err(error) = self
@@ -1702,6 +1706,7 @@ impl DelegationListener {
                 tracing::warn!(code = ?error.code, "[memory-recall] version capture unavailable")
             }
         }
+        require_memory_login(entry.memory_login_epoch)?;
         Ok(result)
     }
 
@@ -1728,6 +1733,7 @@ impl DelegationListener {
             .user_memory
             .read_documents_for_agent(&req.documents)
             .await;
+        require_memory_login(entry.memory_login_epoch)?;
         match &result {
             Ok(_) => tracing::info!(
                 target: "user_memory",
@@ -1953,10 +1959,12 @@ impl DelegationListener {
         token: &str,
         entry: &TokenEntry,
     ) -> Result<MutationLease, String> {
-        self.tokens
+        let lease = self.tokens
             .acquire_mutation_commit(token, entry)
             .await
-            .ok_or_else(|| "User memory administration authority was revoked.".to_string())
+            .ok_or_else(|| "User memory administration authority was revoked.".to_string())?;
+        require_memory_login(entry.memory_login_epoch)?;
+        Ok(lease)
     }
 
     async fn maybe_memory_admin_mutation(
@@ -2348,7 +2356,16 @@ fn memory_admin_response(result: Result<Value, String>) -> std::io::Result<Broke
     Ok(BrokerResponse { outcome })
 }
 
+fn require_memory_login(epoch: u64) -> Result<(), String> {
+    if epoch == crate::user_memory::login_epoch() {
+        Ok(())
+    } else {
+        Err("Account changed. Start a new session to use memory.".into())
+    }
+}
+
 fn require_memory_policy(entry: &TokenEntry) -> Result<(), String> {
+    require_memory_login(entry.memory_login_epoch)?;
     let nonce = entry.memory_turn_tracker.active_nonce().ok_or_else(|| {
         format!(
             "Memory policy preflight is required for the active turn ({})",

@@ -188,6 +188,7 @@ pub enum UserMemoryOrigin {
 
 #[derive(Debug, Clone)]
 pub struct UserMemoryContextSnapshot {
+    pub(crate) login_epoch: u64,
     pub revision: String,
     pub recall_index_generation: Option<i64>,
     pub(crate) recall_tool_enabled: bool,
@@ -203,8 +204,13 @@ pub struct UserMemoryContextSnapshot {
 }
 
 impl UserMemoryContextSnapshot {
+    pub(crate) fn owns_active_login(&self) -> bool {
+        self.login_epoch == super::login_epoch()
+    }
+
     pub fn pending(origin: UserMemoryOrigin) -> Self {
         Self {
+            login_epoch: super::login_epoch(),
             revision: String::new(),
             recall_index_generation: None,
             recall_tool_enabled: false,

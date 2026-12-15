@@ -17,9 +17,25 @@ impl UserMemoryService {
         if self.account_scope()? != scope {
             return Err(super::expired());
         }
-        let items=page.items.into_iter().filter(|r|r.title.as_ref().is_some_and(|v|super::protocol::allowed(v))).map(|r|
-            serde_json::json!({"id":r.id,"title":r.title,"folder_id":r.folder_id,"agent_type":r.agent_type,"status":r.status,"updated_at":r.updated_at})
-        ).collect::<Vec<_>>();
+        let items = page
+            .items
+            .into_iter()
+            .filter(|row| {
+                row.title
+                    .as_ref()
+                    .is_some_and(|value| super::protocol::allowed(value))
+            })
+            .map(|row| {
+                serde_json::json!({
+                    "id": row.id,
+                    "title": row.title,
+                    "folder_id": row.folder_id,
+                    "agent_type": row.agent_type,
+                    "status": row.status,
+                    "updated_at": row.updated_at,
+                })
+            })
+            .collect::<Vec<_>>();
         Ok(serde_json::Value::Array(items))
     }
 

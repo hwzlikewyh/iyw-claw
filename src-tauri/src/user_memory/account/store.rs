@@ -22,6 +22,12 @@ impl UserMemoryService {
         if !auth.current() {
             return Err(expired());
         }
+        if let Some(id) = &owner {
+            if !super::super::is_lower_hex_string(id, 64) {
+                self.account.bound.store(true, Ordering::Release);
+                return Err(expired());
+            }
+        }
         let other = self.store_for_scope(owner, scope)?;
         if !auth.current() {
             return Err(expired());
@@ -72,6 +78,7 @@ impl UserMemoryService {
                     Some(cached)
                 } else {
                     super::super::helpers::reject_symlink(&root.join(".accounts"))?;
+                    super::super::helpers::reject_symlink(&root.join(".accounts").join(scope))?;
                     let mut child = Self::new(self.db.clone(), root.join(".accounts").join(scope));
                     child.managed_chat_root = self.managed_chat_root.clone();
                     child.index_refresh_lock = self.index_refresh_lock.clone();

@@ -56,7 +56,7 @@ struct Session {
     other: Option<Arc<UserMemoryService>>,
     status: AccountMemoryStatus,
     query_vector: Option<(String, String, Vec<f32>)>,
-    vectors: std::collections::BTreeSet<String>,
+    vectors: std::collections::BTreeSet<(String, String)>,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -142,7 +142,7 @@ impl UserMemoryService {
         if !self.account.bound.load(Ordering::Acquire) {
             if self
                 .resolved_root()
-                .is_ok_and(|r| r.join(OWNER_FILE).exists())
+                .is_ok_and(|r| r.join(OWNER_FILE).try_exists().unwrap_or(true))
             {
                 self.account.bound.store(true, Ordering::Release);
             } else {
@@ -168,7 +168,7 @@ impl UserMemoryService {
         }
         if self
             .resolved_root()
-            .is_ok_and(|root| root.join(OWNER_FILE).exists())
+            .is_ok_and(|root| root.join(OWNER_FILE).try_exists().unwrap_or(true))
         {
             self.account.bound.store(true, Ordering::Release);
         }

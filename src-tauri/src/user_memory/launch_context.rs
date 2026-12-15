@@ -26,6 +26,7 @@ impl UserMemoryService {
         agent_type: AgentType,
         origin: UserMemoryOrigin,
     ) -> Result<UserMemoryContextSnapshot, AppCommandError> {
+        let login = super::login_epoch();
         account_route!(self, launch_context_for(agent_type, origin));
         if origin == UserMemoryOrigin::Probe {
             return Ok(UserMemoryContextSnapshot::pending(origin));
@@ -51,6 +52,10 @@ impl UserMemoryService {
         let mut snapshot = snapshot;
         snapshot.recall_tool_enabled = self.recall_tool_enabled;
         snapshot.recall_index_generation = self.ready_recall_index_generation().await;
+        if login != super::login_epoch() {
+            return Ok(UserMemoryContextSnapshot::pending(origin));
+        }
+        self.require_current_root()?;
         Ok(snapshot)
     }
 
@@ -163,6 +168,7 @@ fn build_context(
         host_bridge_available: false,
     };
     UserMemoryContextSnapshot {
+        login_epoch: super::login_epoch(),
         revision: context_revision(&policy, &documents, &capability_inputs),
         recall_index_generation: None,
         recall_tool_enabled: false,

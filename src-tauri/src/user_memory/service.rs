@@ -174,6 +174,7 @@ impl UserMemoryService {
         account_route!(self, snapshot());
         let (_guard, _file_guard) = self.acquire_locks().await?;
         let policy = self.load_policy().await?;
+        self.require_current_root()?;
         self.snapshot_locked(&policy)
     }
 
@@ -259,6 +260,7 @@ impl UserMemoryService {
         }
         let inactive_entry_ids =
             super::retention::inactive_document_entries(&snapshot, learning.as_ref());
+        self.require_current_root()?;
         Ok(super::UserMemoryDocumentsReadResult {
             documents,
             revision: snapshot.revision,
@@ -343,6 +345,7 @@ impl UserMemoryService {
             AppCommandError::task_execution_failed("User memory lock task failed")
                 .with_detail(error.to_string())
         })??;
+        self.require_current_root()?;
         Ok(guards)
     }
 }

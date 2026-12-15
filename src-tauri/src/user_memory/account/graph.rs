@@ -128,8 +128,15 @@ fn link(
     } else {
         return None;
     };
-    let node = json!({"document":doc,"id":item.id,"content":item.content.chars().take(LABEL_CHARS).collect::<String>(),
-    "relation":kind,"terms":common,"cloud":item.cloud_key.is_some()&&!item.cloud_withdrawn,"generated":item.generated});
+    let node = json!({
+        "document":doc,
+        "id":item.id,
+        "content":item.content.chars().take(LABEL_CHARS).collect::<String>(),
+        "relation":kind,
+        "terms":common,
+        "cloud":item.cloud_key.is_some()&&!item.cloud_withdrawn,
+        "generated":item.generated
+    });
     Some((score, item.id.clone(), node))
 }
 
