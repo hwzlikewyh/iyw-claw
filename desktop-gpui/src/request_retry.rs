@@ -28,7 +28,13 @@ impl Retry {
         self.max = activity["retry_max_attempts"].as_u64();
         let reason = activity["retry_reason"].as_str().unwrap_or("");
         let error = crate::request_error::RequestError::read(reason);
-        self.reason = if crate::fusion_error::text(reason).is_some(){error.title.to_owned()}else{error.detail};
+        self.reason = match crate::fusion_error::text(reason) {
+            Some("points_balance_unavailable") => {
+                "正在自动重新查询点数余额，无需重复发送消息。".to_owned()
+            }
+            Some(_) => error.title.to_owned(),
+            None => error.detail,
+        };
         self.diagnose = matches!(
             reason,
             "" | "networkError" | "serverError" | "streamDisconnected"
