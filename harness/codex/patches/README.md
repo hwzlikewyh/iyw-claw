@@ -1,5 +1,16 @@
 # Local Upstream Patches
 
+## Gemini 网页搜索转换失败
+
+星河在受管 HTTP Responses 会话里收到明确的 `convert_request_failed` 时，核对
+HTTP 400、Gemini 搜索限制报错及唯一的托管 `web_search` 下标。下标可来自原数组
+或展开命名空间后的工具列表。仅在生成前对该模型自动重发一次，同一回合沿用调整。
+
+原请求允许实时搜索且没有域名或索引限制时，省略默认值 `external_web_access=true`。
+缓存、索引或域名受限的搜索无法等价转换，重发时不提供这个可选工具。保留普通函数、
+MCP、用户输入、历史记录和请求计费回执。升级内核时保留 `client_rejected_search.rs`
+及其在 HTTP 发送前、错误映射前和回合状态中的接入。
+
 ## 历史图片下载失败后继续对话
 
 星河通过受管模型的 HTTP Responses 接口发送回合时，保留最终输入中旧图片的位置。
