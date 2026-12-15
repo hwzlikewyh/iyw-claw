@@ -4069,6 +4069,7 @@
           "requestTooLarge": "This message or its attachments are too large. Reduce the content, use smaller files, or send them in batches.",
           "contentRejected": "The model service rejected this request due to content restrictions. Adjust the input or attachments and try again.",
           "modelOverloaded": "The model is busy. Try again later or choose another model.",
+          "sessionBindingUnavailable": "The model service for this conversation is temporarily unavailable. Try again later or start a new conversation.",
           "sessionUnavailable": "This session has expired or cannot be restored. Reopen it, or start a new conversation if that fails.",
           "toolProtocolError": "The model returned an incompatible tool call. Retry or choose a model that supports tools.",
           "outputLimitReached": "This reply reached its length limit. Continue generating or split the task into smaller parts.",
@@ -4189,6 +4190,7 @@
               "timeout": "The local gateway timed out requesting the cloud service."
             }
           },
+          "checkingPoints": "Checking your points balance again automatically. No need to resend your message.",
           "reconnectWait": "Reconnect attempt {attempt}/{max}",
           "retryIn": "in {seconds, plural, one {# second} other {# seconds}}",
           "reconnectNow": "Reconnecting (attempt {attempt}/{max})…",

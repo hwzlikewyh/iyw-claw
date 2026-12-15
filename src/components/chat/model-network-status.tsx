@@ -96,6 +96,7 @@ export function ModelNetworkStatus({
   const reported = reportedRequestCause(recordedFailure ?? error)
   const networkError =
     !loadError &&
+    runtimeErrorKind !== "sessionBindingUnavailable" &&
     !authorizationError &&
     (Boolean(reported) ||
       recordedCategory === "connection" ||
@@ -244,7 +245,6 @@ function ModelNetworkBanner({
   pointsUnavailable: boolean
 }) {
   const t = useTranslations("Folder.chat.acpConnections.modelNetwork")
-  const tError = useTranslations("Folder.chat.acpConnections.backendErrors")
   const gateway =
     gatewayStatus === "HTTP 504"
       ? "gateway.timeout"
@@ -280,9 +280,7 @@ function ModelNetworkBanner({
         </p>
       </div>
       {pointsUnavailable ? (
-        <p className="mt-2 leading-relaxed">
-          {tError("pointsBalanceUnavailable")}
-        </p>
+        <p className="mt-2 leading-relaxed">{t("checkingPoints")}</p>
       ) : gateway ? (
         <p className="mt-2 leading-relaxed">{t(gateway)}</p>
       ) : null}
