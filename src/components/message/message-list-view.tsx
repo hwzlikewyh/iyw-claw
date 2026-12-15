@@ -841,6 +841,7 @@ export function MessageListView({
         requestTooLarge: backendErrorT("requestTooLarge"),
         contentRejected: backendErrorT("contentRejected"),
         modelOverloaded: backendErrorT("modelOverloaded"),
+        sessionBindingUnavailable: backendErrorT("sessionBindingUnavailable"),
         sessionUnavailable: backendErrorT("sessionUnavailable"),
         toolProtocolError: backendErrorT("toolProtocolError"),
         outputLimitReached: backendErrorT("outputLimitReached"),
