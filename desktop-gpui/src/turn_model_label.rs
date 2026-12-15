@@ -1,14 +1,25 @@
 use super::*;
+use crate::selector_data::Model;
 
 pub(super) fn model_label(
-    (model, last_model): (&str, Option<&str>),
+    (model, last_model, usage): (&str, Option<&str>, Option<&Usage>),
     work: &Workspace,
     cx: &App,
 ) -> Div {
     let scope = work.selector_scope();
     let catalog = work.controls.catalogs.get(&scope.0);
-    let matched = catalog.and_then(|c| resolve_model(&c.models, model, last_model));
-    let name = matched.map_or(model, |m| m.name.as_str()).to_owned();
+    let normalized = model_id(model);
+    let matched = catalog.and_then(|c| resolve_model(&c.models, normalized, (last_model, usage)));
+    let name = matched
+        .filter(|m| !m.name.trim().is_empty() && !model_id(&m.name).eq_ignore_ascii_case(&m.id))
+        .map(|m| m.name.as_str())
+        .unwrap_or_else(|| {
+            if normalized.eq_ignore_ascii_case("deepseek-flash") {
+                "DeepSeek Flash"
+            } else {
+                "模型未知"
+            }
+        });
     let image = matched
         .and_then(|m| m.icon.as_ref())
         .and_then(|url| work.controls.icons.get(url))
@@ -27,55 +38,60 @@ pub(super) fn model_label(
         .px_1()
         .gap(px(6.))
         .child(glyph)
-        .child(name)
+        .child(name.to_owned())
 }
 
-// 与原前端 TurnModelLabel 保持一致：简称有多个候选时，只使用最近回复保存的模型 ID 消歧。
-fn resolve_model<'a>(
-    models: &'a [crate::selector_data::Model],
-    value: &str,
-    last: Option<&str>,
-) -> Option<&'a crate::selector_data::Model> {
-    let normalized = value
+fn model_id(value: &str) -> &str {
+    value
         .trim()
         .strip_prefix("iyw-claw/")
-        .unwrap_or(value.trim());
+        .unwrap_or(value.trim())
+}
+
+fn words(value: &str) -> Vec<String> {
+    value
+        .to_ascii_lowercase()
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn matches_alias(id: &str, terms: &[String]) -> bool {
+    let mut available = words(id).into_iter();
+    terms.iter().all(|term| available.any(|word| word == *term))
+}
+
+// 多个版本共用上游简称时，仅在候选范围内按本轮账单或已保存模型消歧。
+fn resolve_model<'a>(
+    models: &'a [Model],
+    normalized: &str,
+    (last, usage): (Option<&str>, Option<&Usage>),
+) -> Option<&'a Model> {
     if let Some(model) = models
         .iter()
-        .find(|m| m.id.eq_ignore_ascii_case(normalized) || m.name == value)
+        .find(|m| m.id.eq_ignore_ascii_case(normalized) || m.name == normalized)
     {
         return Some(model);
     }
-    let words = |s: &str| {
-        s.to_ascii_lowercase()
-            .split(|ch: char| !ch.is_ascii_alphanumeric())
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    let terms = words(value);
+    let terms = words(normalized);
     if terms.len() >= 2 {
         let matches = models
             .iter()
-            .filter(|m| {
-                let mut next = 0;
-                for word in words(&m.id) {
-                    if terms.get(next) == Some(&word) {
-                        next += 1;
-                    }
-                }
-                next == terms.len()
-            })
+            .filter(|m| matches_alias(&m.id, &terms))
             .collect::<Vec<_>>();
         if matches.len() == 1 {
             return matches.first().copied();
         }
-        if let Some(id) = last {
-            if let Some(model) = matches.into_iter().find(|m| {
-                m.id.eq_ignore_ascii_case(id.strip_prefix("iyw-claw/").unwrap_or(id))
-            }) {
+        if let Some(billed) = usage.and_then(Usage::generation_name) {
+            let mut candidates = matches.iter().copied().filter(|m| m.name == billed);
+            if let Some(model) = candidates.next().filter(|_| candidates.next().is_none()) {
                 return Some(model);
             }
+        }
+        if !matches.is_empty() {
+            let id = model_id(last?);
+            return matches.into_iter().find(|m| m.id.eq_ignore_ascii_case(id));
         }
     }
     models
