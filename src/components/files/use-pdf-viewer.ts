@@ -67,7 +67,7 @@ export function usePdfViewer(options: PdfViewerOptions) {
   const goToPage = useCallback((pageNumber: number) => {
     viewerRef.current?.scrollPageIntoView({ pageNumber })
   }, [])
-  return { containerRef, error, goToPage }
+  return { containerRef, error, goToPage, viewerRef }
 }
 
 function createPdfViewer(container: HTMLDivElement) {

@@ -3632,6 +3632,23 @@
       "opened": "Opened",
       "recentOpen": "Recently Opened"
     },
+    "artworkPreview": {
+      "layers": "Layers",
+      "reset": "Restore original layer visibility",
+      "unnamed": "Layer {number}",
+      "layerLimit": "Only the first {count} layers are listed. Other content keeps its original visibility.",
+      "flat": "This file has no individually switchable layers. Showing the composite preview.",
+      "composite": "Showing the embedded composite. This file’s layers exceed the preview limits.",
+      "approximate": "Layer changes show an approximation. Reset visibility to see the saved composite.",
+      "reconstructed": "The saved composite is unavailable. This preview is reconstructed from the layers and may look different in Photoshop.",
+      "aiError": "Unable to open this AI file. Check file access and save it in Illustrator with Create PDF Compatible File enabled.",
+      "psdError": "Unable to read this PSD. Check the file or save it again in Photoshop with Maximize Compatibility enabled.",
+      "psdMode": "This PSD uses an unsupported color mode or bit depth. Save a copy in 8-bit or 16-bit RGB to preview it.",
+      "svgImage": "The remote file can only be displayed as an image. Its layers are unavailable.",
+      "limit": "The file or canvas exceeds preview limits. Open it in the original app or save a smaller copy.",
+      "invalid": "Unable to display this artwork. Check the format and file integrity.",
+      "network": "Unable to read the file. Check access permissions and the file link, then try again."
+    },
     "previewControls": {
       "outline": "Document outline",
       "page": "Page",

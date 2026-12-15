@@ -20,8 +20,12 @@ const ModelPreview = dynamic(
   () => import("./model-preview").then((mod) => mod.ModelPreview),
   { ssr: false }
 )
+const ArtworkPreview = dynamic(
+  () => import("./artwork/artwork-preview").then((mod) => mod.ArtworkPreview),
+  { ssr: false }
+)
 
-function BinaryRenderer({
+export function BinaryRenderer({
   src,
   title,
   kind,
@@ -30,7 +34,10 @@ function BinaryRenderer({
   title: string
   kind: BinaryPreviewKind
 }) {
-  if (kind === "pdf") return <PdfPreview src={src} title={title} />
+  if (kind === "pdf" || kind === "ai")
+    return <PdfPreview src={src} title={title} illustrator={kind === "ai"} />
+  if (kind === "psd" || kind === "svg")
+    return <ArtworkPreview src={src} title={title} kind={kind} />
   if (kind === "model") return <ModelPreview src={src} title={title} />
   return <MediaPreview src={src} kind={kind} title={title} />
 }

@@ -3,7 +3,7 @@ use std::time::Instant;
 use serde_json::{json, Map, Value};
 
 use super::input::PreparedImage;
-use super::result::{find_task_id, result_from_value, TERMINAL};
+use super::result::{find_task_id, is_layer_operation, layer_result, result_from_value, TERMINAL};
 use super::validation::validate_payload;
 use super::{invalid, ImageExecution, ImageRequest, ImageResult, IywGatewayService};
 
@@ -27,7 +27,12 @@ pub(super) async fn generate(
             Value::Object(payload),
         )
         .await?;
-    let mut result = wait_for_task(service, &operation, created, &execution.request.wait).await?;
+    let mut result = wait_for_task(
+        service,
+        (execution.kind, &operation),
+        (created, &execution.request.wait),
+    )
+    .await?;
     if let Some(channel) = requested_channel {
         result.metadata["requested_model_channel"] = channel;
     }
@@ -49,10 +54,39 @@ fn prepare_payload(
 ) -> Result<Map<String, Value>, rmcp::ErrorData> {
     operation_for(kind)?;
     let mut payload = request.parameters.clone();
+    if is_layer_operation(kind) {
+        validate_layer_inputs(kind, &payload, images)?;
+    }
     inject_prompt(&mut payload, request.prompt.as_deref());
     inject_images(&mut payload, kind, images);
     validate_payload(kind, &mut payload)?;
     Ok(payload)
+}
+
+fn validate_layer_inputs(
+    kind: &str,
+    payload: &Map<String, Value>,
+    images: &[PreparedImage],
+) -> Result<(), rmcp::ErrorData> {
+    let input_count = images.len()
+        + usize::from(payload.contains_key("reference"))
+        + usize::from(payload.contains_key("imageUrls"));
+    if input_count != 1 {
+        return Err(invalid(
+            "Layer separation requires one source image. Use a separate request for each source.",
+        ));
+    }
+    if payload.contains_key("n") || payload.contains_key("batchSize") {
+        return Err(invalid(
+            "n and batchSize are candidate counts, not layer counts",
+        ));
+    }
+    if kind == "separate-layers" && payload.contains_key("model") {
+        return Err(invalid(
+            "separate-layers uses the platform tool and does not take a model reference",
+        ));
+    }
+    Ok(())
 }
 
 fn operation_for(kind: &str) -> Result<String, rmcp::ErrorData> {
@@ -122,44 +156,74 @@ fn first_image_field(kind: &str) -> Option<&'static str> {
 
 pub(super) async fn wait_for_task(
     service: &IywGatewayService,
-    operation: &str,
-    created: Value,
-    wait: &super::WaitOptions,
+    (kind, operation): (&str, &str),
+    (created, wait): (Value, &super::WaitOptions),
 ) -> Result<ImageResult, rmcp::ErrorData> {
+    let layered = is_layer_operation(kind);
+    let parse = |value, id| {
+        if layered {
+            layer_result(operation, value, id)
+        } else {
+            result_from_value(operation, value, id)
+        }
+    };
     let task_id = find_task_id(&created);
     if task_id.is_none() || wait.timeout_seconds == Some(0) {
-        return Ok(result_from_value(operation, created, task_id));
+        return Ok(parse(created, task_id));
     }
     let task_id = task_id.expect("checked above");
     let deadline = Instant::now() + wait.platform_timeout();
-    let mut result = result_from_value(operation, created, Some(task_id.clone()));
-    while !TERMINAL.contains(&result.status.as_str()) && Instant::now() < deadline {
-        let task = super::poll::query(
-            service,
-            ("/ai-application/api/commerce", "getCommerceTaskDetail"),
-            (json!({"taskId": task_id}), deadline),
-        )
-        .await;
-        let task = match task {
+    let mut result = parse(created, Some(task_id.clone()));
+    let done =
+        |r: &ImageResult| TERMINAL.contains(&r.status.as_str()) || layered && r.status == "partial";
+    while !done(&result) && Instant::now() < deadline {
+        let task = match query_task(service, &task_id, deadline).await {
             Ok(task) => task,
             Err(error) => {
-                result.metadata["poll_error"] =
-                    super::errors::details(&super::errors::query_failure(
-                        error,
-                        std::slice::from_ref(&task_id),
-                        "/ai-application/api/commerce/getCommerceTaskDetail",
-                    ));
+                result.metadata["poll_error"] = error;
                 break;
             }
         };
-        let previous = std::mem::take(&mut result.images);
-        result = result_from_value(operation, task, Some(task_id.clone()));
-        super::result::preserve_images(&previous, &mut result.images);
-        if TERMINAL.contains(&result.status.as_str())
-            || !super::poll::pause(service, wait, deadline).await
-        {
+        let mut current = parse(task, Some(task_id.clone()));
+        merge_outputs(layered, &result, &mut current);
+        result = current;
+        if done(&result) || !super::poll::pause(service, wait, deadline).await {
             break;
         }
     }
     Ok(result)
+}
+
+async fn query_task(
+    service: &IywGatewayService,
+    task_id: &String,
+    deadline: Instant,
+) -> Result<Value, Value> {
+    super::poll::query(
+        service,
+        ("/ai-application/api/commerce", "getCommerceTaskDetail"),
+        (json!({"taskId": task_id}), deadline),
+    )
+    .await
+    .map_err(|error| {
+        super::errors::details(&super::errors::query_failure(
+            error,
+            std::slice::from_ref(task_id),
+            "/ai-application/api/commerce/getCommerceTaskDetail",
+        ))
+    })
+}
+
+fn merge_outputs(layered: bool, previous: &ImageResult, current: &mut ImageResult) {
+    if !layered {
+        super::result::preserve_images(&previous.images, &mut current.images);
+        return;
+    }
+    // 最后一次明确返回的图层列表优先，阶段性的合成预览不能替换它。
+    if previous.metadata["explicit_layers"] == true && current.metadata["explicit_layers"] != true {
+        current.images.clone_from(&previous.images);
+        current.metadata["explicit_layers"] = Value::Bool(true);
+    } else if current.images.is_empty() {
+        current.images.clone_from(&previous.images);
+    }
 }

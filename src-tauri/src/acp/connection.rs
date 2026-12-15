@@ -2308,6 +2308,7 @@ fn effective_response_style<'a>(
 #[derive(Clone, Copy)]
 struct SessionRequestContext<'a> {
     agent_type: AgentType,
+    preferred_model: Option<&'a str>,
     builtin_mcp: Option<&'a crate::acp::builtin_mcp::BuiltinMcpClient>,
     cwd: &'a Path,
     mcp_servers: &'a [McpServer],
@@ -2319,12 +2320,21 @@ struct SessionRequestContext<'a> {
 
 impl SessionRequestContext<'_> {
     fn meta(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
-        crate::acp::builtin_agent_prompt::session_meta(
+        let mut meta = crate::acp::builtin_agent_prompt::session_meta(
             self.agent_type,
             self.builtin_prompt,
             self.openclaw_session_key,
             self.response_style,
-        )
+        )?;
+        // 远山 CLI 后加载共享 settings.json 的 env，进程环境不能单独保证会话模型。
+        if let (Some(claude), Some(model)) = (meta.get_mut("claudeCode"), self.preferred_model) {
+            let model = canonical_model_id(model.trim());
+            if super::provider_overlay::managed_model_ids_for(self.agent_type).contains(&model) {
+                claude["options"]["model"] = serde_json::json!(model);
+                claude["options"]["settings"]["env"]["ANTHROPIC_MODEL"] = serde_json::json!(model);
+            }
+        }
+        Some(meta)
     }
 }
 
@@ -3839,6 +3849,7 @@ async fn run_connection(
 
             let session_request_context = SessionRequestContext {
                 agent_type,
+                preferred_model: preferred_config_values.get("model").map(String::as_str),
                 builtin_mcp: builtin_mcp.as_ref(),
                 opencode_fork: opencode_fork.as_ref(),
                 cwd: &cwd,
@@ -4806,10 +4817,10 @@ async fn apply_preferred_session_config_options(
     session: &mut sacp::ActiveSession<'_, Agent>,
     preferences: (AgentType, &BTreeMap<String, String>),
     initial_config_options: Vec<SessionConfigOption>,
-) -> Vec<SessionConfigOption> {
+) -> Result<Vec<SessionConfigOption>, sacp::Error> {
     let (agent_type, preferred_config_values) = preferences;
     if preferred_config_values.is_empty() {
-        return initial_config_options;
+        return Ok(initial_config_options);
     }
 
     let session_id = session.session_id().clone();
@@ -4836,9 +4847,8 @@ async fn apply_preferred_session_config_options(
             );
             continue;
         };
-        // Skip the round-trip when the resolved live value already matches.
-        // Standard options must be advertised and validated by the resolver;
-        // only the legacy Codex "mode" fallback may remain unadvertised.
+        // 远山初始选中值可来自进程环境，不能替代 SDK 的 setModel 确认。
+        let confirm_model = agent_type == AgentType::ClaudeCode && config_id == "model";
         let already_matches = options.iter().any(|o| {
             o.id.to_string() == resolved_config_id
                 && matches!(
@@ -4847,7 +4857,7 @@ async fn apply_preferred_session_config_options(
                         if s.current_value.to_string() == resolved_value_id
                 )
         });
-        if already_matches {
+        if already_matches && !confirm_model {
             continue;
         }
         if agent_type == AgentType::Hermes && resolved_config_id == "model" {
@@ -4868,6 +4878,10 @@ async fn apply_preferred_session_config_options(
         .await
         {
             Ok(updated) => options = updated,
+            Err(error) if confirm_model => {
+                tracing::error!(model = %resolved_value_id, "[ACP] session model confirmation failed");
+                return Err(error);
+            }
             Err(e) => tracing::error!(
                 "[ACP] failed to apply preferred config '{config_id}'='{value_id}' as \
                  '{resolved_config_id}'='{resolved_value_id}' on connect: {e}"
@@ -4875,7 +4889,7 @@ async fn apply_preferred_session_config_options(
         }
     }
 
-    options
+    Ok(options)
 }
 
 fn validate_requested_session_mode(
@@ -4968,6 +4982,7 @@ fn validate_selected_session_model(
             select.current_value.as_str()
         });
     if actual_model == Some(requested_model) {
+        tracing::info!(requested_model, "[ACP] session model confirmed");
         return Ok(());
     }
     tracing::error!(
@@ -5051,7 +5066,7 @@ async fn apply_and_emit_session_config_options(
         (agent_type, preferred_config_values),
         initial_config_options,
     )
-    .await;
+    .await?;
     validate_selected_session_model(
         preferred_config_values.get("model").map(String::as_str),
         &map_session_config_options(&updated, agent_type),
@@ -8103,12 +8118,18 @@ async fn run_conversation_loop<'a>(
                     sid.0,
                     cwd
                 );
+                // 分叉时用户可能已经切换模型，不能沿用启动时的选择。
+                let current_model = state.read().await.current_model.clone();
+                let fork_context = SessionRequestContext {
+                    preferred_model: current_model.as_deref(),
+                    ..session_request_context
+                };
                 let mut request = sacp::schema::ForkSessionRequest::new(
                     sid.clone(),
                     session_request_context.cwd.to_path_buf(),
                 )
                 .mcp_servers(session_request_context.mcp_servers.to_vec())
-                .meta(session_request_context.meta());
+                .meta(fork_context.meta());
                 if let Some(point) = point {
                     let point = point.metadata(state.read().await.native_history_fork);
                     let meta = request.meta.get_or_insert_with(Default::default);

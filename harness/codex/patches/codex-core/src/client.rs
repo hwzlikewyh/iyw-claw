@@ -39,6 +39,8 @@ pub(crate) mod managed_images;
 mod remote_image;
 #[path = "client_rejected_image.rs"]
 mod rejected_image;
+#[path = "client_rejected_search.rs"]
+mod rejected_search;
 #[path = "managed_image_references.rs"]
 pub(crate) mod image_references;
 use std::sync::Arc;
@@ -419,11 +421,13 @@ pub struct ModelClientSession {
     /// appends, or continuation requests), and must not send it between different turns.
     /// An auth ownership change clears it so the new owner gets fresh routing state.
     turn_state: Arc<OnceLock<String>>,
+    search_recovery: rejected_search::SearchRecovery,
 }
 
 /// Executes HTTP Responses requests without owning a turn's WebSocket state.
 pub(crate) struct ResponsesHttpExecutor<'a> {
     client: &'a ModelClient,
+    search_recovery: Option<&'a rejected_search::SearchRecovery>,
 }
 
 #[derive(Debug, Clone)]
@@ -865,6 +869,7 @@ impl ModelClient {
             client: self.clone(),
             websocket_session,
             turn_state: Arc::new(OnceLock::new()),
+            search_recovery: Default::default(),
         }
     }
 
@@ -1819,7 +1824,10 @@ impl ModelClientSession {
 
 impl<'a> ResponsesHttpExecutor<'a> {
     pub(crate) fn new(client: &'a ModelClient) -> Self {
-        Self { client }
+        Self {
+            client,
+            search_recovery: None,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2089,6 +2097,7 @@ impl ModelClientSession {
             || auth_owner.as_ref().is_some_and(|owner| !owner.is_current());
         if owner_changed {
             self.turn_state = Arc::new(OnceLock::new());
+            self.search_recovery = Default::default();
         }
 
         if needs_new || owner_changed {
@@ -2266,6 +2275,19 @@ impl ResponsesHttpExecutor<'_> {
                 responses_metadata,
                 include_internal,
             )?;
+            let search_recovery = self.search_recovery.filter(|_| {
+                client_setup.api_provider.name == "iyw-claw"
+                    && matches!(
+                        responses_metadata.request_kind,
+                        Some(CodexResponsesRequestKind::Turn)
+                    )
+                    && !model_info.use_responses_lite
+                    && responses_metadata.guardian_replay_tool.is_none()
+                    && request.tool_choice == "auto"
+            });
+            if let Some(recovery) = search_recovery {
+                recovery.apply(&mut request, &prompt.tools)?;
+            }
             if self.client.uses_codex_backend(client_setup.auth.as_ref()) {
                 request.request_country = responses_metadata.request_country.clone();
             }
@@ -2444,13 +2466,16 @@ impl ResponsesHttpExecutor<'_> {
                     let rejected_image = submitted_images.as_ref().is_some_and(|submitted| {
                         image_recovery.remember(&err, submitted, &mut image_retries)
                     });
+                    let rejected_search = search_recovery.is_some_and(|recovery| {
+                        recovery.remember(&err, &model_info.slug, &prompt.tools)
+                    });
                     let err = self.client.state.provider.map_api_error(err);
                     inference_trace_attempt.record_failed(
                         &err,
                         response_debug_context.request_id.as_deref(),
                         /*output_items*/ &[],
                     );
-                    if rejected_image {
+                    if rejected_image || rejected_search {
                         continue;
                     }
                     return Err(err);
@@ -3047,7 +3072,9 @@ impl ModelClientSession {
                     }
                 }
 
-                ResponsesHttpExecutor::new(&self.client)
+                let mut executor = ResponsesHttpExecutor::new(&self.client);
+                executor.search_recovery = Some(&self.search_recovery);
+                executor
                     .stream_responses_http(
                         &self.turn_state,
                         /*expected_auth_owner*/ None,

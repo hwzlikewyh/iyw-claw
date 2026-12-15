@@ -13,6 +13,7 @@ import { usePdfDocument } from "./use-pdf-document"
 interface PdfPreviewProps {
   src: string
   title: string
+  illustrator?: boolean
   compact?: boolean
   onError?: () => void
 }
@@ -24,6 +25,7 @@ interface PdfPreviewContentProps extends PdfPreviewProps {
 
 interface PdfPreviewBodyProps {
   pdf: ReturnType<typeof usePdfDocument>
+  illustrator?: boolean
   visible: boolean
   page: number
   zoom: number
@@ -52,6 +54,7 @@ export function PdfPreview(props: PdfPreviewProps) {
 function PdfPreviewContent({
   src,
   title,
+  illustrator,
   compact,
   fullscreen,
   onToggleFullscreen,
@@ -86,6 +89,7 @@ function PdfPreviewContent({
       </PreviewToolbar>
       <PdfPreviewBody
         pdf={pdf}
+        illustrator={illustrator}
         visible={visible}
         page={page}
         zoom={zoom}
@@ -99,6 +103,7 @@ function PdfPreviewContent({
 
 function PdfPreviewBody({
   pdf,
+  illustrator,
   visible,
   page,
   zoom,
@@ -107,6 +112,7 @@ function PdfPreviewBody({
   onError,
 }: PdfPreviewBodyProps) {
   const messages = useTranslations("Folder.chat.workspaceFiles")
+  const artwork = useTranslations("Folder.artworkPreview")
   return (
     <>
       {pdf.needsPassword && (
@@ -116,11 +122,12 @@ function PdfPreviewBody({
       )}
       {pdf.error ? (
         <p role="alert" className="p-4 text-sm text-destructive">
-          {messages("previewError")}
+          {illustrator ? artwork("aiError") : messages("previewError")}
         </p>
       ) : pdf.document && visible ? (
         <PdfPages
           ref={pagesRef}
+          illustrator={illustrator}
           document={pdf.document}
           initialPage={page}
           zoom={zoom}
