@@ -1,6 +1,7 @@
 import { ArtworkError, type ArtworkSource } from "./artwork-source"
 import type { PreviewLayer } from "./layer-panel"
 import { svgVisibility } from "./svg-visibility"
+import { frontToBack } from "./layer-tree"
 
 const MAX_SVG_ELEMENTS = 100_000
 const MAX_LAYERS = 500
@@ -59,15 +60,17 @@ export function openSvg(data: ArrayBuffer): ArtworkSource {
       type: "image/svg+xml",
     })
   return {
-    layers: layers
-      .slice(0, MAX_LAYERS)
-      .map(({ id, name, depth, group, visible }) => ({
-        id,
-        name,
-        depth,
-        group,
-        visible,
-      })),
+    layers: frontToBack(
+      layers
+        .slice(0, MAX_LAYERS)
+        .map(({ id, name, depth, group, visible }) => ({
+          id,
+          name,
+          depth,
+          group,
+          visible,
+        }))
+    ),
     truncated: layers.length > MAX_LAYERS,
     render(overrides) {
       for (const layer of layers)

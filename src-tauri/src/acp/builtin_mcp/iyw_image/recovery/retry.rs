@@ -18,8 +18,15 @@ pub(super) async fn execute(
     for retry_index in 0..=OUTPUT_RETRY_DELAYS_SECONDS.len() {
         let started = Instant::now();
         let result = execute_kind(service, execution).await;
-        let delay = retry_delay(execution.kind, &result, retry_index);
-        let decision = if delay.is_some() {
+        let committed = artwork_output_failure(execution, &result);
+        let delay = if committed {
+            None
+        } else {
+            retry_delay(execution.kind, &result, retry_index)
+        };
+        let decision = if committed {
+            "stop_uncertain"
+        } else if delay.is_some() {
             "retry_same_model"
         } else {
             output::decision(&result)
@@ -49,6 +56,33 @@ pub(super) async fn execute(
         }
     }
     unreachable!("the retry limit always ends the candidate")
+}
+
+fn artwork_output_failure(
+    execution: ImageExecution<'_>,
+    outcome: &Result<ImageResult, rmcp::ErrorData>,
+) -> bool {
+    let parameters = &execution.request.parameters;
+    let special = parameters.contains_key("layer_count")
+        || matches!(
+            parameters.get("output_format").and_then(Value::as_str),
+            Some("svg" | "gif")
+        );
+    if !special {
+        return false;
+    }
+    let Some(data) = outcome.as_ref().err().and_then(|e| e.data.as_ref()) else {
+        return false;
+    };
+    matches!(
+        data.get("error_code").and_then(Value::as_str),
+        Some(
+            "image_persist_failed"
+                | "upstream_image_download_failed"
+                | "invalid_upstream_image_source"
+                | "image_storage_unavailable"
+        )
+    )
 }
 
 fn retry_delay(

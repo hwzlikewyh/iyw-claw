@@ -24,16 +24,26 @@ const ArtworkPreview = dynamic(
   () => import("./artwork/artwork-preview").then((mod) => mod.ArtworkPreview),
   { ssr: false }
 )
+const GifPreview = dynamic(
+  () => import("./artwork/gif-preview").then((mod) => mod.GifPreview),
+  { ssr: false }
+)
 
 export function BinaryRenderer({
   src,
   title,
   kind,
+  expectedFrames,
 }: {
   src: string
   title: string
   kind: BinaryPreviewKind
+  expectedFrames?: number
 }) {
+  if (kind === "gif")
+    return (
+      <GifPreview src={src} title={title} expectedFrames={expectedFrames} />
+    )
   if (kind === "pdf" || kind === "ai")
     return <PdfPreview src={src} title={title} illustrator={kind === "ai"} />
   if (kind === "psd" || kind === "svg")

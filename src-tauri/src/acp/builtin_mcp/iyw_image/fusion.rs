@@ -6,6 +6,9 @@ use super::super::iyw_image_models::{
 use super::input::PreparedImage;
 use super::{invalid, required_prompt, ImageRequest, ImageResult, IywGatewayService};
 
+mod artwork;
+mod matching;
+pub(super) use matching::auto_model;
 mod capabilities;
 mod input;
 mod output;
@@ -67,7 +70,8 @@ pub(super) async fn edit(
         .map(|(_, name)| name.as_str())
         .unwrap_or("image processing");
     let model_id = selected.as_ref().map(|(model, _)| model.clone());
-    let payload = build_edit_payload((request, images), (model_id, prompt))?;
+    let mut payload = build_edit_payload((request, images), (model_id, prompt))?;
+    let order = artwork::prepare_layers(service, request, &mut payload).await?;
     tracing::info!(
         image_count = images.iter().filter(|image| image.role != "mask").count(),
         has_mask = payload.get("mask").is_some(),
@@ -78,7 +82,11 @@ pub(super) async fn edit(
         .post_fusion("images/edits", payload)
         .await
         .map_err(|error| super::errors::model_failure(error, model_name))?;
-    output::finish(service, "edit", (model_name, &response)).await
+    let mut result = output::finish(service, "edit", (model_name, &response)).await?;
+    if let Some(order) = order {
+        result.metadata["layer_order"] = Value::String(order);
+    }
+    Ok(result)
 }
 
 fn build_edit_payload(

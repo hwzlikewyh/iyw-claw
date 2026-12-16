@@ -8,6 +8,7 @@ import { Loader2 } from "lucide-react"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import { AuxPanelHome } from "./aux-panel-home"
 import { TaskArtifactsTab } from "./aux-panel-artifacts-tab"
+import { ArtworkSidebar } from "./artwork-sidebar"
 import { FileTreeTab } from "./aux-panel-file-tree-tab"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import { isDesktop, onTransportChange } from "@/lib/transport"
@@ -75,7 +76,11 @@ function AuxWorkspace({ railSlot }: { railSlot: HTMLElement | null }) {
             (activeTab.startsWith("app:") && !activeApp)) && (
             <AuxPanelHome panels={panels} />
           )}
-          {activeTab === "artifacts" && <TaskArtifactsTab />}
+          {activeTab === "artifacts" && (
+            <ArtworkSidebar>
+              <TaskArtifactsTab />
+            </ArtworkSidebar>
+          )}
           {activeTab === "file_tree" && <FileTreeTab />}
           {panels.tabs.map((tab) => (
             <PluginPanelFrame

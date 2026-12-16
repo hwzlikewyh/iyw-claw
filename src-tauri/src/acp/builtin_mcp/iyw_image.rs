@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::authority::SessionContext;
 use super::iyw_service::IywGatewayService;
 
+mod animation;
 mod batch;
 mod commerce;
 pub(super) mod context;
@@ -56,6 +57,9 @@ pub(super) async fn generate(
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     let request = request::parse(arguments)?;
     match request {
+        ImageToolRequest::Single(request) if request.kind.as_deref() == Some("assemble-gif") => {
+            Box::pin(animation::assemble(service, authority, request)).await
+        }
         ImageToolRequest::Batch(request) => {
             Box::pin(batch::execute_batch(service, authority, request)).await
         }
@@ -66,6 +70,11 @@ pub(super) async fn generate(
 }
 
 fn validate_request(request: &ImageRequest) -> Result<(), rmcp::ErrorData> {
+    if request.kind.as_deref() == Some("assemble-gif") {
+        return Err(invalid(
+            "assemble-gif is a standalone operation and cannot be batched or used as a fallback",
+        ));
+    }
     if request
         .prompt
         .as_ref()

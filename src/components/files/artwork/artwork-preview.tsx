@@ -108,7 +108,10 @@ function ArtworkView(props: ViewProps) {
           {...{ image, failed, onError, busy, zoom, title }}
           reset={panel.changed ? panel.onReset : undefined}
         />
-        <LayerPanel {...panel} />
+        <LayerPanel
+          {...panel}
+          ordered={!source.truncated && panel.layers.length > 1}
+        />
       </div>
       {edit && image && (
         <ImagePreviewDialog

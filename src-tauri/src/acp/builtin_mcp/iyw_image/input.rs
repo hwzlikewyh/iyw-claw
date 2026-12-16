@@ -123,6 +123,35 @@ fn source_parts(
     }
 }
 
+// 合成动图只上传成品，帧读取复用原有工作区与附件校验。
+pub(super) async fn load_frame(
+    context: (&IywGatewayService, &SessionContext),
+    source: &ImageSource,
+    index: usize,
+) -> Result<Vec<u8>, rmcp::ErrorData> {
+    use crate::acp::delegation::image_loader::{self, ImageLoadRequest};
+    let (source, _, _, mime, encoded) = source_parts(source, index)?;
+    let value = if source.starts_with("https://") {
+        credential_free_https(&source)?
+    } else {
+        local_source(context, &source, (mime.as_deref(), encoded)).await?
+    };
+    let input = ImageLoadRequest {
+        source: &value,
+        mime_type: mime.as_deref(),
+        allow_http: false,
+    };
+    let frame = image_loader::load(input, context.1.cwd())
+        .await
+        .map_err(|e| invalid(e.safe_message()))?;
+    if !matches!(frame.mime_type, "image/png" | "image/jpeg" | "image/webp") {
+        return Err(invalid(
+            "GIF frames must be individual PNG, JPEG or WebP stills",
+        ));
+    }
+    Ok(frame.bytes)
+}
+
 fn source_object_parts(
     source: &ImageSourceObject,
 ) -> Result<(String, String, Option<String>, Option<String>, bool), rmcp::ErrorData> {
@@ -160,7 +189,10 @@ async fn local_source(
         let mime = mime.ok_or_else(|| invalid("raw base64 requires mimeType"))?;
         return Ok(format!("data:{mime};base64,{value}"));
     }
-    Ok(path::resolve(context, value).await?.to_string_lossy().into_owned())
+    Ok(path::resolve(context, value)
+        .await?
+        .to_string_lossy()
+        .into_owned())
 }
 
 fn credential_free_https(value: &str) -> Result<String, rmcp::ErrorData> {

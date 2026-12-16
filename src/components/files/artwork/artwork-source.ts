@@ -13,7 +13,12 @@ export interface ArtworkSource {
 export type ArtworkKind = "svg" | "psd"
 
 const MIB = 1024 * 1024
-const FILE_LIMITS = { svg: 20 * MIB, psd: 256 * MIB }
+const FILE_LIMITS = {
+  svg: 20 * MIB,
+  psd: 256 * MIB,
+  gif: 20 * MIB,
+  layer: 32 * MIB,
+}
 const READ_TIMEOUT_MS = 60_000
 
 export class ArtworkError extends Error {
@@ -26,7 +31,7 @@ export class ArtworkError extends Error {
 
 export async function readArtwork(
   src: string,
-  kind: ArtworkKind,
+  kind: keyof typeof FILE_LIMITS,
   signal: AbortSignal
 ): Promise<ArrayBuffer> {
   const controller = new AbortController()

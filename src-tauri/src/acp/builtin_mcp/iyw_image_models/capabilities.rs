@@ -11,13 +11,16 @@ const LIMIT_FIELDS: [&str; 5] = [
     "max_input_bytes",
 ];
 const RESOLUTIONS: &[&str] = &["1080p", "1K", "2K", "4K", "8K"];
-const PARAMETER_FIELDS: [&str; 15] = [
+const PARAMETER_FIELDS: &[&str] = &[
     "quality",
     "size",
     "resolution",
     "n",
     "background",
     "output_format",
+    "frame_count",
+    "frame_duration_ms",
+    "complexity",
     "output_compression",
     "response_format",
     "moderation",
@@ -48,6 +51,15 @@ pub(in crate::acp::builtin_mcp) fn summary(model: &Value) -> Value {
 
 fn operation_summary(operation: &Value) -> Value {
     let mut output = json!({});
+    if let Some(priority) = operation["auto_priority"]
+        .as_u64()
+        .filter(|n| (1..=9999).contains(n))
+    {
+        output["auto_priority"] = json!(priority);
+    }
+    if let Some(declaration) = layer_declaration(&operation["layer_decomposition"]) {
+        output["layer_decomposition"] = declaration;
+    }
     if let Some(parameters) = operation.get("parameters").and_then(Value::as_object) {
         let projected = PARAMETER_FIELDS
             .iter()
@@ -68,6 +80,21 @@ fn operation_summary(operation: &Value) -> Value {
         output["limits"] = Value::Object(projected);
     }
     output
+}
+
+fn layer_declaration(rule: &Value) -> Option<Value> {
+    let method = rule["method"].as_str()?;
+    let order = rule["order"].as_str()?;
+    let min = rule["min_layers"].as_u64()?;
+    let max = rule["max_layers"].as_u64()?;
+    if !matches!(method, "prompt" | "layers" | "num_layers")
+        || !matches!(order, "top_first" | "bottom_first")
+        || !(2..=16).contains(&min)
+        || !(min..=16).contains(&max)
+    {
+        return None;
+    }
+    Some(json!({"method":method, "order":order,"min_layers":min,"max_layers":max}))
 }
 
 fn parameter_summary(key: &str, rule: &Map<String, Value>) -> Value {
@@ -142,9 +169,12 @@ fn copy_enums(
 fn allowed_values(key: &str) -> &'static [&'static str] {
     match key {
         "resolution" => RESOLUTIONS,
-        "quality" => &["auto", "low", "medium", "high", "standard", "hd"],
+        "quality" => &[
+            "auto", "low", "medium", "high", "standard", "hd", "xhigh", "max",
+        ],
+        "complexity" => &["low", "medium", "high"],
         "background" => &["auto", "opaque", "transparent"],
-        "output_format" => &["png", "jpeg", "webp"],
+        "output_format" => &["png", "jpeg", "webp", "gif", "svg"],
         "response_format" => &["url", "b64_json"],
         "moderation" => &["auto", "low"],
         "input_fidelity" => &["low", "high"],

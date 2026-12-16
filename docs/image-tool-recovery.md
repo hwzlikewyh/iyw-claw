@@ -63,3 +63,15 @@ input_fidelity、style、user、mask、n、stream 和 partial_images，未知扩
 目录与尺寸校验 → rustfmt 解析、模块可见性和错误分支审查；交付 → 文档 JSON 与 diff 检查。
 遵守仓库限制，不新增或运行 Claw 测试，不在本机执行 cargo build/check/test/clippy；
 编译验证需要允许的远端环境，本次没有调用真实收费生图或发布桌面版本。
+
+## 特殊文件与恢复
+
+按操作核对目录。原生拆层指定一张源图与 layer_count，可选 layer_names 从底到顶。工具把参数转换到声明的编辑协议。保留每次执行的 layer_order、output_formats、output_frame_counts 和已测尺寸。层数错误、图层画布不同或确定的格式与帧数不符会标记 partial，保留已有结果。收到结果后转存失败时避免重新生成特殊文件。
+
+独立 assemble-gif 仅按传入顺序合成等尺寸 PNG、JPEG 或 WebP，默认每帧 200 ms，以 10 ms 为单位取整。输入共 64 MiB 以内，单边至多 4096，单帧最多 4194304 像素，总计 3200 万像素，成品最多 20 MiB。沿用 delivery.registerArtifact。
+
+## 自动选型
+
+普通请求使用生图或编辑默认值。指定模型时只验证该模型。其余带图层、GIF、SVG、分辨率、非自动尺寸、透明背景、蒙版、多参考图、复杂度或高档画质要求的请求，按 Fusion 分组目录的操作优先级筛选。数值越小越优先，同值保留目录顺序。
+
+拆层、GIF、SVG 和 8K 必须有匹配声明。其余要求在对应操作没有开启自动匹配时沿用原默认路由。已开启但没有满足全部条件的候选会返回 image_auto_match_unavailable，尚未提交生成。每个批量项先预检，再用真实输入重新核对尺寸、格式和输入限制。仅指定 8K 档位时按模型声明自动选择 size 或 resolution，精确宽高使用 size，不自动改变画幅。

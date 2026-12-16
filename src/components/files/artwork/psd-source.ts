@@ -47,16 +47,7 @@ export async function openPsd(
     return {
       size: `${doc.width} × ${doc.height}`,
       reconstructed,
-      layers: doc.layers.map(
-        ({ id, name, visible, group, depth, disabled }) => ({
-          id,
-          name,
-          visible,
-          group,
-          depth,
-          disabled,
-        })
-      ),
+      layers: doc.layers.map(previewLayer),
       render(changes) {
         task?.abort()
         if (!changes.size) return composite
@@ -70,6 +61,22 @@ export async function openPsd(
   } catch (error) {
     if (error instanceof ArtworkError) throw error
     throw new ArtworkError("psdError")
+  }
+}
+
+function previewLayer(layer: PsdLayer) {
+  const { id, name, visible, group, depth, disabled, opacity, mask, clipped } =
+    layer
+  return {
+    id,
+    name,
+    visible,
+    group,
+    depth,
+    disabled,
+    opacity,
+    clipped,
+    hasMask: !!mask,
   }
 }
 

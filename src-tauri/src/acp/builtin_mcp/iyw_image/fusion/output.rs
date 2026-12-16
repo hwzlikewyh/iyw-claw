@@ -23,10 +23,16 @@ pub(super) async fn finish(
         .collect::<Vec<_>>()
         .await;
     let mut images = Vec::new();
+    let mut formats = Vec::new();
+    let mut frames = Vec::new();
     let mut failures = Vec::new();
     for (index, result) in results.into_iter().enumerate() {
         match result {
-            Ok(url) => images.push(url),
+            Ok(url) => {
+                formats.push(output_format(&entries[index], &url));
+                frames.push(entries[index].get("frame_count").and_then(Value::as_u64));
+                images.push(url);
+            }
             Err(error) => {
                 failures.push(json!({"index": index, "details": errors::details(&error)}))
             }
@@ -52,8 +58,22 @@ pub(super) async fn finish(
         task_id: None,
         images,
         metadata: json!({"model_name": model_name, "request_id": response.get("_iyw_request_id"),
-            "output_errors": failures}),
+            "output_errors": failures,"output_formats":formats, "output_frame_counts":frames}),
     })
+}
+
+fn output_format(entry: &Value, url: &str) -> Option<&'static str> {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let mime = entry.get("mime_type").and_then(Value::as_str);
+    let ext = path.rsplit('.').next().unwrap_or_default();
+    match mime.unwrap_or(ext).to_ascii_lowercase().as_str() {
+        "image/svg+xml" | "svg" => Some("svg"),
+        "image/gif" | "gif" => Some("gif"),
+        "image/png" | "png" => Some("png"),
+        "image/jpeg" | "jpg" | "jpeg" => Some("jpeg"),
+        "image/webp" | "webp" => Some("webp"),
+        _ => None,
+    }
 }
 
 fn failed_output(response: &Value, model_name: &str, failures: Vec<Value>) -> rmcp::ErrorData {
@@ -86,9 +106,16 @@ async fn materialize(
         "image/png" => "png",
         "image/jpeg" => "jpg",
         "image/webp" => "webp",
-        _ => return Err(output_error("Image output must be PNG/JPEG/WebP")),
+        "image/gif" => "gif",
+        "image/svg+xml" => "svg",
+        _ => return Err(output_error("Unsupported image output format")),
     };
-    service.upload_bytes(bytes, mime, extension).await
+    let content_type = if extension == "svg" {
+        "application/octet-stream"
+    } else {
+        mime
+    };
+    service.upload_bytes(bytes, content_type, extension).await
 }
 
 fn output_error(message: &str) -> rmcp::ErrorData {

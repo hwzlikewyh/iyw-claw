@@ -14,6 +14,14 @@ type LayerConfig = {
   onReset: () => void
 }
 
+function initialVisibility(config: PdfLayers) {
+  return new Map(
+    readLayers(config)
+      .filter((l) => !l.readonlyGroup)
+      .map((l) => [l.id, l.visible])
+  )
+}
+
 export function useIllustratorLayers(
   viewerRef: RefObject<PDFViewer | null>,
   source: PDFDocumentProxy | null
@@ -27,9 +35,7 @@ export function useIllustratorLayers(
       .then(() => (active ? viewer.optionalContentConfigPromise : null))
       .then((config) => {
         if (!active || !config) return
-        const initial = new Map(
-          readLayers(config).map((l) => [l.id, l.visible])
-        )
+        const initial = initialVisibility(config)
         const update = (refresh: boolean) => {
           if (!active) return
           if (refresh)
@@ -38,7 +44,9 @@ export function useIllustratorLayers(
           setState({
             source,
             layers,
-            changed: layers.some((l) => initial.get(l.id) !== l.visible),
+            changed: layers.some(
+              (l) => !l.readonlyGroup && initial.get(l.id) !== l.visible
+            ),
             onToggle(id) {
               config.setVisibility(id, !config.getGroup(id)?.visible)
               update(true)
@@ -71,7 +79,17 @@ function readLayers(config: PdfLayers): PreviewLayer[] {
     if (!Array.isArray(order)) return
     for (const item of order) {
       if (typeof item !== "string") {
-        visit(item?.order, depth + 1)
+        const named = typeof item?.name === "string" && item.name.trim()
+        if (named)
+          layers.push({
+            id: "section-" + layers.length,
+            name: item.name,
+            depth,
+            group: true,
+            readonlyGroup: true,
+            visible: true,
+          })
+        visit(item?.order, depth + Number(!!named))
         continue
       }
       const group = config.getGroup(item)

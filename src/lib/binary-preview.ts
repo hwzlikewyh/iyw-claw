@@ -1,4 +1,4 @@
-export type ArtworkFormat = "ai" | "psd" | "svg"
+export type ArtworkFormat = "ai" | "psd" | "svg" | "gif"
 export type BinaryPreviewKind =
   | "pdf"
   | "video"
@@ -8,7 +8,7 @@ export type BinaryPreviewKind =
 
 export function artworkFormat(path?: string | null): ArtworkFormat | null {
   if (!path) return null
-  let name = /\.(ai|psd|svg)$/i.test(path) ? path : path.split(/[?#]/)[0]
+  let name = /\.(ai|psd|svg|gif)$/i.test(path) ? path : path.split(/[?#]/)[0]
   if (/^https?:\/\//i.test(path)) {
     try {
       name = decodeURIComponent(new URL(path).pathname)
@@ -16,8 +16,11 @@ export function artworkFormat(path?: string | null): ArtworkFormat | null {
       return null
     }
   }
-  const extension = name.match(/\.(ai|psd|svg)$/i)?.[1].toLowerCase()
-  return extension === "ai" || extension === "psd" || extension === "svg"
+  const extension = name.match(/\.(ai|psd|svg|gif)$/i)?.[1].toLowerCase()
+  return extension === "ai" ||
+    extension === "psd" ||
+    extension === "svg" ||
+    extension === "gif"
     ? extension
     : null
 }

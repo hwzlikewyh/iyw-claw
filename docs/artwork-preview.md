@@ -24,3 +24,11 @@
 4. 打开含隐藏组、渐变和剪切路径的 SVG，核对原始显隐、切换、复原和全屏。切换显隐不会写回原文件。
 
 格式依据见 [Adobe PSD 文件规范](https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/)、[Illustrator 保存选项](https://helpx.adobe.com/illustrator/desktop/save-and-export/export-files-to-different-formats/save-artwork-in-illustrator-ai-format.html) 和 [SVG 图片使用限制](https://developer.mozilla.org/en-US/docs/Web/SVG/Guides/SVG_as_an_image)。
+
+## 对话右侧栏
+
+新生成的分层结果会在当前会话右侧展示。历史结果可点击重开，同批任务可切换。上方为合成效果，下方从顶层到底层列出缩略图、名称和显隐。可折叠父组、独显、恢复，顺序未知时手动反转。普通多张候选保留原展示方式。
+
+同画布图组可以导出分层 PSD 或分组 SVG，保留原图尺寸、图层顺序和显隐。独显仅用于检查。PSD 使用 8 位 RGBA 和 PackBits，SVG 内嵌位图，文字与路径不会自动矢量化。导出需要能读取源数据。尺寸不一致或文件过大时按提示处理。
+
+GIF 在支持 ImageDecoder 的浏览器可暂停、拖动及逐帧查看，其他环境使用原生播放。单帧 GIF 不代表生成了动画。

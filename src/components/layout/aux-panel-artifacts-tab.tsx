@@ -27,6 +27,8 @@ import { useDeleteTaskArtifacts } from "@/components/layout/use-delete-task-arti
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useActiveFolder } from "@/contexts/active-folder-context"
+import { useArtworkOpener } from "@/contexts/artwork-panel-context"
+import { artworkFormat } from "@/lib/binary-preview"
 import { useTabStore } from "@/contexts/tab-context"
 import type { TaskArtifactInfo } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -150,6 +152,7 @@ function useArtifactSelection(
   items: TaskArtifactInfo[],
   displayMode: DisplayMode
 ): ArtifactSelection {
+  const openArtwork = useArtworkOpener()
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [dialogArtifactId, setDialogArtifactId] = useState<number | null>(null)
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false)
@@ -163,13 +166,23 @@ function useArtifactSelection(
   )
   const select = useCallback(
     (item: TaskArtifactInfo) => {
+      if (
+        displayMode === "panel" &&
+        openArtwork &&
+        item.status === "available" &&
+        item.kind !== "directory" &&
+        (artworkFormat(item.path) || artworkFormat(item.displayName))
+      ) {
+        openArtwork({ file: item })
+        return
+      }
       if (displayMode === "panel") setDialogArtifactId(item.id)
       else {
         setSelectedId(item.id)
         setMobilePreviewOpen(true)
       }
     },
-    [displayMode]
+    [displayMode, openArtwork]
   )
   const showList = useCallback(() => setMobilePreviewOpen(false), [])
   const closeDialog = useCallback(() => setDialogArtifactId(null), [])
