@@ -3157,7 +3157,7 @@
       "sectionOrderFoldersFirst": "文件夹在上",
       "sectionOrderChatsFirst": "聊天在上",
       "statusRunningBadge": "运行中",
-      "statusCancelledBadge": "本轮已停止",
+      "statusCancelledBadge": "本轮未完成",
       "conversationCountUnit": "{count} 条",
       "emptyFolderHint": "暂无会话",
       "noMatchingConversations": "未找到匹配的会话",
@@ -4318,6 +4318,8 @@
           "toolProtocolError": "模型返回的工具调用格式不兼容，请重试，或更换支持工具调用的模型。",
           "outputLimitReached": "本轮回复已达到长度上限，可以继续生成，或将任务拆成多次完成。",
           "imageDownloadFailed": "模型无法读取这张图片。请重新附上对应的图片后再发送。",
+          "imageResourceUnavailable": "服务暂时无法准备会话中的图片。请稍后重试，原会话和附件已保留。",
+          "upstreamStreamTimeout": "已连接模型服务，但等待回复内容超时。本轮未完成，可以稍后重试或切换模型。",
           "imageAccessDenied": "该图片不属于当前账号或空间，请在当前空间重新上传。",
           "imageAuthorizationUnavailable": "图片归属暂时无法校验，请稍后重试。",
           "documentInputUnsupported": "当前模型通道未启用此类附件输入，请更换支持该附件的模型，或重新添加原文件后重试。",
@@ -4474,7 +4476,7 @@
           "gateway": {
             "timeout": "本机模型网关已收到云端返回的 HTTP 504。云端网关报告等待上游响应超时。要定位具体超时服务，需要查这次请求的服务端日志。",
             "unavailable": "本机模型网关已收到云端返回的 HTTP 503。服务端报告当前无法处理这次模型请求。",
-            "badResponse": "本机模型网关已收到云端返回的 HTTP 502。云端网关报告从上游收到无效响应。"
+            "badResponse": "云端模型网关返回 HTTP 502。可用请求 ID 查询服务端的具体失败原因。"
           },
           "windows": {
             "on": "开启",

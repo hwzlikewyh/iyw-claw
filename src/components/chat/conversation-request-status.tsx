@@ -35,6 +35,8 @@ function useRuntimeErrorMessages() {
     outputLimitReached: t("outputLimitReached"),
     modelStreamInterrupted: t("modelStreamInterrupted"),
     imageDownloadFailed: t("imageDownloadFailed"),
+    imageResourceUnavailable: t("imageResourceUnavailable"),
+    upstreamStreamTimeout: t("upstreamStreamTimeout"),
     imageAccessDenied: t("imageAccessDenied"),
     imageAuthorizationUnavailable: t("imageAuthorizationUnavailable"),
     documentInputUnsupported: t("documentInputUnsupported"),

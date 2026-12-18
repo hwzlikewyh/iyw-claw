@@ -24,6 +24,7 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
             | StatusCode::SERVICE_UNAVAILABLE
             | StatusCode::UNPROCESSABLE_ENTITY
             | StatusCode::BAD_GATEWAY
+            | StatusCode::GATEWAY_TIMEOUT
     ) || !super::forward::rewritable(response.headers())
     {
         return response;
@@ -39,8 +40,8 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
     }
     let mut response = replay(response, prefix);
     let Some(error) = error else { return response };
-    if session_binding_unavailable(&error) {
-        // 兼容旧版云端，避免网关和外层 SDK 分别重放同一条会话请求。
+    if session_binding_unavailable(&error) || input_image_failure(&error) {
+        // 旧版 Fusion 可能只在 message 中保留图片准备错误。不要触发文档回退或整轮重放。
         stop_sdk_retry(response.headers_mut());
     } else if response.status() == StatusCode::BAD_REQUEST {
         if let Some(location) = super::image_fallback::RejectedImage::parse(&error) {
@@ -54,6 +55,21 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
         }
     }
     response
+}
+
+fn input_image_failure(value: &serde_json::Value) -> bool {
+    let error = &value["error"];
+    match error["code"].as_str() {
+        Some("image_resource_unavailable" | "image_storage_unavailable") => true,
+        Some("upstream_timeout") => {
+            error["message"] == "image preparation exceeded the upstream wait budget"
+        }
+        Some("upstream_failed") => matches!(
+            error["message"].as_str(),
+            Some("stored input image is unavailable" | "inline image could not be stored")
+        ),
+        _ => false,
+    }
 }
 
 pub(super) fn stop_sdk_retry(headers: &mut axum::http::HeaderMap) {

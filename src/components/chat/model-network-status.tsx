@@ -97,6 +97,8 @@ export function ModelNetworkStatus({
   const networkError =
     !loadError &&
     runtimeErrorKind !== "sessionBindingUnavailable" &&
+    runtimeErrorKind !== "imageResourceUnavailable" &&
+    runtimeErrorKind !== "upstreamStreamTimeout" &&
     !authorizationError &&
     (Boolean(reported) ||
       recordedCategory === "connection" ||
