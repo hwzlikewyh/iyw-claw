@@ -24,6 +24,29 @@ export class TurnBusyError extends Error {
   }
 }
 
+// 连接命令可能在前端建立事件路由前失败。桌面返回字符串，Web 返回错误对象。
+export class SessionWriterBusyError extends Error {}
+
+export function isSessionWriterBusy(
+  error: unknown,
+  sessionId: string | null
+): boolean {
+  const payload = error as {
+    code?: unknown
+    message?: unknown
+    detail?: unknown
+  }
+  if (payload?.code === "session_writer_busy") return true
+  return [error, payload?.message, payload?.detail].some(
+    (value) =>
+      typeof value === "string" &&
+      (value === "session_writer_busy" ||
+        value.endsWith(": session_writer_busy") ||
+        (!!sessionId &&
+          value.includes(`thread ${sessionId} already has an active writer`)))
+  )
+}
+
 // Substring of the backend `AcpError::TurnInProgress` Display string. Matching a
 // substring (not the whole string) keeps recognition working if the backend
 // later elaborates the message.
@@ -104,6 +127,8 @@ const TRANSIENT_CONNECTION_MARKERS = [
  * validation, billing, and provider errors must remain terminal and visible.
  */
 export function isTransientConnectionSendError(error: unknown): boolean {
+  // 只重排连接阶段明确拒绝的草稿，不能按任意模型错误中的相似文本重发。
+  if (error instanceof SessionWriterBusyError) return true
   const values: string[] = []
   if (typeof error === "string") {
     values.push(error)
