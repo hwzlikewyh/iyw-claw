@@ -436,13 +436,16 @@ pub(crate) async fn handle_event(
             else {
                 return Ok(());
             };
-            let (conversation_id, last_text, current_model, turn_generation) = {
+            let (conversation_id, last_text, current_model, turn_generation, timing) = {
                 let snap = state_arc.read().await;
                 (
                     snap.conversation_id,
                     snap.last_assistant_text.clone(),
                     snap.current_model.clone(),
                     snap.turn_generation,
+                    envelope.activity.as_ref().and_then(|activity| {
+                        super::turn_timing::TurnTiming::from_activity(activity, &snap.gateway_models)
+                    }),
                 )
             };
             // No conversation row bound (defensive — should never happen in
@@ -451,10 +454,7 @@ pub(crate) async fn handle_event(
             let Some(cid) = conversation_id else {
                 return Ok(());
             };
-            let mut completion_error =
-                super::turn_timing::record(db_conn, cid, envelope.activity.as_ref())
-                    .await
-                    .err();
+            let mut completion_error = super::turn_timing::record(db_conn, cid, timing).await.err();
             if let Err(error) =
                 automation_service::record_stop_reason(db_conn, cid, stop_reason).await
             {

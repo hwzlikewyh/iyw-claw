@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use axum::http::HeaderMap;
 use tokio::sync::RwLock;
 
+use super::{binding::SessionKey, error::GatewayError, routing::ModelRoute};
 use crate::{
     acp::{
         manager::ConnectionManager,
@@ -10,7 +10,6 @@ use crate::{
         types::AcpEvent,
         SessionState,
     },
-    models::AgentType,
     web::event_bridge::{emit_with_state_gated, EventEmitter},
 };
 
@@ -19,38 +18,63 @@ pub(super) struct RetryTurn {
     emitter: EventEmitter,
     external_id: String,
     generation: i64,
+    route: Option<ModelRoute>,
 }
 
 impl RetryTurn {
-    pub(super) async fn bind(manager: &ConnectionManager, headers: &HeaderMap) -> Option<Self> {
-        // Codex 的 ACP sessionId 对应模型请求的 thread-id；session-id 兼容旧版本。
-        let (agent, external_id) = if let Some(id) = headers.get("x-claude-code-session-id") {
-            (AgentType::ClaudeCode, id)
-        } else {
-            let id = headers
-                .get("thread-id")
-                .or_else(|| headers.get("session-id"))
-                .or_else(|| headers.get("session_id"))?;
-            (AgentType::Codex, id)
+    pub(super) async fn bind(
+        manager: &ConnectionManager,
+        key: Option<&SessionKey>,
+        path: &str,
+    ) -> Result<Option<Self>, GatewayError> {
+        let Some(key) = key else { return Ok(None) };
+        let Some(id) = key.connection_id(manager).await else {
+            return Ok(None);
         };
-        let external_id = external_id.to_str().ok()?;
-        let id = manager
-            .find_connection_by_external_id(external_id, agent)
-            .await?;
-        let (state, emitter) = manager.get_state_and_emitter(&id).await?;
-        let generation = {
+        let (state, emitter) = manager
+            .get_state_and_emitter(&id)
+            .await
+            .ok_or_else(|| GatewayError::input("Local model connection expired"))?;
+        let (generation, external_id, route) = {
             let current = state.read().await;
-            if !current.turn_in_flight || current.external_id.as_deref() != Some(external_id) {
-                return None;
+            if current.agent_type != key.agent {
+                return Err(GatewayError::input("Local model connection mismatch"));
             }
-            current.turn_generation
+            let Some(external_id) = current.external_id.as_ref() else {
+                return Ok(None);
+            };
+            if !current.turn_in_flight {
+                return Ok(None);
+            }
+            if key.external.as_ref().is_some_and(|id| id != external_id) {
+                return Err(GatewayError::input("Local model session changed"));
+            }
+            let generation = current.turn_generation;
+            let route = current
+                .gateway_models
+                .for_turn(generation)
+                .filter(|_| super::routing::routes_endpoint(key.agent, path))
+                .cloned();
+            (generation, external_id.clone(), route)
         };
-        Some(Self {
+        Ok(Some(Self {
             state,
             emitter,
             generation,
-            external_id: external_id.to_owned(),
-        })
+            route,
+            external_id,
+        }))
+    }
+
+    pub(super) fn route(&self) -> Option<&ModelRoute> {
+        self.route.as_ref()
+    }
+
+    pub(super) async fn check_route(&self) -> Result<(), GatewayError> {
+        if self.route.is_some() && !self.active().await {
+            return Err(GatewayError::input("The selected model's turn has ended"));
+        }
+        Ok(())
     }
 
     fn matches(&self, state: &SessionState) -> bool {

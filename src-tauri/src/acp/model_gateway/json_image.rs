@@ -173,12 +173,12 @@ impl Scan {
             return Err(GatewayError::input("Too many image edit fields"));
         }
         if let Some(key) = &value.key_span {
-            self.edit_fields.push((key.clone(), br#""image_url""#));
+            self.edit_fields.push((key.clone(), br#""image_url""#.to_vec()));
         } else {
             let span = &value.span;
             self.edit_fields
-                .push((span.start..span.start, br#"{"image_url":"#));
-            self.edit_fields.push((span.end..span.end, b"}"));
+                .push((span.start..span.start, br#"{"image_url":"#.to_vec()));
+            self.edit_fields.push((span.end..span.end, b"}".to_vec()));
         }
         Ok(())
     }

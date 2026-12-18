@@ -29,7 +29,7 @@ impl CountKey {
     pub(super) fn from_request(
         body: &Spool,
         scope: super::auth::AccountScope,
-        path: &str,
+        (path, route): (&str, Option<&super::routing::ModelRoute>),
     ) -> Option<Self> {
         // 常规计数请求留在内存；大包沿原流式路径发送，不为识别模型重读临时文件。
         let Spool::Memory(bytes, _) = body else {
@@ -49,7 +49,10 @@ impl CountKey {
         }
         Some(Self {
             account: scope.0,
-            model: request.model.to_owned(),
+            model: route
+                .filter(|route| route.native == request.model)
+                .map_or(request.model, |route| route.selected.as_str())
+                .to_owned(),
             anthropic_route: path.starts_with("/anthropic/"),
             generation: CATALOG_GENERATION.load(Ordering::Relaxed),
         })

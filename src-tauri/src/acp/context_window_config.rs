@@ -26,6 +26,22 @@ pub(crate) fn apply(
     agent: AgentType,
     preferences: &BTreeMap<String, String>,
 ) -> Result<Option<Vec<SessionConfigOptionInfo>>, AcpError> {
+    let Some((budget, options)) = policy(agent, preferences)? else {
+        return Ok(None);
+    };
+    super::context_window_runtime::apply(environment, &budget)?;
+    tracing::info!(agent = %agent, model = %budget.model, selected = budget.value,
+        maximum = budget.maximum, window = budget.window, compact = budget.compact,
+        compaction_selected = preferences.get(super::compaction_threshold_config::CONFIG_ID)
+            .map(String::as_str).unwrap_or("auto"),
+        "[ACP] applied native SDK context window policy");
+    Ok(Some(options))
+}
+
+pub(super) fn policy(
+    agent: AgentType,
+    preferences: &BTreeMap<String, String>,
+) -> Result<Option<(ContextBudget, Vec<SessionConfigOptionInfo>)>, AcpError> {
     if !super::context_window_runtime::supports(agent) {
         return Ok(None);
     }
@@ -63,12 +79,9 @@ pub(crate) fn apply(
         compact,
         value: value.into(),
     };
-    super::context_window_runtime::apply(environment, &budget)?;
-    tracing::info!(agent = %agent, model = %budget.model, selected = value, compaction_selected = compact_value, maximum, window, compact,
-        max_output_tokens = limits.max_output_tokens,
-        "[ACP] applied native SDK context window policy");
-    Ok(Some(vec![context_option(&budget, &tiers, automatic),
-        super::compaction_threshold_config::option(agent, &budget.model, compact_value)]))
+    let options = vec![context_option(&budget, &tiers, automatic),
+        super::compaction_threshold_config::option(agent, &budget.model, compact_value)];
+    Ok(Some((budget, options)))
 }
 
 fn automatic_window(limits: super::model_catalog::ModelLimits, maximum: u64) -> u64 {
