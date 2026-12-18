@@ -9,22 +9,29 @@ use crate::db::service::app_metadata_service;
 use crate::models::{DbConversationDetail, MessageTurn, TurnRole};
 
 use super::manager::ConnectionManager;
+use super::model_gateway::routing::{ModelRoute, SessionModels};
 use super::session_activity::SessionActivitySnapshot;
 
 const KEY_PREFIX: &str = "conversation.turn-timing.v1:";
 
 #[derive(Serialize, Deserialize)]
-struct TurnTiming {
+pub(super) struct TurnTiming {
     started_at: DateTime<Utc>,
     completed_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route: Option<ModelRoute>,
 }
 
 impl TurnTiming {
-    fn from_activity(activity: &SessionActivitySnapshot) -> Option<Self> {
+    pub(super) fn from_activity(
+        activity: &SessionActivitySnapshot,
+        models: &SessionModels,
+    ) -> Option<Self> {
         let started_at = activity.started_at?;
         (activity.sampled_at >= started_at).then_some(Self {
             started_at,
             completed_at: activity.sampled_at,
+            route: models.for_turn(activity.turn_generation).cloned(),
         })
     }
 }
@@ -32,9 +39,9 @@ impl TurnTiming {
 pub(super) async fn record(
     conn: &DatabaseConnection,
     conversation_id: i32,
-    activity: Option<&SessionActivitySnapshot>,
+    timing: Option<TurnTiming>,
 ) -> Result<(), DbError> {
-    let Some(timing) = activity.and_then(TurnTiming::from_activity) else {
+    let Some(timing) = timing else {
         tracing::warn!(
             conversation_id,
             "[turn-timing] completion has no valid timing"
@@ -90,8 +97,13 @@ pub(crate) async fn enrich(
         .await
     {
         if let Some((state, _)) = manager.get_state_and_emitter(&connection_id).await {
-            let activity = state.read().await.activity.completed_snapshot();
-            if let Some(timing) = activity.as_ref().and_then(TurnTiming::from_activity) {
+            let timing = {
+                let session = state.read().await;
+                session.activity.completed_snapshot().and_then(|activity| {
+                    TurnTiming::from_activity(&activity, &session.gateway_models)
+                })
+            };
+            if let Some(timing) = timing {
                 apply(&mut detail.turns, &timing, partial);
             }
         }
@@ -115,6 +127,16 @@ fn apply(turns: &mut [MessageTurn], timing: &TurnTiming, partial: bool) {
         }
         if !matches!(turn.role, TurnRole::Assistant) {
             continue;
+        }
+        // 旧历史没有路由记录；只校正同一轮 SDK 记录的默认模型，保留独立工具模型。
+        if let Some(route) = &timing.route {
+            if turn
+                .model
+                .as_ref()
+                .is_none_or(|model| model == &route.native)
+            {
+                turns[index].model = Some(route.selected.clone());
+            }
         }
         assistant_seen = true;
         let next = turns[index + 1..].iter().find(|next| {

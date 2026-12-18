@@ -31,9 +31,11 @@ pub(super) struct ImageSlot {
 #[derive(Default)]
 pub(super) struct Scan {
     pub model: String,
+    pub model_span: Option<Range<u64>>,
+    pub model_parameters: Vec<(String, Range<u64>)>,
     pub operation: String,
     pub has_edit_sources: bool,
-    pub edit_fields: Vec<(Range<u64>, &'static [u8])>,
+    pub edit_fields: Vec<(Range<u64>, Vec<u8>)>,
     pub images: Vec<ImageSlot>,
 }
 
@@ -154,6 +156,7 @@ impl Parser {
     }
 
     fn scalar(&mut self) -> Result<Value, GatewayError> {
+        let start = self.offset;
         let mut bytes = Vec::new();
         while self
             .peek()?
@@ -166,7 +169,10 @@ impl Parser {
         }
         serde_json::from_slice::<serde_json::Value>(&bytes)
             .map_err(|_| GatewayError::input("Invalid JSON scalar"))?;
-        Ok(Value::default())
+        Ok(Value {
+            span: start..self.offset,
+            ..Default::default()
+        })
     }
 
     fn object(&mut self, depth: usize, parent: &str, active: bool) -> Result<Value, GatewayError> {
@@ -200,7 +206,7 @@ impl Parser {
                 (depth, parent),
                 (2, "images" | "reference_images") | (1, "mask" | "image" | "image_url")
             );
-        if !edit_item && !matches!(parent, "source" | "image_url" | "input_audio" | "file") {
+        if !edit_item && !super::model_body::retain_fields(depth, parent) {
             object.fields.clear();
         }
         Ok(object)
@@ -215,10 +221,8 @@ impl Parser {
         if matches!(object.text("type"), Some("tool_use" | "custom_tool_use")) {
             self.result.images.truncate(first_image);
         }
-        if depth == 0 || parent == "response" && active {
-            if let Some(model) = object.text("model") {
-                self.result.model = model.to_owned();
-            }
+        if depth == 0 {
+            self.result.record_model(object)?;
             self.result.operation = object.text("operation").unwrap_or_default().to_owned();
         }
         if active || self.prepare && depth == 0 {
@@ -288,38 +292,6 @@ impl Parser {
             self.result.record_edit_input(&value, true)?;
         }
         value.key_span = Some(field_start..key_end);
-        if source
-            && !matches!(
-                key.as_str(),
-                "type" | "data" | "media_type" | "url" | "file_id"
-            )
-        {
-            object.source_extra.push(field_start..self.offset);
-        }
-        if [
-            "type",
-            "mime_type",
-            "media_type",
-            "model",
-            "operation",
-            "data",
-            "url",
-            "image_url",
-            "file_id",
-            "file_data",
-            "filename",
-            "file",
-            "input_audio",
-            "format",
-            "source",
-        ]
-        .contains(&key.as_str())
-        {
-            if object.get(&key).is_some() {
-                return Err(GatewayError::input("Duplicate image metadata field"));
-            }
-            object.fields.push((key, value));
-        }
-        Ok(())
+        object.record_field(key, value, (depth, source, field_start..self.offset))
     }
 }

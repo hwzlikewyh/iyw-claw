@@ -2768,15 +2768,21 @@ impl ConnectionManager {
         config_id: String,
         value_id: String,
     ) -> Result<(), AcpError> {
-        let (cmd_tx, reply) = {
+        let (cmd_tx, model_lock) = {
             let connections = self.connections.lock().await;
             let conn = connections
                 .get(conn_id)
                 .ok_or_else(|| AcpError::ConnectionNotFound(conn_id.into()))?;
-            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
-            (conn.cmd_tx.clone(), (reply_tx, reply_rx))
+            let lock = (config_id == "model" && super::model_gateway::routing::enabled(conn.agent_type))
+                .then(|| conn.prompt_lock.clone());
+            (conn.cmd_tx.clone(), lock)
         };
-        let (reply_tx, reply_rx) = reply;
+        // 与接收下一轮共用锁，避免模型确认和本轮回执各读到不同选择。
+        let _model_guard = match model_lock {
+            Some(lock) => Some(lock.lock_owned().await),
+            None => None,
+        };
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         let started = std::time::Instant::now();
         cmd_tx
             .send(ConnectionCommand::SetConfigOption {

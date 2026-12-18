@@ -131,6 +131,9 @@ impl CloudRequest<'_> {
         let sending = async {
             let body = upload.await?;
             self.scope.check(self.token)?;
+            if let Some(turn) = &self.retry_turn {
+                turn.check_route().await?;
+            }
             self.client
                 .request(self.method.clone(), self.target.clone())
                 .headers(self.headers.clone())

@@ -133,10 +133,12 @@ pub fn apply_preferred_model_runtime_env(
     else {
         return;
     };
-    runtime_env.insert(
-        provider_model_env_key(agent_type).to_string(),
-        model.to_string(),
-    );
+    let native = if super::model_gateway::routing::enabled(agent_type) {
+        managed_default_model_for(agent_type)
+    } else {
+        model
+    };
+    runtime_env.insert(provider_model_env_key(agent_type).to_string(), native.to_string());
     apply_native_budget_runtime_env(agent_type, runtime_env, model);
 }
 
@@ -246,7 +248,7 @@ fn apply_tool_search_runtime_env(runtime_env: &mut BTreeMap<String, String>, mod
     }
 }
 
-fn provider_model_env_key(agent_type: AgentType) -> &'static str {
+pub(super) fn provider_model_env_key(agent_type: AgentType) -> &'static str {
     match agent_type {
         AgentType::ClaudeCode => "ANTHROPIC_MODEL",
         AgentType::CodeBuddy => "CODEBUDDY_MODEL",

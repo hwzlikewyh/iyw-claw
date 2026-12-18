@@ -1531,6 +1531,11 @@ pub(crate) async fn spawn_agent_connection(
         .map(|model| model.trim())
         .filter(|model| !model.is_empty())
         .map(str::to_string);
+    super::model_gateway::routing::prepare_launch(
+        &mut initial_state,
+        &mut preferred_config_values,
+        &mut runtime_env,
+    )?;
     initial_state.managed_agent_version = runtime_env
         .get(crate::commands::acp::MANAGED_AGENT_VERSION_ENV)
         .map(String::as_str)
@@ -2223,21 +2228,7 @@ async fn emit_session_config_options_values(
     if agent_type == AgentType::Codex {
         ensure_codex_mode_option(&mut mapped);
     }
-    if let Some(options) = state.read().await.config_options.as_ref()
-    {
-        let budgets = options.iter().filter(|option| super::compaction_threshold_config::is_budget_config(&option.id));
-        mapped.retain(|item| !super::compaction_threshold_config::is_budget_config(&item.id));
-        mapped.extend(budgets.cloned());
-    }
-    emit_with_state(
-        state,
-        emitter,
-        AcpEvent::SessionConfigOptions {
-            model_switch_capability: ModelSwitchCapability::classify(agent_type, &mapped),
-            config_options: mapped,
-        },
-    )
-    .await;
+    emit_session_config_options_info(state, emitter, agent_type, mapped).await;
 }
 
 async fn emit_session_config_options_info(
@@ -2246,11 +2237,14 @@ async fn emit_session_config_options_info(
     agent_type: AgentType,
     mut config_options: Vec<SessionConfigOptionInfo>,
 ) {
-    if let Some(options) = state.read().await.config_options.as_ref()
     {
-        let budgets = options.iter().filter(|option| super::compaction_threshold_config::is_budget_config(&option.id));
-        config_options.retain(|item| !super::compaction_threshold_config::is_budget_config(&item.id));
-        config_options.extend(budgets.cloned());
+        let session = state.read().await;
+        super::model_gateway::routing::project(&session, &mut config_options);
+        if let Some(options) = session.config_options.as_ref() {
+            let budgets = options.iter().filter(|option| super::compaction_threshold_config::is_budget_config(&option.id));
+            config_options.retain(|item| !super::compaction_threshold_config::is_budget_config(&item.id));
+            config_options.extend(budgets.cloned());
+        }
     }
     let model_switch_capability = ModelSwitchCapability::classify(agent_type, &config_options);
     emit_with_state(
@@ -2315,6 +2309,8 @@ fn effective_response_style<'a>(
 #[derive(Clone, Copy)]
 struct SessionRequestContext<'a> {
     agent_type: AgentType,
+    preferred_model: Option<&'a str>,
+    session_gateway: Option<&'a str>,
     builtin_mcp: Option<&'a crate::acp::builtin_mcp::BuiltinMcpClient>,
     cwd: &'a Path,
     mcp_servers: &'a [McpServer],
@@ -2326,12 +2322,25 @@ struct SessionRequestContext<'a> {
 
 impl SessionRequestContext<'_> {
     fn meta(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
-        crate::acp::builtin_agent_prompt::session_meta(
+        let mut meta = crate::acp::builtin_agent_prompt::session_meta(
             self.agent_type,
             self.builtin_prompt,
             self.openclaw_session_key,
             self.response_style,
-        )
+        )?;
+        // 仅注入当前会话的本机地址，避免共享设置覆盖网关绑定。
+        if let (Some(claude), Some(base)) = (meta.get_mut("claudeCode"), self.session_gateway) {
+            claude["options"]["settings"]["env"]["ANTHROPIC_BASE_URL"] = base.into();
+        }
+        // 远山 CLI 后加载共享 settings.json 的 env，进程环境不能单独保证会话模型。
+        if let (Some(claude), Some(model)) = (meta.get_mut("claudeCode"), self.preferred_model) {
+            let model = canonical_model_id(model.trim());
+            if super::provider_overlay::managed_model_ids_for(self.agent_type).contains(&model) {
+                claude["options"]["model"] = serde_json::json!(model);
+                claude["options"]["settings"]["env"]["ANTHROPIC_MODEL"] = serde_json::json!(model);
+            }
+        }
+        Some(meta)
     }
 }
 
@@ -3851,8 +3860,11 @@ async fn run_connection(
             )
             .await;
 
+            let session_gateway = super::model_gateway::binding::session_url(&*state.read().await);
             let session_request_context = SessionRequestContext {
                 agent_type,
+                preferred_model: preferred_config_values.get("model").map(String::as_str),
+                session_gateway: session_gateway.as_deref(),
                 builtin_mcp: builtin_mcp.as_ref(),
                 opencode_fork: opencode_fork.as_ref(),
                 cwd: &cwd,
@@ -4751,6 +4763,9 @@ async fn set_session_config_option(
                 })
             });
     let requested_model = is_model.then(|| value_id.clone());
+    if is_model && super::model_gateway::routing::try_switch(state, emitter, &value_id).await? {
+        return Ok(());
+    }
     if agent_type == AgentType::Grok {
         crate::acp::grok::set_config_option(cx, session_id, state, emitter, config_id, value_id)
             .await?;
@@ -8117,12 +8132,23 @@ async fn run_conversation_loop<'a>(
                     sid.0,
                     cwd
                 );
+                // 网关会话分叉仍使用固定 SDK 名称，实际模型跟随会话选择。
+                let current_model = {
+                    let session = state.read().await;
+                    session.gateway_models.native()
+                        .or(session.current_model.as_deref())
+                        .map(str::to_owned)
+                };
+                let fork_context = SessionRequestContext {
+                    preferred_model: current_model.as_deref(),
+                    ..session_request_context
+                };
                 let mut request = sacp::schema::ForkSessionRequest::new(
                     sid.clone(),
                     session_request_context.cwd.to_path_buf(),
                 )
                 .mcp_servers(session_request_context.mcp_servers.to_vec())
-                .meta(session_request_context.meta());
+                .meta(fork_context.meta());
                 if let Some(point) = point {
                     let point = point.metadata(state.read().await.native_history_fork);
                     let meta = request.meta.get_or_insert_with(Default::default);
@@ -9412,9 +9438,11 @@ async fn emit_conversation_update(
         SessionUpdate::UsageUpdate(update) => {
             let compaction_at_tokens = {
                 let snapshot = state.read().await;
-                snapshot.current_model.as_ref().and_then(|model| {
-                    snapshot.launch_model_budgets.iter().find_map(|(id, threshold)| {
-                        id.eq_ignore_ascii_case(model).then_some(*threshold)
+                snapshot.gateway_models.compaction_threshold().or_else(|| {
+                    snapshot.current_model.as_ref().and_then(|model| {
+                        snapshot.launch_model_budgets.iter().find_map(|(id, threshold)| {
+                            id.eq_ignore_ascii_case(model).then_some(*threshold)
+                        })
                     })
                 })
             };

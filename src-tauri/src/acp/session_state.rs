@@ -371,12 +371,14 @@ pub struct SessionState {
     pub current_mode: Option<String>,
     pub config_options: Option<Vec<SessionConfigOptionInfo>>,
     pub model_switch_capability: crate::acp::types::ModelSwitchCapability,
-    /// Model name currently selected in the agent's `model` config option.
+    /// 当前会话已经确认的实际模型。网关托管时，SDK 默认模型单独保存。
     /// Extracted from `SessionConfigOptions` whenever it fires (the agent
     /// broadcasts the full option set on every config change, so this always
     /// reflects the latest selection). `None` when the agent advertises no
     /// `model` option and no launch preference is available.
     pub current_model: Option<String>,
+    /// 仅本连接持有 SDK 原始模型与本轮路由，不写入前端快照。
+    pub(crate) gateway_models: super::model_gateway::routing::SessionModels,
     /// Managed package version captured at launch. Internal telemetry only;
     /// never serialized into the live session contract.
     pub(crate) managed_agent_version: Option<String>,
@@ -638,6 +640,8 @@ impl SessionState {
         turn_nonce: u64,
         hermes_shared_home_connections: Option<u16>,
     ) {
+        self.gateway_models
+            .begin(self.turn_generation, self.agent_type, self.current_model.as_deref());
         let input = crate::context_governor::ContextPlanStart {
             connection_id: &self.connection_id,
             conversation_id: self.conversation_id,
@@ -723,6 +727,7 @@ impl SessionState {
                 &[],
             ),
             current_model: None,
+            gateway_models: Default::default(),
             managed_agent_version: None,
             native_history_fork: false,
             startup_trace: None,
@@ -2124,15 +2129,12 @@ fn truncate_one_line(line: &str, max_chars: usize) -> String {
 /// `Select.current_value`. Returns `None` when no such option exists (e.g.
 /// agents that don't advertise a model selector, or the slice is empty).
 fn extract_model_from_config_options(options: &[SessionConfigOptionInfo]) -> Option<String> {
-    options.iter().find(|o| o.id == "model").and_then(|o| {
-        let SessionConfigKindInfo::Select(select) = &o.kind;
-        let v = select.current_value.trim();
-        if v.is_empty() {
-            None
-        } else {
-            Some(v.to_string())
-        }
-    })
+    let option = options
+        .iter()
+        .find(|o| o.id == "model" || o.category.as_deref() == Some("model"))?;
+    let SessionConfigKindInfo::Select(select) = &option.kind;
+    let value = select.current_value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 fn parse_tool_kind(s: &str) -> ToolKind {

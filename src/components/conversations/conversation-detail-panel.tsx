@@ -1617,8 +1617,13 @@ const ConversationTabView = memo(function ConversationTabView({
     draftConfigValues.model,
     liveModelOption,
   ])
-  // 上下文额度属于启动进程。新模型要求重新绑定额度时，在同一次
-  // 连接替换中提交两项配置，避免先发送 session/set_config_option。
+  // 受管模型切换先交给本地网关，独立的窗口配置变更仍由原有预算同步处理。
+  const gatewayModelSwitch =
+    (selectedAgent === "codex" || selectedAgent === "claude_code") &&
+    conn.modelSwitchCapability === "interactive" &&
+    conn.selectorsReady &&
+    !conn.isViewer &&
+    !conn.isDelegationChild
   const restartForModel = Boolean(
     requestedModel &&
     requestedModel === draftConfigValues.model &&
@@ -1627,7 +1632,8 @@ const ConversationTabView = memo(function ConversationTabView({
     conn.modelSwitchCapability === "interactive" &&
     !conn.isViewer &&
     !conn.isDelegationChild &&
-    contextWindowPending
+    contextWindowPending &&
+    !gatewayModelSwitch
   )
   const configSyncPendingRef = useRef(new Set<string>())
   const handleModelSwitchFailure = useCallback(
@@ -1693,11 +1699,20 @@ const ConversationTabView = memo(function ConversationTabView({
     const seededTarget = sessionModelSeedTargetRef.current
     if (seededTarget && draftConfigValues.model !== seededTarget) return
     sessionModelSeedTargetRef.current = null
+    // 当前会话只提供已确认的值。新上线的模型直接由宿主按最新目录核验。
+    const liveOptions = (conn.configOptions ?? []).map((option) =>
+      gatewayModelSwitch && fixedModelOption && isModelConfigOption(option)
+        ? {
+            ...option,
+            kind: { ...option.kind, options: fixedModelOption.kind.options },
+          }
+        : option
+    )
     const commands = planSessionConfigSync(
       connectionConfigOptions.filter(
         (option) => !isContextBudgetConfigId(option.id)
       ),
-      conn.configOptions ?? [],
+      liveOptions,
       draftConfigValues
     )
     for (const { configId, valueId } of commands) {
@@ -1771,6 +1786,8 @@ const ConversationTabView = memo(function ConversationTabView({
     clearRequestedModel,
     contextWindowPending,
     restartForModel,
+    gatewayModelSwitch,
+    fixedModelOption,
     draftConfigValues,
     fixedOptions,
     failedModel,
@@ -1834,7 +1851,8 @@ const ConversationTabView = memo(function ConversationTabView({
     }
     if (
       !restartForModel &&
-      live.kind.options.some((option) => option.value === target)
+      (gatewayModelSwitch ||
+        live.kind.options.some((option) => option.value === target))
     )
       return
     if (modelReapplyAttempt || conn.replacementPending) return
@@ -1872,6 +1890,7 @@ const ConversationTabView = memo(function ConversationTabView({
     modelReapplyAttempt,
     requestedModel,
     restartForModel,
+    gatewayModelSwitch,
     conn.replacementPending,
     draftConfigValues,
     tabId,
