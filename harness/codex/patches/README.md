@@ -430,6 +430,7 @@ pointer casts are still required.
 - `codex-mcp/src/rmcp_client.rs` 关闭时避免再次驱动已取消的初始化任务。
 - `responses_retry.rs` 对受管本机网关返回的 502 和 503 停止外层整组重试。
   保留传输故障恢复、504 处理和其他提供方的重试路径。
+  流内明确拒绝加密上下文时，终止相同请求并提示新建会话，保留原始历史。
 
 ## MCP Tool Identity Diagnostics
 

@@ -384,6 +384,10 @@ impl UserMemoryService {
                                 }
                             },
                             Ok(_) => continue,
+                            Err(error) if error.message == super::authority_export::MISSING_MARKER => {
+                                tracing::warn!("[user-memory] harvest paused until memory reconciliation");
+                                break;
+                            }
                             Err(error) => {
                                 tracing::warn!(
                                     error = %error,
@@ -399,6 +403,10 @@ impl UserMemoryService {
             });
             ()
         });
+        self.harvest.inner.wake.notify_one();
+    }
+
+    pub(super) fn wake_after_reconciliation(&self) {
         self.harvest.inner.wake.notify_one();
     }
 
