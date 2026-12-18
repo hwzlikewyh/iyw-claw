@@ -9,12 +9,31 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn validate(
     (kind, images): (&str, &[PreparedImage]),
 ) -> Result<(), rmcp::ErrorData> {
     let capabilities = image_capabilities(model);
-    let operation = &capabilities[kind];
+    validate_operation(&capabilities[kind], request, images).inspect_err(|_| {
+        tracing::warn!(
+            kind,
+            execution_status = "not_started",
+            "[iyw-image] selected model rejected request"
+        );
+    })
+}
+
+pub(super) fn validate_operation(
+    operation: &Value,
+    request: &ImageRequest,
+    images: &[PreparedImage],
+) -> Result<(), rmcp::ErrorData> {
+    super::artwork::validate_declaration(operation, &request.parameters)?;
     if inspection::eight_k_tier(&request.parameters) {
         validate_eight_k(&operation["parameters"])?;
     }
     for (key, value) in &request.parameters {
-        if !value.is_null() && !matches!(key.as_str(), "model" | "prompt" | "mask") {
+        if !value.is_null()
+            && !matches!(
+                key.as_str(),
+                "model" | "prompt" | "mask" | "layer_count" | "layer_names"
+            )
+        {
             validate_parameter(&operation["parameters"][key], key, value)?;
         }
     }
@@ -52,12 +71,7 @@ fn validate_eight_k(parameters: &Value) -> Result<(), rmcp::ErrorData> {
     Ok(())
 }
 
-fn reject(field: &str) -> rmcp::ErrorData {
-    tracing::warn!(
-        field,
-        execution_status = "not_started",
-        "[iyw-image] model capability rejected request"
-    );
+pub(super) fn reject(field: &str) -> rmcp::ErrorData {
     rmcp::ErrorData::invalid_params(
         format!("Selected image model does not support the requested {field}; choose a compatible model_ref from list_iyw_image_models"),
         Some(json!({"code": "image_model_capability_unsupported", "field": field, "execution_status": "not_started", "retryable": false})),
@@ -145,16 +159,22 @@ fn validate_limits(
         .and_then(Value::as_u64)
         .unwrap_or(1);
     limit(limits, "max_outputs", n as usize)?;
-    limit(
-        limits,
-        "max_prompt_chars",
-        request
-            .prompt
-            .as_deref()
-            .unwrap_or_default()
-            .chars()
-            .count(),
-    )?;
+    let expanded = request
+        .parameters
+        .get("layer_count")
+        .and_then(Value::as_u64)
+        .map(|n| {
+            let names = request
+                .parameters
+                .get("layer_names")
+                .unwrap_or(&Value::Null);
+            super::artwork::layer_prompt(request, n, names)
+        });
+    let prompt = expanded
+        .as_deref()
+        .or(request.prompt.as_deref())
+        .unwrap_or_default();
+    limit(limits, "max_prompt_chars", prompt.chars().count())?;
     let masks = images.iter().filter(|image| image.role == "mask").count();
     let parameter_mask =
         usize::from(masks == 0 && request.parameters.get("mask").is_some_and(|v| !v.is_null()));

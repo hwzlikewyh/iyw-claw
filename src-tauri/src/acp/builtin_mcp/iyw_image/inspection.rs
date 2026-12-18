@@ -31,8 +31,14 @@ pub(super) async fn check(
     if !matches!(result.status.as_str(), "succeeded" | "partial") {
         return;
     }
-    let layered = is_layer_operation(execution.kind);
     let parameters = &execution.request.parameters;
+    let native_count = parameters.get("layer_count").and_then(Value::as_u64);
+    let layered = is_layer_operation(execution.kind) || result.metadata["layer_order"].is_string();
+    if layered {
+        describe_layers(result, parameters, native_count);
+    } else if matches!(execution.kind, "generate" | "edit") {
+        describe_format(result, parameters);
+    }
     let size = requested_pixels(parameters);
     let named = eight_k_tier(parameters);
     let fusion = matches!(execution.kind, "generate" | "edit");
@@ -43,6 +49,49 @@ pub(super) async fn check(
     result.metadata["output_dimensions"] = json!(measured);
     if let Some(code) = mismatch(&measured, layered, (size, named)) {
         mark_partial(result, code);
+    }
+}
+
+fn describe_layers(result: &mut ImageResult, params: &Map<String, Value>, count: Option<u64>) {
+    if !result.metadata["layer_order"].is_string() {
+        result.metadata["layer_order"] = json!("returned");
+    }
+    let Some(count) = count else { return };
+    result.metadata["layer_count"] = json!(count);
+    if result.images.len() as u64 != count {
+        mark_partial(result, "layer_count_mismatch");
+        return;
+    }
+    if let Some(names) = params.get("layer_names") {
+        result.metadata["layer_names"] = names.clone()
+    }
+}
+
+fn describe_format(result: &mut ImageResult, params: &Map<String, Value>) {
+    let Some(format @ ("gif" | "svg")) = params.get("output_format").and_then(Value::as_str) else {
+        return;
+    };
+    result.metadata["output_format"] = json!(format);
+    if format == "gif" {
+        let expected = params.get("frame_count").and_then(Value::as_u64);
+        if let Some(n) = expected {
+            result.metadata["frame_count"] = json!(n)
+        }
+        if let Some(frames) = result.metadata["output_frame_counts"].as_array() {
+            if frames
+                .iter()
+                .filter_map(Value::as_u64)
+                .any(|n| n < 2 || expected.is_some_and(|wanted| n != wanted))
+            {
+                mark_partial(result, "gif_frame_count_mismatch");
+            }
+        }
+    }
+    let Some(formats) = result.metadata["output_formats"].as_array() else {
+        return;
+    };
+    if !formats.is_empty() && formats.iter().all(|v| v.is_string() && v != format) {
+        mark_partial(result, "output_format_mismatch");
     }
 }
 
@@ -57,7 +106,10 @@ fn mismatch(
             return Some("incomplete_layer_output");
         }
         let first = known.next()?;
-        return known.any(|d| d != first).then_some("layer_canvas_mismatch");
+        if known.any(|d| d != first) {
+            return Some("layer_canvas_mismatch");
+        }
+        known = measured.iter().flatten().copied();
     }
     known
         .any(|(w, h)| {

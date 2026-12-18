@@ -134,6 +134,7 @@ pub(super) async fn prepare_task(
 ) -> Result<(), rmcp::ErrorData> {
     let started = Instant::now();
     task.images = prepare_inputs(context, &task.request, (&task.kind, &task.candidates)).await?;
+    bind_auto_models(context, task).await?;
     task.request.images.clear();
     if task.kind == "edit" {
         task.request.parameters.remove("mask");
@@ -143,6 +144,40 @@ pub(super) async fn prepare_task(
         preparation_ms = started.elapsed().as_millis(),
         "[iyw-image] image route prepared; generation can start"
     );
+    Ok(())
+}
+
+async fn bind_auto_models(
+    context: ExecutionContext<'_>,
+    task: &mut PreparedTask,
+) -> Result<(), rmcp::ErrorData> {
+    let mut used = HashSet::new();
+    for (index, request) in std::iter::once(&mut task.request)
+        .chain(task.candidates.iter_mut())
+        .enumerate()
+    {
+        let kind = if index == 0 {
+            task.kind.clone()
+        } else {
+            request.kind.clone().unwrap_or_default()
+        };
+        if !matches!(kind.as_str(), "generate" | "edit") {
+            continue;
+        }
+        if let Some(selection) =
+            fusion::auto_model(context.service, (request, &kind), &task.images).await?
+        {
+            selection.apply(request);
+            tracing::info!(selected_type=%kind,"[iyw-image] automatic image model selected");
+        }
+        let mut params = request.parameters.clone();
+        params.remove("prompt");
+        if !used.insert((kind, serde_json::Value::Object(params))) {
+            return Err(super::super::invalid(
+                "Duplicate fallback after image model selection",
+            ));
+        }
+    }
     Ok(())
 }
 

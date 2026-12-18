@@ -190,7 +190,7 @@ function readRecord(data: PsdReader, index: number): PsdLayer {
   if (data.tag() !== "8BIM") throw new ArtworkError("psdError")
   const blend = data.tag(),
     opacity = data.u8() / MAX_BYTE
-  data.u8() // 剪贴标志
+  const clipped = data.u8() !== 0
   const visible = !(data.u8() & HIDDEN)
   data.u8()
   const extra = data.section()
@@ -205,6 +205,7 @@ function readRecord(data: PsdReader, index: number): PsdLayer {
     opacity,
     visible,
     mask,
+    clipped,
     name,
     divider: 0,
     parents: [],

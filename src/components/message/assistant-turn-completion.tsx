@@ -17,8 +17,11 @@ export function resolveTurnPresentation(
 ): TurnPresentation {
   if (completion === "stopped" || completion === "interrupted")
     return completion
+  // 部分模型在正文后补发思考摘要，判定结果时跳过摘要，保留工具等后续操作。
   const flat = flattenAssistantParts(parts).filter(
-    (part) => part.type !== "text" || part.text.trim().length > 0
+    (part) =>
+      part.type !== "reasoning" &&
+      (part.type !== "text" || part.text.trim().length > 0)
   )
   const hasResult = flat.some(
     (part) =>

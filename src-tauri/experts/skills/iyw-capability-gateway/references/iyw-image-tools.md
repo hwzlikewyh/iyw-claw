@@ -4,15 +4,19 @@
 
 `list_iyw_image_models` 的 `image_capabilities` 按 generate/edit 返回参数支持、可用枚举、
 数字范围、固定/自定义尺寸和输入输出限制。version=1；缺失/null 为未知，supported=false 明确不支持。
-默认请求不先读取目录，省略 model 直接生成；只有显式选型时按用户要求选择 model_ref 并检查候选参数。未知支持只可正常透传，不能保证支持。
+未锁定型号时省略 parameters.model，按实际要求填写参数。普通请求走默认模型，原生拆层、GIF、SVG、8K 等由宿主按 Fusion 当前分组、操作声明和 auto_priority 匹配。用户明确选型时才查询 list_iyw_image_models 并传入对应 model_ref。遇到 image_auto_match_unavailable 说明尚未生成，仅使用满足原约束且获授权的替代方案。
+
+- 拆层先准备一张完整原图。若 edit.layer_decomposition 有声明，使用 edit 和 layer_count，layer_names 从底到顶，数量包含背景。不要把 n 或 count 当作图层数。缺声明时使用 split-layers 或 separate-layers。返回顺序不明时请用户核对侧栏中的叠放顺序。
+- 原生 GIF 或 SVG 需要所选操作的 parameters.output_format.values 明确列出 gif 或 svg。仅在声明允许时添加 frame_count、frame_duration_ms。无原生 GIF 时用独立 assemble-gif，将 2–16 张已对齐的连续画面按时间顺序传入 images，只可选填 parameters.frame_duration_ms。生成额外画面前核实授权。
+- 8K 保留指定宽高和分辨率，核实 output_dimensions。partial 时说明缺层、尺寸或帧数差异，避免重复付费生成。
 透明任务保留 background=transparent，使用 PNG/WebP；候选不能悄悄删掉透明参数。
 显式选型时工具在生成前检查目录声明；默认模型由服务端路由，参数支持交由对应上游校验。
 型号名、描述里的“高清”或编辑布尔标志不能代替尺寸、蒙版和透明能力声明。
 
 ## 拆层与 8K
 
-- 需要独立图层时，向 `split-layers` 或 `separate-layers` 传一张原图。新创作先完成构图，再用结果图拆层。保留图层顺序，检查背景、前景透明度和画布是否对齐。不要用 `n`、`count` 或 `batchSize` 指定图层数。只有实际取得目标格式的文件，才能报告已交付分层 PSD、AI 或 SVG。
-- 8K 任务先查目录，选择支持对应画幅的模型。明确像素时使用 `size`，命名档位按文档使用 `resolution` 或 `size`。回退候选保留原来的尺寸要求。每个批量任务独立设置。
+- 优先匹配原生拆层。平台备选 `split-layers` 或 `separate-layers` 只接受一张原图。新创作先完成构图，再用结果图拆层。保留图层顺序，检查背景、前景透明度和画布是否对齐。不要用 `n`、`count` 或 `batchSize` 指定图层数。只有实际取得目标格式的文件，才能报告已交付分层 PSD、AI 或 SVG。
+- 8K 任务未锁定型号时按画幅和分辨率自动匹配。明确像素时使用 `size`，命名档位按文档使用 `resolution` 或 `size`。回退候选保留原来的尺寸要求。每个批量任务独立设置。
 - 8K 和拆层结果按 `metadata.output_dimensions` 的顺序核对 `[宽, 高]`。值为 `null` 时尚未确认，不能声称已经达到 8K。保留 `partial` 的可用输出和任务编号，避免重复提交。
 - 分层预览会读取 PSD 的图层、AI 内嵌 PDF 的可选内容组或 SVG 的分组。AI 需在保存时勾选「创建 PDF 兼容文件」。复杂 PSD 效果在切换显隐后可能与原稿有差异。
 
@@ -22,7 +26,7 @@
 
 无图默认 `generate`，有图默认 `edit`，不先查询模型列表；平台 `variation`、`extend`、`mix` 作为确认失败后的备选。内置 `image-to-3d` 接口已禁用，不调用 `image-to-3d` 或 `commerce/ImageTo3D`，也不通过浏览器或其他封装绕过。此接口限制不禁止编码任务使用 Three.js 创建真实网格和导出 GLB；照片无法确定的细节应标为近似，不能因此拒绝整个 3D 网页或模型任务。
 
-生图和编辑分别使用后台配置的默认模型，省略 `parameters.model` 直接调用。
+普通生图和编辑分别使用后台配置的默认模型。
 简单默认请求在 Fusion 确认失败后自动尝试一个平台候选；指定模型、蒙版、透明背景、
 尺寸等参数时不自动丢弃约束，需要显式声明兼容候选。用户明确指定平台路线时直接使用。
 

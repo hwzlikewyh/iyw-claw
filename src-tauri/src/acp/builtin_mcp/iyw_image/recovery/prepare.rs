@@ -76,6 +76,7 @@ fn validate_preserved_inputs(
     }
     if matches!(kind, "generate" | "edit") {
         validate_resolution(request, candidate, next)?;
+        preserve_artwork(request, candidate, next)?;
     }
     if request.parameters.get("background").and_then(Value::as_str) == Some("transparent")
         && (!matches!(candidate.kind.as_deref(), Some("generate" | "edit"))
@@ -93,6 +94,38 @@ fn validate_preserved_inputs(
             .any(|key| candidate.parameters.contains_key(*key))
     {
         return Err(invalid("fallbacks inherit the original prompt, images and mask; do not replace them in parameters"));
+    }
+    Ok(())
+}
+
+fn preserve_artwork(
+    request: &ImageRequest,
+    candidate: &ImageRequest,
+    next: &str,
+) -> Result<(), rmcp::ErrorData> {
+    let params = &request.parameters;
+    let native = matches!(
+        params.get("output_format").and_then(Value::as_str),
+        Some("gif" | "svg")
+    );
+    if !native && !params.contains_key("layer_count") {
+        return Ok(());
+    }
+    if !matches!(next, "generate" | "edit") {
+        return Err(invalid(
+            "Fallback must preserve the requested artwork format",
+        ));
+    }
+    for key in [
+        "output_format",
+        "frame_count",
+        "frame_duration_ms",
+        "layer_count",
+        "layer_names",
+    ] {
+        if params.get(key) != candidate.parameters.get(key) {
+            return Err(invalid(format!("Fallback must preserve parameters.{key}")));
+        }
     }
     Ok(())
 }
@@ -152,6 +185,7 @@ pub(in crate::acp::builtin_mcp::iyw_image) async fn validate_models(
     }
     for (request, kind) in requests {
         if request.parameters.get("model").is_none_or(Value::is_null) {
+            fusion::auto_model(service, (request, kind), images).await?;
             continue;
         }
         fusion::select_model(service, &request.parameters, kind == "edit").await?;

@@ -9,6 +9,7 @@ import {
   AssistantMonitorStatus,
 } from "./assistant-current-activity"
 import { ContentPartsRenderer } from "./content-parts-renderer"
+import { ArtworkResults } from "./artwork-results"
 import { findImageRegistrationIssue } from "./assistant-turn-process"
 import {
   buildAssistantTimeline,
@@ -93,6 +94,11 @@ export const AssistantTurnContent = memo(function AssistantTurnContent(
         sections={sections}
       />
       <ImageGenerationNotices parts={props.parts} />
+      <ArtworkResults
+        parts={props.parts}
+        conversationId={props.conversationId}
+        live={Boolean(props.isLatest && !props.isResponseComplete)}
+      />
       {issue && <ImageArtifactRegistrationNotice state={issue} />}
       {props.isLatest && (
         <AssistantMonitorStatus

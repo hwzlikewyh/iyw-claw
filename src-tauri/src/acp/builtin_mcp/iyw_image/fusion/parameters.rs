@@ -5,7 +5,8 @@ use super::super::{inspection, invalid, ImageRequest, PreparedImage};
 const MAX_IMAGES: usize = 16;
 const MAX_OUTPUT_COUNT: u64 = 10;
 const MAX_COMPRESSION: u64 = 100;
-const STRING_FIELDS: [&str; 11] = [
+const STRING_FIELDS: [&str; 12] = [
+    "complexity",
     "quality",
     "size",
     "resolution",
@@ -38,6 +39,7 @@ pub(in crate::acp::builtin_mcp::iyw_image) fn validate(
     integer_range(parameters, "output_compression", 0..=MAX_COMPRESSION)?;
     validate_response_mode(parameters)?;
     validate_output(parameters)?;
+    super::artwork::validate(parameters, kind, images)?;
     validate_resolution(parameters)?;
     if ["image", "images", "image[]"]
         .iter()
@@ -92,7 +94,7 @@ fn validate_resolution(parameters: &Map<String, Value>) -> Result<(), rmcp::Erro
     Ok(())
 }
 
-fn integer_range(
+pub(super) fn integer_range(
     parameters: &Map<String, Value>,
     field: &str,
     range: std::ops::RangeInclusive<u64>,
@@ -148,7 +150,12 @@ pub(in crate::acp::builtin_mcp) fn schema() -> Value {
         "size": {"type": ["string", "null"], "description": "generate/edit: auto or exact WIDTHxHEIGHT. Some models use named values such as 8K listed in their image_capabilities. A tier does not specify exact pixels. Preserve size and resolution in fallbacks. Check actual returned dimensions before describing the output as 8K."},
         "n": {"type": ["integer", "null"], "minimum": 1, "maximum": MAX_OUTPUT_COUNT, "description": "Single generate/edit upstream output count, if supported. For independent tasks use requests; for repeated executions use count. n cannot be combined with count, requests or fallbacks."},
         "background": {"type": ["string", "null"], "description": "generate/edit: transparent, opaque or auto where supported. Transparency requires png/webp and a model supporting it."},
-        "output_format": {"type": ["string", "null"], "description": "generate/edit: png, jpeg or webp for compatible models."},
+        "output_format": {"type": ["string", "null"], "description": "PNG/JPEG/WebP for ordinary results. Omit model to match gif or svg automatically, or lock a compatible model_ref. SVG may include groups or a separate PNG preview."},
+        "frame_count":{"type":["integer","null"],"minimum":2,"maximum":16,"description":"Native animated GIF only. Omit when using the model default. Never use n for frames."},
+        "frame_duration_ms":{"type":["integer","null"],"minimum":10,"maximum":655350,"description":"Delay per frame in milliseconds for GIF output or assemble-gif. GIF timing has 10 ms precision."},
+        "complexity":{"type":["string","null"],"description":"Image planning effort for a compatible model, per image_capabilities."},
+        "layer_count":{"type":["integer","null"],"minimum":2,"maximum":16,"description":"For edit with one image and declared layer_decomposition only. Count includes background. The host maps to the declared interface. Keep every layer registered on one canvas, use n=1 or omit n."},
+        "layer_names":{"type":["array","null"],"items":{"type":"string","minLength":1,"maxLength":80},"description":"Optional ordered short labels, bottom to top including background, for layer_count. The host uses them in the prompt and preview, never as an upstream parameter."},
         "output_compression": {"type": ["integer", "null"], "minimum": 0, "maximum": MAX_COMPRESSION, "description": "generate/edit: 0-100, only with explicit jpeg/webp output."},
         "response_format": {"type": ["string", "null"], "description": "url or b64_json only when the selected model supports this parameter. Distinct from output_format. Do not force it on models that return Base64 by default."},
         "moderation": {"type": ["string", "null"], "description": "Generation filtering level auto or low where supported; edit support requires its channel contract."},

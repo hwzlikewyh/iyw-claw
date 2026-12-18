@@ -17,6 +17,7 @@ import {
 import { useActiveFolder } from "@/contexts/active-folder-context"
 import { isDetachedConversationWindow } from "@/lib/conversation-window-state"
 import { peekConversationPanels } from "@/lib/conversation-window-panels"
+import { ArtworkPanelProvider } from "./artwork-panel-context"
 
 export type AuxPanelTab = "home" | "file_tree" | "artifacts" | `app:${string}`
 
@@ -161,7 +162,13 @@ export function AuxPanelProvider({ children }: AuxPanelProviderProps) {
 
   return (
     <AuxPanelContext.Provider value={value}>
-      {children}
+      <ArtworkPanelProvider
+        openTab={openTab}
+        activeTab={activeTab}
+        isOpen={isOpen}
+      >
+        {children}
+      </ArtworkPanelProvider>
     </AuxPanelContext.Provider>
   )
 }

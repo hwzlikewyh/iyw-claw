@@ -8,6 +8,8 @@ import { TaskArtifactTypeIcon } from "@/components/layout/task-artifact-type-ico
 import { artifactVisualKind } from "@/components/layout/task-artifact-type"
 import { Button } from "@/components/ui/button"
 import type { TaskArtifactInfo } from "@/lib/api"
+import { useArtworkOpener } from "@/contexts/artwork-panel-context"
+import { artworkFormat } from "@/lib/binary-preview"
 
 import { CurrentReplyArtifactDialogs } from "./current-reply-artifact-dialogs"
 import { ArtifactCarousel } from "./artifact-carousel"
@@ -47,6 +49,7 @@ export function CurrentReplyArtifactsPanel({
 }
 
 function useArtifactPanelState(items: TaskArtifactInfo[]) {
+  const openArtwork = useArtworkOpener()
   const [selected, setSelected] = useState<TaskArtifactInfo | null>(null)
   const [allOpen, setAllOpen] = useState(false)
   const imageItems = useMemo(() => items.filter(isRemoteImageArtifact), [items])
@@ -64,7 +67,16 @@ function useArtifactPanelState(items: TaskArtifactInfo[]) {
     setAllOpen,
     visibleImages,
     visibleArtifacts,
-    select: setSelected,
+    select: (item: TaskArtifactInfo) => {
+      if (
+        openArtwork &&
+        item.status === "available" &&
+        item.kind !== "directory" &&
+        (artworkFormat(item.path) || artworkFormat(item.displayName))
+      ) {
+        openArtwork({ file: item })
+      } else setSelected(item)
+    },
     viewAll: () => setAllOpen(true),
   }
 }
