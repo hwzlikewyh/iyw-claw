@@ -40,7 +40,9 @@ pub(crate) fn is_request_too_large(err: &CodexErr) -> bool {
 }
 
 pub(crate) fn is_retryable_response_error(provider_name: &str, err: &CodexErr) -> bool {
-    if is_managed_gateway_timeout(provider_name, err) {
+    if is_managed_gateway_timeout(provider_name, err)
+        || (provider_name == MANAGED_GATEWAY_PROVIDER && gateway_stream_timeout(err))
+    {
         return false;
     }
     if rejected_encrypted_context(err) || is_output_limit_stream_error(err) {
@@ -57,6 +59,15 @@ pub(crate) fn is_retryable_response_error(provider_name: &str, err: &CodexErr) -
         }
     }
     err.retry_delay(1).is_some()
+}
+
+// Fusion 在已建立的流中明确报告等待内容超时，重新采样会从头再等一个完整超时周期。
+fn gateway_stream_timeout(error: &CodexErr) -> bool {
+    matches!(
+        error.details(),
+        CodexErrorDetails::Stream(detail)
+            if matches!(detail.trim(), "upstream_timeout" | "upstream stream timed out waiting for content")
+    )
 }
 
 // SSE 解析器可能只保留上游 message。仅识别明确的校验拒绝，普通断流仍可重连。
@@ -409,12 +420,15 @@ pub(crate) fn is_windows_loopback_connect_timeout(turn: &TurnContext, err: &Code
 }
 
 // 本机网关已按响应状态、重试提示和回合预算处理 502/503。外层再次采样会重跑整组重试。
-// 连接重置等本机传输错误由外层恢复，已建立的流和 504 继续走各自的处理逻辑。
+// 仅拦截已确认的云端错误。连接重置和普通 504 继续走原有恢复路径。
 fn gateway_finished_retries(error: &CodexErr) -> bool {
     let CodexErrorDetails::UnexpectedStatus(response) = error.details() else {
         return false;
     };
-    if !matches!(response.status, StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE) {
+    if !matches!(
+        response.status,
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
+    ) {
         return false;
     }
     let Some(url) = response.url.as_deref().and_then(|url| url::Url::parse(url).ok()) else {
@@ -425,8 +439,15 @@ fn gateway_finished_retries(error: &CodexErr) -> bool {
     {
         return false;
     }
-    !serde_json::from_str::<serde_json::Value>(&response.body)
-        .is_ok_and(|value| value["error"]["type"] == "local_gateway_error")
+    let body = serde_json::from_str::<serde_json::Value>(&response.body);
+    if response.status == StatusCode::GATEWAY_TIMEOUT {
+        return body.is_ok_and(|value| {
+            value["error"]["code"] == "upstream_timeout"
+                && value["error"]["message"]
+                    == "image preparation exceeded the upstream wait budget"
+        });
+    }
+    !body.is_ok_and(|value| value["error"]["type"] == "local_gateway_error")
 }
 
 pub(crate) fn is_managed_gateway_timeout(provider_name: &str, err: &CodexErr) -> bool {

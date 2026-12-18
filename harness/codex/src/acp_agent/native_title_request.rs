@@ -21,10 +21,18 @@ const SCHEMA_UNSUPPORTED: &str = "星河 title output schema is unsupported";
 const SCHEMA_MARKERS: &[&str] = &[
     "text.format",
     "json_schema",
+    "json schema",
     "response_format",
     "output_schema",
 ];
-const UNSUPPORTED_MARKERS: &[&str] = &["unavailable", "unsupported", "not supported"];
+const UNSUPPORTED_MARKERS: &[&str] = &[
+    "unavailable",
+    "unsupported",
+    "not supported",
+    "不支持",
+    "尚无原生",
+    "仅支持 text",
+];
 // 无 schema 回复中可能包裹标题的成对引号。
 const TITLE_QUOTES: &[(char, char)] = &[
     ('"', '"'),

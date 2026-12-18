@@ -13,6 +13,7 @@ use super::{
 
 const MAX_RETRIES: u32 = 10;
 const MAX_POINTS_RETRIES: u32 = 2;
+const MAX_TRANSIENT_RETRIES: u32 = 1;
 const MAX_BACKOFF: Duration = Duration::from_secs(15);
 const JITTER_MS: u64 = 400;
 const BACKOFF_STEP_SECS: u64 = 2;
@@ -35,80 +36,39 @@ impl CloudRequest<'_> {
         path: &str,
     ) -> Result<Response, GatewayError> {
         let deadline = Instant::now() + HEADER_TIMEOUT;
-        let max_retries = if allows_retry(&self.method, path) {
-            MAX_RETRIES
-        } else {
-            0
-        };
         let mut previous_delay = Duration::ZERO;
-        for attempt in 1..=max_retries {
+        let mut remaining_limit = max_retries(&self.method, path);
+        for attempt in 1..=remaining_limit {
             let started = Instant::now();
             let response = self.send_once(body.open(), deadline).await?;
             let elapsed = started.elapsed();
             let response = super::error_response::inspect(response, deadline).await;
-            // Fusion 已完成本轮上游选择；把最终超时交给星河的有界重试。
-            if path == "/v1/responses"
-                && self.headers.contains_key("x-codex-turn-metadata")
-                && response.status() == StatusCode::GATEWAY_TIMEOUT
-            {
+            if self.forward_response_timeout(path, response.status()) {
                 tracing::warn!(target: "model_gateway", attempt, elapsed_ms = elapsed.as_millis() as u64,
                     "forwarding final Fusion upstream timeout without another gateway retry");
                 return Ok(response);
             }
-            if response
-                .extensions()
-                .get::<super::error_response::FileInputError>()
-                .is_some()
-            {
-                return Ok(response);
-            }
-            let retry_limit = if let Some(error) = response
-                .extensions()
-                .get::<super::error_response::PointError>()
-            {
-                if error.0 != "points_balance_unavailable" {
-                    return Ok(response);
-                }
-                MAX_POINTS_RETRIES
-            } else {
-                max_retries
-            };
-            if attempt > retry_limit {
+            // 交替出现的 502、503 和 504 也共用本次请求的重试上限。
+            remaining_limit = remaining_limit.min(retry_limit(&response));
+            if attempt > remaining_limit {
                 return Ok(response);
             }
             let Some(delay) = retry_delay(&response, attempt, previous_delay) else {
                 return Ok(response);
             };
-            let wake = Instant::now() + delay;
-            if wake >= deadline {
+            let progress = RetryProgress {
+                attempt: Some(attempt),
+                max_attempts: Some(remaining_limit),
+                reason: Some(super::diagnostics::retry_reason(&response, elapsed)),
+                retry_at: Some(chrono::Utc::now() + delay),
+            };
+            if !self
+                .wait_for_retry(&response, progress, (delay, deadline))
+                .await
+            {
                 return Ok(response);
             }
             previous_delay = delay;
-            if let Some(turn) = &self.retry_turn {
-                let progress = RetryProgress {
-                    attempt: Some(attempt),
-                    max_attempts: Some(retry_limit),
-                    reason: Some(super::diagnostics::retry_reason(&response, elapsed)),
-                    retry_at: Some(chrono::Utc::now() + delay),
-                };
-                if !turn.notify(progress).await {
-                    return Ok(response);
-                }
-            }
-            tracing::warn!(target: "model_gateway", phase = "cloud_retry",
-                status = response.status().as_u16(), retry = attempt,
-                max_retries = retry_limit, delay_ms = delay.as_millis() as u64,
-                point_error_code = response.extensions().get::<super::error_response::PointError>().map(|error| error.0),
-                "retrying cloud model request after upstream error");
-            sleep_until(wake).await;
-            if Instant::now() >= deadline {
-                return Ok(response);
-            }
-            if let Some(turn) = &self.retry_turn {
-                if !turn.active().await {
-                    return Ok(response);
-                }
-            }
         }
         // 最后一次上传使用完即可释放暂存额度，无需持有到云端返回响应头。
         let response = self
@@ -117,10 +77,49 @@ impl CloudRequest<'_> {
         Ok(super::error_response::inspect(response, deadline).await)
     }
 
+    // Fusion 已完成本轮上游选择，最终 504 交给星河按具体错误处理。
+    fn forward_response_timeout(&self, path: &str, status: StatusCode) -> bool {
+        status == StatusCode::GATEWAY_TIMEOUT
+            && path == "/v1/responses"
+            && self.headers.contains_key("x-codex-turn-metadata")
+    }
+
     pub(super) async fn send_recovered(&self, body: UploadBody) -> Result<Response, GatewayError> {
         let deadline = Instant::now() + HEADER_TIMEOUT;
         let response = self.send_once(body.open(), deadline).await?;
         Ok(super::error_response::inspect(response, deadline).await)
+    }
+
+    async fn wait_for_retry(
+        &self,
+        response: &Response,
+        progress: RetryProgress,
+        (delay, deadline): (Duration, Instant),
+    ) -> bool {
+        let wake = Instant::now() + delay;
+        if wake >= deadline {
+            return false;
+        }
+        let attempt = progress.attempt;
+        let limit = progress.max_attempts;
+        if let Some(turn) = &self.retry_turn {
+            if !turn.notify(progress).await {
+                return false;
+            }
+        }
+        tracing::warn!(target: "model_gateway", phase = "cloud_retry",
+            status = response.status().as_u16(), retry = attempt,
+            max_retries = limit, delay_ms = delay.as_millis() as u64,
+            point_error_code = response.extensions().get::<super::error_response::PointError>().map(|error| error.0),
+            "retrying cloud model request after upstream error");
+        sleep_until(wake).await;
+        if Instant::now() >= deadline {
+            return false;
+        }
+        match &self.retry_turn {
+            Some(turn) => turn.active().await,
+            None => true,
+        }
     }
 
     async fn send_once(
@@ -163,9 +162,32 @@ impl CloudRequest<'_> {
     }
 }
 
-fn allows_retry(method: &Method, path: &str) -> bool {
+fn retry_limit(response: &Response) -> u32 {
+    if response
+        .extensions()
+        .get::<super::error_response::FileInputError>()
+        .is_some()
+    {
+        return 0;
+    }
+    if let Some(error) = response
+        .extensions()
+        .get::<super::error_response::PointError>()
+    {
+        return match error.0 {
+            "points_balance_unavailable" => MAX_POINTS_RETRIES,
+            _ => 0,
+        };
+    }
+    match response.status() {
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE => MAX_TRANSIENT_RETRIES,
+        _ => MAX_RETRIES,
+    }
+}
+
+fn max_retries(method: &Method, path: &str) -> u32 {
     let path = path.strip_prefix("/anthropic").unwrap_or(path);
-    method == Method::POST
+    if method == Method::POST
         && matches!(
             path,
             "/v1/responses"
@@ -174,6 +196,11 @@ fn allows_retry(method: &Method, path: &str) -> bool {
                 | "/v1/messages"
                 | "/v1/messages/count_tokens"
         )
+    {
+        MAX_RETRIES
+    } else {
+        0
+    }
 }
 
 fn retry_delay(response: &Response, attempt: u32, previous: Duration) -> Option<Duration> {

@@ -3157,7 +3157,7 @@
       "sectionOrderFoldersFirst": "Folders on top",
       "sectionOrderChatsFirst": "Chat on top",
       "statusRunningBadge": "Running",
-      "statusCancelledBadge": "Turn stopped",
+      "statusCancelledBadge": "Turn did not finish",
       "conversationCountUnit": "{count, plural, one {# conversation} other {# conversations}}",
       "emptyFolderHint": "No conversations",
       "noMatchingConversations": "No matching conversations",
@@ -4318,6 +4318,8 @@
           "toolProtocolError": "The model returned an incompatible tool call. Retry or choose a model that supports tools.",
           "outputLimitReached": "This reply reached its length limit. Continue generating or split the task into smaller parts.",
           "imageDownloadFailed": "The model could not read this image. Reattach it and send the request again.",
+          "imageResourceUnavailable": "The service couldn’t prepare an image in this conversation. Your conversation and attachments are unchanged. Try again later.",
+          "upstreamStreamTimeout": "The model service connected but timed out while waiting for content. This turn didn’t finish. Try again later or switch models.",
           "imageAccessDenied": "This image belongs to a different account or workspace. Upload it again in the current workspace.",
           "imageAuthorizationUnavailable": "Image ownership could not be verified. Please try again shortly.",
           "documentInputUnsupported": "This model route has not enabled this attachment type. Choose a model that supports it, or reattach the original file and try again.",
@@ -4474,7 +4476,7 @@
           "gateway": {
             "timeout": "The local model gateway received HTTP 504 from the cloud. The cloud gateway reported a timeout waiting for its upstream. Identifying the service that timed out requires the server log for this request.",
             "unavailable": "The local model gateway received HTTP 503 from the cloud. The service reported that it could not handle this model request.",
-            "badResponse": "The local model gateway received HTTP 502 from the cloud. The cloud gateway reported an invalid upstream response."
+            "badResponse": "The cloud model gateway returned HTTP 502. Use the request ID to check the server logs for the cause."
           },
           "windows": {
             "on": "On",
