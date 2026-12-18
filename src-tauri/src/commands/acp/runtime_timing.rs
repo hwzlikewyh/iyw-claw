@@ -15,11 +15,15 @@ pub(super) struct RuntimeTiming {
 
 impl RuntimeTiming {
     pub(super) fn new(agent: AgentType, resumed: bool) -> Self {
+        Self::start(uuid::Uuid::new_v4(), (agent, resumed), "storage_settings")
+    }
+
+    fn start(id: uuid::Uuid, target: (AgentType, bool), stage: &'static str) -> Self {
         let value = Self {
-            id: uuid::Uuid::new_v4(),
-            agent,
-            resumed,
-            stage: "storage_settings",
+            id,
+            agent: target.0,
+            resumed: target.1,
+            stage,
             started: Instant::now(),
             finished: false,
             degraded: false,
@@ -34,6 +38,10 @@ impl RuntimeTiming {
         self.started = Instant::now();
         self.degraded = false;
         self.log("started");
+    }
+
+    pub(super) fn parallel_stage(&self, stage: &'static str) -> Self {
+        Self::start(self.id, (self.agent, self.resumed), stage)
     }
 
     pub(super) fn degraded(&mut self) {

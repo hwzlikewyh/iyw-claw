@@ -20,7 +20,6 @@ import {
   type ComposerInjectContent,
 } from "@/components/chat/message-input"
 import { MessageQueueDisplay } from "@/components/chat/message-queue-display"
-import { QueuedSendStatus } from "@/components/chat/queued-send-status"
 import { cn } from "@/lib/utils"
 import { useAccountChatRequestsBlocked } from "@/components/account/use-account-request-guard"
 
@@ -62,6 +61,7 @@ interface ChatInputProps {
    *  tab when tiled across multiple sessions; passed through to MessageInput. */
   showActiveFlow?: boolean
   queue?: QueuedMessage[]
+  queueActivity?: "preparing" | "retry"
   onEnqueue?: (
     draft: PromptDraft,
     modeId: string | null,
@@ -128,6 +128,7 @@ export const ChatInput = memo(function ChatInput({
   isActive,
   showActiveFlow,
   queue,
+  queueActivity,
   onEnqueue,
   onQueueReorder,
   onQueueEdit,
@@ -159,7 +160,6 @@ export const ChatInput = memo(function ChatInput({
   const isConnected = status === "connected"
   const isPrompting = status === "prompting"
   const sendDisabled = blockOfflineSend && !isConnected && !isPrompting
-  const waitingMessageCount = queue?.filter((item) => !item.blocked).length ?? 0
   const resolvedAgentName = agentName ?? "Agent"
   const activityPlaceholder = blockOfflineSend
     ? null
@@ -174,9 +174,6 @@ export const ChatInput = memo(function ChatInput({
       className={cn("pt-0 pb-1", !flush && "px-4")}
       onContextMenu={(event) => event.stopPropagation()}
     >
-      {!isPrompting && !queue?.[0]?.blocked && waitingMessageCount > 0 && (
-        <QueuedSendStatus count={waitingMessageCount} />
-      )}
       {queue &&
         queue.length > 0 &&
         onQueueReorder &&
@@ -184,6 +181,7 @@ export const ChatInput = memo(function ChatInput({
         onQueueDelete && (
           <MessageQueueDisplay
             queue={queue}
+            activity={requestsBlocked ? undefined : queueActivity}
             onReorder={onQueueReorder}
             onEdit={onQueueEdit}
             onDelete={onQueueDelete}

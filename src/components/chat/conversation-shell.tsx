@@ -145,6 +145,7 @@ interface ConversationShellProps {
    *  active tab only). Threaded straight through to the composer. */
   showActiveFlow?: boolean
   queue?: QueuedMessage[]
+  queueActivity?: "preparing" | "retry"
   onEnqueue?: (
     draft: PromptDraft,
     modeId: string | null,
@@ -273,6 +274,7 @@ function ConversationShellContent({
   isActive,
   showActiveFlow,
   queue,
+  queueActivity,
   onEnqueue,
   onQueueReorder,
   onQueueEdit,
@@ -443,6 +445,7 @@ function ConversationShellContent({
                 isActive={isActive}
                 showActiveFlow={showActiveFlow}
                 queue={queue}
+                queueActivity={queueActivity}
                 onEnqueue={onEnqueue}
                 onQueueReorder={onQueueReorder}
                 onQueueEdit={onQueueEdit}

@@ -916,7 +916,12 @@ impl SessionState {
                     self.agent_input_notify.notify_one();
                 }
                 self.status = status.clone();
-                if matches!(status, ConnectionStatus::Disconnected) {
+                // 写锁冲突时本次握手已确定失败。先发布错误状态，再唤醒等待方，
+                // 避免重连重新附着到正在退出的连接或等整个宿主清理结束。
+                let writer_busy = matches!(status, ConnectionStatus::Error)
+                    && self.last_error.as_ref().and_then(|err| err.code.as_deref())
+                        == Some(super::session_recovery::SESSION_WRITER_BUSY);
+                if writer_busy || matches!(status, ConnectionStatus::Disconnected) {
                     self.session_started_tx.take();
                 }
             }
