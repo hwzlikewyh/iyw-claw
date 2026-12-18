@@ -4,8 +4,11 @@ use std::time::{Duration, Instant};
 
 use sacp::schema::{Error, ErrorCode};
 
+use crate::models::agent::AgentType;
+
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(60);
 const RESUME_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const SESSION_WRITER_BUSY: &str = "session_writer_busy";
 
 #[derive(Debug, Clone, Copy)]
 pub enum RecoveryStage {
@@ -84,6 +87,7 @@ impl RecoveryStage {
 #[derive(Debug)]
 pub enum RecoveryFailure {
     Timeout,
+    WriterBusy,
     Transport(String),
     InvalidResponse(String),
     Remote(Error),
@@ -91,8 +95,10 @@ pub enum RecoveryFailure {
 }
 
 impl RecoveryFailure {
-    pub fn from_request_error(error: Error) -> Self {
-        if is_transport_error(&error) {
+    pub fn from_request_error(error: Error, agent: AgentType, session_id: &str) -> Self {
+        if agent == AgentType::Codex && writer_is_busy(&error, session_id) {
+            Self::WriterBusy
+        } else if is_transport_error(&error) {
             Self::Transport(error.to_string())
         } else if is_local_request_error(&error) {
             Self::InvalidResponse(error.to_string())
@@ -108,6 +114,7 @@ impl RecoveryFailure {
     pub fn category(&self) -> &'static str {
         match self {
             Self::Timeout => "timeout",
+            Self::WriterBusy => "writer_busy",
             Self::Transport(_) => "transport",
             Self::InvalidResponse(_) => "invalid_response",
             Self::Remote(_) => "remote_rpc",
@@ -118,6 +125,7 @@ impl RecoveryFailure {
     pub fn stable_code(&self) -> &'static str {
         match self {
             Self::Timeout => "session_recovery_timeout",
+            Self::WriterBusy => SESSION_WRITER_BUSY,
             Self::Transport(_) => "session_recovery_transport",
             Self::InvalidResponse(_) => "session_recovery_invalid_response",
             Self::Remote(error) => classify_remote_error(error),
@@ -128,12 +136,34 @@ impl RecoveryFailure {
     pub fn message(&self) -> String {
         match self {
             Self::Timeout => "Session recovery timed out".to_string(),
+            Self::WriterBusy => SESSION_WRITER_BUSY.to_string(),
             Self::Transport(message)
             | Self::InvalidResponse(message)
             | Self::Unavailable(message) => message.clone(),
             Self::Remote(error) => error.to_string(),
         }
     }
+}
+
+// 进程内桥接把星河的 RPC 错误放进 ACP data。只认正在恢复的线程，其他
+// -32600 错误（例如历史不存在）仍按原有的恢复策略处理。
+fn writer_is_busy(error: &Error, session_id: &str) -> bool {
+    let detail = error
+        .data
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(&error.message);
+    let reason = detail
+        .strip_prefix("星河 RPC error (-32600): ")
+        .unwrap_or(detail);
+    matches!(
+        reason
+            .strip_prefix("thread ")
+            .and_then(|s| s.strip_prefix(session_id)),
+        Some(" already has an active writer")
+            | Some(" already has a live local writer")
+            | Some(" is closing; retry thread/resume after the thread is closed")
+    )
 }
 
 #[derive(Debug)]

@@ -443,7 +443,8 @@ function closeTabAfterDraftOpened(tabId: string) {
   if (active?.conversationId === null) state.closeTab(tabId)
 }
 
-const QUEUE_SETUP_NOTICE_MS = 30_000
+const QUEUE_SNAPSHOT_DELAY_MS = 150
+const QUEUE_SETUP_RETRY_MS = 3_000
 
 const ConversationTabView = memo(function ConversationTabView({
   tabId,
@@ -2028,7 +2029,49 @@ const ConversationTabView = memo(function ConversationTabView({
     failedModel === draftConfigValues.model &&
     !selectedModelReady
   )
-  // 模型未确认只暂停当前队列。重选成功后保留原顺序，其他发送失败仍需手动重试。
+  const [stalledItemId, setStalledItemId] = useState<string | null>(null)
+  const waitingItemId =
+    isActive &&
+    !msgQueueHeadBlocked &&
+    !modelSelectionFailed &&
+    mqEditingItemId == null &&
+    connStatus !== "prompting" &&
+    (!promptConnectionReady || !selectedModelReady)
+      ? msgQueue[0]?.id
+      : undefined
+  // 已有连接若错过就绪事件，主动核对一次后端快照，避免在本地等到保活周期。
+  const queuedConnectionId =
+    waitingItemId &&
+    selectedAgent === "codex" &&
+    canAutoConnect &&
+    isDocumentVisible &&
+    (connStatus === "connecting" ||
+      (connStatus === "connected" && !conn.replacementPending))
+      ? conn.connectionId
+      : null
+  useEffect(() => {
+    if (!queuedConnectionId) return
+    const timer = setTimeout(() => {
+      void reconnect().catch(() => {
+        reportSendEvent("queue_stalled", dbConversationId ?? undefined)
+      })
+    }, QUEUE_SNAPSHOT_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [queuedConnectionId, waitingItemId, reconnect, dbConversationId])
+  // 不弹等待提示。准备超时后只给队首显示重试操作，迟到的成功仍可自动发送。
+  useEffect(() => {
+    if (!waitingItemId || stalledItemId === waitingItemId) return
+    const timer = setTimeout(() => {
+      reportSendEvent("queue_stalled", dbConversationId ?? undefined)
+      setStalledItemId(waitingItemId)
+    }, QUEUE_SETUP_RETRY_MS)
+    return () => clearTimeout(timer)
+  }, [waitingItemId, stalledItemId, dbConversationId])
+  const queueActivity = !waitingItemId
+    ? undefined
+    : waitingItemId === stalledItemId
+      ? "retry"
+      : "preparing"
   const queueForDisplay = useMemo(() => {
     if (!modelSelectionFailed || !msgQueue.length || msgQueue[0].blocked)
       return msgQueue
@@ -2217,22 +2260,11 @@ const ConversationTabView = memo(function ConversationTabView({
     [mqContains, mqRequeueItemFront]
   )
 
-  const queueWaitingForSetup =
-    isActive &&
-    msgQueueLength > 0 &&
-    !msgQueueHeadBlocked &&
-    !modelSelectionFailed &&
-    mqEditingItemId == null &&
-    connStatus !== "prompting" &&
-    (!promptConnectionReady || !selectedModelReady)
-  useEffect(() => {
-    if (!queueWaitingForSetup) return
-    const timer = setTimeout(() => {
-      reportSendEvent("queue_stalled", dbConversationId ?? undefined)
-      toast.info(tAgentInput("waitingForSetup"))
-    }, QUEUE_SETUP_NOTICE_MS)
-    return () => clearTimeout(timer)
-  }, [queueWaitingForSetup, dbConversationId, tAgentInput])
+  const reconnectQueue = useCallback(() => {
+    void reconnect().catch((error: unknown) => {
+      toast.error(toErrorMessage(error))
+    })
+  }, [reconnect])
 
   const handleSendAgentInputNow = useCallback(
     (id: string) => {
@@ -2255,6 +2287,10 @@ const ConversationTabView = memo(function ConversationTabView({
     (id: string) => {
       if (!mqMoveToFront(id)) return
       retryContextWindow()
+      if (canResumeOffline || queuedConnectionId) {
+        reconnectQueue()
+        return
+      }
       if (
         connStatus !== "prompting" ||
         conn.isViewer ||
@@ -2314,6 +2350,9 @@ const ConversationTabView = memo(function ConversationTabView({
       mqDequeue,
       mqRequeueItemFront,
       mqMoveToFront,
+      canResumeOffline,
+      queuedConnectionId,
+      reconnectQueue,
       retryContextWindow,
       tAgentInput,
     ]
@@ -2704,9 +2743,7 @@ const ConversationTabView = memo(function ConversationTabView({
         mqEnqueue(draft, selectedModeIdArg ?? null)
         setHasSentMessage(true)
         reportSendEvent("offline", dbConvIdRef.current ?? undefined)
-        void reconnect().catch((error: unknown) => {
-          toast.error(toErrorMessage(error))
-        })
+        reconnectQueue()
         return true
       }
       if (!ensureSelectedModelReady()) {
@@ -3118,7 +3155,7 @@ const ConversationTabView = memo(function ConversationTabView({
       promptConnectionReady,
       effectiveConversationId,
       canResumeOffline,
-      reconnect,
+      reconnectQueue,
       ensureConnected,
       ensureSelectedModelReady,
       contextWindowPending,
@@ -3262,6 +3299,7 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const handleQueueRetry = useCallback(
     (messageId: string) => {
+      if (messageId === stalledItemId) setStalledItemId(null)
       if (
         modelSelectionFailed &&
         failedModel &&
@@ -3271,16 +3309,21 @@ const ConversationTabView = memo(function ConversationTabView({
         updateRequestedModel(failedModel)
       }
       retryContextWindow()
+      if (canResumeOffline || queuedConnectionId) reconnectQueue()
       const item = msgQueue.find((candidate) => candidate.id === messageId)
       if (!item?.blocked) return
       mqUpdateItem(messageId, item.draft)
     },
     [
       failedModel,
+      canResumeOffline,
+      queuedConnectionId,
       modelSelectionFailed,
       mqUpdateItem,
       msgQueue,
+      reconnectQueue,
       retryContextWindow,
+      stalledItemId,
       updateRequestedModel,
     ]
   )
@@ -4063,6 +4106,7 @@ const ConversationTabView = memo(function ConversationTabView({
       isActive={isActive}
       showActiveFlow={showActiveFlow}
       queue={queueForDisplay}
+      queueActivity={queueActivity}
       onEnqueue={handlePromptingSubmit}
       onQueueReorder={mqReorder}
       onQueueEdit={handleQueueEdit}
@@ -4129,6 +4173,7 @@ const ConversationTabView = memo(function ConversationTabView({
               isActive={isActive}
               showActiveFlow={showActiveFlow}
               queue={queueForDisplay}
+              queueActivity={queueActivity}
               onEnqueue={handlePromptingSubmit}
               onQueueSendNow={handleQueueSendNow}
               queueBehavior={queueBehavior}

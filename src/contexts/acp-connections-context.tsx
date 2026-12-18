@@ -25,6 +25,7 @@ import type {
 } from "@/lib/transport/types"
 import { randomUUID } from "@/lib/utils"
 import { alignTurnTimings, observeTurnTiming } from "@/lib/turn-performance"
+import { isSessionWriterBusy, SessionWriterBusyError } from "@/lib/turn-busy"
 import { completeLiveTurnTiming, liveTurnStartedAt } from "@/lib/turn-duration"
 import { settleLiveBackgroundTask } from "@/lib/background-agent"
 import { inferLiveToolName } from "@/lib/tool-call-normalization"
@@ -361,6 +362,7 @@ type ConnectRequest = {
 type PendingReplacement = {
   request: ConnectRequest
   generation: number
+  // 第一次断开确认前为 0，此时只允许取消或替换目标，不能并发重试。
   attempt: number
   timer: ReturnType<typeof setTimeout> | null
 }
@@ -398,6 +400,33 @@ function sameConnectTarget(a: ConnectRequest, b: ConnectRequest) {
     (a.workingDir ?? null) === (b.workingDir ?? null) &&
     (a.sessionId ?? null) === (b.sessionId ?? null)
   )
+}
+
+// 仅查询存活连接。已持久化且启动时未绑定会话的连接可通过外部 ID 找到。
+async function discoverConnection(
+  request: ConnectRequest
+): Promise<ConversationConnectionInfo | null> {
+  const { agentType, conversationId, sessionId } = request
+  if (
+    conversationId == null ||
+    conversationId <= 0 ||
+    request.continuationFromSessionId ||
+    request.forceHostRestart
+  )
+    return null
+  try {
+    return await acpFindConnectionForConversation(
+      conversationId,
+      sessionId,
+      agentType
+    )
+  } catch (error) {
+    console.warn("[acp-context] connection discovery failed", {
+      conversationId,
+      error,
+    })
+    return null
+  }
 }
 
 // ── Reducer actions ──
@@ -1461,7 +1490,20 @@ function connectionsReducer(
       // overwritten — but the latched/fill-null fields above are still
       // applied so the once-per-lifetime bits can recover.
       if (action.patch.eventSeq <= current.lastAppliedSeq) {
+        // 可能只收到握手最后的配置事件。仅允许同连接、同序号、已就绪的
+        // 快照补齐握手，不覆盖其他会话、运行中的回合或终止状态。
+        const completeHandshake =
+          current.agentType === "codex" &&
+          action.patch.eventSeq === current.lastAppliedSeq &&
+          action.patch.status === "connected" &&
+          action.patch.selectorsReady &&
+          !!action.patch.sessionId &&
+          (!current.sessionId ||
+            current.sessionId === action.patch.sessionId) &&
+          (current.status === "connecting" ||
+            (current.status === "connected" && !current.sessionId))
         if (
+          !completeHandshake &&
           mergedSelectorsReady === current.selectorsReady &&
           mergedSupportsFork === current.supportsFork &&
           mergedModes === current.modes &&
@@ -1477,6 +1519,10 @@ function connectionsReducer(
         const next = new Map(state)
         next.set(action.contextKey, {
           ...current,
+          ...(completeHandshake && {
+            status: action.patch.status,
+            sessionId: action.patch.sessionId,
+          }),
           modes: mergedModes,
           configOptions: mergedConfigOptions,
           modelSwitchCapability: mergedModelSwitchCapability,
@@ -3254,11 +3300,16 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
               ...action,
               patch: {
                 ...action.patch,
-                lastError:
-                  formatAgentRuntimeError(
-                    action.patch.lastError,
-                    runtimeErrorMessages
-                  ) ?? sanitizeAgentRuntimeErrorDetails(action.patch.lastError),
+                lastError: isSessionWriterBusy(
+                  action.patch.lastError,
+                  action.patch.sessionId
+                )
+                  ? null
+                  : (formatAgentRuntimeError(
+                      action.patch.lastError,
+                      runtimeErrorMessages
+                    ) ??
+                    sanitizeAgentRuntimeErrorDetails(action.patch.lastError)),
               },
             }
           : action
@@ -3362,6 +3413,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       const pending = pendingReplacementsRef.current.get(contextKey)
       if (
         !pending ||
+        pending.attempt === 0 ||
         (expectedGeneration !== undefined &&
           pending.generation !== expectedGeneration)
       ) {
@@ -3518,8 +3570,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         visibleTabKeysRef.current.has(contextKey)
       const pendingInput = pendingInputKeysRef.current.has(contextKey)
       if (!visible && !pendingInput) return
-      await acpTouchConnection(connectionId, { visible, pendingInput }).catch(
-        () => false
+      // 只有后端明确返回 false 才能判定旧连接失效，网络异常不能触发重复接管。
+      return acpTouchConnection(connectionId, { visible, pendingInput }).catch(
+        () => undefined
       )
     },
     []
@@ -4293,6 +4346,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           break
         }
         case "error": {
+          if (e.code === "session_writer_busy") break
           const businessCode = fusionPointErrorCode(e) ?? e.code
           // Stream disconnect is completed by the following TurnComplete event.
           // Keep this transport detail silent in the user-facing UI.
@@ -4459,9 +4513,16 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         }
         case "session_load_failed": {
           flushStreamingQueue()
+          const nc = storeRef.current.connections.get(contextKey)
+          // 兼容旧服务端把写锁冲突归类为会话不可用的情况。
+          if (
+            nc?.agentType === "codex" &&
+            isSessionWriterBusy(e, e.session_id)
+          ) {
+            break
+          }
           // Prefer the stable code; otherwise classify common provider errors
           // without exposing raw transport details.
-          const nc = storeRef.current.connections.get(contextKey)
           const agentLabel = nc ? getAgentDisplayName(nc.agentType) : ""
           const localizedMessage = (() => {
             switch (e.code) {
@@ -5205,7 +5266,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         isViewer: true,
       })
       lastActivityRef.current.set(contextKey, Date.now())
-      await touchConnectionLeases(contextKey, connectionId)
+      void touchConnectionLeases(contextKey, connectionId)
 
       const stream = getEventStream()
       if (stream) {
@@ -5224,6 +5285,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         null
       try {
         const snapshot = await acpGetSessionSnapshot(connectionId)
+        if (!snapshot && agentType === "codex") {
+          markConnectionGone(contextKey, connectionId)
+          return
+        }
         if (snapshot) patch = denormalizeSnapshot(snapshot)
       } catch (e) {
         console.warn(
@@ -5263,6 +5328,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       clearPendingReplacement,
       consumeBufferedEvents,
       dispatch,
+      markConnectionGone,
       seedDelegationsFromSnapshot,
       setupAttachSubscription,
       touchConnectionLeases,
@@ -5299,6 +5365,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         continuationContext: options?.continuationContext,
       }
       const pendingReplacement = pendingReplacementsRef.current.get(contextKey)
+      if (
+        pendingReplacement?.attempt === 0 &&
+        sameConnectTarget(pendingReplacement.request, request)
+      ) {
+        return
+      }
       // 旧连接移除会触发自动重连。相同配置的普通连接复用正在进行的重启。
       const restart =
         pendingReplacement?.request ??
@@ -5338,6 +5410,14 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         setReplacementState(contextKey, true)
       }
 
+      const obsoleteReason = (): DisconnectSource | null => {
+        if (abandonedKeysRef.current.has(contextKey)) return "connect_abandoned"
+        const pending = pendingConnectRequestsRef.current.get(contextKey)
+        return pending && !sameConnectRequest(pending, request)
+          ? "connect_superseded"
+          : null
+      }
+
       try {
         const nextWorkingDir = workingDir ?? null
         const current = storeRef.current.connections.get(contextKey)
@@ -5350,9 +5430,26 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           !request.forceHostRestart
         ) {
           clearPendingReplacement(contextKey)
-          await touchConnectionLeases(contextKey, current.connectionId)
-          return
+          const refresh =
+            agentType === "codex" &&
+            current.status !== "prompting" &&
+            pendingInputKeysRef.current.has(contextKey)
+          const [live] = await Promise.all([
+            touchConnectionLeases(contextKey, current.connectionId),
+            refresh &&
+              recoverConnectionFromSnapshot(contextKey, current.connectionId),
+          ])
+          if (agentType !== "codex" || live !== false || obsoleteReason())
+            return
+          // 不等下一次保活。只允许淘汰复查过的那个连接，继续走正常的发现与恢复。
+          if (!markConnectionGone(contextKey, current.connectionId)) return
         }
+
+        // 已有连接需要先退出，不能让并发查询命中即将关闭的旧实例。
+        const discovery =
+          !current && agentType === "codex" && sessionId
+            ? discoverConnection(request)
+            : null
 
         // Preflight: read agent status and block if the SDK / binary is
         // not installed. The session page must never trigger a download
@@ -5407,6 +5504,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        if (obsoleteReason()) return
         const existing = storeRef.current.connections.get(contextKey)
         if (existing) {
           if (
@@ -5430,7 +5528,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
                     : ("state_unavailable" as const),
                 }
               })
+              if (abandonedKeysRef.current.has(contextKey)) return
               if (!replacement.replaced) {
+                if (obsoleteReason()) return
                 scheduleReplacementRetry(
                   contextKey,
                   request,
@@ -5521,59 +5621,16 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         // streaming). Only for real persisted conversations (id > 0) — a
         // brand-new conversation has no live owner yet, so we spawn + own.
         // Best-effort: a discovery failure falls through to the owner spawn.
-        if (
-          conversationId != null &&
-          conversationId > 0 &&
-          !request.continuationFromSessionId
-        ) {
-          let discovered: ConversationConnectionInfo | null = null
-          try {
-            // Pass sessionId so discovery can fall back to external_id when the
-            // live owner hasn't bound its conversation_id yet (pre-first-prompt
-            // window) — without it a second client would reuse the owner's
-            // connection as a mis-tagged owner and kill it on tab close. The
-            // external_id fallback is matched WITH agentType (external_id is
-            // unique only per agent).
-            discovered = await acpFindConnectionForConversation(
-              conversationId,
-              sessionId,
-              agentType
-            )
-          } catch (e) {
-            console.warn(
-              "[acp-context] connection discovery failed for conversation",
-              conversationId,
-              e
-            )
-          }
-          // Discovery awaited: re-check the abandon/supersede guards in case a
-          // disconnect() or a newer connect() for this key landed meanwhile
-          // (mirrors the post-acpConnect guards below). The finally block
-          // clears connectingKeys/abandoned, so a bare return is safe.
-          if (abandonedKeysRef.current.has(contextKey)) {
-            return
-          }
-          const pendingAfterDiscovery =
-            pendingConnectRequestsRef.current.get(contextKey)
-          if (
-            pendingAfterDiscovery &&
-            !sameConnectRequest(pendingAfterDiscovery, request)
-          ) {
-            return
-          }
-          if (
-            discovered &&
-            !request.forceHostRestart &&
-            !isConnectionOwnedLocally(discovered.connection_id)
-          ) {
-            await connectAsViewer(
-              contextKey,
-              discovered.connection_id,
-              agentType,
-              nextWorkingDir
-            )
-            return
-          }
+        const discovered = await (discovery ?? discoverConnection(request))
+        if (obsoleteReason()) return
+        if (discovered && !isConnectionOwnedLocally(discovered.connection_id)) {
+          await connectAsViewer(
+            contextKey,
+            discovered.connection_id,
+            agentType,
+            nextWorkingDir
+          )
+          return
         }
 
         if (request.attachOnly) return
@@ -5622,6 +5679,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         }
         if (!request.forceHostRestart)
           await awaitAcpPreparation(preparationTarget)
+        if (obsoleteReason()) return
         const connectionId = await acpConnect(
           agentType,
           workingDir,
@@ -5636,6 +5694,14 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           request.continuationContext
         )
         consumeAcpPreparation(preparationTarget)
+        // 等待写锁时可能已关闭标签或切换配置，旧连接不得先唤醒发件箱。
+        const discardObsoleteConnection = () => {
+          const reason = obsoleteReason()
+          if (!reason) return false
+          void acpDisconnect(connectionId, reason).catch(() => {})
+          return true
+        }
+        if (discardObsoleteConnection()) return
         if (
           conversationId != null &&
           conversationId > 0 &&
@@ -5651,17 +5717,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        // If disconnect was requested while connect was in flight,
-        // tear down immediately instead of registering the connection.
-        if (abandonedKeysRef.current.delete(contextKey)) {
-          acpDisconnect(connectionId, "connect_abandoned").catch(() => {})
-          return
-        }
-        const pendingRequest = pendingConnectRequestsRef.current.get(contextKey)
-        if (pendingRequest && !sameConnectRequest(pendingRequest, request)) {
-          acpDisconnect(connectionId, "connect_superseded").catch(() => {})
-          return
-        }
+        if (discardObsoleteConnection()) return
 
         lastActivityRef.current.set(contextKey, Date.now())
         clearPendingReplacement(contextKey)
@@ -5672,7 +5728,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           agentType,
           workingDir: nextWorkingDir,
         })
-        await touchConnectionLeases(contextKey, connectionId)
+        void touchConnectionLeases(contextKey, connectionId)
 
         // Subscribe-with-Snapshot path. When the active transport supports
         // the attach protocol (currently web mode), the per-connection WS
@@ -5698,6 +5754,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             | null = null
           try {
             const snapshot = await acpGetSessionSnapshot(connectionId)
+            if (!snapshot && agentType === "codex") {
+              markConnectionGone(contextKey, connectionId)
+              return
+            }
             if (snapshot) {
               snapshotPatch = denormalizeSnapshot(snapshot)
             }
@@ -5709,6 +5769,11 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             )
           }
 
+          if (
+            storeRef.current.connections.get(contextKey)?.connectionId !==
+            connectionId
+          )
+            return
           if (snapshotPatch) {
             dispatch({
               type: "HYDRATE_FROM_SNAPSHOT",
@@ -5740,6 +5805,17 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         const pendingRequest = pendingConnectRequestsRef.current.get(contextKey)
         const superseded =
           pendingRequest != null && !sameConnectRequest(pendingRequest, request)
+        if (
+          !superseded &&
+          agentType === "codex" &&
+          sessionId &&
+          isSessionWriterBusy(err, sessionId)
+        ) {
+          if (abandonedKeysRef.current.has(contextKey)) return
+          clearPendingReplacement(contextKey)
+          setReplacementState(contextKey, false)
+          throw new SessionWriterBusyError()
+        }
         if (
           request.forceHostRestart &&
           !pendingReplacementsRef.current.has(contextKey) &&
@@ -5790,11 +5866,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       } finally {
         connectingKeysRef.current.delete(contextKey)
         activeConnectRequestsRef.current.delete(contextKey)
-        abandonedKeysRef.current.delete(contextKey)
+        const abandoned = abandonedKeysRef.current.delete(contextKey)
         const pendingRequest = pendingConnectRequestsRef.current.get(contextKey)
         if (pendingRequest) {
           pendingConnectRequestsRef.current.delete(contextKey)
-          if (!sameConnectRequest(pendingRequest, request)) {
+          // 同一标签快速关闭再打开时，新请求不能被已撤销的旧请求去重。
+          if (abandoned || !sameConnectRequest(pendingRequest, request)) {
             queueMicrotask(() => {
               connectRef
                 .current?.(
@@ -5829,6 +5906,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       consumeBufferedEvents,
       dispatch,
       isConnectionOwnedLocally,
+      markConnectionGone,
+      recoverConnectionFromSnapshot,
       resolveConnectBlockState,
       releaseConnectionRoute,
       runtimeErrorMessages,
@@ -5853,15 +5932,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       clearPendingReplacement(contextKey)
       setReplacementState(contextKey, false)
       pendingConnectRequestsRef.current.delete(contextKey)
-      const conn = storeRef.current.connections.get(contextKey)
-      if (!conn) {
-        // connect() is still in flight — mark as abandoned so it
-        // tears down immediately when acpConnect returns.
-        if (connectingKeysRef.current.has(contextKey)) {
-          abandonedKeysRef.current.add(contextKey)
-        }
-        return
+      // 等待替换时旧连接可能仍在表中，此时也要撤销尚未完成的接管。
+      if (connectingKeysRef.current.has(contextKey)) {
+        abandonedKeysRef.current.add(contextKey)
       }
+      const conn = storeRef.current.connections.get(contextKey)
+      if (!conn) return
       if (conn.isViewer) {
         // Viewer teardown: drop our read-only attachment WITHOUT
         // `acpDisconnect` — the backend connection belongs to another client,
@@ -5962,6 +6038,23 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           preferredConfigValues?.[COMPACTION_THRESHOLD_CONFIG_ID],
         resume: Boolean(resumeSessionId),
       })
+      const request: ConnectRequest = {
+        agentType,
+        workingDir: workingDir ?? undefined,
+        sessionId: resumeSessionId,
+        conversationId,
+        preferredConfigValues,
+        forceHostRestart,
+      }
+      if (agentType === "codex") {
+        clearPendingReplacement(contextKey)
+        pendingReplacementsRef.current.set(contextKey, {
+          request,
+          generation: ++replacementGenerationRef.current,
+          attempt: 0,
+          timer: null,
+        })
+      }
       if (forceHostRestart) setReplacementState(contextKey, true)
       const replacement = await acpDisconnectForReplacementDetailed(
         conn.connectionId
@@ -5976,13 +6069,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             : ("state_unavailable" as const),
         }
       })
-      const request: ConnectRequest = {
-        agentType,
-        workingDir: workingDir ?? undefined,
-        sessionId: resumeSessionId,
-        conversationId,
-        preferredConfigValues,
-        forceHostRestart,
+      // 等待旧连接退出期间，关闭标签、切换目标或更新配置都可撤销本次接管。
+      if (
+        agentType === "codex" &&
+        pendingReplacementsRef.current.get(contextKey)?.request !== request
+      ) {
+        return false
       }
       if (!replacement.replaced) {
         scheduleReplacementRetry(contextKey, request, replacement.reason)
@@ -5994,17 +6086,23 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       lastActivityRef.current.delete(contextKey)
       pendingUnmappedEventsRef.current.delete(conn.connectionId)
       dispatch({ type: "CONNECTION_REMOVED", contextKey })
-      await connect(
-        contextKey,
-        agentType,
-        workingDir ?? undefined,
-        resumeSessionId,
-        conversationId,
-        {
-          forceHostRestart,
-          preferredConfigValues,
-        }
-      )
+      try {
+        await connect(
+          contextKey,
+          agentType,
+          workingDir ?? undefined,
+          resumeSessionId,
+          conversationId,
+          {
+            forceHostRestart,
+            preferredConfigValues,
+          }
+        )
+      } catch (error) {
+        // 保留待确认的配置。会话恢复前尚未实际尝试应用新模型。
+        if (error instanceof SessionWriterBusyError) return false
+        throw error
+      }
       return true
     },
     [
@@ -6035,6 +6133,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   const disconnectAll = useCallback(async () => {
     const promises: Promise<void>[] = []
     pendingConnectRequestsRef.current.clear()
+    for (const contextKey of connectingKeysRef.current) {
+      abandonedKeysRef.current.add(contextKey)
+      setReplacementState(contextKey, false)
+    }
     for (const contextKey of pendingReplacementsRef.current.keys()) {
       clearPendingReplacement(contextKey)
       setReplacementState(contextKey, false)

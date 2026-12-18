@@ -2397,6 +2397,7 @@ async fn send_resume_session(
     req: ResumeSessionRequest,
     agent_type: AgentType,
 ) -> Result<(ResumeSessionResponse, Option<serde_json::Value>), RecoveryFailure> {
+    let session_id = req.session_id.clone();
     let untyped_req = UntypedMessage::new("session/resume", req).map_err(|e| {
         RecoveryFailure::InvalidResponse(format!("Failed to build resume request: {e}"))
     })?;
@@ -2405,7 +2406,7 @@ async fn send_resume_session(
         .send_request_to(Agent, untyped_req)
         .block_task()
         .await
-        .map_err(RecoveryFailure::from_request_error)?;
+        .map_err(|error| RecoveryFailure::from_request_error(error, agent_type, &session_id.0))?;
     let models = raw_response.get("models").cloned();
     super::hermes_model::attach_options(&mut raw_response, agent_type);
     let response = serde_json::from_value(raw_response).map_err(|e| {
@@ -2419,6 +2420,7 @@ async fn send_load_session(
     req: LoadSessionRequest,
     agent_type: AgentType,
 ) -> Result<LoadSessionResponse, RecoveryFailure> {
+    let session_id = req.session_id.clone();
     let untyped_req = UntypedMessage::new("session/load", req).map_err(|e| {
         RecoveryFailure::InvalidResponse(format!("Failed to build load request: {e}"))
     })?;
@@ -2426,7 +2428,7 @@ async fn send_load_session(
         .send_request_to(Agent, untyped_req)
         .block_task()
         .await
-        .map_err(RecoveryFailure::from_request_error)?;
+        .map_err(|error| RecoveryFailure::from_request_error(error, agent_type, &session_id.0))?;
     super::hermes_model::attach_options(&mut raw_response, agent_type);
     serde_json::from_value(raw_response).map_err(|e| {
         RecoveryFailure::InvalidResponse(format!("Failed to parse load response: {e}"))
@@ -2451,7 +2453,6 @@ async fn emit_session_recovery_failure(
     failure: RecoveryFailure,
 ) {
     context.progress.finish();
-    context.state.write().await.mark_recovery_failed();
     let code = failure.stable_code();
     let message = safe_error_detail(&failure.message());
     tracing::warn!(
@@ -2468,16 +2469,24 @@ async fn emit_session_recovery_failure(
         error = %message,
         "[ACP] session recovery failed"
     );
-    emit_with_state(
-        context.state,
-        context.emitter,
+    // 写锁冲突只结束当前连接。SessionLoadFailed 会触发渠道清除历史绑定。
+    let event = if matches!(failure, RecoveryFailure::WriterBusy) {
+        AcpEvent::Error {
+            agent_type: context.agent_type.to_string(),
+            message,
+            code: Some(code.to_string()),
+            details: None,
+            terminal: false,
+        }
+    } else {
+        context.state.write().await.mark_recovery_failed();
         AcpEvent::SessionLoadFailed {
             session_id: context.session_id.to_string(),
             message,
             code: code.to_string(),
-        },
-    )
-    .await;
+        }
+    };
+    emit_with_state(context.state, context.emitter, event).await;
     emit_with_state(
         context.state,
         context.emitter,

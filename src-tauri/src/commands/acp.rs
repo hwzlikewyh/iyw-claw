@@ -5689,9 +5689,12 @@ pub(crate) fn build_skill_item(
         read_skill_display_name(&path, &content_path).unwrap_or_else(|| skill_name_from_id(&id));
     let market = read_market_skill_marker(&path);
     let market_managed = is_market_skill_source(&path);
-    let official = is_official_skill_source(&path);
+    let official = path.join(OFFICIAL_SKILL_MARKER).is_file()
+        || market
+            .as_ref()
+            .is_some_and(|marker| marker.publisher_type == "official");
     let bundled_read_only =
-        !market_managed && is_bundled_expert_id(&id) && path.starts_with(shared_skills_dir());
+        !market_managed && path.starts_with(shared_skills_dir()) && is_bundled_expert_id(&id);
     AgentSkillItem {
         name,
         id,
@@ -8714,7 +8717,13 @@ async fn reconcile_agent_skills_before_launch(
             "[skills] managed skill reconcile before Agent launch failed"
         );
     }
-    timing.next("shared_skills");
+}
+
+async fn reconcile_launch_shared_skills(
+    db: &AppDatabase,
+    agent_type: AgentType,
+    timing: &mut runtime_timing::RuntimeTiming,
+) {
     if let Err(error) = reconcile_shared_market_skills_for_agent(&db.conn, agent_type).await {
         timing.degraded();
         tracing::warn!(
@@ -8722,6 +8731,27 @@ async fn reconcile_agent_skills_before_launch(
             error = %error,
             "[skills] central skill reconcile before Agent launch failed"
         );
+    }
+}
+
+async fn migrate_launch_images(session_id: &str) {
+    use crate::acp::codex_rollout_migration::{defer_retryable_migration, migrate_resumed_session};
+    match migrate_resumed_session(session_id).await {
+        Ok(count) if count > 0 => tracing::info!(
+            session_id,
+            migrated_images = count,
+            "[codex-rollout] migrated legacy show_image results"
+        ),
+        Ok(_) => {}
+        Err(error) => {
+            let retryable = defer_retryable_migration(session_id, &error).await;
+            tracing::warn!(
+                session_id,
+                retryable,
+                error = %error,
+                "[codex-rollout] legacy show_image migration deferred"
+            );
+        }
     }
 }
 
@@ -8835,39 +8865,40 @@ async fn build_runtime_env_for_launch(
         )));
     }
 
+    let parallel_resume = session_id.filter(|_| prepare_resources && worker_version.is_some());
     if prepare_resources {
         reconcile_agent_skills_before_launch(db, agent_type, &mut timing).await;
+        if parallel_resume.is_none() {
+            timing.next("shared_skills");
+            reconcile_launch_shared_skills(db, agent_type, &mut timing).await;
+        }
     }
 
     timing.next("provider_projection");
     crate::acp::provider_overlay::enforce_active_provider_overlay(agent_type)
         .map_err(AcpError::protocol)?;
-    if agent_type == AgentType::Codex {
+    if let Some(id) = parallel_resume {
+        // 星河的共享技能目录和历史记录互不依赖。两项均完成后才允许启动。
+        timing.next("resume_resources");
+        tokio::join!(
+            async {
+                let mut skills = timing.parallel_stage("shared_skills");
+                reconcile_launch_shared_skills(db, agent_type, &mut skills).await;
+                skills.finish();
+            },
+            async {
+                let migration = timing.parallel_stage("session_migration");
+                migrate_launch_images(id).await;
+                migration.finish();
+            },
+        );
+    } else if agent_type == AgentType::Codex {
         timing.next("session_migration");
         if worker_version.is_none() {
             ensure_codex_model_catalog()?;
         }
         if let Some(session_id) = session_id.filter(|_| prepare_resources) {
-            match crate::acp::codex_rollout_migration::migrate_resumed_session(session_id).await {
-                Ok(count) if count > 0 => tracing::info!(
-                    session_id,
-                    migrated_images = count,
-                    "[codex-rollout] migrated legacy show_image results"
-                ),
-                Ok(_) => {}
-                Err(error) => {
-                    let retryable = crate::acp::codex_rollout_migration::defer_retryable_migration(
-                        session_id, &error,
-                    )
-                    .await;
-                    tracing::warn!(
-                        session_id,
-                        retryable,
-                        error = %error,
-                        "[codex-rollout] legacy show_image migration deferred"
-                    );
-                }
-            }
+            migrate_launch_images(session_id).await;
         }
     }
 
