@@ -1,4 +1,4 @@
-//! 用实际提交的 Responses 输入定位旧图片。恢复只改写请求副本。
+//! 按实际提交位置恢复旧图和工具输出图片，只改写请求副本。
 use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex};
 
@@ -11,8 +11,9 @@ use regex_lite::Regex;
 use sha2::{Digest, Sha256};
 
 const MAX_REMEMBERED: usize = 128;
-const UNAVAILABLE: &str =
-    "[An image from an earlier turn could not be downloaded. Its visual content is unavailable.]";
+// 每次仅替换明确被拒的一个位置，限制连续坏图触发的额外模型请求。
+const MAX_DOWNLOAD_RECOVERIES: usize = 3;
+const UNAVAILABLE: &str = "[An image could not be downloaded. Its visual content is unavailable.]";
 const OMITTED: &str =
     "[An earlier image was omitted because the model's image input limit was exceeded.]";
 static IMAGE_QUOTA: LazyLock<Regex> = LazyLock::new(|| {
@@ -34,11 +35,12 @@ pub(super) struct RejectedImages {
 pub(super) struct SubmittedImages {
     // 只保留位置与指纹，不保留图片、URL 或请求正文。
     slots: Vec<((usize, bool, usize), [u8; 32])>,
+    historical_count: usize,
 }
 
 #[derive(Default)]
 pub(super) struct ImageRetries {
-    retried_download: bool,
+    retried: Vec<[u8; 32]>,
     pub(super) without_old_images: bool,
 }
 
@@ -82,16 +84,21 @@ impl RejectedImages {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let history = &mut input[..boundary];
-        for (index, item) in history.iter_mut().enumerate() {
-            let mut rejected = |output, part, owner: &str, image: &ImageReference| {
-                if omit_old_images {
+        for (index, item) in input.iter_mut().enumerate() {
+            let historical = index < boundary;
+            let mut rejected = |output: bool, part, owner: &str, image: &ImageReference| {
+                // 本轮用户附件必须保留。工具输出只有在该图片被明确拒绝后才降级。
+                if !historical && !output {
+                    return None;
+                }
+                if historical && omit_old_images {
                     return Some(OMITTED);
                 }
                 let key = fingerprint((model, owner), (index, output, part), image);
                 if known.contains(&key) {
                     return Some(UNAVAILABLE);
                 }
+                submitted.historical_count += usize::from(historical);
                 submitted.slots.push(((index, output, part), key));
                 None
             };
@@ -110,12 +117,12 @@ impl RejectedImages {
             return false;
         };
         let ImageRejection::Download(location) = rejection else {
-            if submitted.slots.is_empty() || retries.without_old_images {
+            if submitted.historical_count == 0 || retries.without_old_images {
                 return false;
             }
             retries.without_old_images = true;
             tracing::warn!(
-                historical_images = submitted.slots.len(),
+                historical_images = submitted.historical_count,
                 "model rejected the image budget before generation"
             );
             return true;
@@ -123,6 +130,10 @@ impl RejectedImages {
         let Some((_, key)) = submitted.slots.iter().find(|(slot, _)| *slot == location) else {
             return false;
         };
+        if retries.retried.len() >= MAX_DOWNLOAD_RECOVERIES || retries.retried.contains(key) {
+            return false;
+        }
+        retries.retried.push(*key);
         let mut known = self
             .downloads
             .lock()
@@ -137,9 +148,10 @@ impl RejectedImages {
             input_index = location.0,
             tool_output = location.1,
             part_index = location.2,
-            "upstream rejected a historical image before generation"
+            attempt = retries.retried.len(),
+            "upstream rejected an image before generation"
         );
-        !std::mem::replace(&mut retries.retried_download, true)
+        true
     }
 }
 

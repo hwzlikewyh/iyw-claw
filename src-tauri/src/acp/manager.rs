@@ -3318,6 +3318,9 @@ impl ConnectionManager {
         if let Some(connection) = connection {
             connection.request_disconnect(source);
             Ok(())
+        } else if source == "view_unmount" {
+            // 视图卸载可能晚于会话清理，目标连接已经释放即达到预期。
+            Ok(())
         } else {
             tracing::warn!(
                 connection_id = conn_id,

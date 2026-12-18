@@ -163,13 +163,15 @@ impl FileTransfer<'_> {
     async fn metadata(&self, payload: &Value) -> Result<Value, GatewayError> {
         use futures_util::StreamExt;
         self.scope.check(self.token)?;
-        let response = self
+        let request = self
             .client
             .post(self.api_url)
             .header("token", self.token)
-            .timeout(super::limits::PREPARE_TIMEOUT)
-            .json(payload)
-            .send()
+            .json(payload);
+        let response =
+            crate::network::send_metadata_request(request, super::limits::PREPARE_TIMEOUT, || {
+                self.scope.check(self.token).is_ok()
+            })
             .await
             .map_err(GatewayError::cloud)?;
         self.scope.check(self.token)?;

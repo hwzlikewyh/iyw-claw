@@ -246,7 +246,7 @@ async fn resolve_office_target_ready(
                     sleep_until_file_retry(deadline).await?;
                     continue;
                 };
-                if previous.as_ref() == Some(&state) {
+                if state.0 > 0 && previous.as_ref() == Some(&state) {
                     return Ok(target);
                 }
                 previous = Some(state);
@@ -326,8 +326,12 @@ pub async fn start_office_watch_core(
     // The file may have been in an atomic-save window while the spawn lock was
     // held. Re-check stability only on the cold path; warm reuse above stays
     // immediate.
+    // 排队和同文件上一次导入不占用本次文件稳定性检查的时间。
     let canonical_target =
-        resolve_office_target_ready(&root_path, &path, file_ready_deadline).await?;
+        resolve_office_target_ready(&root_path, &path, Instant::now() + FILE_READY_TIMEOUT).await?;
+    if watch_key(&canonical_target) != key {
+        return Err(WatchError::FileNotReady);
+    }
     let cap = uuid::Uuid::new_v4().simple().to_string();
     let child = embedded::spawn(&canonical_target, &cap).await?;
     let port = child.port;

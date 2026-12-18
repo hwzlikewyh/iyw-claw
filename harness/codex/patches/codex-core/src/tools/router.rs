@@ -260,7 +260,7 @@ impl ToolRouter {
         self.registry.registered_tool(tool_name)
     }
 
-    #[instrument(level = "trace", skip_all, err)]
+    #[instrument(level = "trace", skip_all)]
     pub fn build_tool_call(
         &self,
         mut item: ResponseItem,
@@ -328,6 +328,11 @@ impl ToolRouter {
             } if execution == "client" => {
                 let arguments: SearchToolCallParams =
                     serde_json::from_value(arguments).map_err(|err| {
+                        tracing::warn!(
+                            line = err.line(),
+                            column = err.column(),
+                            "invalid tool search arguments"
+                        );
                         FunctionCallError::RespondToModel(format!(
                             "failed to parse tool_search arguments: {err}"
                         ))
@@ -359,7 +364,7 @@ impl ToolRouter {
     }
 
     #[allow(dead_code)]
-    #[instrument(level = "trace", skip_all, err)]
+    #[instrument(level = "trace", skip_all)]
     pub async fn dispatch_tool_call_with_code_mode_result(
         &self,
         session: Arc<Session>,
@@ -381,7 +386,7 @@ impl ToolRouter {
         .await
     }
 
-    #[instrument(level = "trace", skip_all, err)]
+    #[instrument(level = "trace", skip_all)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn dispatch_tool_call_with_state(
         &self,
@@ -468,7 +473,8 @@ impl ToolRouter {
         let result = self
             .registry
             .dispatch_any_with_state(invocation, call_state)
-            .await;
+            .await
+            .inspect_err(record_dispatch_failure);
         if let Some(stop) = worker_stop
             && !result
                 .as_ref()
@@ -478,6 +484,29 @@ impl ToolRouter {
         }
         result
     }
+}
+
+// 详细错误仍返回调用方。错误正文可能包含整段补丁、命令或用户文件路径。
+fn record_dispatch_failure(error: &FunctionCallError) {
+    let reason = match error {
+        FunctionCallError::Fatal(_) => {
+            tracing::error!("fatal tool dispatch error");
+            return;
+        }
+        FunctionCallError::Blocked(_) => "blocked",
+        FunctionCallError::FailedBeforeExecution(_) => "not_started",
+        FunctionCallError::RespondToModel(message) => match message.as_str() {
+            s if s.starts_with("apply_patch verification failed") => "patch_verification",
+            s if s.starts_with("unable to locate image") => "image_unavailable",
+            s if s.starts_with("unsupported call:") => "unregistered_tool",
+            s if s.starts_with("exec_command failed") && s.contains("blocked by policy") => {
+                "blocked_by_policy"
+            }
+            s if s.starts_with("exec_command failed") => "command_start",
+            _ => "tool_rejected",
+        },
+    };
+    tracing::warn!(reason, "tool dispatch failed");
 }
 
 /// Records the registered inventory once per sampling request, before transport retries.

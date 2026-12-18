@@ -378,6 +378,11 @@ impl ManagedClientStartup {
             .unwrap_or(DEFAULT_STARTUP_TIMEOUT);
         let cancel_token_for_fut = cancel_token;
         let startup = async move {
+            // 关闭会等待尚未轮询的共享 future。不要在权限撤销后才开始建连。
+            if cancel_token_for_fut.is_cancelled() {
+                startup_complete.store(true, Ordering::Release);
+                return Err(StartupOutcomeError::Cancelled);
+            }
             let tool_catalog_fetch_ticket = tool_catalog_cache_context
                 .as_ref()
                 .map(McpToolCatalogCacheContext::begin_fetch);
@@ -477,6 +482,7 @@ impl ManagedClientStartup {
                 is_authentication_required,
                 ..
             }) = &outcome
+                && !cancel_token_for_fut.is_cancelled()
             {
                 if let Some(warning_emitted) = startup_warning_emitted {
                     let reason = if *is_authentication_required {
@@ -801,7 +807,7 @@ impl AsyncManagedClient {
             },
             Err(StartupOutcomeError::Cancelled) => {}
             Err(error) => {
-                warn!("failed to initialize MCP client during shutdown: {error:#}");
+                // 初始化已在启动分支报告，关闭只等待清理，不重复输出可能含地址的错误链。
                 error.wait_for_shutdown().await;
             }
         }
