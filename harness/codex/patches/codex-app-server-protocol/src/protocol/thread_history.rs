@@ -532,9 +532,12 @@ impl ThreadHistoryBuilder {
             }
             RolloutItem::Compacted(payload) => self.handle_compacted(payload),
             RolloutItem::ResponseItem(item) => self.handle_response_item(&item.item),
+            RolloutItem::TurnContext(context) => self.restore_checkpoint_turn(
+                context.turn_id.as_deref(),
+                context.root_turn_id.as_deref(),
+            ),
             RolloutItem::InterAgentCommunication(_)
             | RolloutItem::InterAgentCommunicationMetadata { .. }
-            | RolloutItem::TurnContext(_)
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::WorldState(_)
             | RolloutItem::RealtimeItem(_)
@@ -1580,6 +1583,33 @@ impl ThreadHistoryBuilder {
     /// explicitly opened.
     fn handle_compacted(&mut self, _payload: &CompactedItem) {
         self.ensure_turn().saw_compaction = true;
+    }
+
+    // 从压缩检查点读取的历史后缀没有 TurnStarted。仅认领首个空的临时轮次，
+    // 不把无关的迟到工具事件归给正在运行的其他轮次。
+    fn restore_checkpoint_turn(&mut self, id: Option<&str>, root: Option<&str>) {
+        let Some(id) = id.filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let Some(turn) = self.current_turn.as_mut() else {
+            return;
+        };
+        if !self.turns.is_empty()
+            || !turn.has_generated_id
+            || !turn.saw_compaction
+            || !turn.items.is_empty()
+        {
+            return;
+        }
+        let previous = std::mem::replace(&mut turn.id, id.to_owned());
+        turn.has_generated_id = false;
+        turn.root_turn_id = root.map(str::to_owned);
+        if let Some(changes) = self.active_change_set.as_mut() {
+            changes.removed_turn_ids.push(previous);
+            changes
+                .changed_turns
+                .push(ThreadHistoryTurnMetadata::from_pending_turn(turn));
+        }
     }
 
     fn handle_thread_rollback(&mut self, payload: &ThreadRolledBackEvent) {

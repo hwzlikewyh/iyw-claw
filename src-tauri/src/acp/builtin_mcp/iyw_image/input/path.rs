@@ -14,9 +14,7 @@ pub(super) async fn resolve(
     let root = tokio::fs::canonicalize(authority.cwd())
         .await
         .map_err(|error| io_error("working_directory", error))?;
-    let path = tokio::fs::canonicalize(&candidate)
-        .await
-        .map_err(|error| io_error("image_path", error))?;
+    let path = canonical_image(&candidate, authority).await?;
     let metadata = tokio::fs::metadata(&path)
         .await
         .map_err(|error| io_error("image_metadata", error))?;
@@ -53,6 +51,24 @@ pub(super) async fn resolve(
     tracing::debug!(target: "builtin_mcp", connection_id = authority.connection_id(),
         "[iyw-image] session attachment validated");
     Ok(path)
+}
+
+async fn canonical_image(path: &Path, authority: &SessionContext) -> Result<PathBuf, ErrorData> {
+    const FILE_SETTLE_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+    let result = tokio::fs::canonicalize(path).await;
+    if result
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        tokio::select! {
+            _ = authority.cancellation().cancelled() => return Err(invalid("Image request cancelled")),
+            _ = tokio::time::sleep(FILE_SETTLE_DELAY) => {}
+        }
+        return tokio::fs::canonicalize(path)
+            .await
+            .map_err(|error| io_error("image_path", error));
+    }
+    result.map_err(|error| io_error("image_path", error))
 }
 
 fn source_path(cwd: &Path, value: &str) -> Result<PathBuf, ErrorData> {

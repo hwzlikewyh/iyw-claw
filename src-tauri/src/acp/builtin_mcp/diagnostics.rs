@@ -76,13 +76,7 @@ impl GatewayCallTrace {
             Some(GatewayTool::Invoke) => "capability_invoke",
             _ => "completed",
         };
-        let error_code = result
-            .structured_content
-            .as_ref()
-            .and_then(|value| value.get("code"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let error_code = result_error_code(result);
         self.log_outcome(CallOutcome {
             stage,
             outcome,
@@ -111,6 +105,55 @@ impl GatewayCallTrace {
             "[MCP][gateway] call finished"
         );
     }
+}
+
+// 只提取错误分类。远端错误可能位于结构化结果或首个 JSON 文本中。
+fn result_error_code(result: &CallToolResult) -> String {
+    const MAX_DIAGNOSTIC_BYTES: usize = 8 * 1024;
+    if let Some(code) = result.structured_content.as_ref().and_then(safe_error_code) {
+        return code;
+    }
+    if result.is_error != Some(true) {
+        return String::new();
+    }
+    result
+        .content
+        .iter()
+        .find_map(|part| {
+            let text = &part.as_text()?.text;
+            if text.len() > MAX_DIAGNOSTIC_BYTES {
+                return None;
+            }
+            safe_error_code(&serde_json::from_str(text).ok()?)
+        })
+        .unwrap_or_else(|| "tool_error_unspecified".to_owned())
+}
+
+fn safe_error_code(value: &serde_json::Value) -> Option<String> {
+    let code = ["/error/code", "/error_code", "/code", "/data/code"]
+        .iter()
+        .filter_map(|path| value.pointer(path))
+        .find(|code| code.as_str().is_some_and(|s| !s.is_empty()) || code.is_i64())?;
+    if let Some(number) = code.as_i64().and_then(|n| i32::try_from(n).ok()) {
+        return Some(number.to_string());
+    }
+    let code = code.as_str()?;
+    Some(match code {
+        "INVALID_ARGUMENTS"
+        | "TOOL_CHANGED"
+        | "TOOL_NOT_FOUND"
+        | "PERMISSION_DENIED"
+        | "RATE_LIMITED"
+        | "TIMEOUT"
+        | "UNAUTHORIZED"
+        | "INVALID_PARAMS"
+        | "capability_schema_mismatch"
+        | "invalid_request"
+        | "capability_not_found"
+        | "remote_catalog_expired"
+        | "remote_tool_changed" => code.to_owned(),
+        _ => format!("hash:{}", fingerprint(code)),
+    })
 }
 
 pub(super) fn gateway_error_stage(error: &ErrorData) -> &'static str {

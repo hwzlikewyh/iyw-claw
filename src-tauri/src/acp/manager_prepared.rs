@@ -65,6 +65,19 @@ impl ConnectionManager {
             return Ok(Some(entry.handle()));
         }
         drop(pool);
+        let cwd = request.working_dir.as_ref().map(std::path::PathBuf::from);
+        if self
+            .find_connection_for_reuse(
+                request.agent_type,
+                cwd.as_ref(),
+                request.session_id.as_deref(),
+            )
+            .await
+            .is_some()
+        {
+            // 已有正式连接持有当前会话。让正常接管流程复用，避免额外启动预备连接。
+            return Ok(None);
+        }
         if self.speculative_runtime_capacity().await? == 0 {
             return Ok(None);
         }

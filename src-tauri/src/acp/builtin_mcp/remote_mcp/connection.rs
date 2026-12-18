@@ -16,7 +16,7 @@ use super::failure;
 const GATEWAY_URL: &str = "https://gateway.iyw.cn/iyw-fusion-mcp-gateway/gateway/mcp/mcp";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-const HTTP_TIMEOUT: Duration = Duration::from_secs(125);
+const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(125);
 const MAX_TOOL_PAGES: usize = 16;
 pub(super) const SEARCH_TOOL: &str = "search_mcp_tools";
 pub(super) const READ_TOOL: &str = "read_mcp_tool";
@@ -147,7 +147,8 @@ impl Drop for RemoteConnection {
 fn transport(token: &str) -> Result<StreamableHttpClientTransport<reqwest_mcp::Client>, ErrorData> {
     let client = reqwest_mcp::Client::builder()
         .connect_timeout(HTTP_CONNECT_TIMEOUT)
-        .timeout(HTTP_TIMEOUT)
+        // 共享客户端也承载常驻 SSE。仅限制无数据读取，目录和工具另有整体时限。
+        .read_timeout(HTTP_READ_TIMEOUT)
         .redirect(reqwest_mcp::redirect::Policy::none())
         .build()
         .map_err(|_| {

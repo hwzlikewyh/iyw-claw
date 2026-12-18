@@ -230,6 +230,11 @@ async fn load_image_source(
     context: ImageLoadContext<'_>,
     path: &str,
 ) -> Result<(Vec<u8>, Option<PathUri>), FunctionCallError> {
+    if path.trim().is_empty() {
+        return Err(FunctionCallError::RespondToModel(
+            "Provide the exact path or managed ID of an existing image.".into(),
+        ));
+    }
     if has_http_scheme(path) {
         let bytes = context
             .session
@@ -251,14 +256,24 @@ async fn load_image_source(
     let model_visible_path = path_uri.inferred_native_path_string();
     let sandbox = turn_environment.sandbox_context(/*additional_permissions*/ None);
     let fs = turn_environment.environment().get_filesystem();
-    let metadata = fs
-        .get_metadata(&path_uri, GetMetadataOptions::default(), Some(&sandbox))
-        .await
-        .map_err(|error| {
-            FunctionCallError::RespondToModel(format!(
-                "unable to locate image at `{model_visible_path}`: {error}"
-            ))
-        })?;
+    let metadata = || fs.get_metadata(&path_uri, GetMetadataOptions::default(), Some(&sandbox));
+    let result = match metadata().await {
+        // 生成工具刚返回时，允许本机文件有一次短暂的落盘延迟。
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && !turn_environment.environment().is_remote() =>
+        {
+            const IMAGE_READY_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+            tokio::time::sleep(IMAGE_READY_DELAY).await;
+            metadata().await
+        }
+        other => other,
+    };
+    let metadata = result.map_err(|error| {
+        FunctionCallError::RespondToModel(format!(
+            "unable to locate image at `{model_visible_path}`: {error}. Check the producer's exit status and list the output directory. Use the exact existing filename or supplied attachment path."
+        ))
+    })?;
     if !metadata.is_file {
         return Err(FunctionCallError::RespondToModel(format!(
             "image path `{model_visible_path}` is not a file"

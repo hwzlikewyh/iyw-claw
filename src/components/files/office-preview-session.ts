@@ -31,13 +31,13 @@ class OfficePreviewSession {
     private readonly handlers: PreviewHandlers
   ) {}
 
-  start() {
+  start(phase: FailurePhase = "open") {
     this.id = crypto.randomUUID()
     this.ready = false
     this.renewFailures = 0
     // 大文档导入期间也续租，避免后台尚未返回就被租约清理。
     this.scheduleRenew(RENEW_INTERVAL_MS)
-    void this.open(this.id)
+    void this.open(this.id, phase)
   }
 
   close() {
@@ -59,7 +59,7 @@ class OfficePreviewSession {
     })
   }
 
-  private async open(id: string) {
+  private async open(id: string, phase: FailurePhase) {
     try {
       const connection = await this.transport.call<PreviewConnection>(
         "open_office_preview",
@@ -77,9 +77,14 @@ class OfficePreviewSession {
       }
       this.handlers.onReady(connection)
     } catch (error) {
-      if (this.isCurrent(id)) {
-        this.fail(error, this.recoveries > 0 ? "renew" : "open")
+      if (!this.isCurrent(id)) return
+      const watchCode = extractAppCommandError(error)?.i18n_params?.watchCode
+      // 后端已等待过一次文件就绪。生成较慢时用新会话再等一轮。
+      if (watchCode === "FILE_NOT_READY" && this.recoveries === 0) {
+        this.recover(error, phase)
+        return
       }
+      this.fail(error, phase)
     }
   }
 
@@ -103,7 +108,7 @@ class OfficePreviewSession {
       if (!this.isCurrent(id)) return
       this.renewFailures += 1
       if (this.shouldRecover(error)) {
-        this.recover(error)
+        this.recover(error, "renew")
         return
       }
       if (this.renewFailures === 1) {
@@ -125,11 +130,12 @@ class OfficePreviewSession {
     )
   }
 
-  private recover(error: unknown) {
+  private recover(error: unknown, phase: FailurePhase) {
     if (this.recoveries >= MAX_RECOVERIES) {
-      this.fail(error, "renew")
+      this.fail(error, phase)
       return
     }
+    clearTimeout(this.timer)
     this.recoveries += 1
     console.warn("[office-preview] reopening preview session", {
       attempt: this.recoveries,
@@ -137,7 +143,7 @@ class OfficePreviewSession {
     })
     this.release(this.id)
     this.handlers.onRecovering()
-    this.start()
+    this.start(phase)
   }
 
   private fail(error: unknown, phase: FailurePhase) {

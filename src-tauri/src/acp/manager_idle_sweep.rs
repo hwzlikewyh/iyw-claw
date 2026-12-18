@@ -74,6 +74,13 @@ impl ConnectionManager {
         let Ok(_admission) = self.speculative_runtime_gate.try_lock() else {
             return;
         };
+        if pressure == MemoryPressure::Emergency {
+            // 与接管共用池锁，绝不取消已交给用户的会话。
+            let pool = self.prepared_sessions.lock().await;
+            for entry in pool.entries.values().filter(|entry| !entry.is_claimed()) {
+                entry.cancel.cancel();
+            }
+        }
         self.runtime_hosts.retire_unused_excess(0).await;
     }
 
