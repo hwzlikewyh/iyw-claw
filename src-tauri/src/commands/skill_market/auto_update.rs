@@ -49,6 +49,7 @@ async fn run_pass(db: &AppDatabase) {
         })
         .collect::<Vec<_>>();
     let mut updated = 0usize;
+    let mut deferred = 0usize;
     let mut skipped_plugins = 0usize;
     let mut failed = 0usize;
     for batch in items.chunks(BATCH_SIZE) {
@@ -60,21 +61,37 @@ async fn run_pass(db: &AppDatabase) {
             }
         };
         let counts = apply_candidates(db, result).await;
+        deferred += counts.deferred;
         updated += counts.updated;
         skipped_plugins += counts.skipped_plugins;
         failed += counts.failed;
     }
     tracing::info!(
         updated,
+        deferred,
         skipped_plugins,
         failed,
         "[skill-market] automatic update pass completed"
     );
 }
 
+fn pinned_by_installed_skill(skill_id: i64, version: &str) -> bool {
+    use crate::commands::acp::{read_market_skill_marker, shared_skills_dir};
+
+    let Ok(entries) = std::fs::read_dir(shared_skills_dir()) else {
+        return false;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| read_market_skill_marker(&entry.path()))
+        .flat_map(|marker| marker.dependencies)
+        .any(|pin| pin.skill_id == skill_id && pin.version != version)
+}
+
 #[derive(Default)]
 struct PassCounts {
     updated: usize,
+    deferred: usize,
     skipped_plugins: usize,
     failed: usize,
 }
@@ -107,6 +124,12 @@ async fn apply_candidates(db: &AppDatabase, result: SkillUpdateCheckResult) -> P
             counts.failed += 1;
             continue;
         };
+        // 每轮重读已安装清单，依赖方升级或卸载后即可重新参与更新。
+        if pinned_by_installed_skill(skill_id, &version) {
+            counts.deferred += 1;
+            tracing::debug!(skill_id, %version, "[skill-market] automatic update deferred by dependency pin");
+            continue;
+        }
         match install_core(
             &db.conn,
             candidate.id.clone(),

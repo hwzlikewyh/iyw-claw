@@ -6,6 +6,8 @@ use std::path::Path;
 
 pub(crate) const MARKER_FILE: &str = ".memory-authority.json";
 const MARKER_LIMIT: usize = 16_384;
+pub(super) const MISSING_MARKER: &str =
+    "Active memory authority marker is missing; reconciliation required";
 
 pub(super) fn marker(root: &Path) -> Result<Option<AuthorityMarker>, AppCommandError> {
     structured_file::read_json_optional(root, MARKER_FILE, MARKER_LIMIT)
@@ -26,9 +28,7 @@ pub(super) fn validate_marker(
         }
     }
     if snapshot.is_some_and(|value| value.mode == "active") && marker(root)?.is_none() {
-        return Err(super::helpers::conflict(
-            "Active memory authority marker is missing; reconciliation required",
-        ));
+        return Err(super::helpers::conflict(MISSING_MARKER));
     }
     Ok(())
 }
