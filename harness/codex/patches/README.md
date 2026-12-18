@@ -1,5 +1,19 @@
 # Local Upstream Patches
 
+## 星河恢复会话时的写锁交接
+
+旧连接从连接表移除后，内核仍可能在写入历史。保留
+`codex-thread-store/src/local/live_writer/handoff.rs`、`resume_thread` 调用点和
+`codex-rollout/src/writer_lock.rs` 中的非阻塞获取与释放通知。
+旧连接收尾和新连接准备可并行。恢复先订阅释放事件，再尝试取得协调锁与目标线程写锁。
+每次等待前释放本地互斥锁，同进程退出会立即唤醒等待者。跨进程每 50 毫秒复查，
+单次等待预算为 2 秒。只有成功取得目标写锁后才校验历史版本并打开记录器。
+新建、归档、删除和迁移保持原有加锁方式。
+
+内核升级时核对写入冲突及线程关闭的错误映射。宿主将其识别为
+`session_writer_busy`，保留原会话标识。等待只发生在获取写锁时，
+不重放用户输入、工具调用或已提交的模型请求。
+
 ## Gemini 网页搜索转换失败
 
 星河在受管 HTTP Responses 会话里收到明确的 `convert_request_failed` 时，核对
@@ -11,11 +25,18 @@ HTTP 400、Gemini 搜索限制报错及唯一的托管 `web_search` 下标。下
 MCP、用户输入、历史记录和请求计费回执。升级内核时保留 `client_rejected_search.rs`
 及其在 HTTP 发送前、错误映射前和回合状态中的接入。
 
-## 历史图片下载失败后继续对话
+## 从压缩检查点恢复轮次
 
-星河通过受管模型的 HTTP Responses 接口发送回合时，保留最终输入中旧图片的位置。
-如果 Fusion 返回 HTTP 400，且错误明确指出某个旧图片块下载失败，客户端仅在请求副本中把
-该块换成“视觉内容不可用”的说明，自动重发一次。受管图片的说明附有可供
+模型上下文读取可以从最近的 Compacted 开始，跳过原始 TurnStarted。
+历史构建器仅在首个轮次为空、由压缩产生临时标识时采用配套 TurnContext 的
+轮次及根轮次标识。后续命令开始与完成仍按原轮次匹配，不能把未知事件挂入当前轮次。
+
+## 图片下载失败后继续对话
+
+星河通过受管模型的 HTTP Responses 接口发送回合时，保留最终输入中旧图片和工具输出图片的位置。
+如果 Fusion 返回 HTTP 400，且错误明确指出某个符合条件的图片块下载失败，客户端仅在请求副本中把
+该块换成“视觉内容不可用”的说明。每次采样最多恢复三个不同的失效位置，同一位置不重复重发。
+当前用户附件不参与降级，图片数量或体积超限的回退仍只针对旧图。受管图片的说明附有可供
 `view_image` 回读的资源 ID。相邻文字、工具调用关系、本轮附件及磁盘历史均保留。
 当前模型客户端用有界指纹缓存记住拒绝的位置，重开会话后可再次尝试读取原图。
 只有收到响应流之前的明确参数拒绝才触发恢复。升级内核时须保留在最终输入裁剪之后记录位置的顺序。
@@ -396,6 +417,19 @@ command description in JSON schemas and TypeScript. The new model-provider AWS
 credential export subprocess also uses `CREATE_NO_WINDOW`. Upstream production
 migrations are included; new test-only sources are omitted. The existing PTY
 pointer casts are still required.
+
+## Windows 工具、连接清理和网关重试
+
+升级内核时复核以下本地补丁及其调用方。
+
+- `shell_snapshot.rs` 跳过不支持的 Windows shell 快照。保留
+  `shell_spec.rs` 和 `apply_patch.rs` 的命令及补丁纠错提示。
+  `view_image.rs` 仅对暂时缺失的本地文件补读一次。
+- `tools/context.rs` 保留实际命令退出状态和原有工具钩子。
+  `tools/router.rs` 记录错误类别，避免输出完整命令或补丁。
+- `codex-mcp/src/rmcp_client.rs` 关闭时避免再次驱动已取消的初始化任务。
+- `responses_retry.rs` 对受管本机网关返回的 502 和 503 停止外层整组重试。
+  保留传输故障恢复、504 处理和其他提供方的重试路径。
 
 ## MCP Tool Identity Diagnostics
 

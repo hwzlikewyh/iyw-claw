@@ -162,7 +162,8 @@ fn push_source_location(
 }
 
 fn merge_aliases(raw: Vec<RawLocation>) -> Vec<SkillObservation> {
-    let central = canonical_key(&shared_skills_dir());
+    let root = shared_skills_dir();
+    let central = canonical_key(&fs::canonicalize(&root).unwrap_or(root));
     let mut by_path: BTreeMap<String, SkillObservation> = BTreeMap::new();
     for location in raw {
         let path_key = canonical_key(&location.canonical_path);
@@ -171,14 +172,14 @@ fn merge_aliases(raw: Vec<RawLocation>) -> Vec<SkillObservation> {
             AgentSkillScope::Project => "project",
         };
         let key = format!("{scope_key}:{path_key}");
-        let market = read_market_skill_marker(&location.canonical_path);
-        let ownership = classify_ownership(&location.item, &path_key, &central, market.as_ref());
         let observed = observed_location(&location);
         if let Some(existing) = by_path.get_mut(&key) {
             merge_location(&mut existing.locations, observed);
             existing.read_only |= location.item.read_only;
             continue;
         }
+        let market = read_market_skill_marker(&location.canonical_path);
+        let ownership = classify_ownership(&location.item, &path_key, &central, market.as_ref());
         let hash = cached_skill_inventory_hash(location.item.layout, &location.canonical_path);
         let market_content_matches = market.as_ref().and_then(|marker| {
             hash.as_ref().ok().map(|value| {
@@ -278,8 +279,8 @@ fn classify_ownership(
 }
 
 fn canonical_key(path: &Path) -> String {
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let value = display_path(&canonical);
+    // raw_location 已解析真实路径，同一轮扫描不重复打开每一个目录。
+    let value = display_path(path);
     if cfg!(windows) {
         value.to_ascii_lowercase()
     } else {

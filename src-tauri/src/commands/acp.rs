@@ -5689,9 +5689,12 @@ pub(crate) fn build_skill_item(
         read_skill_display_name(&path, &content_path).unwrap_or_else(|| skill_name_from_id(&id));
     let market = read_market_skill_marker(&path);
     let market_managed = is_market_skill_source(&path);
-    let official = is_official_skill_source(&path);
+    let official = path.join(OFFICIAL_SKILL_MARKER).is_file()
+        || market
+            .as_ref()
+            .is_some_and(|marker| marker.publisher_type == "official");
     let bundled_read_only =
-        !market_managed && is_bundled_expert_id(&id) && path.starts_with(shared_skills_dir());
+        !market_managed && path.starts_with(shared_skills_dir()) && is_bundled_expert_id(&id);
     AgentSkillItem {
         name,
         id,
@@ -8674,6 +8677,27 @@ pub async fn acp_preflight(
     Ok(preflight::run_preflight(agent_type).await)
 }
 
+async fn migrate_launch_images(session_id: &str) {
+    use crate::acp::codex_rollout_migration::{defer_retryable_migration, migrate_resumed_session};
+    match migrate_resumed_session(session_id).await {
+        Ok(count) if count > 0 => tracing::info!(
+            session_id,
+            migrated_images = count,
+            "[codex-rollout] migrated legacy show_image results"
+        ),
+        Ok(_) => {}
+        Err(error) => {
+            let retryable = defer_retryable_migration(session_id, &error).await;
+            tracing::warn!(
+                session_id,
+                retryable,
+                error = %error,
+                "[codex-rollout] legacy show_image migration deferred"
+            );
+        }
+    }
+}
+
 /// Resolve the full runtime env every ACP spawn should receive — settings
 /// override, model provider credentials, git credential helper, OpenClaw
 /// reset flag. Returns `AcpError::protocol("...disabled in settings")` when
@@ -8784,38 +8808,42 @@ async fn build_runtime_env_for_launch(
         )));
     }
 
-    // 通用资源由应用启动及显式安装/设置变更准备。会话仅等待启动结果。
-    crate::commands::startup_resources::wait().await?;
+    // 通用资源由应用启动及显式安装/设置变更准备。会话只等待已有任务。
+    let parallel_resume = session_id.filter(|_| prepare_resources && worker_version.is_some());
+    if let Some(id) = parallel_resume {
+        timing.next("resume_resources");
+        let (ready, ()) = tokio::join!(
+            async {
+                let mut resources = timing.parallel_stage("startup_resources");
+                let ready = crate::commands::startup_resources::wait().await;
+                if ready.is_err() {
+                    resources.degraded();
+                }
+                resources.finish();
+                ready
+            },
+            async {
+                let migration = timing.parallel_stage("session_migration");
+                migrate_launch_images(id).await;
+                migration.finish();
+            },
+        );
+        ready?;
+    } else {
+        timing.next("startup_resources");
+        crate::commands::startup_resources::wait().await?;
+    }
 
     timing.next("provider_projection");
     crate::acp::provider_overlay::enforce_active_provider_overlay(agent_type)
         .map_err(AcpError::protocol)?;
-    if agent_type == AgentType::Codex {
+    if agent_type == AgentType::Codex && parallel_resume.is_none() {
         timing.next("session_migration");
         if worker_version.is_none() {
             ensure_codex_model_catalog()?;
         }
         if let Some(session_id) = session_id.filter(|_| prepare_resources) {
-            match crate::acp::codex_rollout_migration::migrate_resumed_session(session_id).await {
-                Ok(count) if count > 0 => tracing::info!(
-                    session_id,
-                    migrated_images = count,
-                    "[codex-rollout] migrated legacy show_image results"
-                ),
-                Ok(_) => {}
-                Err(error) => {
-                    let retryable = crate::acp::codex_rollout_migration::defer_retryable_migration(
-                        session_id, &error,
-                    )
-                    .await;
-                    tracing::warn!(
-                        session_id,
-                        retryable,
-                        error = %error,
-                        "[codex-rollout] legacy show_image migration deferred"
-                    );
-                }
-            }
+            migrate_launch_images(session_id).await;
         }
     }
 

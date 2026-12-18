@@ -8,7 +8,7 @@ import {
 } from "@/contexts/acp-connections-context"
 import { useTaskContext } from "@/contexts/task-context"
 import { useConnection, type UseConnectionReturn } from "@/hooks/use-connection"
-import { TurnBusyError } from "@/lib/turn-busy"
+import { SessionWriterBusyError, TurnBusyError } from "@/lib/turn-busy"
 import {
   SendPreflightTimeout,
   waitForSendPreflight,
@@ -102,6 +102,8 @@ function isExpectedConnectError(error: unknown): boolean {
 const AUTO_RECONNECT_BASE_DELAY_MS = 1_000
 const AUTO_RECONNECT_MAX_DELAY_MS = 30_000
 const AUTO_RECONNECT_MAX_EXPONENT = 5
+// 内核已等待当前写入者释放。只为重新发现可复用的连接做两次短重试。
+const WRITER_RETRY_DELAYS_MS = [100, 300] as const
 
 function autoReconnectDelay(attempt: number): number {
   const exponent = Math.min(attempt - 1, AUTO_RECONNECT_MAX_EXPONENT)
@@ -182,6 +184,9 @@ export function useConnectionLifecycle({
   const isActiveRef = useRef(isActive)
   useEffect(() => {
     isActiveRef.current = isActive
+    return () => {
+      isActiveRef.current = false
+    }
   }, [isActive])
   const workingDirRef = useRef(workingDir)
   useEffect(() => {
@@ -233,6 +238,7 @@ export function useConnectionLifecycle({
   }, [conversationId])
   const hadConnectionRef = useRef(false)
   const reconnectAttemptRef = useRef(0)
+  const writerRetryRef = useRef(0)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reconnectGenerationRef = useRef(0)
   useEffect(() => {
@@ -257,93 +263,113 @@ export function useConnectionLifecycle({
     }
     reconnectGenerationRef.current += 1
   }, [])
-  const scheduleReconnectRef = useRef<() => void>(() => {})
+  const scheduleReconnectRef = useRef<(cause?: unknown) => void>(() => {})
 
-  const scheduleReconnect = useCallback(() => {
-    if (
-      !isActiveRef.current ||
-      !workingDirRef.current?.trim() ||
-      loadErrorRef.current ||
-      statusRef.current === "connecting" ||
-      reconnectTimerRef.current !== null
-    ) {
-      return
-    }
-    const attempt = reconnectAttemptRef.current + 1
-    reconnectAttemptRef.current = attempt
-    const generation = ++reconnectGenerationRef.current
-    const delay = autoReconnectDelay(attempt)
-    reconnectTimerRef.current = setTimeout(() => {
+  const canRetryConnection = useCallback(() => {
+    const current = connectionStore.getConnection(contextKeyRef.current)
+    return (
+      isActiveRef.current &&
+      !!workingDirRef.current?.trim() &&
+      !loadErrorRef.current &&
+      !current?.loadError &&
+      current?.status !== "connecting" &&
+      current?.status !== "connected" &&
+      current?.status !== "prompting" &&
+      !(
+        agentTypeRef.current === "codex" &&
+        connectionStore.isReplacing(contextKeyRef.current)
+      )
+    )
+  }, [connectionStore])
+
+  const runReconnect = useCallback(
+    async (generation: number) => {
+      if (generation !== reconnectGenerationRef.current) return
       reconnectTimerRef.current = null
+      if (!canRetryConnection()) return
+      try {
+        await connConnectRef.current(
+          agentTypeRef.current,
+          workingDirRef.current,
+          sessionIdRef.current,
+          conversationIdRef.current,
+          {
+            attachOnly: attachOnlyRef.current,
+            silent: true,
+            preferredConfigValues: preferredConfigValuesRef.current,
+          }
+        )
+      } catch (error) {
+        if (generation !== reconnectGenerationRef.current) return
+        if (!isExpectedConnectError(error)) scheduleReconnectRef.current(error)
+        return
+      }
+      if (generation !== reconnectGenerationRef.current) return
+      if (canRetryConnection()) {
+        scheduleReconnectRef.current()
+      } else {
+        reconnectAttemptRef.current = 0
+        clearReconnectTimer()
+      }
+    },
+    [canRetryConnection, clearReconnectTimer]
+  )
+
+  const scheduleReconnect = useCallback(
+    (cause?: unknown) => {
+      if (!canRetryConnection()) return
+      const writerBusy = cause instanceof SessionWriterBusyError
+      if (reconnectTimerRef.current !== null) {
+        if (!writerBusy) return
+        clearReconnectTimer()
+      }
       if (
-        generation !== reconnectGenerationRef.current ||
-        !isActiveRef.current ||
-        !workingDirRef.current?.trim() ||
-        loadErrorRef.current ||
-        statusRef.current === "connecting" ||
-        statusRef.current === "connected" ||
-        statusRef.current === "prompting"
+        writerBusy &&
+        writerRetryRef.current >= WRITER_RETRY_DELAYS_MS.length
       ) {
         return
       }
-      const reconnect = connConnectRef.current
-      if (!reconnect) {
-        scheduleReconnectRef.current()
-        return
-      }
-      reconnect(
-        agentTypeRef.current,
-        workingDirRef.current,
-        sessionIdRef.current,
-        conversationIdRef.current,
-        {
-          attachOnly: attachOnlyRef.current,
-          silent: true,
-          preferredConfigValues: preferredConfigValuesRef.current,
-        }
+      const delay = writerBusy
+        ? WRITER_RETRY_DELAYS_MS[writerRetryRef.current++]
+        : autoReconnectDelay(++reconnectAttemptRef.current)
+      const generation = ++reconnectGenerationRef.current
+      reconnectTimerRef.current = setTimeout(
+        () => void runReconnect(generation),
+        delay
       )
-        .then(() => {
-          if (generation !== reconnectGenerationRef.current) return
-          const current = connectionStore.getConnection(contextKeyRef.current)
-          if (
-            current?.status === "connecting" ||
-            current?.status === "connected" ||
-            current?.status === "prompting"
-          ) {
-            reconnectAttemptRef.current = 0
-            clearReconnectTimer()
-          } else {
-            scheduleReconnectRef.current()
-          }
-        })
-        .catch((error: unknown) => {
-          if (generation !== reconnectGenerationRef.current) return
-          if (!isExpectedConnectError(error)) scheduleReconnectRef.current()
-        })
-    }, delay)
-  }, [clearReconnectTimer, connectionStore])
+    },
+    [canRetryConnection, clearReconnectTimer, runReconnect]
+  )
 
   useEffect(() => {
     scheduleReconnectRef.current = scheduleReconnect
   }, [scheduleReconnect])
 
   useEffect(() => {
-    if (!isActive || !workingDir?.trim() || conn.loadError) {
+    if (
+      !isActive ||
+      !workingDir?.trim() ||
+      conn.loadError ||
+      (agentType === "codex" && conn.replacementPending)
+    ) {
+      clearReconnectTimer()
+      return
+    }
+    if (status === "connected" || status === "prompting") {
+      reconnectAttemptRef.current = 0
+      writerRetryRef.current = 0
       clearReconnectTimer()
       return
     }
     if (!hadConnectionRef.current) return
-    if (status === "connected" || status === "prompting") {
-      reconnectAttemptRef.current = 0
-      clearReconnectTimer()
-      return
-    }
     if (status === "connecting") return
     scheduleReconnect()
   }, [
+    agentType,
     clearReconnectTimer,
     conn.connectionId,
     conn.loadError,
+    conn.replacementPending,
     isActive,
     scheduleReconnect,
     status,
@@ -363,6 +389,7 @@ export function useConnectionLifecycle({
   useEffect(() => {
     if (!isActive) return
     if (!workingDir?.trim()) return
+    writerRetryRef.current = 0
     let cancelled = false
     connConnectRef
       .current(
@@ -383,6 +410,10 @@ export function useConnectionLifecycle({
         }
       })
       .catch((e: unknown) => {
+        if (e instanceof SessionWriterBusyError) {
+          if (!cancelled) scheduleReconnect(e)
+          return
+        }
         if (!cancelled) {
           setLastAutoConnectError({
             contextKey: contextKeyRef.current,
@@ -538,6 +569,53 @@ export function useConnectionLifecycle({
     }
   }, [removeTask, clearSelectorTask])
 
+  const connectForInput = useCallback(
+    async (attachOnly: boolean) => {
+      // 新连接已登记但就绪事件未到达时，允许查询快照。旧连接退出时不抢跑。
+      if (
+        agentType === "codex" &&
+        connectionStore.isReplacing(contextKey) &&
+        connectionStore.getConnection(contextKey)?.status !== "connecting"
+      )
+        return
+      const generation = reconnectGenerationRef.current
+      try {
+        await connConnect(agentType, workingDir, sessionId, conversationId, {
+          attachOnly,
+          preferredConfigValues: preferredConfigValuesRef.current,
+        })
+      } catch (error) {
+        if (
+          error instanceof SessionWriterBusyError &&
+          generation === reconnectGenerationRef.current
+        ) {
+          scheduleReconnect(error)
+        }
+        throw error
+      }
+      // 同一请求可能已合并到尚未返回的后台连接。手动重连清除了旧计时器，
+      // 若还没有可用连接，继续由现有生命周期负责重试。
+      if (
+        agentType === "codex" &&
+        sessionId &&
+        generation === reconnectGenerationRef.current &&
+        !connectionStore.getConnection(contextKey)
+      ) {
+        scheduleReconnect()
+      }
+    },
+    [
+      agentType,
+      connConnect,
+      connectionStore,
+      contextKey,
+      conversationId,
+      scheduleReconnect,
+      sessionId,
+      workingDir,
+    ]
+  )
+
   const ensureConnected = useCallback(async () => {
     // Respect the caller's readiness gate — e.g. historical conversations
     // set isActive=false until the session's external_id resolves, to
@@ -557,22 +635,17 @@ export function useConnectionLifecycle({
       status === "error"
     ) {
       setLastAutoConnectError(null)
-      await connConnect(agentType, workingDir, sessionId, conversationId, {
-        attachOnly: attachOnlyOnActivate,
-        preferredConfigValues: preferredConfigValuesRef.current,
-      })
+      await connectForInput(attachOnlyOnActivate)
     }
   }, [
     isActive,
     agentType,
     workingDir,
-    sessionId,
-    conversationId,
     status,
     conn.connectionId,
     conn.agentType,
     conn.connectedWorkingDir,
-    connConnect,
+    connectForInput,
     contextKey,
     attachOnlyOnActivate,
     touchActivity,
@@ -586,14 +659,17 @@ export function useConnectionLifecycle({
     }
     clearReconnectTimer()
     reconnectAttemptRef.current = 0
+    writerRetryRef.current = 0
     setLastAutoConnectError(null)
     touchActivity(contextKey)
     // 显式重连仍先发现并复用存活连接；已失效时恢复原会话。
     // 旧的 viewer 身份和激活时的 attach-only 策略不能阻止恢复。
     console.info("[ConnLifecycle] manual reconnect", { contextKey, agentType })
-    await connConnect(agentType, workingDir, sessionId, conversationId, {
-      preferredConfigValues: preferredConfigValuesRef.current,
-    })
+    try {
+      await connectForInput(false)
+    } catch (error) {
+      if (!(error instanceof SessionWriterBusyError)) throw error
+    }
   }, [
     canConnect,
     workingDir,
@@ -603,15 +679,16 @@ export function useConnectionLifecycle({
     clearReconnectTimer,
     touchActivity,
     contextKey,
-    connConnect,
+    connectForInput,
     agentType,
-    sessionId,
-    conversationId,
   ])
 
   const handleFocus = useCallback(() => {
     ensureConnected().catch((e: unknown) => {
-      if (!isExpectedConnectError(e)) {
+      if (
+        !isExpectedConnectError(e) &&
+        !(e instanceof SessionWriterBusyError)
+      ) {
         console.error("[ConnLifecycle] connect:", e)
       }
     })

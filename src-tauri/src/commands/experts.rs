@@ -580,7 +580,7 @@ fn require_private_agent_storage_for_write() -> Result<(), ExpertsError> {
 }
 
 pub(crate) fn is_bundled_expert_id(expert_id: &str) -> bool {
-    active_metadata()
+    bundled_metadata()
         .iter()
         .any(|metadata| metadata.id == expert_id)
 }

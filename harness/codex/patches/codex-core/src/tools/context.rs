@@ -539,7 +539,9 @@ impl ToolOutput for ExecCommandToolOutput {
             });
         }
         items.extend(self.native_image_items.iter().cloned());
-        function_tool_response(call_id, payload, items, Some(true))
+        // 工具成功返回仍需执行原有钩子。模型看到的是具体命令的退出状态。
+        let succeeded = self.exit_code.is_none_or(|code| code == 0);
+        function_tool_response(call_id, payload, items, Some(succeeded))
     }
 
     fn post_tool_use_id(&self, call_id: &str) -> String {
@@ -635,6 +637,11 @@ impl ExecCommandToolOutput {
 
         if let Some(exit_code) = self.exit_code {
             sections.push(format!("Process exited with code {exit_code}"));
+            if exit_code != 0 {
+                sections.push(
+                    "Non-zero exit. Check the output and any expected files before using results. Correct the cause before retrying.".to_string(),
+                );
+            }
         }
 
         if let Some(process_id) = &self.process_id {

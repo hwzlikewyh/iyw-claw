@@ -2,13 +2,21 @@
 
 import { useCallback, type PointerEvent } from "react"
 import { Reorder, useDragControls } from "motion/react"
-import { ArrowUp, GripVertical, Pencil, RotateCcw, X } from "lucide-react"
+import {
+  ArrowUp,
+  GripVertical,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  X,
+} from "lucide-react"
 import { useTranslations } from "next-intl"
 import { cn } from "@/lib/utils"
 import type { QueuedMessage } from "@/hooks/use-message-queue"
 
 interface MessageQueueDisplayProps {
   queue: QueuedMessage[]
+  activity?: "preparing" | "retry"
   onReorder: (items: QueuedMessage[]) => void
   onEdit: (id: string) => void
   onDelete: (id: string) => void
@@ -20,6 +28,7 @@ interface MessageQueueDisplayProps {
 interface QueueItemProps {
   item: QueuedMessage
   index: number
+  activity?: "preparing" | "retry"
   isEditing: boolean
   onEdit: (id: string) => void
   onDelete: (id: string) => void
@@ -30,6 +39,7 @@ interface QueueItemProps {
 function QueueItem({
   item,
   index,
+  activity,
   isEditing,
   onEdit,
   onDelete,
@@ -73,15 +83,23 @@ function QueueItem({
       <span className="min-w-0 flex-1 truncate text-[10px] text-foreground/80">
         {item.draft.displayText}
       </span>
-      {onSendNow ? (
+      {onSendNow && activity !== "retry" ? (
         <button
           type="button"
           disabled={item.blocked}
+          aria-busy={activity === "preparing"}
           onClick={() => onSendNow(item.id)}
           className="flex shrink-0 items-center gap-0.5 rounded-sm px-1 py-0.5 text-[10px] text-primary hover:bg-primary/10 disabled:opacity-40"
           title={t("sendNow")}
         >
-          <ArrowUp className="h-3 w-3" />
+          {activity === "preparing" ? (
+            <Loader2
+              aria-hidden="true"
+              className="size-3 motion-safe:animate-spin"
+            />
+          ) : (
+            <ArrowUp className="size-3" />
+          )}
           {t("sendNow")}
         </button>
       ) : null}
@@ -93,7 +111,7 @@ function QueueItem({
       >
         <Pencil className="h-2.5 w-2.5" />
       </button>
-      {item.blocked ? (
+      {item.blocked || activity === "retry" ? (
         <button
           type="button"
           onClick={() => onRetry(item.id)}
@@ -118,6 +136,7 @@ function QueueItem({
 
 export function MessageQueueDisplay({
   queue,
+  activity,
   onReorder,
   onEdit,
   onDelete,
@@ -141,6 +160,7 @@ export function MessageQueueDisplay({
             key={item.id}
             item={item}
             index={index}
+            activity={index === 0 && !item.blocked ? activity : undefined}
             isEditing={editingItemId === item.id}
             onEdit={onEdit}
             onDelete={onDelete}

@@ -250,19 +250,21 @@ async fn refresh_loop(
         ACCOUNT_MAINTENANCE_INTERVAL,
     );
     maintenance.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut retry_at = None;
+    let mut retry_at: Option<(tokio::time::Instant, Duration)> = None;
     loop {
         let periodic = tokio::select! {
             biased;
             _ = cancel.cancelled() => return,
             _ = async {
-                if let Some(at) = retry_at { tokio::time::sleep_until(at).await; }
+                if let Some((at, _)) = retry_at { tokio::time::sleep_until(at).await; }
                 else { disconnected.notified().await; }
             } => {
                 let Some(gateway) = gateway.upgrade() else { return };
                 retry_at = match gateway.reconnect_after_close().await {
-                    Err(error) if super::connection::retryable_connection_error(&error) =>
-                        Some(tokio::time::Instant::now() + OFFLINE_RETRY),
+                    Err(error) if super::connection::retryable_connection_error(&error) => {
+                        let delay = retry_at.map_or(OFFLINE_RETRY, |(_, last)| last * 2).min(ACCOUNT_MAINTENANCE_INTERVAL);
+                        Some((tokio::time::Instant::now() + delay, delay))
+                    }
                     _ => None,
                 };
                 continue;
@@ -271,9 +273,7 @@ async fn refresh_loop(
             _ = maintenance.tick() => false,
             _ = signal.notified() => false,
         };
-        let Some(gateway) = gateway.upgrade() else {
-            return;
-        };
+        let Some(gateway) = gateway.upgrade() else { return };
         tokio::select! {
             _ = cancel.cancelled() => return,
             result = gateway.refresh_overview(periodic) => {

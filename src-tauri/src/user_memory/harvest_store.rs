@@ -1,5 +1,5 @@
 use chrono::{Duration, Utc};
-use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult};
 
 use super::harvest::{
     MemoryHarvestRequest, UserMemoryHarvestFailureKind, UserMemoryHarvestRescanResult,
@@ -38,7 +38,8 @@ pub(super) async fn submit(
     request: &MemoryHarvestRequest,
     scope: &str,
 ) -> Result<UserMemoryHarvestSubmitResult, AppCommandError> {
-    let txn = conn.begin().await.map_err(database_error)?;
+    // 去重、队列容量和插入必须看到同一份可写快照。
+    let txn = crate::db::begin_sqlite_write(conn).await?;
     if find_state(&txn, &request.dedup_key()).await?.is_some() {
         let total = pending_count(&txn, scope).await?;
         txn.rollback().await.map_err(database_error)?;

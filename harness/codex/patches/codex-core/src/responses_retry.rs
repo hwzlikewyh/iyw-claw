@@ -148,6 +148,12 @@ pub(crate) async fn handle_response_stream_error(
     let turn_context = &step_context.turn;
     let provider_name = turn_context.provider.info().name.as_str();
     let managed_gateway = provider_name == MANAGED_GATEWAY_PROVIDER;
+    if managed_gateway
+        && matches!(request, ResponsesStreamRequest::Sampling)
+        && gateway_finished_retries(&err)
+    {
+        return Err(err);
+    }
     let managed_gateway_timeout = is_managed_gateway_timeout(provider_name, &err);
     let pc_timeout = matches!(request, ResponsesStreamRequest::Sampling)
         && managed_gateway_timeout
@@ -382,6 +388,27 @@ pub(crate) fn is_windows_loopback_connect_timeout(turn: &TurnContext, err: &Code
         cause = error.source();
     }
     failure.source.is_timeout()
+}
+
+// 本机网关已按响应状态、重试提示和回合预算处理 502/503。外层再次采样会重跑整组重试。
+// 连接重置等本机传输错误由外层恢复，已建立的流和 504 继续走各自的处理逻辑。
+fn gateway_finished_retries(error: &CodexErr) -> bool {
+    let CodexErrorDetails::UnexpectedStatus(response) = error.details() else {
+        return false;
+    };
+    if !matches!(response.status, StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE) {
+        return false;
+    }
+    let Some(url) = response.url.as_deref().and_then(|url| url::Url::parse(url).ok()) else {
+        return false;
+    };
+    if url.scheme() != "http" || url.host_str() != Some("127.0.0.1")
+        || !url.path().ends_with("/v1/responses")
+    {
+        return false;
+    }
+    !serde_json::from_str::<serde_json::Value>(&response.body)
+        .is_ok_and(|value| value["error"]["type"] == "local_gateway_error")
 }
 
 pub(crate) fn is_managed_gateway_timeout(provider_name: &str, err: &CodexErr) -> bool {

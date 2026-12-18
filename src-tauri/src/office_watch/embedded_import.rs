@@ -17,11 +17,19 @@ pub(super) async fn convert(
     cancel: CancellationToken,
 ) -> Result<String, WatchError> {
     for attempt in 1..=SOURCE_ATTEMPTS {
+        let before = super::super::file_state(file);
         let result = convert_once(file, root.clone(), cancel.clone()).await;
-        if !matches!(&result, Err(WatchError::Io(_) | WatchError::FileNotReady))
-            || attempt == SOURCE_ATTEMPTS
-        {
+        if attempt == SOURCE_ATTEMPTS {
             return result;
+        }
+        match &result {
+            Err(WatchError::Io(_) | WatchError::FileNotReady) => {}
+            Err(WatchError::StartFailed(message)) if incomplete_package(message) => {
+                if !wait_for_replacement(file, before, &cancel).await? {
+                    return result;
+                }
+            }
+            _ => return result,
         }
         tokio::select! {
             _ = cancel.cancelled() => return Err(WatchError::StartFailed("Preview closed".into())),
@@ -29,6 +37,41 @@ pub(super) async fn convert(
         }
     }
     unreachable!("source retry count is nonzero")
+}
+
+fn incomplete_package(message: &str) -> bool {
+    let Some(detail) = message.strip_prefix("invalid HCD bundle: ") else {
+        return false;
+    };
+    detail.starts_with("ZIP error:") && detail.contains("EOCD")
+        || detail.contains("is missing xl/workbook.xml")
+        || detail.starts_with("presentation slide ") && detail.ends_with(" is missing")
+}
+
+// 仅在生成中的源文件发生变化时重读，避免对稳定的损坏文档反复解析。
+async fn wait_for_replacement(
+    file: &Path,
+    before: Option<(u64, Option<std::time::SystemTime>)>,
+    cancel: &CancellationToken,
+) -> Result<bool, WatchError> {
+    let recent = before
+        .and_then(|(_, modified)| modified)
+        .and_then(|time| time.elapsed().ok())
+        .is_some_and(|age| age < super::super::FILE_READY_TIMEOUT);
+    if !recent {
+        return Ok(super::super::file_state(file) != before);
+    }
+    let deadline = Instant::now() + super::super::FILE_READY_TIMEOUT;
+    while super::super::file_state(file) == before {
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => return Err(WatchError::StartFailed("Preview closed".into())),
+            _ = tokio::time::sleep(SOURCE_RETRY_DELAY) => {}
+        }
+    }
+    Ok(true)
 }
 
 async fn convert_once(
@@ -72,6 +115,9 @@ fn convert_sync(file: &Path, output: &Path, cancel: &CancellationToken) -> Resul
         return Err(WatchError::OutsideRoot);
     }
     let before = super::super::file_state(file).ok_or(WatchError::FileNotReady)?;
+    if before.0 == 0 {
+        return Err(WatchError::FileNotReady);
+    }
     if before.0 > MAX_SOURCE_BYTES {
         return Err(WatchError::StartFailed(
             "Document exceeds the 256 MiB preview limit".into(),

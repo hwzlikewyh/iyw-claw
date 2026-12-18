@@ -13,6 +13,7 @@ mod cache;
 const COMPACTION_OBSERVE_ATTEMPTS: usize = 20;
 const COMPACTION_OBSERVE_INTERVAL_MS: u64 = 100;
 const DEFERRED_MIGRATION_CAP: usize = 128;
+const SCAN_BUFFER_BYTES: usize = 128 * 1024;
 
 static DEFERRED_MIGRATIONS: OnceLock<tokio::sync::Mutex<HashSet<String>>> = OnceLock::new();
 static MIGRATION_GUARD: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
@@ -221,9 +222,10 @@ fn find_rollouts(session_id: &str) -> Result<Vec<PathBuf>, String> {
         .follow_links(false)
         .into_iter()
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_file())
+        .filter(|entry| {
+            entry.file_type().is_file() && is_matching_rollout(entry.path(), session_id)
+        })
         .map(|entry| entry.into_path())
-        .filter(|path| is_matching_rollout(path, session_id))
         .collect::<Vec<_>>();
     paths.sort();
     Ok(paths)
@@ -237,11 +239,23 @@ fn is_matching_rollout(path: &Path, session_id: &str) -> bool {
 }
 
 fn scan_rollout(path: &Path) -> Result<Vec<LegacyImage>, String> {
-    let reader = BufReader::new(File::open(path).map_err(file_error)?);
+    let mut reader =
+        BufReader::with_capacity(SCAN_BUFFER_BYTES, File::open(path).map_err(file_error)?);
     let mut calls = HashMap::<String, LegacyCall>::new();
     let mut images = HashMap::<String, LegacyImage>::new();
-    for line in reader.lines() {
-        let line = line.map_err(file_error)?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(file_error)? == 0 {
+            break;
+        }
+        // 仅旧版 show_image 及其后续输出需要构建 JSON 树。转义值交由解析器判断。
+        if !line.contains(r#""show_image""#)
+            && !line.contains(r"\u")
+            && (calls.is_empty() || !line.contains(r#""function_call_output""#))
+        {
+            continue;
+        }
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
         };

@@ -91,8 +91,16 @@ pub(super) fn parse(arguments: Value) -> Result<ImageToolRequest, rmcp::ErrorDat
             execution_status = "not_started",
             "[iyw-image] image arguments rejected before submission"
         );
+        let detail = error.to_string();
+        let message = if detail.starts_with("unknown field `n`") {
+            "Use parameters.n only for a single Fusion generate/edit request without count, requests or fallbacks. Use count per item for independent batch executions.".to_string()
+        } else if detail.starts_with("unknown field `count`") {
+            "A batch accepts requests and delivery. Put count inside the individual requests item and verify the total number of billable operations.".to_string()
+        } else {
+            detail
+        };
         rmcp::ErrorData::invalid_params(
-            error.to_string(),
+            message,
             Some(serde_json::json!({"execution_status": "not_started"})),
         )
     })

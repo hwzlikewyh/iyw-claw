@@ -1,3 +1,5 @@
+mod handoff;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -93,9 +95,7 @@ pub(super) async fn resume_thread(
     store: &LocalThreadStore,
     params: ResumeThreadParams,
 ) -> ThreadStoreResult<Arc<Vec<RolloutItem>>> {
-    let mut cursor = store.live_writer_locks.lock(params.thread_id).await;
-    store.ensure_live_recorder_absent(params.thread_id).await?;
-    let writer_lock = store.acquire_writer_lock(params.thread_id)?;
+    let (mut cursor, writer_lock) = handoff::acquire(store, params.thread_id).await?;
     let rollout_path = match params.rollout_path {
         Some(rollout_path) => rollout_path,
         None => {

@@ -177,6 +177,10 @@ impl ShellSnapshot {
         }
 
         let shell = shell?;
+        // 不支持快照的 Shell 直接沿用正常启动，避免等待代理和创建临时目录。
+        if matches!(shell.shell_type, ShellType::PowerShell | ShellType::Cmd) {
+            return None;
+        }
         // TODO(anp): Migrate shell snapshot creation to accept PathUri and defer native
         // conversion to the spawned shell process.
         let cwd = cwd.to_abs_path().ok()?;

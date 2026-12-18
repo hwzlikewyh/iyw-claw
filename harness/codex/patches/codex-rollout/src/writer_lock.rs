@@ -15,10 +15,13 @@ use std::time::Duration;
 use std::time::Instant;
 
 use codex_protocol::ThreadId;
+use tokio::sync::Notify;
 use tracing::warn;
 
 const WRITER_LOCK_DIR: &str = "thread-writer-locks";
 const COORDINATION_LOCK_FILE: &str = ".coordination.lock";
+// 各运行时有独立的协调器。唤醒只表示可以重新检查，写入权始终由文件锁决定。
+static WRITER_RELEASED: Notify = Notify::const_new();
 
 /// Coordinates writer ownership within one Codex home.
 pub struct WriterLockCoordinator {
@@ -59,8 +62,29 @@ impl WriterLockCoordinator {
         } else {
             Self::wait_for_coordination(|| file.try_lock_shared())?;
         }
-        let _coordination_lock = file;
+        self.acquire_thread_file(thread_id, file)
+    }
 
+    /// 恢复前先订阅，避免探测失败至开始等待之间错过旧写入者退出。
+    pub fn writer_released(&self) -> impl Future<Output = ()> {
+        WRITER_RELEASED.notified()
+    }
+
+    /// 恢复在外层异步等待，不在运行时线程上扫描目录或同步等协调锁。
+    pub fn try_acquire_for_resume(
+        self: &Arc<Self>,
+        thread_id: ThreadId,
+    ) -> io::Result<WriterLockGuard> {
+        let file = self.open_coordination()?;
+        file.try_lock_shared()?;
+        self.acquire_thread_file(thread_id, file)
+    }
+
+    fn acquire_thread_file(
+        self: &Arc<Self>,
+        thread_id: ThreadId,
+        _coordination_lock: File,
+    ) -> io::Result<WriterLockGuard> {
         let path = self.directory.join(format!("{thread_id}.lock"));
         let file = OpenOptions::new()
             .read(true)
@@ -207,6 +231,15 @@ impl WriterLockCoordinator {
 
 impl Drop for WriterLockGuard {
     fn drop(&mut self) {
+        self.release();
+        // 清理未能取得协调锁时也先关闭文件，再唤醒等待者。
+        drop(self.file.take());
+        WRITER_RELEASED.notify_waiters();
+    }
+}
+
+impl WriterLockGuard {
+    fn release(&mut self) {
         let coordination_lock = match self.coordinator.open_coordination() {
             Ok(lock) => lock,
             Err(err) => {

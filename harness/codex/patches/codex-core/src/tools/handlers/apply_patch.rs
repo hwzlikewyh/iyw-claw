@@ -346,9 +346,7 @@ impl CoreToolRuntime for ApplyPatchHandler {
                 "expected apply_patch input".to_string(),
             ));
         };
-        let args = codex_apply_patch::parse_patch(input).map_err(|err| {
-            FunctionCallError::RespondToModel(format!("apply_patch verification failed: {err}"))
-        })?;
+        let args = codex_apply_patch::parse_patch(input).map_err(patch_verification_error)?;
         let environment = invocation
             .step_context
             .environments
@@ -383,9 +381,7 @@ impl CoreToolRuntime for ApplyPatchHandler {
         updated_input: serde_json::Value,
     ) -> Result<ToolPayload, FunctionCallError> {
         let patch = updated_hook_command(&updated_input)?;
-        let args = codex_apply_patch::parse_patch(patch).map_err(|err| {
-            FunctionCallError::RespondToModel(format!("apply_patch verification failed: {err}"))
-        })?;
+        let args = codex_apply_patch::parse_patch(patch).map_err(patch_verification_error)?;
         if let Some(id) = args.environment_id.as_deref()
             && Some(id) != invocation.environments.single_id()
         {
@@ -485,7 +481,17 @@ pub(crate) async fn intercept_apply_patch(
 }
 
 fn patch_verification_error(error: impl std::fmt::Display) -> FunctionCallError {
-    FunctionCallError::RespondToModel(format!("apply_patch verification failed: {error}"))
+    let error = error.to_string();
+    let hint = if error.starts_with("Failed to find expected lines") {
+        "Re-read the current file with its actual encoding. Copy a short, unique context verbatim, including whitespace, and rebuild the hunk."
+    } else if error.contains("multiple operations target") {
+        "Use one Update File block per path with separate @@ hunks in file order."
+    } else if error.starts_with("Failed to read file") {
+        "Check the working directory and the exact existing file path before updating it."
+    } else {
+        "Check the patch syntax and current file before correcting the patch."
+    };
+    FunctionCallError::RespondToModel(format!("apply_patch verification failed: {error}\n{hint}"))
 }
 
 pub(crate) async fn prepare_intercepted_patch(

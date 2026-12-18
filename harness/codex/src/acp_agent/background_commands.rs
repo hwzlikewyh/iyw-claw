@@ -52,6 +52,12 @@ impl BackgroundCommands {
                 } else {
                     "failed"
                 });
+                if let Some(code) = params["item"]["exitCode"]
+                    .as_i64()
+                    .filter(|_| task["status"] == "failed")
+                {
+                    task["summary"] = json!(format!("命令退出码 {code}"));
+                }
                 task["output"] = preview(&params["item"]["aggregatedOutput"]);
                 self.terminals.remove(id);
             }

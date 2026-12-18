@@ -1006,7 +1006,7 @@ impl ConnectionManager {
         )
         .await
         .map_err(|error| AcpError::protocol(error.to_string()))?;
-        if !force_host_restart {
+        if !force_host_restart || agent_type == AgentType::Codex {
             if let Some(existing) = self
                 .find_connection_for_reuse(
                     agent_type,
@@ -1021,6 +1021,18 @@ impl ConnectionManager {
                     && (state.conversation_id != resolved_conversation_id || state.bot_capabilities != bot)
                 {
                     return Err(AcpError::protocol("Bot session changed. Reconnect the member."));
+                }
+                // 替换请求已经移除了原连接。若另一个窗口先恢复成功，不能
+                // 抢占它的写锁，也不能把它当成按本次参数重启的连接。
+                if force_host_restart {
+                    tracing::info!(
+                        connection_id = existing,
+                        agent = %agent_type,
+                        "[ACP] session already resumed during runtime replacement"
+                    );
+                    return Err(AcpError::protocol(
+                        super::session_recovery::SESSION_WRITER_BUSY,
+                    ));
                 }
                 startup_trace.bind_connection(existing.clone());
                 startup_trace.record("connection_reuse", "reused", Duration::ZERO);
@@ -3302,6 +3314,9 @@ impl ConnectionManager {
         if let Some(connection) = connection {
             connection.request_disconnect(source);
             Ok(())
+        } else if source == "view_unmount" {
+            // 视图卸载可能晚于会话清理，目标连接已经释放即达到预期。
+            Ok(())
         } else {
             tracing::warn!(
                 connection_id = conn_id,
@@ -3361,6 +3376,7 @@ impl ConnectionManager {
     ) -> Result<ReplacementResult, AcpError> {
         match self.take_replaceable_connection(conn_id).await {
             Ok(Some(connection)) => {
+                // 新连接准备可与退出并行。星河恢复时由内核在写锁释放后接管。
                 connection.request_disconnect("target_replacement");
                 Ok(ReplacementResult::new(true, ReplacementReason::Replaced))
             }
