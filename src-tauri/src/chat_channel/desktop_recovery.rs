@@ -69,6 +69,14 @@ async fn should_recover(
     resumed: bool,
     retries: &HashMap<i32, RetryState>,
 ) -> bool {
+    // -14 需要重新授权。手工连接和扫码完成直接走 reconcile，成功后清除错误。
+    if channel.channel_type == "weixin"
+        && channel.last_error.as_deref().is_some_and(|error| {
+            error.contains("WEIXIN_ACCOUNT_SESSION_UNAVAILABLE")
+        })
+    {
+        return false;
+    }
     if retries
         .get(&channel.id)
         .and_then(|state| state.next_attempt)

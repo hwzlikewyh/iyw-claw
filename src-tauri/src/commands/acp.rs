@@ -2138,10 +2138,20 @@ fn serialize_codex_model_catalog() -> Result<String, AcpError> {
 }
 
 fn freeze_codex_model_catalog() -> Result<(String, String), AcpError> {
-    let (revision, models) = crate::acp::model_catalog::frozen_for(AgentType::Codex);
-    let models = models.iter().enumerate()
+    let (revision, entries) = crate::acp::model_catalog::frozen_for(AgentType::Codex);
+    let routed = crate::acp::model_gateway::routing::enabled(AgentType::Codex);
+    let mut models = entries.iter().take(if routed { 1 } else { entries.len() }).enumerate()
         .map(|(priority, (model, snapshot))| codex_model_catalog_entry(model, priority, *snapshot))
         .collect::<Vec<_>>();
+    if routed {
+        if let Some(default) = models.first_mut() {
+            // 内核会用 max_context_window 截断启动时的真实预算，单条目录需容纳全部档位。
+            let ceiling = entries.iter().filter_map(|(_, model)| model.limits.context_window).max();
+            let current = default["context_window"].as_u64().unwrap_or(CODEX_MODEL_CONTEXT_WINDOW);
+            default["max_context_window"] = ceiling.unwrap_or(current).max(current).into();
+            default["supports_search_tool"] = entries.iter().all(|(_, model)| model.supports_search_tool).into();
+        }
+    }
     serde_json::to_string_pretty(&serde_json::json!({ "models": models }))
         .map(|raw| (format!("{raw}\n"), revision))
         .map_err(|e| AcpError::protocol(format!("serialize codex model catalog failed: {e}")))

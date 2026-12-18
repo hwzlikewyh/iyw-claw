@@ -59,6 +59,13 @@ impl UserMemoryService {
                     .unwrap_or(&bundle.snapshot.data),
             )
             .await?;
+        if preview.required_epoch.is_none() {
+            self.restore_missing_marker(&request.source_id).await?;
+            self.load_authority_locked().await?;
+            self.wake_after_reconciliation();
+            self.schedule_index_refresh();
+            return Ok(MemoryReconciliationResult { backup_path });
+        }
         let journal = self.prepare_restore_journal(bundle, current.as_ref())?;
         self.apply_restore_journal(&journal).await?;
         self.load_authority_locked().await?;
@@ -68,6 +75,31 @@ impl UserMemoryService {
             "[memory-reconcile] restored verified authority and full history"
         );
         Ok(MemoryReconciliationResult { backup_path })
+    }
+
+    async fn restore_missing_marker(&self, source_id: &str) -> Result<(), AppCommandError> {
+        let source = self.local_marker_source().await?.into_iter()
+            .find(|source| source.id == source_id)
+            .ok_or_else(|| super::helpers::conflict("Memory changed during backup"))?;
+        let snapshot = &source.bundle.snapshot;
+        let root = self.resolved_root()?;
+        let exports = self.archive_restore_files(&source.bundle)?;
+        let marker = super::authority_types::AuthorityMarker {
+            store_id: snapshot.store_id.clone(),
+            epoch: snapshot.epoch,
+            digest: snapshot.digest.clone(),
+            exports,
+        };
+        let bytes = super::authority::encode(&marker)?;
+        if !matches!(
+            structured_file::install_new_private(root, export::MARKER_FILE, bytes.as_bytes())?,
+            structured_file::InstallNewResult::Installed
+        ) {
+            return Err(super::helpers::conflict("Memory marker changed during repair"));
+        }
+        export::validate_marker(root, Some(snapshot))?;
+        tracing::info!(epoch = snapshot.epoch, "[memory-reconcile] restored confirmed database marker");
+        Ok(())
     }
 
     fn prepare_restore_journal(

@@ -37,7 +37,7 @@ impl UserMemoryService {
         &self,
     ) -> Result<Vec<RecoverySource>, AppCommandError> {
         let Some(marker) = authority_export::marker(self.resolved_root()?)? else {
-            return Ok(Vec::new());
+            return self.local_marker_source().await;
         };
         let key = self.authority_key()?;
         let mut result = Vec::new();
@@ -74,6 +74,54 @@ impl UserMemoryService {
         }
         result.sort_by(|a, b| b.bundle.snapshot.epoch.cmp(&a.bundle.snapshot.epoch));
         Ok(result)
+    }
+
+    // 缺失标记时只允许用户选择当前根目录的完整数据库，绝不搜索其他版本。
+    pub(super) async fn local_marker_source(&self) -> Result<Vec<RecoverySource>, AppCommandError> {
+        let root = self.resolved_root()?;
+        if super::authority_recovery::has_pending(root)?
+            || root.join(".memory-authority-restore.json").try_exists().map_err(AppCommandError::io)?
+            || authority_export::marker(root)?.is_some()
+        {
+            return Ok(Vec::new());
+        }
+        let key = self.authority_key()?;
+        let Some(bundle) = restore_bundle::load(&self.db, &key).await? else {
+            return Ok(Vec::new());
+        };
+        if bundle.snapshot.mode != "active"
+            || bundle.snapshot.store_id.is_empty()
+            || super::restore_integrity::matches_snapshot(self, &bundle).is_err()
+            || !self.matching_memory_documents(&bundle)?
+        {
+            return Ok(Vec::new());
+        }
+        let id = helpers::hash_parts(&[
+            b"local-marker-repair-v1",
+            key.as_bytes(),
+            restore_bundle::fingerprint(&bundle)?.as_bytes(),
+        ]);
+        Ok(vec![RecoverySource {
+            id,
+            label: "当前数据库（标记缺失，请先确认这是最新版本）".into(),
+            bundle,
+        }])
+    }
+
+    fn matching_memory_documents(&self, bundle: &RecoveryBundle) -> Result<bool, AppCommandError> {
+        let root = self.resolved_root()?;
+        let mut matched = false;
+        for (name, expected) in authority_export::export_contents(&bundle.snapshot)? {
+            let actual = authority_export::read_export(root, &name)?;
+            if name == super::USER_MEMORY_CANDIDATE_FILE && actual.is_none() {
+                continue;
+            }
+            if actual != expected {
+                return Ok(false);
+            }
+            matched |= name == "user-memory.md" && actual.is_some_and(|s| !s.trim().is_empty());
+        }
+        Ok(matched)
     }
 
     async fn recovery_paths(&self) -> Result<Vec<PathBuf>, AppCommandError> {

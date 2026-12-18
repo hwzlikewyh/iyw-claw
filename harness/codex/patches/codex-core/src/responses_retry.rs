@@ -43,7 +43,7 @@ pub(crate) fn is_retryable_response_error(provider_name: &str, err: &CodexErr) -
     if is_managed_gateway_timeout(provider_name, err) {
         return false;
     }
-    if is_output_limit_stream_error(err) {
+    if rejected_encrypted_context(err) || is_output_limit_stream_error(err) {
         return false;
     }
     if let CodexErrorDetails::UnexpectedStatus(response) = err.details() {
@@ -57,6 +57,18 @@ pub(crate) fn is_retryable_response_error(provider_name: &str, err: &CodexErr) -
         }
     }
     err.retry_delay(1).is_some()
+}
+
+// SSE 解析器可能只保留上游 message。仅识别明确的校验拒绝，普通断流仍可重连。
+fn rejected_encrypted_context(err: &CodexErr) -> bool {
+    let CodexErrorDetails::Stream(detail) = err.details() else {
+        return false;
+    };
+    let message = detail.trim();
+    message == "invalid_encrypted_content"
+        || message.starts_with("invalid_encrypted_content:")
+        || (message.starts_with("The encrypted content ")
+            && message.contains(" could not be verified"))
 }
 
 fn is_output_limit_stream_error(err: &CodexErr) -> bool {
@@ -147,6 +159,12 @@ pub(crate) async fn handle_response_stream_error(
 ) -> Result<(), CodexErr> {
     let turn_context = &step_context.turn;
     let provider_name = turn_context.provider.info().name.as_str();
+    if rejected_encrypted_context(&err) {
+        warn!(turn_id = %turn_context.sub_id, "upstream rejected encrypted context; skipping retry");
+        return Err(CodexErr::InvalidRequest(
+            "模型服务无法校验本次会话的加密上下文。请保留原会话，新建会话并附上必要的原始材料继续（invalid_encrypted_content）。".into(),
+        ));
+    }
     let managed_gateway = provider_name == MANAGED_GATEWAY_PROVIDER;
     if managed_gateway
         && matches!(request, ResponsesStreamRequest::Sampling)

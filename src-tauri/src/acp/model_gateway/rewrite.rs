@@ -16,6 +16,13 @@ pub(super) enum Output {
     Prepared(Asset),
 }
 
+pub(super) type RequestContext<'a> = (
+    &'a str,
+    &'a str,
+    super::auth::AccountScope,
+    Option<&'a super::routing::ModelRoute>,
+);
+
 struct Replacement {
     bytes: Vec<u8>,
     copy_fields: Vec<std::ops::Range<u64>>,
@@ -33,19 +40,27 @@ impl Replacement {
 pub(super) async fn prepare(
     runtime: &Arc<Runtime>,
     body: Spool,
-    (path, token, scope): (&str, &str, super::auth::AccountScope),
+    (path, token, scope, route): RequestContext<'_>,
 ) -> Result<Output, GatewayError> {
     scope.check(token)?;
     let editing = path.ends_with("/images/edits");
-    let scan_required =
-        editing || path.ends_with("/images/generations") || path.ends_with("/images/input/prepare");
+    let scan_required = route.is_some()
+        || editing
+        || path.ends_with("/images/generations")
+        || path.ends_with("/images/input/prepare");
     let scan_path = path.to_owned();
+    let route = route.cloned();
     let (body, scan) = super::work::blocking(runtime, move || {
-        let scan = if scan_required || body.may_contain_images()? {
+        let mut scan = if scan_required || body.may_contain_images()? {
             json_scan::scan(body.reader()?, &scan_path)?
         } else {
             Default::default()
         };
+        if let Some(route) = route {
+            if let Some(rewritten) = scan.route_model(&route, &body)? {
+                return Ok((rewritten, scan));
+            }
+        }
         Ok::<_, GatewayError>((body, scan))
     })
     .await?;
@@ -105,7 +120,7 @@ async fn prepare_images(
     let rewritten = super::work::blocking(runtime, move || apply(body, replacements)).await?;
     tracing::debug!(target: "model_gateway", model=scan.model, image_count, prepared_images,
         deferred_images=image_count-prepared_images,
-        original_bytes, final_bytes=rewritten.len(), "local image request preparation complete");
+        original_bytes, final_bytes=rewritten.len(), "local model request preparation complete");
     Ok(Output::Request(rewritten))
 }
 
@@ -244,7 +259,7 @@ fn apply(
     let mut offset = 0;
     for (range, value) in replacements {
         if range.start < offset {
-            return Err(GatewayError::input("Overlapping image fields"));
+            return Err(GatewayError::input("Overlapping request fields"));
         }
         std::io::copy(&mut reader.by_ref().take(range.start - offset), &mut file)?;
         std::io::copy(

@@ -14,6 +14,7 @@ use super::{
     error::GatewayError,
     headers,
     retry::CloudRequest,
+    retry_progress::RetryTurn,
     rewrite::{self, Output},
     spool::Spool,
     target, Runtime,
@@ -52,8 +53,8 @@ async fn dispatch(
         .uri
         .path()
         .strip_prefix(&runtime.prefix)
-        .ok_or_else(|| GatewayError::input("Invalid local model endpoint"))?
-        .to_owned();
+        .ok_or_else(|| GatewayError::input("Invalid local model endpoint"))?;
+    let (path, binding) = super::binding::resolve(path, &parts.headers)?;
     let mut target = reqwest::Url::parse(&target::resolve(&runtime.upstream, &path)?)
         .map_err(|_| GatewayError::input("Invalid model gateway target"))?;
     target.set_query(parts.uri.query());
@@ -72,14 +73,19 @@ async fn dispatch(
         return super::websocket::upgrade(
             runtime,
             (socket, parts.headers, target.to_string()),
-            (path, token, permit),
+            (path, token, permit, binding),
         )
         .await;
     }
     if !matches!(parts.method, Method::GET | Method::POST) {
         return Err(GatewayError::input("Unsupported model HTTP method"));
     }
-    forward_http(runtime, (parts, body), (path, token, target, permit)).await
+    forward_http(
+        runtime,
+        (parts, body),
+        (path, token, target, permit, binding),
+    )
+    .await
 }
 
 fn authenticate(runtime: &Runtime, headers: &axum::http::HeaderMap) -> Result<(), GatewayError> {
@@ -97,17 +103,23 @@ fn authenticate(runtime: &Runtime, headers: &axum::http::HeaderMap) -> Result<()
 async fn forward_http(
     runtime: Arc<Runtime>,
     (mut parts, body): (axum::http::request::Parts, Body),
-    (path, token, target, permit): (
+    (path, token, target, permit, binding): (
         String,
         String,
         reqwest::Url,
         tokio::sync::OwnedSemaphorePermit,
+        Option<super::binding::SessionKey>,
     ),
 ) -> Result<Response, GatewayError> {
     let started = Instant::now();
     let scope = super::auth::scope(&token)?;
-    let retry_turn =
-        super::retry_progress::RetryTurn::bind(&runtime.connections, &parts.headers).await;
+    let retry_turn = RetryTurn::bind(&runtime.connections, binding.as_ref(), &path).await?;
+    let route = retry_turn.as_ref().and_then(RetryTurn::route);
+    if parts.method == Method::POST && route.is_some() && !rewritable(&parts.headers) {
+        return Err(GatewayError::input(
+            "Model routing requires uncompressed JSON",
+        ));
+    }
     let deadline = tokio::time::Instant::now() + super::limits::PREPARE_TIMEOUT;
     let body = tokio::time::timeout_at(deadline, Spool::receive(body))
         .await
@@ -118,7 +130,7 @@ async fn forward_http(
         && rewritable(&parts.headers)
         && target.query().is_none()
     {
-        super::token_count::CountKey::from_request(&body, scope, &path)
+        super::token_count::CountKey::from_request(&body, scope, (&path, route))
     } else {
         None
     };
@@ -131,11 +143,15 @@ async fn forward_http(
     }
     let prepared = tokio::time::timeout_at(
         deadline,
-        prepare_body(&runtime, (&mut parts.headers, body), (&path, &token, scope)),
+        prepare_body(
+            &runtime,
+            (&mut parts.headers, body),
+            (&path, &token, scope, route),
+        ),
     )
     .await
     .map_err(|_| {
-        GatewayError::unavailable("Image preparation exceeded the request time budget")
+        GatewayError::unavailable("Model request preparation exceeded the time budget")
     })??;
     scope.check(&token)?;
     let body = match prepared {
@@ -169,7 +185,7 @@ async fn forward_http(
 async fn prepare_body(
     runtime: &Arc<Runtime>,
     (headers, body): (&mut axum::http::HeaderMap, Spool),
-    (path, token, scope): (&str, &str, super::auth::AccountScope),
+    (path, token, scope, route): rewrite::RequestContext<'_>,
 ) -> Result<Output, GatewayError> {
     if matches!(path, "/v1/files" | "/anthropic/v1/files") {
         const MAX_FILE_DESCRIPTOR_BYTES: u64 = 4096;
@@ -191,7 +207,7 @@ async fn prepare_body(
         ));
     }
     if rewritable(headers) && body.len() > 0 {
-        rewrite::prepare(runtime, body, (path, token, scope)).await
+        rewrite::prepare(runtime, body, (path, token, scope, route)).await
     } else {
         Ok(Output::Request(body))
     }
@@ -212,7 +228,7 @@ fn log_forwarded(bytes: (u64, u64), started: Instant, status: u16) {
     let (original_bytes, final_bytes) = bytes;
     if final_bytes < original_bytes {
         tracing::info!(target: "model_gateway", original_bytes, final_bytes, status,
-            elapsed_ms = started.elapsed().as_millis(), "local image request reduced before cloud forwarding");
+            elapsed_ms = started.elapsed().as_millis(), "local model request reduced before cloud forwarding");
     } else {
         tracing::debug!(target: "model_gateway", original_bytes, final_bytes, status,
             elapsed_ms = started.elapsed().as_millis(), "local model request forwarded");

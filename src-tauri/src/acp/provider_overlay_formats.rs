@@ -110,6 +110,7 @@ pub(crate) fn patch_codex_toml(raw: &str, base_url: &str) -> Result<String, Stri
     let model = root
         .get("model")
         .and_then(toml::Value::as_str)
+        .filter(|_| !super::model_gateway::routing::enabled(AgentType::Codex))
         .filter(|model| model_ids.contains(model))
         .unwrap_or(default_model)
         .to_string();
@@ -259,8 +260,10 @@ pub(crate) fn patch_json_config(
     let default_model = managed_default_model_for(agent);
     match agent {
         AgentType::ClaudeCode => {
+            let routed = super::model_gateway::routing::enabled(agent);
             let existing = root
                 .get("env")
+                .filter(|_| !routed)
                 .and_then(serde_json::Value::as_object)
                 .cloned()
                 .unwrap_or_default();
@@ -311,6 +314,7 @@ pub(crate) fn patch_json_config(
                 serde_json::Value::Array(
                     model_ids
                         .iter()
+                        .take(if routed { 1 } else { model_ids.len() })
                         .map(|model| serde_json::Value::String((*model).to_string()))
                         .collect(),
                 ),

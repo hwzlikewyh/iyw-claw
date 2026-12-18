@@ -1,4 +1,4 @@
-//! 主进程模型出口：只准备媒体并同协议转发，计费与候选选择由 Fusion 完成。
+//! 主进程模型出口按会话解析模型并准备媒体，计费与上游候选选择由 Fusion 完成。
 use super::manager::ConnectionManager;
 use std::{
     io,
@@ -16,6 +16,8 @@ use tokio_util::sync::CancellationToken;
 
 mod assets;
 mod auth;
+pub(crate) mod binding;
+mod budget;
 mod diagnostics;
 mod edit;
 mod error;
@@ -34,10 +36,12 @@ mod json_string;
 mod limits;
 mod media;
 mod media_string;
+mod model_body;
 mod reference_access;
 mod retry;
 mod retry_progress;
 mod rewrite;
+pub(crate) mod routing;
 mod spool;
 mod spool_budget;
 mod target;
