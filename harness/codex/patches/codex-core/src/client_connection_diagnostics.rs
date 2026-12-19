@@ -3,10 +3,12 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
-use codex_api::{Provider, RequestTelemetry, TransportError};
-use codex_http_client::{HttpClientFactory, OutboundProxyPolicy};
+use codex_api::{RESPONSES_PATH, RequestTelemetry, TransportError};
+use codex_http_client::OutboundProxyPolicy;
 use http::StatusCode;
 use url::Url;
+
+use super::CurrentClientSetup;
 
 const MAX_ERROR_CHAIN_DEPTH: usize = 16;
 
@@ -21,9 +23,11 @@ pub(super) struct ConnectionDiagnostics {
 }
 
 impl ConnectionDiagnostics {
-    pub(super) fn new(provider: &Provider, factory: &HttpClientFactory) -> Self {
-        let url = Url::parse(&provider.url_for_path("/responses")).ok();
+    pub(super) fn new(setup: &CurrentClientSetup) -> Self {
+        let factory = &setup.http_client_factory;
+        let url = Url::parse(&setup.api_provider.url_for_path(RESPONSES_PATH)).ok();
         let proxy_policy = match factory.outbound_proxy_policy() {
+            _ if setup.uses_local_model_gateway() => "local_gateway_direct",
             OutboundProxyPolicy::ReqwestDefault => "transport_default",
             OutboundProxyPolicy::RespectSystemProxy => "respect_system_proxy",
         };

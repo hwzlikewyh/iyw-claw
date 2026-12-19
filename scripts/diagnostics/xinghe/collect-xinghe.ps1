@@ -97,7 +97,7 @@ function Get-ConnectionLogFields {
     }
     $enums = @{
         phase = @('ready','route_prepared','request_failed','received','cloud_send_failed','cloud_headers_timeout','cloud_response')
-        proxy_policy = @('transport_default','respect_system_proxy')
+        proxy_policy = @('transport_default','respect_system_proxy','local_gateway_direct')
         transport_error = @('connection','timeout','network','policy','build','http_response','other')
         request_scheme = @('http','https'); upstream_scheme = @('http','https')
     }
