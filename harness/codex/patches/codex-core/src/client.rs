@@ -2226,11 +2226,8 @@ impl ResponsesHttpExecutor<'_> {
                 &responses_headers,
             );
             tracing::Span::current().record("api.path", "/responses");
-            let connection = connection_diagnostics::ConnectionDiagnostics::new(
-                &client_setup.api_provider,
-                &client_setup.http_client_factory,
-            );
-            let transport = client_setup.http_transport("/responses")?;
+            let connection = connection_diagnostics::ConnectionDiagnostics::new(&client_setup);
+            let transport = client_setup.http_transport(RESPONSES_PATH)?;
             let request_auth_context = AuthRequestTelemetryContext::new(
                 client_setup.auth.as_ref().map(CodexAuth::auth_mode),
                 client_setup.api_auth.as_ref(),
