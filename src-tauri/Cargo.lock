@@ -1851,7 +1851,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1da5ab77c1437701eeff7c88d968729e7766172279eab0676857b3d63af7a6f"
 dependencies = [
  "borsh-derive",
- "cfg_aliases 0.2.1",
+ "cfg_aliases 0.2.2",
 ]
 
 [[package]]
@@ -2271,9 +2271,9 @@ checksum = "fd16c4719339c4530435d38e511904438d07cce7950afa3718a84ac36c10e89e"
 
 [[package]]
 name = "cfg_aliases"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "cgroups-rs"
@@ -2530,8 +2530,8 @@ dependencies = [
 
 [[package]]
 name = "codex-agent-graph-store"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "codex-state",
@@ -2541,8 +2541,8 @@ dependencies = [
 
 [[package]]
 name = "codex-agent-identity"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2561,8 +2561,8 @@ dependencies = [
 
 [[package]]
 name = "codex-agent-message-board-client"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2583,8 +2583,8 @@ dependencies = [
 
 [[package]]
 name = "codex-agent-message-board-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-agent-message-board-client",
  "codex-config",
@@ -2602,8 +2602,8 @@ dependencies = [
 
 [[package]]
 name = "codex-agent-message-board-host"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "chrono",
  "codex-agent-message-board-client",
@@ -2620,8 +2620,8 @@ dependencies = [
 
 [[package]]
 name = "codex-agent-roles"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-config",
  "codex-file-system",
@@ -2634,8 +2634,8 @@ dependencies = [
 
 [[package]]
 name = "codex-analytics"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-app-server-protocol",
  "codex-features",
@@ -2660,8 +2660,8 @@ dependencies = [
 
 [[package]]
 name = "codex-api"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -2693,7 +2693,7 @@ dependencies = [
 
 [[package]]
 name = "codex-app-server"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2702,6 +2702,7 @@ dependencies = [
  "clap",
  "codex-agent-message-board-host",
  "codex-analytics",
+ "codex-api",
  "codex-app-server-daemon",
  "codex-app-server-protocol",
  "codex-app-server-remote-client",
@@ -2763,6 +2764,7 @@ dependencies = [
  "codex-utils-absolute-path",
  "codex-utils-audio",
  "codex-utils-cli",
+ "codex-utils-image",
  "codex-utils-json-to-toml",
  "codex-utils-path-uri",
  "codex-utils-process",
@@ -2771,6 +2773,7 @@ dependencies = [
  "codex-websocket-auth",
  "codex-windows-sandbox",
  "futures",
+ "image 0.25.10",
  "libc",
  "serde",
  "serde_json",
@@ -2792,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "codex-app-server-client"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "codex-api",
  "codex-app-server",
@@ -2805,6 +2808,7 @@ dependencies = [
  "codex-core",
  "codex-core-plugins",
  "codex-exec-server",
+ "codex-features",
  "codex-feedback",
  "codex-git-utils",
  "codex-http-client",
@@ -2825,8 +2829,8 @@ dependencies = [
 
 [[package]]
 name = "codex-app-server-daemon"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2856,10 +2860,11 @@ dependencies = [
 
 [[package]]
 name = "codex-app-server-protocol"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "chrono",
  "codex-app-server-protocol-noop-macros",
  "codex-experimental-api-macros",
  "codex-extension-items",
@@ -2871,27 +2876,29 @@ dependencies = [
  "codex-utils-absolute-path",
  "codex-utils-path-uri",
  "codex-utils-redacted-string",
+ "codex-utils-string",
  "inventory",
- "rmcp 3.6.0",
+ "rmcp 3.14.0",
  "serde",
  "serde_json",
  "serde_with",
  "strum_macros 0.28.0",
  "thiserror 2.0.20",
  "tracing",
+ "url",
  "uuid",
  "zstd 0.13.3",
 ]
 
 [[package]]
 name = "codex-app-server-protocol-noop-macros"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [[package]]
 name = "codex-app-server-remote-client"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-app-server-protocol",
  "codex-uds",
@@ -2910,8 +2917,8 @@ dependencies = [
 
 [[package]]
 name = "codex-app-server-transport"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2954,8 +2961,8 @@ dependencies = [
 
 [[package]]
 name = "codex-apply-patch"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-exec-server",
@@ -2971,8 +2978,8 @@ dependencies = [
 
 [[package]]
 name = "codex-arg0"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-apply-patch",
@@ -2994,8 +3001,8 @@ dependencies = [
 
 [[package]]
 name = "codex-async-utils"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "rand 0.9.2",
  "tokio",
@@ -3004,8 +3011,8 @@ dependencies = [
 
 [[package]]
 name = "codex-attachment-store"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "serde",
  "tracing",
@@ -3013,8 +3020,8 @@ dependencies = [
 
 [[package]]
 name = "codex-aws-auth"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -3033,8 +3040,8 @@ dependencies = [
 
 [[package]]
 name = "codex-backend-client"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-api",
@@ -3057,8 +3064,8 @@ dependencies = [
 
 [[package]]
 name = "codex-backend-openapi-models"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "serde",
  "serde_json",
@@ -3067,8 +3074,8 @@ dependencies = [
 
 [[package]]
 name = "codex-build-info"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-install-context",
  "semver",
@@ -3078,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "codex-chatgpt"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "codex-connectors",
@@ -3094,8 +3101,8 @@ dependencies = [
 
 [[package]]
 name = "codex-client"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-http-client",
  "eventsource-stream",
@@ -3109,8 +3116,8 @@ dependencies = [
 
 [[package]]
 name = "codex-cloud-client"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "async-stream",
  "bytes",
@@ -3136,8 +3143,8 @@ dependencies = [
 
 [[package]]
 name = "codex-cloud-config"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3163,7 +3170,7 @@ dependencies = [
 
 [[package]]
 name = "codex-code-mode"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "codex-code-mode-protocol",
  "codex-http-client",
@@ -3186,8 +3193,8 @@ dependencies = [
 
 [[package]]
 name = "codex-code-mode-protocol"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "glob",
@@ -3204,13 +3211,13 @@ dependencies = [
 
 [[package]]
 name = "codex-collaboration-mode-templates"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [[package]]
 name = "codex-config"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3260,8 +3267,8 @@ dependencies = [
 
 [[package]]
 name = "codex-connectors"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-config",
@@ -3282,8 +3289,8 @@ dependencies = [
 
 [[package]]
 name = "codex-connectors-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-connectors",
  "codex-core-plugins",
@@ -3297,8 +3304,8 @@ dependencies = [
 
 [[package]]
 name = "codex-context-fragments"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "codex-utils-string",
@@ -3307,7 +3314,7 @@ dependencies = [
 
 [[package]]
 name = "codex-core"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -3363,6 +3370,7 @@ dependencies = [
  "codex-rollout-trace",
  "codex-runtime-agent-instance",
  "codex-sandboxing",
+ "codex-secrets",
  "codex-shell-command",
  "codex-skills",
  "codex-skills-extension",
@@ -3409,7 +3417,7 @@ dependencies = [
  "os_info",
  "rand 0.9.2",
  "regex-lite",
- "rmcp 3.6.0",
+ "rmcp 3.14.0",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -3434,10 +3442,11 @@ dependencies = [
 
 [[package]]
 name = "codex-core-plugin-common"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-utils-absolute-path",
+ "codex-utils-path",
  "semver",
  "serde",
  "serde_json",
@@ -3446,12 +3455,11 @@ dependencies = [
 
 [[package]]
 name = "codex-core-plugins"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "chrono",
  "codex-analytics",
- "codex-api",
  "codex-app-server-protocol",
  "codex-config",
  "codex-connectors",
@@ -3467,6 +3475,7 @@ dependencies = [
  "codex-otel",
  "codex-plugin",
  "codex-plugin-archive-verification",
+ "codex-plugin-materialization",
  "codex-protocol",
  "codex-runtime-agent-instance",
  "codex-shell-command",
@@ -3500,31 +3509,31 @@ dependencies = [
 
 [[package]]
 name = "codex-diagnostics"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "codex-direct-tool-timing"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-utils-critical-path",
 ]
 
 [[package]]
 name = "codex-environment-id"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-utils-model-facing-id",
 ]
 
 [[package]]
 name = "codex-exec-server"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "arc-swap",
  "axum",
@@ -3550,6 +3559,7 @@ dependencies = [
  "codex-uds",
  "codex-utils-absolute-path",
  "codex-utils-home-dir",
+ "codex-utils-path",
  "codex-utils-path-uri",
  "codex-utils-process",
  "codex-utils-pty",
@@ -3563,6 +3573,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
+ "lru",
  "notify 8.2.0",
  "opentelemetry",
  "prost 0.14.4",
@@ -3583,8 +3594,8 @@ dependencies = [
 
 [[package]]
 name = "codex-exec-server-protocol"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "codex-file-system",
@@ -3601,8 +3612,8 @@ dependencies = [
 
 [[package]]
 name = "codex-execpolicy"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "clap",
@@ -3620,8 +3631,8 @@ dependencies = [
 
 [[package]]
 name = "codex-execpolicy-rules"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "caseless",
  "codex-utils-absolute-path",
@@ -3634,8 +3645,8 @@ dependencies = [
 
 [[package]]
 name = "codex-experimental-api-macros"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3644,8 +3655,8 @@ dependencies = [
 
 [[package]]
 name = "codex-extension-api"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-api",
  "codex-config",
@@ -3667,8 +3678,8 @@ dependencies = [
 
 [[package]]
 name = "codex-extension-items"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-utils-absolute-path",
  "codex-utils-path-uri",
@@ -3681,8 +3692,8 @@ dependencies = [
 
 [[package]]
 name = "codex-external-agent-migration"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "chrono",
  "codex-analytics",
@@ -3710,8 +3721,8 @@ dependencies = [
 
 [[package]]
 name = "codex-features"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-network-policy-types",
  "codex-protocol",
@@ -3724,7 +3735,7 @@ dependencies = [
 
 [[package]]
 name = "codex-feedback"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3749,8 +3760,8 @@ dependencies = [
 
 [[package]]
 name = "codex-file-search"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "clap",
@@ -3765,8 +3776,8 @@ dependencies = [
 
 [[package]]
 name = "codex-file-system"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "bytes",
  "codex-protocol",
@@ -3780,8 +3791,8 @@ dependencies = [
 
 [[package]]
 name = "codex-file-watcher"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "notify 8.2.0",
  "tokio",
@@ -3790,8 +3801,8 @@ dependencies = [
 
 [[package]]
 name = "codex-git-attribution"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-backend-client",
  "codex-extension-api",
@@ -3807,7 +3818,7 @@ dependencies = [
 
 [[package]]
 name = "codex-git-utils"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3833,8 +3844,8 @@ dependencies = [
 
 [[package]]
 name = "codex-goal-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-analytics",
  "codex-core",
@@ -3854,8 +3865,8 @@ dependencies = [
 
 [[package]]
 name = "codex-guardian-context"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-context-fragments",
  "codex-history",
@@ -3868,8 +3879,8 @@ dependencies = [
 
 [[package]]
 name = "codex-guardian-reviewer"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-analytics",
@@ -3891,7 +3902,7 @@ dependencies = [
  "codex-utils-path-uri",
  "codex-utils-string",
  "rand 0.9.2",
- "rmcp 3.6.0",
+ "rmcp 3.14.0",
  "serde",
  "serde_json",
  "tokio",
@@ -3901,8 +3912,8 @@ dependencies = [
 
 [[package]]
 name = "codex-guardian-v2"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-agent-identity",
@@ -3923,6 +3934,7 @@ dependencies = [
  "codex-protocol",
  "codex-runtime-agent-instance",
  "codex-thread-context-ids",
+ "codex-utils-string",
  "codex-websocket-client",
  "dirs 6.0.0",
  "http",
@@ -3935,8 +3947,8 @@ dependencies = [
 
 [[package]]
 name = "codex-guardian-v3"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-analytics",
@@ -3970,8 +3982,8 @@ dependencies = [
 
 [[package]]
 name = "codex-history"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "codex-thread-context-ids",
@@ -3984,8 +3996,8 @@ dependencies = [
 
 [[package]]
 name = "codex-history-notes-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-analytics",
  "codex-client",
@@ -4005,8 +4017,8 @@ dependencies = [
 
 [[package]]
 name = "codex-home"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-extension-api",
  "codex-utils-absolute-path",
@@ -4016,7 +4028,7 @@ dependencies = [
 
 [[package]]
 name = "codex-hooks"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4044,8 +4056,8 @@ dependencies = [
 
 [[package]]
 name = "codex-http-client"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "bytes",
  "codex-utils-rustls-provider",
@@ -4080,8 +4092,8 @@ dependencies = [
 
 [[package]]
 name = "codex-http-headers-helper"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-utils-process",
@@ -4094,8 +4106,8 @@ dependencies = [
 
 [[package]]
 name = "codex-image-generation-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "codex-api",
@@ -4122,8 +4134,8 @@ dependencies = [
 
 [[package]]
 name = "codex-install-context"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-utils-absolute-path",
  "codex-utils-home-dir",
@@ -4134,8 +4146,8 @@ dependencies = [
 
 [[package]]
 name = "codex-keyring-store"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "keyring",
  "secret-service",
@@ -4145,8 +4157,8 @@ dependencies = [
 
 [[package]]
 name = "codex-linux-sandbox"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "async-lock",
  "clap",
@@ -4161,7 +4173,6 @@ dependencies = [
  "hickory-proto 0.26.3",
  "ignore",
  "indexmap 2.14.2",
- "landlock",
  "libc",
  "rand 0.9.2",
  "rustix 1.1.5",
@@ -4176,7 +4187,7 @@ dependencies = [
 
 [[package]]
 name = "codex-login"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4215,7 +4226,7 @@ dependencies = [
 
 [[package]]
 name = "codex-mcp"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -4240,11 +4251,12 @@ dependencies = [
  "codex-utils-path-uri",
  "codex-utils-plugins",
  "codex-utils-process",
+ "codex-utils-redacted-string",
  "futures",
  "http",
  "lru",
  "regex-lite",
- "rmcp 3.6.0",
+ "rmcp 3.14.0",
  "serde",
  "serde_json",
  "sha1 0.10.6",
@@ -4258,8 +4270,8 @@ dependencies = [
 
 [[package]]
 name = "codex-mcp-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-config",
@@ -4283,8 +4295,8 @@ dependencies = [
 
 [[package]]
 name = "codex-memories-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-core",
  "codex-extension-api",
@@ -4304,8 +4316,8 @@ dependencies = [
 
 [[package]]
 name = "codex-memories-read"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "codex-shell-command",
@@ -4314,8 +4326,8 @@ dependencies = [
 
 [[package]]
 name = "codex-memories-write"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4347,8 +4359,8 @@ dependencies = [
 
 [[package]]
 name = "codex-message-board"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "caseless",
@@ -4368,8 +4380,8 @@ dependencies = [
 
 [[package]]
 name = "codex-message-board-mcp"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "axum",
@@ -4385,7 +4397,7 @@ dependencies = [
  "codex-utils-absolute-path",
  "codex-utils-output-truncation",
  "futures",
- "rmcp 3.6.0",
+ "rmcp 3.14.0",
  "serde",
  "serde_json",
  "sqlx",
@@ -4397,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "codex-model-provider"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4428,8 +4440,8 @@ dependencies = [
 
 [[package]]
 name = "codex-model-provider-info"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-client",
  "codex-http-client",
@@ -4442,8 +4454,8 @@ dependencies = [
 
 [[package]]
 name = "codex-models-manager"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "chrono",
  "codex-http-client",
@@ -4461,8 +4473,8 @@ dependencies = [
 
 [[package]]
 name = "codex-multi-env-copy-file"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-extension-api",
  "codex-tools",
@@ -4474,8 +4486,8 @@ dependencies = [
 
 [[package]]
 name = "codex-mxc-sandbox"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-network-proxy",
@@ -4493,8 +4505,8 @@ dependencies = [
 
 [[package]]
 name = "codex-network-policy-types"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "schemars 0.8.22",
  "serde",
@@ -4502,8 +4514,8 @@ dependencies = [
 
 [[package]]
 name = "codex-network-proxy"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "aws-credential-types",
@@ -4543,6 +4555,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.20",
  "time",
  "tokio",
@@ -4554,8 +4567,8 @@ dependencies = [
 
 [[package]]
 name = "codex-otel"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -4592,8 +4605,8 @@ dependencies = [
 
 [[package]]
 name = "codex-plugin"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-config",
  "codex-core-plugin-common",
@@ -4607,8 +4620,8 @@ dependencies = [
 
 [[package]]
 name = "codex-plugin-archive-verification"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -4624,17 +4637,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "codex-plugin-materialization"
+version = "0.179.0"
+dependencies = [
+ "chrono",
+ "codex-api",
+ "codex-app-server-protocol",
+ "codex-config",
+ "codex-core-plugin-common",
+ "codex-features",
+ "codex-http-client",
+ "codex-login",
+ "codex-model-provider",
+ "codex-plugin",
+ "codex-plugin-archive-verification",
+ "codex-runtime-agent-instance",
+ "codex-utils-absolute-path",
+ "codex-utils-path-uri",
+ "codex-utils-plugins",
+ "flate2",
+ "futures",
+ "http",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "codex-process-hardening"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "codex-prompts"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-collaboration-mode-templates",
@@ -4652,7 +4699,7 @@ dependencies = [
 
 [[package]]
 name = "codex-protocol"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "chardetng",
  "chrono",
@@ -4676,7 +4723,6 @@ dependencies = [
  "icu_decimal",
  "icu_locale_core",
  "icu_provider",
- "landlock",
  "libc",
  "quick-xml 0.41.0",
  "schemars 0.8.22",
@@ -4697,8 +4743,8 @@ dependencies = [
 
 [[package]]
 name = "codex-queue-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-core",
  "codex-extension-api",
@@ -4714,8 +4760,8 @@ dependencies = [
 
 [[package]]
 name = "codex-response-debug-context"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "codex-api",
@@ -4726,7 +4772,7 @@ dependencies = [
 
 [[package]]
 name = "codex-rmcp-client"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4751,7 +4797,7 @@ dependencies = [
  "libc",
  "memchr",
  "oauth2",
- "rmcp 3.6.0",
+ "rmcp 3.14.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4772,7 +4818,7 @@ dependencies = [
 
 [[package]]
 name = "codex-rollout"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4804,8 +4850,8 @@ dependencies = [
 
 [[package]]
 name = "codex-rollout-trace"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-code-mode",
@@ -4822,8 +4868,8 @@ dependencies = [
 
 [[package]]
 name = "codex-runtime-agent-instance"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "codex-agent-identity",
@@ -4847,8 +4893,8 @@ dependencies = [
 
 [[package]]
 name = "codex-sandboxing"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "codex-mxc-sandbox",
@@ -4856,6 +4902,7 @@ dependencies = [
  "codex-otel",
  "codex-protocol",
  "codex-shell-command",
+ "codex-statsig",
  "codex-uds",
  "codex-utils-absolute-path",
  "codex-utils-home-dir",
@@ -4864,7 +4911,10 @@ dependencies = [
  "codex-windows-sandbox",
  "dunce",
  "libc",
+ "lru",
+ "once_cell",
  "regex-lite",
+ "rustix 1.1.5",
  "serde_json",
  "tokio",
  "tracing",
@@ -4873,8 +4923,8 @@ dependencies = [
 
 [[package]]
 name = "codex-secrets"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "age",
  "anyhow",
@@ -4892,7 +4942,7 @@ dependencies = [
 
 [[package]]
 name = "codex-shell-command"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "base64 0.22.1",
  "codex-protocol",
@@ -4913,8 +4963,8 @@ dependencies = [
 
 [[package]]
 name = "codex-skills"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "codex-shell-command",
@@ -4930,8 +4980,8 @@ dependencies = [
 
 [[package]]
 name = "codex-skills-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "blake3",
  "codex-analytics",
@@ -4959,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "codex-state"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4987,8 +5037,8 @@ dependencies = [
 
 [[package]]
 name = "codex-statsig"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5009,8 +5059,8 @@ dependencies = [
 
 [[package]]
 name = "codex-terminal-detection"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "supports-color 3.0.2",
  "tracing",
@@ -5018,8 +5068,8 @@ dependencies = [
 
 [[package]]
 name = "codex-thread-context-ids"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "uuid",
@@ -5027,7 +5077,7 @@ dependencies = [
 
 [[package]]
 name = "codex-thread-store"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "caseless",
  "chrono",
@@ -5056,16 +5106,16 @@ dependencies = [
 
 [[package]]
 name = "codex-tool-call-id"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "codex-tools"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "bitflags 2.13.2",
  "codex-attachment-store",
@@ -5078,7 +5128,7 @@ dependencies = [
  "codex-utils-path-uri",
  "codex-utils-string",
  "jsonptr 0.7.1",
- "rmcp 3.6.0",
+ "rmcp 3.14.0",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -5088,16 +5138,16 @@ dependencies = [
 
 [[package]]
 name = "codex-turn-milestones"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
 ]
 
 [[package]]
 name = "codex-uds"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "async-io",
  "libc",
@@ -5109,19 +5159,22 @@ dependencies = [
 
 [[package]]
 name = "codex-user-input"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
+ "codex-file-system",
  "codex-protocol",
  "codex-utils-image",
+ "codex-utils-path-uri",
  "derive_more 2.1.1",
+ "futures",
  "serde",
 ]
 
 [[package]]
 name = "codex-user-verification"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -5140,8 +5193,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-absolute-path"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "dirs 6.0.0",
  "dunce",
@@ -5152,8 +5205,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-audio"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "codex-protocol",
@@ -5167,8 +5220,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-cache"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "lru",
  "sha1 0.10.6",
@@ -5177,8 +5230,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-cached-str"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "schemars 0.8.22",
  "serde",
@@ -5188,8 +5241,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-cli"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "clap",
  "codex-protocol",
@@ -5200,13 +5253,13 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-critical-path"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [[package]]
 name = "codex-utils-git-discovery"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-git-utils",
  "codex-utils-absolute-path",
@@ -5217,13 +5270,13 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-head-tail-buffer"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [[package]]
 name = "codex-utils-home-dir"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-utils-absolute-path",
  "dirs 6.0.0",
@@ -5231,7 +5284,7 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-image"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -5246,8 +5299,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-json-to-toml"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "serde_json",
  "toml 0.9.11+spec-1.1.0",
@@ -5255,8 +5308,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-model-facing-id"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "blake3",
  "schemars 0.8.22",
@@ -5268,8 +5321,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-output-truncation"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-protocol",
  "codex-utils-string",
@@ -5278,19 +5331,20 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-path"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-utils-absolute-path",
  "dunce",
+ "libc",
  "tempfile",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "codex-utils-path-uri"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "codex-utils-absolute-path",
@@ -5304,8 +5358,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-plugins"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-exec-server-protocol",
  "codex-utils-absolute-path",
@@ -5314,12 +5368,12 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-process"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [[package]]
 name = "codex-utils-pty"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "filedescriptor",
@@ -5335,8 +5389,8 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-redacted-string"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "schemars 0.8.22",
  "serde",
@@ -5344,21 +5398,21 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-rustls-provider"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "rustls",
 ]
 
 [[package]]
 name = "codex-utils-stream-parser"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [[package]]
 name = "codex-utils-string"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "regex-lite",
  "serde",
@@ -5367,13 +5421,13 @@ dependencies = [
 
 [[package]]
 name = "codex-utils-template"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [[package]]
 name = "codex-web-search-extension"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-api",
  "codex-core",
@@ -5394,8 +5448,8 @@ dependencies = [
 
 [[package]]
 name = "codex-websocket-auth"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "anyhow",
  "clap",
@@ -5410,8 +5464,8 @@ dependencies = [
 
 [[package]]
 name = "codex-websocket-client"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "codex-http-client",
  "futures",
@@ -5425,7 +5479,7 @@ dependencies = [
 
 [[package]]
 name = "codex-windows-sandbox"
-version = "0.177.4"
+version = "0.179.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5452,8 +5506,8 @@ dependencies = [
 
 [[package]]
 name = "codex-workload-identity"
-version = "0.177.4"
-source = "git+https://github.com/openai/codex.git?rev=50c90d2e9294930c2a5ee77eb106498f1e2a096e#50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+version = "0.179.0"
+source = "git+https://github.com/openai/codex.git?rev=def35dcf1e9d26e96d542cbe87d9db15d088cb6b#def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 dependencies = [
  "base64 0.22.1",
  "codex-http-client",
@@ -7246,7 +7300,7 @@ dependencies = [
  "anstream 1.0.0",
  "anstyle",
  "env_filter",
- "jiff",
+ "jiff 0.2.37",
  "log",
 ]
 
@@ -8334,9 +8388,9 @@ dependencies = [
 
 [[package]]
 name = "gix"
-version = "0.89.0"
+version = "0.90.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2156d2e07fc3afa7632a82bf3cb0db91f995645a2852f642105c9ac9b52e1cb2"
+checksum = "b92b20c1560511a9014b16e29db2f3c6f0580d4fe289b70f41131277b065a3b0"
 dependencies = [
  "gix-actor",
  "gix-commitgraph",
@@ -8428,9 +8482,9 @@ dependencies = [
 
 [[package]]
 name = "gix-commitgraph"
-version = "0.41.0"
+version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfede9936d4b789867c09722576aea4ceb0e3aacf962eef035ebab0686b41a80"
+checksum = "60b53b700d2a506cf98075099df1fcc0558265cbb47fd86bc6d03c231e4bd72a"
 dependencies = [
  "bstr",
  "gix-chunk",
@@ -8483,14 +8537,14 @@ dependencies = [
  "bstr",
  "gix-error",
  "itoa",
- "jiff",
+ "jiff 0.2.37",
 ]
 
 [[package]]
 name = "gix-diff"
-version = "0.69.0"
+version = "0.70.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa640963fdcbc6b4718e48593c3917f5ae764b59fb5a96313cb5a757246d041d"
+checksum = "2c794988335792f85c3ca79c385c950b3a921a71ba3df361cb1f9e5b6bd4a6e4"
 dependencies = [
  "bstr",
  "gix-error",
@@ -8649,9 +8703,9 @@ dependencies = [
 
 [[package]]
 name = "gix-odb"
-version = "0.86.0"
+version = "0.87.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca444f33f2140876ed6b5313c2b550b4af699008193c96f3bff5023afa9ef4ea"
+checksum = "941b5b99fed282a5b05b54ea486c36c76b558afe151e6804c3acdd5c8f3c3459"
 dependencies = [
  "arc-swap",
  "crc32fast",
@@ -8674,9 +8728,9 @@ dependencies = [
 
 [[package]]
 name = "gix-pack"
-version = "0.76.0"
+version = "0.77.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc5024cc503cd29461a705ae90b9eae772fa8f0e6fafc1c48513877dc374de05"
+checksum = "e2ef461798b1e6cb652192c69dfc9658dfc1bab457ef812dd1ab85d75104cbef"
 dependencies = [
  "clru",
  "crc32fast",
@@ -8732,9 +8786,9 @@ dependencies = [
 
 [[package]]
 name = "gix-protocol"
-version = "0.67.0"
+version = "0.68.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "832b5dc46a3c0a6f6fa8f8e571c11074add4b545c6789799ae6d6c36ae1a294e"
+checksum = "83677ebae6a1a09dc07f2435b5ebe68470dc51afb74052135e98fd7c11f85ba9"
 dependencies = [
  "bstr",
  "gix-date",
@@ -8794,9 +8848,9 @@ dependencies = [
 
 [[package]]
 name = "gix-revision"
-version = "0.51.0"
+version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63210c1943b67fa700806c3c3486fc16a92b3ea871f5cf092340b8eec10a0ca1"
+checksum = "241465fc73530f41d0a1c18320c5e291365b7c2c2a3dfd07afe2a5d6265085c8"
 dependencies = [
  "bstr",
  "gix-commitgraph",
@@ -8810,9 +8864,9 @@ dependencies = [
 
 [[package]]
 name = "gix-revwalk"
-version = "0.37.0"
+version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "800479fbbf1e7f94f663e07943a91add5499343e7aac611a81e6a0460fd44af6"
+checksum = "8b46edeacd25d9d3131941ae6bc91002bf7ba10e130393b7e9bc23d528625447"
 dependencies = [
  "gix-commitgraph",
  "gix-date",
@@ -8869,9 +8923,9 @@ checksum = "c477c029518d3f235c26db21ff7cccc1fa13c0c31b05c005a55b7affd4ffbd81"
 
 [[package]]
 name = "gix-transport"
-version = "0.61.0"
+version = "0.62.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e43d6b0097ea9f2f266d5d6c43b8f615ed3da7c686ec8771cd17c1cb33cb0de"
+checksum = "cdcd9cdfd8745aa38f926a4a380c13d76b200d7338de57fc492982cd5a6652ba"
 dependencies = [
  "bstr",
  "gix-command",
@@ -8887,9 +8941,9 @@ dependencies = [
 
 [[package]]
 name = "gix-traverse"
-version = "0.63.0"
+version = "0.64.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a668a6e7f7688e5a43eaf161f1471ffc559de1a5fd8471e861c64d59d1699e1e"
+checksum = "00171e00e91508300d0361072c4eb110ec0f1322d8b95ed36887231702a38ebc"
 dependencies = [
  "bitflags 2.13.2",
  "gix-commitgraph",
@@ -8942,9 +8996,9 @@ dependencies = [
 
 [[package]]
 name = "gix-worktree-stream"
-version = "0.38.0"
+version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28d2789610e8179d4e0e8e51170a52a66483c103a8ad3c7db4d075b571856cb6"
+checksum = "3fe5d65793848ffb596f6c5596fd120b132038736525628227e2388ca454f64d"
 dependencies = [
  "gix-attributes",
  "gix-error",
@@ -8962,9 +9016,9 @@ dependencies = [
 
 [[package]]
 name = "gix-zlib"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c2edb206bf06f3c801f4f6789c696396171558ab9b4c7f1fe3ba4d39b00b0f4"
+checksum = "7c5b29808570149d86f417184605111ede9dda5aa06015e9ea6da07f0c3ca41e"
 dependencies = [
  "gix-error",
  "zlib-rs",
@@ -10887,14 +10941,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab1baf72f08796de0260609515130699b890ac25f30e610ad894bc5856cafdb"
 dependencies = [
  "defmt 1.1.1",
- "jiff-core",
- "jiff-static",
+ "jiff-core 0.1.1",
+ "jiff-static 0.2.37",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
 ]
 
 [[package]]
@@ -10908,15 +10976,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "378268a1116ad67ae6228701118ac9f491d78fda38a40a1f1a9e1348de6f7212"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core 1.1.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
 ]
 
 [[package]]
@@ -11232,17 +11321,6 @@ dependencies = [
  "euclid",
  "polycool",
  "smallvec",
-]
-
-[[package]]
-name = "landlock"
-version = "0.4.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cca98e95f35b29d469dade6724c6f96cec9236640f745a0e99b0334ec320ab1"
-dependencies = [
- "enumflags2",
- "libc",
- "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -12214,7 +12292,7 @@ checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
- "cfg_aliases 0.2.1",
+ "cfg_aliases 0.2.2",
  "libc",
  "memoffset 0.9.1",
 ]
@@ -12227,7 +12305,19 @@ checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
- "cfg_aliases 0.2.1",
+ "cfg_aliases 0.2.2",
+ "libc",
+]
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases 0.2.2",
  "libc",
 ]
 
@@ -14466,16 +14556,15 @@ dependencies = [
 
 [[package]]
 name = "process-wrap"
-version = "10.0.1"
+version = "11.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f21b97672d2dc848e7b25701ab4535618b92f4861c13cc3f7f7bed52ad3c8da"
+checksum = "4a09c5e166b18572c1a5a18ba88b6626bb6c869fb63f1f20da7246b173e9e140"
 dependencies = [
  "futures",
  "indexmap 2.14.2",
- "nix 0.31.3",
+ "nix 0.32.0",
  "tokio",
- "tracing",
- "windows 0.62.2",
+ "windows 0.101.0",
 ]
 
 [[package]]
@@ -14939,7 +15028,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4051e23e9185c255a7e33ef59cdbca87a22d359052eecd22fc6b901fb37d9d11"
 dependencies = [
  "bytes",
- "cfg_aliases 0.2.1",
+ "cfg_aliases 0.2.2",
  "pin-project-lite",
  "quinn-proto",
  "quinn-udp",
@@ -14980,7 +15069,7 @@ version = "0.5.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35a133f956daabe89a61a685c2649f13d82d5aa4bd5d12d1277e1072a21c0694"
 dependencies = [
- "cfg_aliases 0.2.1",
+ "cfg_aliases 0.2.2",
  "libc",
  "once_cell",
  "socket2",
@@ -15964,29 +16053,32 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.6.0"
-source = "git+https://github.com/modelcontextprotocol/rust-sdk?rev=b11a40d889e022087d7f2b8cd23aa28e19ceaf5b#b11a40d889e022087d7f2b8cd23aa28e19ceaf5b"
+version = "3.14.0"
+source = "git+https://github.com/modelcontextprotocol/rust-sdk?rev=3a03a8418e431cea9329c0956e4f680c99e6047b#3a03a8418e431cea9329c0956e4f680c99e6047b"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bytes",
- "chrono",
  "futures",
  "http",
  "http-body",
  "http-body-util",
  "indexmap 2.14.2",
+ "jiff 1.1.1",
  "libc",
  "oauth2",
  "pastey 0.2.3",
+ "percent-encoding",
  "pin-project-lite",
  "process-wrap",
  "rand 0.10.2",
  "reqwest 0.13.2",
- "rmcp-macros 3.6.0",
+ "rmcp-macros 3.14.0",
  "schemars 1.2.1",
  "serde",
  "serde_json",
+ "serde_path_to_error",
+ "sha2 0.11.0",
  "sse-stream",
  "thiserror 2.0.20",
  "tokio",
@@ -15994,6 +16086,8 @@ dependencies = [
  "tokio-util",
  "tower-service",
  "tracing",
+ "unicode-general-category",
+ "unicode-normalization",
  "url",
  "uuid",
 ]
@@ -16013,8 +16107,8 @@ dependencies = [
 
 [[package]]
 name = "rmcp-macros"
-version = "3.6.0"
-source = "git+https://github.com/modelcontextprotocol/rust-sdk?rev=b11a40d889e022087d7f2b8cd23aa28e19ceaf5b#b11a40d889e022087d7f2b8cd23aa28e19ceaf5b"
+version = "3.14.0"
+source = "git+https://github.com/modelcontextprotocol/rust-sdk?rev=3a03a8418e431cea9329c0956e4f680c99e6047b#3a03a8418e431cea9329c0956e4f680c99e6047b"
 dependencies = [
  "darling 0.24.1",
  "proc-macro2",
@@ -16940,7 +17034,7 @@ version = "0.46.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d92d893ba7469d361a6958522fa440e4e2bc8bf4c5803cd1bf40b9af63f8f9a8"
 dependencies = [
- "cfg_aliases 0.2.1",
+ "cfg_aliases 0.2.2",
  "sentry-core",
 ]
 
@@ -17178,7 +17272,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.37",
  "schemars 0.9.0",
  "schemars 1.2.1",
  "serde_core",
@@ -21269,6 +21363,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa86febe1d5f623619e56067e9c6f84c368cf94f9f36df738875a0dc5affd752"
+dependencies = [
+ "windows-collections 0.101.0",
+ "windows-core 0.101.0",
+ "windows-future 0.101.0",
+ "windows-numerics 0.101.0",
+ "windows-reference",
+ "windows-time",
+]
+
+[[package]]
 name = "windows-collections"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -21284,6 +21392,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
 dependencies = [
  "windows-core 0.62.2",
+]
+
+[[package]]
+name = "windows-collections"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c988c3f56b2a0cf740d2837950f25c43539ea6c004a5244085ce6749e1c61f29"
+dependencies = [
+ "windows-core 0.101.0",
 ]
 
 [[package]]
@@ -21335,6 +21452,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-core"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27abecb0bac0f1602c4e0d0c885aca58e9a2a25d852135b96e4d0f9daf989aac"
+dependencies = [
+ "windows-implement 0.101.0",
+ "windows-interface 0.101.0",
+ "windows-link 0.101.0",
+ "windows-result 0.101.0",
+ "windows-strings 0.101.0",
+]
+
+[[package]]
 name = "windows-future"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -21357,6 +21487,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-future"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c1de418ec955682054a08c9a2925719c76af9408397fd89fc7c2418bd3b2551"
+dependencies = [
+ "windows-core 0.101.0",
+ "windows-link 0.101.0",
+ "windows-threading 0.101.0",
+]
+
+[[package]]
 name = "windows-implement"
 version = "0.58.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -21372,6 +21513,17 @@ name = "windows-implement"
 version = "0.60.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "windows-implement"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33a7f9008fbe08b219a4d9b2db1ceff71b9ed7f0e02472a3bf2046a2b258f933"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -21401,12 +21553,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-interface"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67d1b654cf5aa8120c8c796fe6c88f0e0407512c341e83ea7bb65b933b596474"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "windows-link"
 version = "0.1.3"
 
 [[package]]
 name = "windows-link"
 version = "0.2.1"
+
+[[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
 name = "windows-numerics"
@@ -21426,6 +21595,25 @@ checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core 0.62.2",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-numerics"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d54e417b9761be91da0ab663a5e393e9e54820e55fa9a1d902b978bda3a71ba"
+dependencies = [
+ "windows-core 0.101.0",
+]
+
+[[package]]
+name = "windows-reference"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0a017bb8eab108f37103deaa4eaad24ce324c30c6f72628a59250be24c87466"
+dependencies = [
+ "windows-core 0.101.0",
+ "windows-time",
 ]
 
 [[package]]
@@ -21478,6 +21666,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-result"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7"
+dependencies = [
+ "windows-link 0.101.0",
+]
+
+[[package]]
 name = "windows-strings"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -21503,6 +21700,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-strings"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3301e29c2a308301e0e84fe4242684b1310864f3e15aba65b4ae41f1a44f7f95"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -21636,6 +21842,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e1e41d72a0564ebe2cbb9487ed918acfc71d541683b84816a424dc3c7939592"
+dependencies = [
+ "windows-link 0.101.0",
+]
+
+[[package]]
+name = "windows-time"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "186ef23b1710095987bf5281bd19e3669934d4353946f24cbdcfd0ed4f2deff6"
+dependencies = [
+ "windows-core 0.101.0",
 ]
 
 [[package]]

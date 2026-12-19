@@ -12,7 +12,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 mod manifest_cache;
-pub(crate) use manifest_cache::ManifestCache;
+pub use manifest_cache::ManifestCache;
 const MAX_DEFAULT_PROMPT_COUNT: usize = 3;
 const MAX_DEFAULT_PROMPT_LEN: usize = 512;
 
@@ -32,12 +32,12 @@ pub type PluginManifestPaths = codex_plugin::manifest::PluginManifestPaths<Absol
 pub type UriPluginManifest = codex_plugin::manifest::PluginManifest<PathUri>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PluginManifestFormat {
+pub enum PluginManifestFormat {
     Legacy,
     AgentPlugin,
 }
 
-pub(crate) struct LoadedPluginManifest {
+pub struct LoadedPluginManifest {
     pub manifest: PluginManifest,
     pub format: PluginManifestFormat,
 }
@@ -164,7 +164,7 @@ pub fn is_agent_plugin_manifest(plugin_root: &Path) -> bool {
         .is_some_and(|loaded| loaded.format == PluginManifestFormat::AgentPlugin)
 }
 
-pub(crate) fn load_plugin_manifest_with_format(plugin_root: &Path) -> Option<LoadedPluginManifest> {
+pub fn load_plugin_manifest_with_format(plugin_root: &Path) -> Option<LoadedPluginManifest> {
     // TODO: accept an owner-provided cache when these standalone loaders join a repeated workflow.
     ManifestCache::disabled().load(plugin_root)
 }
@@ -188,7 +188,7 @@ pub(crate) fn load_plugin_command_paths(plugin_root: &Path) -> io::Result<Option
 }
 
 // TODO: share an owner-provided cache if inline fallback manifests are parsed repeatedly.
-pub(crate) fn parse_plugin_manifest(
+pub fn parse_plugin_manifest(
     plugin_root: &Path,
     manifest_path: &Path,
     contents: &str,

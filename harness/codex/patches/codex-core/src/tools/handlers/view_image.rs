@@ -124,12 +124,12 @@ impl ViewImageHandler {
         let ToolInvocation {
             environments,
             session,
-            turn,
             step_context,
             payload,
             call_id,
             ..
         } = invocation;
+        let turn = step_context.turn.clone();
 
         let arguments = match payload {
             ToolPayload::Function { arguments } => arguments,

@@ -36,10 +36,12 @@ pub use thread_history::turn_sources::TurnChange;
 
 
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::GitInfo;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::realtime::RealtimeItem;
 use codex_rollout::ResponseItemEnvelope;
+use codex_rollout::RolloutGitInfo;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutRecorder;
 use codex_rollout::StateDbHandle;
@@ -107,6 +109,7 @@ use crate::StoredThreadSection;
 use crate::StoredThreadSectionsPage;
 use crate::ThreadAttachmentOwnerPage;
 use crate::ThreadAttachmentPage;
+use crate::ThreadHistoryHead;
 use crate::ThreadMetadataPatch;
 use crate::ThreadOccurrenceSearchPage;
 use crate::ThreadPage;
@@ -154,7 +157,8 @@ pub struct LocalThreadStore {
     /// Queue local history writers before they take a pool connection so readers
     /// can use the other connections while SQLite's single writer is busy.
     thread_history_writer: Arc<Semaphore>,
-    turn_changes: Arc<std::sync::OnceLock<Box<thread_history::turn_sources::Subscriber>>>,
+    pub(crate) turn_changes:
+        Arc<std::sync::OnceLock<Box<thread_history::turn_sources::Subscriber>>>,
     thread_data_cleanup: Option<Arc<ThreadDataCleanup>>,
     realtime_frames_local_enabled: Arc<AtomicBool>,
 }
@@ -588,7 +592,23 @@ impl ThreadStore for LocalThreadStore {
     }
 
     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
-        Box::pin(async move { live_writer::create_thread(self, params).await })
+        Box::pin(live_writer::create_thread(
+            self,
+            params,
+            RolloutGitInfo::CollectOnWrite,
+        ))
+    }
+
+    fn create_thread_with_git_info(
+        &self,
+        params: CreateThreadParams,
+        git_info: Option<GitInfo>,
+    ) -> ThreadStoreFuture<'_, ()> {
+        Box::pin(live_writer::create_thread(
+            self,
+            params,
+            RolloutGitInfo::Captured(git_info),
+        ))
     }
 
     fn stage_pending_thread_metadata(
@@ -882,6 +902,10 @@ impl ThreadStore for LocalThreadStore {
 
     fn supports_paginated_history_lists(&self) -> bool {
         self.state_db.is_some()
+    }
+
+    fn read_history_head(&self, thread_id: ThreadId) -> ThreadStoreFuture<'_, ThreadHistoryHead> {
+        Box::pin(thread_history::read_history_head(self, thread_id))
     }
 
     fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreFuture<'_, TurnPage> {

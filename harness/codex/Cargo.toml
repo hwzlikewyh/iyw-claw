@@ -36,21 +36,21 @@ upstream-acp = ["upstream", "dep:sacp"]
 bundled-host = ["upstream-acp", "codex-windows-sandbox/bundled-host"]
 
 [dependencies]
-codex-app-server-client = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-app-server-client", optional = true }
-codex-app-server-protocol = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-app-server-protocol", optional = true }
-codex-apply-patch = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-apply-patch", optional = true }
-codex-arg0 = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-arg0", optional = true }
-codex-config = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-config", optional = true }
-codex-core = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-core", optional = true }
-codex-exec-server = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-exec-server", optional = true }
-codex-feedback = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-feedback", optional = true }
-codex-protocol = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-protocol", optional = true }
-codex-linux-sandbox = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-linux-sandbox", optional = true }
-codex-sandboxing = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-sandboxing", optional = true }
-codex-utils-absolute-path = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-utils-absolute-path", optional = true }
-codex-utils-path-uri = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-utils-path-uri", optional = true }
-codex-utils-pty = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-utils-pty", optional = true }
-codex-windows-sandbox = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-windows-sandbox", optional = true }
+codex-app-server-client = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-app-server-client", optional = true }
+codex-app-server-protocol = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-app-server-protocol", optional = true }
+codex-apply-patch = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-apply-patch", optional = true }
+codex-arg0 = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-arg0", optional = true }
+codex-config = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-config", optional = true }
+codex-core = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-core", optional = true }
+codex-exec-server = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-exec-server", optional = true }
+codex-feedback = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-feedback", optional = true }
+codex-protocol = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-protocol", optional = true }
+codex-linux-sandbox = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-linux-sandbox", optional = true }
+codex-sandboxing = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-sandboxing", optional = true }
+codex-utils-absolute-path = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-utils-absolute-path", optional = true }
+codex-utils-path-uri = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-utils-path-uri", optional = true }
+codex-utils-pty = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-utils-pty", optional = true }
+codex-windows-sandbox = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-windows-sandbox", optional = true }
 rama-error = { version = "=0.3.0-alpha.4", optional = true }
 rama-macros = { version = "=0.3.0-alpha.4", optional = true }
 rama-utils = { version = "=0.3.0-alpha.4", optional = true }
@@ -89,6 +89,7 @@ codex-shell-command = { path = "patches/codex-shell-command" }
 codex-windows-sandbox = { path = "patches/codex-windows-sandbox" }
 codex-git-utils = { path = "patches/codex-git-utils" }
 codex-core-plugins = { path = "patches/codex-core-plugins" }
+codex-plugin-materialization = { path = "patches/codex-plugin-materialization" }
 codex-core = { path = "patches/codex-core" }
 codex-mcp = { path = "patches/codex-mcp" }
 codex-exec-server = { path = "patches/codex-exec-server" }

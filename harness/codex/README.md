@@ -33,11 +33,17 @@ The lock records both the annotated tag object and its peeled source commit.
 Cargo dependencies use the peeled commit; synchronization verifies both values
 so a rewritten release tag cannot silently change the compiled source.
 
-The current pin is `rust-v0.177.4`. It recognizes the managed
+The current pin is `rust-v0.179.0`. It recognizes the managed
 `features.context_management.experimental_mode` configuration that
 `rust-v0.152.1` rejected during session creation and recovery. The feature still
 requires an eligible upstream provider and account; parsing this configuration
 does not grant experimental context-management availability.
+
+The 0.179.0 release scopes HTTP connections to the current turn and account.
+The managed loopback endpoint still uses the host's direct client for model
+and image requests. Resumed sessions retain writer handoff and early cancellation.
+
+https://github.com/openai/codex/releases/tag/rust-v0.179.0
 
 The 0.177.4 upgrade retains the host's in-process transport and patches.
 Early cancellation matches the registered task ID before the first running
@@ -110,7 +116,7 @@ setup helper before application initialization. Official source:
 https://github.com/openai/codex/releases/tag/rust-v0.161.0
 
 Upgrade decisions and validation are recorded in
-[`docs/xinghe-upgrade-0.177.4.md`](../../docs/xinghe-upgrade-0.177.4.md).
+[`docs/xinghe-upgrade-0.179.0.md`](../../docs/xinghe-upgrade-0.179.0.md).
 
 Settings commands that change confirmed values wait for a matching
 `thread/settings/updated` notification;

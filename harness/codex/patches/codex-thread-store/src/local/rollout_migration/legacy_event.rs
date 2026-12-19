@@ -302,6 +302,7 @@ pub(super) fn completed_item(
             TurnItem::CommandExecution(CommandExecutionItem {
                 model_context: None,
                 sandbox_type: None,
+                executor_environment_id: None,
                 id: event.call_id.clone(),
                 description: None,
                 plugin_id: event.plugin_id.clone(),
