@@ -337,7 +337,7 @@ pub(crate) fn run_setup_refresh_inner(
     // implicit defaults. Partition after filtering so exclusions still apply.
     let mut requested: HashSet<_> = request
         .permissions
-        .readable_roots_for_cwd(request.command_cwd)
+        .readable_roots_for_cwd(request.command_cwd, request.env_map)
         .iter()
         .chain(requested_read_roots)
         .map(|root| canonical_path_key(root))
@@ -635,7 +635,7 @@ fn gather_full_read_roots_for_permissions(
     );
     roots.extend(
         permissions
-            .readable_roots_for_cwd(command_cwd)
+            .readable_roots_for_cwd(command_cwd, env_map)
             .into_iter()
             .filter(|root| root.parent().is_some() || !command_cwd.starts_with(root)),
     );
@@ -667,7 +667,7 @@ pub(crate) fn gather_read_roots(
                 .map(PathBuf::from),
         );
     }
-    roots.extend(permissions.readable_roots_for_cwd(command_cwd));
+    roots.extend(permissions.readable_roots_for_cwd(command_cwd, env_map));
     canonical_existing(&roots)
 }
 

@@ -7,8 +7,8 @@ edition = "2021"
 publish = false
 
 [dependencies]
-codex-app-server-client = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-app-server-client" }
-codex-app-server-protocol = { git = "https://github.com/openai/codex.git", rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e", package = "codex-app-server-protocol" }
+codex-app-server-client = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-app-server-client" }
+codex-app-server-protocol = { git = "https://github.com/openai/codex.git", rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", package = "codex-app-server-protocol" }
 serde_json = "1"
 
 # The Git dependency does not inherit codex-rs/Cargo.lock. These direct pins

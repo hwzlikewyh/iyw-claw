@@ -1,6 +1,6 @@
 [package]
 name = "codex-shell-command"
-version = "0.177.4"
+version = "0.179.0"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -12,11 +12,11 @@ version = "0.22.1"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.libc]
 version = "0.2.182"

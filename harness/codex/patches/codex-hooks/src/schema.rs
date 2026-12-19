@@ -285,6 +285,9 @@ pub(crate) struct PreToolUseCommandInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_type: Option<String>,
     pub transcript_path: NullableString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub workspace_roots: Option<Vec<String>>,
     pub cwd: String,
     #[schemars(schema_with = "pre_tool_use_hook_event_name_schema")]
     pub hook_event_name: String,
@@ -345,6 +348,9 @@ pub(crate) struct PostToolUseCommandInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_type: Option<String>,
     pub transcript_path: NullableString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub workspace_roots: Option<Vec<String>>,
     pub cwd: String,
     #[schemars(schema_with = "post_tool_use_hook_event_name_schema")]
     pub hook_event_name: String,
@@ -617,6 +623,9 @@ pub(crate) struct StopCommandInput {
     /// Codex extension: expose the active turn id to internal turn-scoped hooks.
     pub turn_id: String,
     pub transcript_path: NullableString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub workspace_roots: Option<Vec<String>>,
     pub cwd: String,
     #[schemars(schema_with = "stop_hook_event_name_schema")]
     pub hook_event_name: String,
@@ -636,6 +645,9 @@ pub(crate) struct SubagentStopCommandInput {
     pub turn_id: String,
     pub transcript_path: NullableString,
     pub agent_transcript_path: NullableString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub workspace_roots: Option<Vec<String>>,
     pub cwd: String,
     #[schemars(schema_with = "subagent_stop_hook_event_name_schema")]
     pub hook_event_name: String,

@@ -276,6 +276,7 @@ codex-shell-command = { path = "../harness/codex/patches/codex-shell-command" }
 codex-windows-sandbox = { path = "../harness/codex/patches/codex-windows-sandbox" }
 codex-git-utils = { path = "../harness/codex/patches/codex-git-utils" }
 codex-core-plugins = { path = "../harness/codex/patches/codex-core-plugins" }
+codex-plugin-materialization = { path = "../harness/codex/patches/codex-plugin-materialization" }
 codex-core = { path = "../harness/codex/patches/codex-core" }
 codex-mcp = { path = "../harness/codex/patches/codex-mcp" }
 codex-exec-server = { path = "../harness/codex/patches/codex-exec-server" }
