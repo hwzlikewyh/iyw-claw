@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::net::IpAddr;
+use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 use std::string::String;
 use std::sync::Arc;
@@ -11,18 +13,24 @@ use anyhow::anyhow;
 use anyhow::bail;
 use codex_config::McpEmaTokenEndpointAuthMethod;
 use codex_config::McpServerOAuthConfig;
+use codex_exec_server::ExecServerError;
 use codex_exec_server::HttpClient;
+use codex_http_client::NetworkPolicyDenied;
 use codex_otel::auth_storage::AuthStorageOriginator;
+use http::StatusCode;
 use rmcp::transport::AuthorizationManager;
 use rmcp::transport::AuthorizationSession;
+use rmcp::transport::auth::AuthError;
 use rmcp::transport::auth::AuthorizationMetadata;
 use rmcp::transport::auth::OAuthClientConfig;
 use rmcp::transport::auth::OAuthHttpClient;
 use rmcp::transport::auth::OAuthState;
+use rmcp::transport::auth::ProtectedResourceMetadataInvalidReason;
 use tiny_http::Response;
 use tiny_http::Server;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
+use url::Host;
 use url::Url;
 use urlencoding::decode;
 
@@ -46,6 +54,7 @@ use crate::oauth_client_registration::McpOAuthClientRegistration;
 use crate::oauth_client_registration::PreparedOAuthLogin;
 use crate::oauth_client_registration::start_authorization as start_client_registration;
 use crate::oauth_http_client::OAuthHttpClientAdapter;
+use crate::oauth_http_client::OAuthHttpClientAdapterError;
 use crate::save_oauth_tokens;
 use crate::utils::build_default_headers;
 use codex_config::types::AuthKeyringBackendKind;
@@ -282,6 +291,82 @@ pub async fn perform_oauth_login_return_url(
     Ok(OauthLoginHandle::new(authorization_url, completion))
 }
 
+// The CLI and auth-status logs print the entire error chain. Return a fresh
+// diagnostic for URL-bearing SDK errors so a signed URL cannot appear as a cause.
+pub(super) fn login_discovery_error(error: AuthError) -> anyhow::Error {
+    let source = match error {
+        AuthError::DiscoveryRequestFailed { source, .. } => source,
+        AuthError::ProtectedResourceMetadataInvalid { reason, .. } => {
+            // The reason itself can also contain a URL supplied by the server.
+            let message = match reason.as_ref() {
+                ProtectedResourceMetadataInvalidReason::MissingResource => "missing resource field",
+                ProtectedResourceMetadataInvalidReason::ResourceNotAUrl { .. } => {
+                    "invalid resource URL"
+                }
+                ProtectedResourceMetadataInvalidReason::ResourceHasFragment { .. } => {
+                    "resource URL contains a fragment"
+                }
+                ProtectedResourceMetadataInvalidReason::ResourceMismatch { .. } => {
+                    "resource mismatch"
+                }
+                _ => "invalid document",
+            };
+            return anyhow!("Invalid OAuth protected resource metadata: {message}");
+        }
+        AuthError::AuthorizationServersUnavailable { .. } => {
+            return anyhow!("No advertised OAuth authorization server published usable metadata");
+        }
+        AuthError::AuthorizationServerMismatch { .. } => {
+            return anyhow!("Authorization server issuer mismatch");
+        }
+        AuthError::AuthorizationServerMissingIssuer { .. } => {
+            return anyhow!("Authorization server response missing required issuer");
+        }
+        other => return other.into(),
+    };
+    if let Some(adapter_error) = source.downcast_ref::<OAuthHttpClientAdapterError>() {
+        // These adapter diagnostics contain only fixed text and numeric limits.
+        return anyhow!("OAuth metadata discovery failed: {adapter_error}");
+    }
+    let reason = match source.downcast_ref::<ExecServerError>() {
+        Some(
+            ExecServerError::RpcTimedOut { .. } | ExecServerError::WebSocketConnectTimeout { .. },
+        ) => "executor request timed out".to_string(),
+        Some(ExecServerError::ApplicationNetworkPolicy(denial)) => denial.to_string(),
+        // RouteAwareHttpClient flattens the policy denial into an HTTP error.
+        // Only restore its fixed diagnostic, never the arbitrary HTTP message.
+        Some(ExecServerError::HttpRequest(message))
+            if *message == format!("http/request failed: {}", NetworkPolicyDenied::Destination) =>
+        {
+            NetworkPolicyDenied::Destination.to_string()
+        }
+        Some(_) => "HTTP transport error".to_string(),
+        None => {
+            // rmcp's UnexpectedStatus type is private. Only expose a status
+            // reconstructed from the code, never the source's original text.
+            let detail = source.to_string();
+            if let Some(status) = detail
+                .strip_prefix("unexpected HTTP status ")
+                .and_then(|s| s.split_ascii_whitespace().next())
+                .and_then(|code| code.parse::<StatusCode>().ok())
+            {
+                format!("HTTP {status}")
+            } else if detail.starts_with("OAuth request exceeded ")
+                && detail.ends_with(" redirects")
+            {
+                "redirect limit exceeded".to_string()
+            } else if detail
+                .starts_with("OAuth discovery redirect to non-same-origin URL rejected:")
+            {
+                "cross-origin redirect rejected".to_string()
+            } else {
+                "HTTP transport error".to_string()
+            }
+        }
+    };
+    anyhow!("OAuth metadata discovery failed: {reason}")
+}
+
 fn spawn_callback_server(
     server: Arc<Server>,
     tx: oneshot::Sender<CallbackResult>,
@@ -460,33 +545,18 @@ pub(crate) struct OauthLoginFlow {
 }
 
 fn resolve_callback_port(callback_port: Option<u16>) -> Result<Option<u16>> {
-    if let Some(config_port) = callback_port {
-        if config_port == 0 {
-            bail!(
-                "invalid MCP OAuth callback port `{config_port}`: port must be between 1 and 65535"
-            );
-        }
-        return Ok(Some(config_port));
+    if callback_port == Some(0) {
+        bail!("invalid MCP OAuth callback port `0`: port must be between 1 and 65535");
     }
-
-    Ok(None)
+    Ok(callback_port)
 }
 
 fn local_redirect_uri(server: &Server) -> Result<String> {
-    match server.server_addr() {
-        tiny_http::ListenAddr::IP(std::net::SocketAddr::V4(addr)) => {
-            let ip = addr.ip();
-            let port = addr.port();
-            Ok(format!("http://{ip}:{port}/callback"))
-        }
-        tiny_http::ListenAddr::IP(std::net::SocketAddr::V6(addr)) => {
-            let ip = addr.ip();
-            let port = addr.port();
-            Ok(format!("http://[{ip}]:{port}/callback"))
-        }
-        #[cfg(not(target_os = "windows"))]
-        _ => Err(anyhow!("unable to determine callback address")),
-    }
+    let address = server
+        .server_addr()
+        .to_ip()
+        .context("unable to determine callback address")?;
+    Ok(format!("http://{address}/callback"))
 }
 
 fn resolve_redirect_uri(server: &Server, callback_url: Option<&str>) -> Result<String> {
@@ -502,8 +572,8 @@ fn resolve_redirect_uri(server: &Server, callback_url: Option<&str>) -> Result<S
     // servers to accept any request-time port for loopback IP redirects.
     // https://www.rfc-editor.org/rfc/rfc8252#section-7.3
     if parsed.scheme() == "http"
-        && parsed.host_str() == Some("127.0.0.1")
-        && parsed.port().is_none()
+        && loopback_ip(&parsed).is_some()
+        && explicit_callback_port(callback_url, &parsed).is_none()
     {
         let listener_port = server
             .server_addr()
@@ -525,18 +595,45 @@ fn callback_path_from_redirect_uri(redirect_uri: &str) -> Result<String> {
     Ok(parsed.path().to_string())
 }
 
-fn callback_bind_host(callback_url: Option<&str>) -> &'static str {
-    let Some(callback_url) = callback_url else {
-        return "127.0.0.1";
+fn explicit_callback_port(raw: &str, url: &Url) -> Option<u16> {
+    // Url normalizes away :80, which can be the port of a forwarding proxy.
+    url.port()
+        .or_else(|| raw.parse::<http::Uri>().ok()?.port_u16())
+}
+
+fn loopback_ip(url: &Url) -> Option<IpAddr> {
+    let ip = match url.host()? {
+        Host::Ipv4(ip) => IpAddr::V4(ip),
+        Host::Ipv6(ip) => IpAddr::V6(ip),
+        // Custom schemes can expose a numeric host as a domain.
+        Host::Domain(host) => host.parse().ok()?,
+    };
+    ip.is_loopback().then_some(ip)
+}
+
+fn callback_bind_ip(callback_url: Option<&str>, listener_port: Option<u16>) -> IpAddr {
+    let local = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let Some(raw) = callback_url else {
+        return local;
+    };
+    let Ok(url) = Url::parse(raw) else {
+        return local;
+    };
+    let Some(ip) = loopback_ip(&url) else {
+        return match url.host_str() {
+            Some("localhost") | None => local,
+            Some(_) => Ipv4Addr::UNSPECIFIED.into(),
+        };
     };
 
-    let Ok(parsed) = Url::parse(callback_url) else {
-        return "127.0.0.1";
-    };
-
-    match parsed.host_str() {
-        Some("localhost" | "127.0.0.1" | "::1") | None => "127.0.0.1",
-        Some(_) => "0.0.0.0",
+    // Codex serves plain HTTP. A different scheme or advertised port needs a
+    // forwarder, which can still reach the listener on IPv4 loopback.
+    if url.scheme() == "http"
+        && explicit_callback_port(raw, &url).is_none_or(|port| Some(port) == listener_port)
+    {
+        ip
+    } else {
+        local
     }
 }
 
@@ -652,10 +749,8 @@ impl OauthLoginFlow {
             callback_url
         };
 
-        let bind_ip = match enterprise_bind_ip {
-            Some(ip) => ip,
-            None => callback_bind_host(callback_url).parse()?,
-        };
+        let bind_ip =
+            enterprise_bind_ip.unwrap_or_else(|| callback_bind_ip(callback_url, callback_port));
         // Port zero asks the OS for a free ephemeral port; the resolved
         // redirect receives that port after the listener has been bound.
         let bind_addr = SocketAddr::new(bind_ip, callback_port.unwrap_or(0));
@@ -890,11 +985,23 @@ async fn resolve_authorization_manager(
         )
         .await;
     }
+    let (manager, metadata) = resolve_mcp_authorization_manager(server_url, http_client).await?;
+    validate_authorization_server_endpoints(&metadata)?;
+    Ok((manager, metadata))
+}
+
+pub(super) async fn resolve_mcp_authorization_manager(
+    server_url: &str,
+    http_client: Arc<dyn OAuthHttpClient>,
+) -> Result<(AuthorizationManager, AuthorizationMetadata)> {
     let mut auth_manager =
         AuthorizationManager::new_with_oauth_http_client(server_url, http_client).await?;
     auth_manager.set_allow_missing_issuer(true);
-    let metadata = auth_manager.resolve_metadata().await?.metadata;
-    validate_authorization_server_endpoints(&metadata)?;
+    let metadata = auth_manager
+        .resolve_metadata()
+        .await
+        .map_err(login_discovery_error)?
+        .metadata;
     Ok((auth_manager, metadata))
 }
 

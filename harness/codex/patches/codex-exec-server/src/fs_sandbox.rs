@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use codex_exec_server_protocol::JSONRPCErrorError;
 use codex_protocol::permissions::FileSystemPath;
@@ -16,6 +17,8 @@ use codex_utils_pty::Command;
 #[cfg(target_os = "macos")]
 use codex_utils_pty::DescriptorPolicy;
 use codex_utils_pty::SpawnFallback;
+use tokio::io::AsyncBufReadExt;
+use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
 use crate::ExecServerRuntimeOptions;
@@ -24,6 +27,7 @@ use crate::fs_helper::CODEX_FS_HELPER_ARG1;
 use crate::fs_helper::FsHelperPayload;
 use crate::fs_helper::FsHelperRequest;
 use crate::fs_helper::FsHelperResponse;
+use crate::fs_helper_pool::HelperPool;
 use crate::rpc::internal_error;
 use crate::rpc::invalid_request;
 
@@ -31,9 +35,10 @@ use crate::rpc::invalid_request;
 #[path = "fs_sandbox_windows.rs"]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::{drain_helper_stderr, read_helper_response, reap_helper_after_response};
+pub(crate) use windows::reap_helper_after_response;
 
 const FS_HELPER_ENV_ALLOWLIST: &[&str] = &["PATH", "TMPDIR", "TMP", "TEMP"];
+const MAX_FS_HELPER_STDERR_BYTES: u64 = 4096;
 #[cfg(debug_assertions)]
 const FS_HELPER_BAZEL_BWRAP_ENV_ALLOWLIST: &[&str] = &[
     "CARGO_BIN_EXE_bwrap",
@@ -44,15 +49,24 @@ const FS_HELPER_BAZEL_BWRAP_ENV_ALLOWLIST: &[&str] = &[
     "TEST_WORKSPACE",
 ];
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct FileSystemSandboxRunner {
+    helpers: Arc<HelperPool>,
+    sandbox_manager: SandboxManager,
     runtime_paths: ExecServerRuntimeOptions,
     helper_env: HashMap<String, String>,
 }
 
 impl FileSystemSandboxRunner {
     pub(crate) fn new(runtime_paths: ExecServerRuntimeOptions) -> Self {
+        let sandbox_manager = SandboxManager::for_file_system_helpers()
+            .with_linux_sandbox_pid_namespace(runtime_paths.linux_sandbox_pid_namespace);
+        #[cfg(target_os = "macos")]
+        let sandbox_manager = sandbox_manager
+            .with_allowed_symlinked_codex_home(runtime_paths.allowed_symlinked_codex_home.clone());
         Self {
+            helpers: Arc::default(),
+            sandbox_manager,
             runtime_paths,
             helper_env: helper_env(),
         }
@@ -66,6 +80,16 @@ impl FileSystemSandboxRunner {
     ) -> Result<FsHelperPayload, JSONRPCErrorError> {
         let command = self.prepare_command(sandbox).await?;
         let request_json = serde_json::to_vec(&request).map_err(json_error)?;
+        if let Some(response) = self
+            .helpers
+            .try_read(&command, &request, &request_json)
+            .await
+        {
+            return match response {
+                FsHelperResponse::Ok(payload) => Ok(payload),
+                FsHelperResponse::Error(error) => Err(error),
+            };
+        }
         run_command(command, request_json).await
     }
 
@@ -88,12 +112,6 @@ impl FileSystemSandboxRunner {
         sandbox: &FileSystemSandboxContext,
     ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
         let helper = &self.runtime_paths.codex_self_exe;
-        let sandbox_manager = SandboxManager::for_file_system_helpers()
-            .with_linux_sandbox_pid_namespace(self.runtime_paths.linux_sandbox_pid_namespace);
-        #[cfg(target_os = "macos")]
-        let sandbox_manager = sandbox_manager.with_allowed_symlinked_codex_home(
-            self.runtime_paths.allowed_symlinked_codex_home.clone(),
-        );
         let (selection, windows_sandbox_level) =
             crate::sandbox_selection::sandbox_selection(sandbox);
         // Requests use absolute paths. Start at the filesystem root even if the policy cwd was
@@ -149,7 +167,8 @@ impl FileSystemSandboxRunner {
             managed_network: None,
             additional_permissions: None,
         };
-        let mut request = sandbox_manager
+        let mut request = self
+            .sandbox_manager
             .transform(SandboxTransformRequest {
                 command,
                 permissions: &sandbox.permissions,
@@ -269,7 +288,38 @@ async fn run_command(
     }
 }
 
+pub(crate) async fn read_helper_response(
+    stdout: impl tokio::io::AsyncRead + Unpin,
+) -> Result<Vec<u8>, JSONRPCErrorError> {
+    let mut response = Vec::new();
+    let bytes_read = tokio::io::BufReader::new(stdout)
+        .read_until(b'\n', &mut response)
+        .await
+        .map_err(io_error)?;
+    if bytes_read == 0 {
+        return Err(internal_error(
+            "fs sandbox helper closed stdout without responding".to_string(),
+        ));
+    }
+    Ok(response)
+}
 
+pub(crate) fn drain_helper_stderr(
+    child: &mut Child,
+) -> tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>> {
+    let stderr_pipe = child.stderr.take();
+    tokio::spawn(async move {
+        let mut stderr = Vec::new();
+        if let Some(mut stderr_pipe) = stderr_pipe {
+            (&mut stderr_pipe)
+                .take(MAX_FS_HELPER_STDERR_BYTES)
+                .read_to_end(&mut stderr)
+                .await?;
+            tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await?;
+        }
+        Ok::<_, std::io::Error>(stderr)
+    })
+}
 
 
 #[cfg(not(windows))]
@@ -287,6 +337,7 @@ pub(crate) async fn wait_for_helper_output(
     Ok(output)
 }
 
+#[tracing::instrument(name = "fs.sandbox_spawn", skip_all)]
 pub(crate) fn spawn_command(
     request: SandboxExecRequest,
     stdin: ChildStdin,
@@ -296,6 +347,8 @@ pub(crate) fn spawn_command(
     };
     let mut command = Command::new(program);
     command.args(args);
+    #[cfg(unix)]
+    command.inherit_fds(request.attached_fds.as_slice());
     #[cfg(unix)]
     if let Some(arg0) = request.arg0 {
         command.arg0(arg0);

@@ -195,6 +195,7 @@ fn command_input(request: &PreToolUseRequest) -> Result<Value, serde_json::Error
         agent_id: subagent.agent_id,
         agent_type: subagent.agent_type,
         transcript_path: crate::schema::NullableString::from_path(request.transcript_path.clone()),
+        workspace_roots: None,
         cwd: common::command_input_cwd(request.cwd.as_ref(), request.tool_cwd.as_ref()),
         tool_target_is_remote: request.tool_target_is_remote,
         hook_event_name: "PreToolUse".to_string(),

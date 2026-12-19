@@ -124,13 +124,18 @@ fn server_notification_requires_delivery(
     client_name: &str,
     notification: &ServerNotification,
 ) -> bool {
-    // Exec drains events in the background and needs both signals to distinguish
-    // setup failures from errors in a running review. Other embedders may wait for
-    // an RPC reply before draining events, so preserve their backpressure policy.
+    // Exec drains events in the background. Other embedders may wait for an RPC
+    // reply before draining events, so preserve their backpressure policy.
     if client_name == "codex_exec"
         && matches!(
             notification,
-            ServerNotification::Error(ErrorNotification {
+            // Exec needs every turn boundary and usage total to account for goal turns.
+            ServerNotification::ThreadGoalUpdated(_)
+            | ServerNotification::ThreadGoalCleared(_)
+            | ServerNotification::TurnStarted(_)
+            | ServerNotification::ThreadTokenUsageUpdated(_)
+            // Distinguish setup failures from errors in a running review.
+            | ServerNotification::Error(ErrorNotification {
                 will_retry: false,
                 ..
             }) | ServerNotification::ItemCompleted(ItemCompletedNotification {

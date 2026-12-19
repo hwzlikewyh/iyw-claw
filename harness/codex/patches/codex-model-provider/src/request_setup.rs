@@ -13,12 +13,16 @@ use codex_api::ReqwestTransport;
 use codex_api::SharedAuthProvider;
 use codex_features::RuntimeAuthMode;
 use codex_http_client::ClientRouteClass;
+use codex_http_client::HttpClient;
+use codex_http_client::HttpClientBuilder;
 use codex_http_client::HttpClientFactory;
+use codex_http_client::RouteAwareClientPool;
 use codex_login::AuthManager;
 use codex_login::AuthOwner;
 use codex_login::CodexAuth;
 use codex_login::default_client::ClientRedirectPolicy;
 use codex_login::default_client::create_client_for_route;
+use codex_login::default_client::default_headers;
 use codex_model_provider_info::GatewayOAuthConfig;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::error::Result;
@@ -117,8 +121,50 @@ pub struct ResolvedProviderRequest {
 }
 
 impl ResolvedProviderRequest {
-    pub fn http_transport(&self, endpoint: &str) -> Result<ReqwestTransport> {
-        let redirect_policy = if self
+    /// 宿主的本机网关使用动态端口和 32 字节随机值编码的路径。
+    pub fn uses_local_model_gateway(&self) -> bool {
+        const PREFIX_HEX_LEN: usize = 64;
+        if self.api_provider.name != "iyw-claw" {
+            return false;
+        }
+        let base = self.api_provider.base_url.trim_end_matches('/');
+        let Some(address) = base.strip_prefix("http://127.0.0.1:") else {
+            return false;
+        };
+        let Some((port, path)) = address.split_once('/') else {
+            return false;
+        };
+        let Some(prefix) = path.strip_suffix("/v1") else {
+            return false;
+        };
+        port.bytes().all(|byte| byte.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port != 0)
+            && prefix.len() == PREFIX_HEX_LEN
+            && prefix
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+
+    /// 仅供当前受管网关的请求使用。保留账号网络策略，禁止重定向带出本机凭据。
+    pub fn local_model_gateway_client(&self) -> Option<HttpClient> {
+        if !self.uses_local_model_gateway() {
+            return None;
+        }
+        let builder = HttpClientBuilder::new()
+            .default_headers(default_headers())
+            .with_chatgpt_cloudflare_cookie_store()
+            .without_redirects()
+            .without_request_logging();
+        let pool = RouteAwareClientPool::with_builder(
+            self.http_client_factory.clone(),
+            ClientRouteClass::Api,
+            builder,
+        );
+        Some(pool.with_direct_proxy().into_client())
+    }
+
+    pub fn http_redirect_policy(&self) -> ClientRedirectPolicy {
+        if self
             .api_provider
             .headers
             .contains_key(crate::ACCOUNT_ROUTING_HEADER)
@@ -126,13 +172,19 @@ impl ResolvedProviderRequest {
             ClientRedirectPolicy::Reject
         } else {
             self.redirect_policy
-        };
+        }
+    }
+
+    pub fn http_transport(&self, endpoint: &str) -> Result<ReqwestTransport> {
+        if let Some(client) = self.local_model_gateway_client() {
+            return Ok(ReqwestTransport::from_http_client(client));
+        }
         let request_url = self.api_provider.url_for_path(endpoint);
         let client = create_client_for_route(
             &self.http_client_factory,
             &request_url,
             ClientRouteClass::Api,
-            redirect_policy,
+            self.http_redirect_policy(),
         )
         .map_err(std::io::Error::from)?;
         Ok(ReqwestTransport::from_http_client(client))
@@ -202,7 +254,7 @@ pub async fn resolve_request(
                     .info()
                     .gateway_oauth
                     .as_ref()
-                    .is_some_and(GatewayOAuthConfig::uses_credential_export)
+                    .is_some_and(GatewayOAuthConfig::rejects_redirects)
                 {
                     ClientRedirectPolicy::Reject
                 } else {

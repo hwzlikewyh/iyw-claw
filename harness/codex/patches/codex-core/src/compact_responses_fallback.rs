@@ -8,7 +8,6 @@ pub(super) struct ResponsesCompaction {
     pub(super) session: Arc<Session>,
     pub(super) step_context: Arc<StepContext>,
     pub(super) replacement_step_context: Arc<StepContext>,
-    pub(super) input: Vec<ResolvedUserInput>,
     pub(super) world_state: Arc<WorldState>,
     pub(super) metadata: CompactionTurnMetadata,
     pub(super) item: TurnItem,
@@ -55,7 +54,6 @@ impl ResponsesCompaction {
             Arc::clone(&self.session),
             step_context,
             Arc::clone(&self.replacement_step_context),
-            self.input.clone(),
             Arc::clone(&self.world_state),
             (self.metadata, self.item.clone()),
         )

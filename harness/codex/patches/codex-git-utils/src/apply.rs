@@ -154,13 +154,9 @@ fn write_temp_patch(diff: &str) -> io::Result<(tempfile::TempDir, PathBuf)> {
 
 fn run_git(cwd: &Path, git_cfg: &[String], args: &[String]) -> io::Result<(i32, String, String)> {
     let mut cmd = crate::hidden_command::git();
-    for p in git_cfg {
-        cmd.arg(p);
-    }
-    cmd.args(["-c", crate::SAFE_BARE_REPOSITORY_CONFIG]);
-    for a in args {
-        cmd.arg(a);
-    }
+    cmd.args(git_cfg)
+        .args(["-c", crate::SAFE_BARE_REPOSITORY_CONFIG])
+        .args(args);
     scrub_non_inheritable_env_vars(&mut cmd);
     let out = cmd.current_dir(cwd).output()?;
     let code = out.status.code().unwrap_or(-1);

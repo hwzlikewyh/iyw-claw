@@ -21,6 +21,7 @@ use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::sync::OnceCell;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
@@ -43,6 +44,7 @@ use crate::client_api::StdioExecServerConnectArgs;
 use crate::client_transport::ExecServerReconnectStrategy;
 use crate::connection::JsonRpcConnection;
 use crate::environment::EnvironmentConnectionState;
+use crate::file_handle::MAX_OPEN_FILES;
 use crate::process::ExecProcessEvent;
 use crate::process::ExecProcessEventLog;
 use crate::process::ExecProcessEventReceiver;
@@ -297,6 +299,8 @@ struct Inner {
     http_body_streams_write_lock: Mutex<()>,
     http_body_stream_byte_budget: Arc<Semaphore>,
     http_body_stream_next_id: AtomicU64,
+    // Stalled opens can outlive their callers. Leave RPC slots for other work.
+    file_open_slots: Arc<Semaphore>,
     // Keep admission shared while recovered transports finish older requests.
     rpc_inbound_request_slots: Arc<Semaphore>,
     session_id: OnceLock<String>,
@@ -1056,6 +1060,15 @@ impl ExecServerClient {
             .file_write_streaming)
     }
 
+    pub(crate) async fn acquire_file_open_slot(
+        &self,
+    ) -> Result<OwnedSemaphorePermit, ExecServerError> {
+        Arc::clone(&self.inner.file_open_slots)
+            .acquire_owned()
+            .await
+            .map_err(|_| ExecServerError::Closed)
+    }
+
     /// Returns an owned future so callers can finish an open after they stop waiting for it.
     pub fn fs_open(
         &self,
@@ -1431,6 +1444,7 @@ impl ExecServerClient {
             http_body_streams_write_lock: Mutex::new(()),
             http_body_stream_byte_budget: Arc::new(Semaphore::new(MAX_QUEUED_HTTP_BODY_BYTES)),
             http_body_stream_next_id: AtomicU64::new(1),
+            file_open_slots: Arc::new(Semaphore::new(MAX_OPEN_FILES)),
             rpc_inbound_request_slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT_SERVER_CALLS)),
             session_id,
             retired: CancellationToken::new(),

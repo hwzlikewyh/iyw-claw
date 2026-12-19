@@ -41,6 +41,7 @@ struct ImageResponse {
 
 struct ManagedImageStore {
     client: HttpClient,
+    local_gateway: bool,
     url: String,
     headers: HeaderMap,
     model: String,
@@ -80,9 +81,11 @@ impl ModelClient {
             Err(_) => return None,
         };
         let url = setup.api_provider.url_for_path(IMAGE_API_PATH);
-        let client = match managed_http_client(&self.http_client_factory, &url) {
-            Ok(client) => client,
-            Err(_) => return None,
+        let local = setup.local_model_gateway_client();
+        let local_gateway = local.is_some();
+        let client = match local {
+            Some(client) => client,
+            None => managed_http_client(&self.http_client_factory, &url).ok()?,
         };
         let mut headers = setup.api_provider.headers.clone();
         if let Err(error) = setup.api_auth.add_auth_headers(&mut headers) {
@@ -91,6 +94,7 @@ impl ModelClient {
         }
         Some(ManagedImageStore {
             client,
+            local_gateway,
             url,
             headers,
             model: model.to_owned(),
@@ -207,7 +211,7 @@ impl ManagedImageStore {
         }
         tracing::info!(thread_id = %request.thread_id, bytes = data.len(),
             elapsed_ms = started.elapsed().as_millis(),
-            local_gateway = upload::is_local_image_gateway(&self.url),
+            local_gateway = self.local_gateway,
             "managed image resource prepared for durable history");
         Ok(UploadResult::File {
             file_id: id.unwrap_or_default(),

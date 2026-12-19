@@ -1,6 +1,6 @@
 [package]
 name = "codex-rmcp-client"
-version = "0.177.4"
+version = "0.179.0"
 edition = "2024"
 license = "Apache-2.0"
 autobins = false
@@ -25,55 +25,55 @@ version = "0.22.1"
 
 [dependencies.codex-api]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-config]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-exec-server]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-http-client]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-http-headers-helper]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-keyring-store]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-network-proxy]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-otel]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-protocol]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-secrets]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-path-uri]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-pty]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-home-dir]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.bytes]
 version = "1.10.1"
@@ -99,8 +99,8 @@ version = "5"
 
 [dependencies.rmcp]
 git = "https://github.com/modelcontextprotocol/rust-sdk"
-rev = "b11a40d889e022087d7f2b8cd23aa28e19ceaf5b"
-version = "=3.6.0"
+rev = "3a03a8418e431cea9329c0956e4f680c99e6047b"
+version = "=3.14.0"
 default-features = false
 features = [ "auth-enterprise-managed", "base64", "client", "macros", "schemars", "server", "transport-async-rw", "transport-child-process", "transport-streamable-http-client", "transport-streamable-http-server",]
 

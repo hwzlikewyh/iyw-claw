@@ -7,8 +7,6 @@ use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use crate::model_catalog::ModelCatalog;
 use crate::otel_config::map_otel_requirements_to_api;
-use crate::outgoing_message::ConnectionRequestId;
-use crate::outgoing_message::OutgoingMessageSender;
 use codex_analytics::AnalyticsEventsClient;
 use codex_app_server_protocol::AllowDenyRequirement;
 use codex_app_server_protocol::AutoReviewRequirements;
@@ -46,6 +44,7 @@ use codex_app_server_protocol::NetworkUnixSocketPermission;
 use codex_app_server_protocol::NewThreadModelDefaults;
 use codex_app_server_protocol::SandboxMode;
 use codex_app_server_protocol::WindowsSandboxImplementation;
+use codex_app_server_protocol::WorkspaceAnnouncement;
 use codex_config::ConfigRequirementsToml;
 use codex_config::HookEventsToml;
 use codex_config::HookHandlerConfig as CoreHookHandlerConfig;
@@ -54,6 +53,7 @@ use codex_config::MatcherGroup as CoreMatcherGroup;
 use codex_config::ResidencyRequirement as CoreResidencyRequirement;
 use codex_config::SandboxModeRequirement as CoreSandboxModeRequirement;
 use codex_core::ThreadManager;
+use codex_core::ThreadRegistration;
 use codex_features::Feature;
 use codex_features::canonical_feature_for_key;
 use codex_features::feature_for_key;
@@ -83,13 +83,13 @@ const SUPPORTED_EXPERIMENTAL_FEATURE_ENABLEMENT: &[&str] = &[
     "realtime_frames_local",
     "remote_control",
     "remote_plugin",
+    "chatgpt_account_switching",
     "tool_suggest",
     "windows_sandbox_service",
 ];
 
 #[derive(Clone)]
 pub(crate) struct ConfigRequestProcessor {
-    outgoing: Arc<OutgoingMessageSender>,
     config_manager: ConfigManager,
     thread_manager: Arc<ThreadManager>,
     model_catalog: Arc<ModelCatalog>,
@@ -98,14 +98,12 @@ pub(crate) struct ConfigRequestProcessor {
 
 impl ConfigRequestProcessor {
     pub(crate) fn new(
-        outgoing: Arc<OutgoingMessageSender>,
         config_manager: ConfigManager,
         thread_manager: Arc<ThreadManager>,
         model_catalog: Arc<ModelCatalog>,
         analytics_events_client: AnalyticsEventsClient,
     ) -> Self {
         Self {
-            outgoing,
             config_manager,
             thread_manager,
             model_catalog,
@@ -203,26 +201,6 @@ impl ConfigRequestProcessor {
             }
         }
         Ok(ClientResponsePayload::ConfigBatchWrite(response))
-    }
-
-    pub(crate) async fn experimental_feature_enablement_set(
-        &self,
-        request_id: ConnectionRequestId,
-        params: ExperimentalFeatureEnablementSetParams,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let response = self
-            .handle_config_mutation_result(self.set_experimental_feature_enablement(params).await)
-            .await?;
-        if !response.enablement.is_empty() {
-            reload_user_config(&self.config_manager, &self.thread_manager).await;
-        }
-        self.outgoing
-            .send_response_as(
-                request_id,
-                ClientResponsePayload::ExperimentalFeatureEnablementSet(response),
-            )
-            .await;
-        Ok(None)
     }
 
     pub(crate) async fn model_provider_list(
@@ -346,7 +324,7 @@ impl ConfigRequestProcessor {
         Ok(response)
     }
 
-    async fn set_experimental_feature_enablement(
+    pub(crate) async fn set_experimental_feature_enablement(
         &self,
         params: ExperimentalFeatureEnablementSetParams,
     ) -> Result<ExperimentalFeatureEnablementSetResponse, JSONRPCErrorError> {
@@ -369,19 +347,26 @@ impl ConfigRequestProcessor {
             return Ok(ExperimentalFeatureEnablementSetResponse { enablement });
         }
 
+        // Bind the update before loading config so a slow request cannot enable a later login.
+        let saved_accounts = enablement.get("chatgpt_account_switching").map(|enabled| {
+            (
+                self.thread_manager.auth_manager().saved_account_policy(),
+                *enabled,
+            )
+        });
+
+        // Validate the non-project config before storing overrides so a rejected write can be retried.
+        let mut config = Box::new(self.load_latest_config(/*fallback_cwd*/ None).await?);
         // Most runtime features are read later from config. Background migration is a one-shot
         // process-scoped task, so start it when runtime enablement first changes it to on.
         let feature = Feature::BackgroundPaginatedRolloutMigration;
         let should_start_background_rollout_migration = enablement
             .get(BACKGROUND_PAGINATED_ROLLOUT_MIGRATION_FEATURE)
             .is_some_and(|enabled| *enabled)
-            && !self
-                .load_latest_config(/*fallback_cwd*/ None)
-                .await?
-                .features
-                .enabled(feature);
+            && !config.features.enabled(feature);
 
-        self.config_manager
+        let changed = self
+            .config_manager
             .extend_runtime_feature_enablement(
                 enablement
                     .iter()
@@ -389,7 +374,15 @@ impl ConfigRequestProcessor {
             )
             .map_err(|_| internal_error("failed to update feature enablement"))?;
 
-        let config = self.load_latest_config(/*fallback_cwd*/ None).await?;
+        if changed {
+            self.config_manager
+                .apply_runtime_feature_enablement(&mut config);
+        }
+        if let Some((policy, requested)) = saved_accounts {
+            policy.set_enabled(
+                requested && config.features.enabled(Feature::ChatgptAccountSwitching),
+            );
+        }
         self.thread_manager.set_api_key_model_discovery_enabled(
             config.features.enabled(Feature::ApiKeyModelDiscovery),
         );
@@ -399,6 +392,13 @@ impl ConfigRequestProcessor {
         if should_start_background_rollout_migration && config.features.enabled(feature) {
             self.thread_manager.start_background_rollout_migration();
         }
+        let scope = if changed {
+            self.handle_config_mutation().await;
+            ReloadScope::All
+        } else {
+            ReloadScope::Unapplied
+        };
+        reload_config(&self.config_manager, &self.thread_manager, scope).await;
 
         Ok(ExperimentalFeatureEnablementSetResponse { enablement })
     }
@@ -424,23 +424,101 @@ impl ConfigRequestProcessor {
     }
 }
 
+pub(super) enum ReloadScope {
+    All,
+    Unapplied,
+}
+
 pub(super) async fn reload_user_config(
     config_manager: &ConfigManager,
     thread_manager: &ThreadManager,
 ) {
-    // Publish local layers first so Guardian resolves their new policy fallbacks.
-    Box::pin(reload_user_config_inner(config_manager, thread_manager)).await;
-    // Guardian still refreshes when unrelated configuration could not load.
-    refresh_guardian_policy(thread_manager).await;
+    reload_config(config_manager, thread_manager, ReloadScope::All).await;
 }
 
-pub(super) async fn refresh_guardian_policy(thread_manager: &ThreadManager) {
-    if let Err(error) = Box::pin(thread_manager.refresh_guardian_policy()).await {
-        tracing::warn!(kind = ?error.kind(), "failed to refresh Guardian policy");
+async fn reload_config(
+    config_manager: &ConfigManager,
+    thread_manager: &ThreadManager,
+    scope: ReloadScope,
+) {
+    // The global config queue serializes user reloads. An interrupted publication
+    // leaves the reload incomplete, so the next sync retries it in full.
+    let (generation, scope) = {
+        let mut state = config_manager.user_config_reload();
+        let scope = if state.completed {
+            scope
+        } else {
+            ReloadScope::All
+        };
+        if matches!(scope, ReloadScope::All) {
+            state.generation += 1;
+        }
+        state.completed = false;
+        (state.generation, scope)
+    };
+    let reload = reload_thread_configs(config_manager, thread_manager, generation, scope);
+    let guardian_scope = Box::pin(reload).await;
+    // Publish local layers first so Guardian resolves their new policy fallbacks.
+    refresh_guardian_policy(config_manager, thread_manager, guardian_scope).await;
+    config_manager.user_config_reload().completed = true;
+}
+
+pub(super) async fn refresh_guardian_policy(
+    config_manager: &ConfigManager,
+    thread_manager: &ThreadManager,
+    scope: ReloadScope,
+) {
+    let Ok(_permit) = config_manager.guardian_refresh.acquire().await else {
+        return;
+    };
+    {
+        let mut state = config_manager.user_config_reload();
+        if matches!(scope, ReloadScope::Unapplied) && !state.guardian_refresh_pending {
+            return;
+        }
+        // Leave the retry pending on cancellation as well as on an explicit failure.
+        state.guardian_refresh_pending = true;
+    }
+    match Box::pin(thread_manager.refresh_guardian_policy()).await {
+        Ok(()) => config_manager.user_config_reload().guardian_refresh_pending = false,
+        Err(error) => tracing::warn!(kind = ?error.kind(), "failed to refresh Guardian policy"),
     }
 }
 
-async fn reload_user_config_inner(config_manager: &ConfigManager, thread_manager: &ThreadManager) {
+async fn reload_thread_configs(
+    config_manager: &ConfigManager,
+    thread_manager: &ThreadManager,
+    generation: u64,
+    scope: ReloadScope,
+) -> ReloadScope {
+    if matches!(scope, ReloadScope::Unapplied) {
+        // A late start or MCP-only refresh can have current feature defaults
+        // while still using the user layer from before the last full reload.
+        let mut needs_retry = false;
+        for thread_id in thread_manager.list_thread_ids().await {
+            let Ok(thread) = thread_manager.get_thread(thread_id).await else {
+                continue;
+            };
+            let current = thread.config().await;
+            // Reading config can outlive the registered runtime. Only a live
+            // retry target should cause us to revoke unrelated EMA startups.
+            if current.config_layer_stack.user_config_generation != generation
+                && matches!(
+                    thread_manager.thread_registration(thread_id, &thread).await,
+                    ThreadRegistration::Current
+                )
+            {
+                needs_retry = true;
+                break;
+            }
+        }
+        if !needs_retry {
+            return ReloadScope::Unapplied;
+        }
+    }
+
+    // Fence pending EMA startups before taking the publication snapshot. A clean
+    // duplicate above leaves both pending startups and existing sessions alone.
     config_manager.revoke_mcp_ema_startups();
     if let Err(err) = config_manager.load_config_layers(/*cwd*/ None).await {
         tracing::warn!("failed to rebuild user config for runtime refresh: {err}");
@@ -449,15 +527,21 @@ async fn reload_user_config_inner(config_manager: &ConfigManager, thread_manager
                 thread.disable_mcp_enterprise_auth().await;
             }
         }
-        return;
+        return ReloadScope::All;
     }
-    let thread_ids = thread_manager.list_thread_ids().await;
-    for thread_id in thread_ids {
+
+    'threads: for thread_id in thread_manager.list_thread_ids().await {
         let Ok(thread) = thread_manager.get_thread(thread_id).await else {
             continue;
         };
         for attempt in 0..4 {
             let current_config = thread.config().await;
+            // Revalidate EMA parents so future forks inherit the new startup fence.
+            if current_config.config_layer_stack.user_config_generation == generation
+                && current_config.mcp_enterprise_managed_auth.is_none()
+            {
+                continue 'threads;
+            }
             let next_config = match config_manager
                 .load_latest_config_with_session_layers(
                     &current_config.config_layer_stack,
@@ -489,7 +573,7 @@ async fn reload_user_config_inner(config_manager: &ConfigManager, thread_manager
             match outcome {
                 codex_core::ConfigRefreshOutcome::Published => {
                     if !promote_mcp {
-                        break;
+                        continue 'threads;
                     }
                 }
                 codex_core::ConfigRefreshOutcome::Stale => {}
@@ -504,6 +588,8 @@ async fn reload_user_config_inner(config_manager: &ConfigManager, thread_manager
             }
         }
     }
+    // Guardian can load managed policy even if a project's local config is invalid.
+    ReloadScope::All
 }
 
 pub(crate) fn map_requirements_to_api(
@@ -577,6 +663,17 @@ pub(crate) fn map_requirements_to_api(
         ),
         chatgpt_base_url: requirements.chatgpt_base_url,
         additional_developer_instructions: requirements.additional_developer_instructions,
+        workspace_announcements: requirements.workspace_announcements.map(|announcements| {
+            announcements
+                .into_iter()
+                .map(|announcement| WorkspaceAnnouncement {
+                    id: announcement.id,
+                    message: announcement.message,
+                    title: announcement.title,
+                    button_label: announcement.button_label,
+                })
+                .collect()
+        }),
         allowed_approval_policies: requirements.allowed_approval_policies.map(|policies| {
             policies
                 .into_iter()
@@ -869,6 +966,7 @@ fn map_hook_handler_to_api(handler: CoreHookHandlerConfig) -> ConfiguredHookHand
             r#async,
             status_message,
             on_failure,
+            include_workspace_roots,
             additional_context_limit,
         } => ConfiguredHookHandler::Command {
             command,
@@ -877,6 +975,7 @@ fn map_hook_handler_to_api(handler: CoreHookHandlerConfig) -> ConfiguredHookHand
             r#async,
             status_message,
             on_failure: on_failure.map(map_hook_failure_policy_to_api),
+            include_workspace_roots,
             additional_context_limit,
         },
         CoreHookHandlerConfig::McpTool {
@@ -886,6 +985,7 @@ fn map_hook_handler_to_api(handler: CoreHookHandlerConfig) -> ConfiguredHookHand
             timeout_sec,
             status_message,
             on_failure,
+            include_workspace_roots,
             additional_context_limit,
         } => ConfiguredHookHandler::McpTool {
             server,
@@ -894,6 +994,7 @@ fn map_hook_handler_to_api(handler: CoreHookHandlerConfig) -> ConfiguredHookHand
             timeout_sec,
             status_message,
             on_failure: on_failure.map(map_hook_failure_policy_to_api),
+            include_workspace_roots,
             additional_context_limit,
         },
         CoreHookHandlerConfig::Prompt {} => ConfiguredHookHandler::Prompt {},

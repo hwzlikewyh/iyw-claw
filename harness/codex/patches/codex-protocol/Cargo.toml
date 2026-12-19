@@ -2,7 +2,7 @@
 edition = "2024"
 license = "Apache-2.0"
 name = "codex-protocol"
-version = "0.177.4"
+version = "0.179.0"
 autobins = false
 autotests = false
 autobenches = false
@@ -21,43 +21,43 @@ features = [ "serde",]
 
 [dependencies.codex-async-utils]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-execpolicy-rules]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-extension-items]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-http-client]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-absolute-path]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-image]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-model-facing-id]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-path-uri]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-redacted-string]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-string]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.derive_more]
 version = "2"
@@ -134,20 +134,17 @@ version = "2.6.1"
 
 [dependencies.codex-network-policy-types]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [dependencies.codex-utils-cached-str]
 git = "https://github.com/openai/codex.git"
-rev = "50c90d2e9294930c2a5ee77eb106498f1e2a096e"
+rev = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 [package.metadata.cargo-shear]
 ignored = [ "icu_provider", "strum",]
 
-[target."cfg(target_os = \"linux\")".dependencies.landlock]
-version = "0.4.4"
-
 [target."cfg(target_os = \"linux\")".dependencies.seccompiler]
 version = "0.5.0"
 
-[target."cfg(target_os = \"macos\")".dependencies.libc]
+[target."cfg(any(target_os = \"linux\", target_os = \"macos\"))".dependencies.libc]
 version = "0.2.182"

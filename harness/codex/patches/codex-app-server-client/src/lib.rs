@@ -66,6 +66,7 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::Result as JsonRpcResult;
 use codex_app_server_protocol::ServerRequest;
+use codex_app_server_protocol::ThreadSource;
 use codex_arg0::Arg0DispatchPaths;
 use codex_config::CloudConfigBundleLoader;
 use codex_config::LoaderOverrides;
@@ -75,6 +76,7 @@ use codex_core::config::Config;
 pub use codex_core::otel_init::build_provider as build_otel_provider;
 pub use codex_exec_server::EnvironmentManager;
 pub use codex_exec_server::ExecServerRuntimeOptions;
+use codex_features::Feature;
 use codex_feedback::CodexFeedback;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::SessionSource;
@@ -300,6 +302,12 @@ impl InProcessAppServerClient {
     /// The returned client is ready for requests and ordered event consumption.
     /// Request queues remain bounded without blocking on unread notifications.
     pub async fn start(args: InProcessClientStartArgs) -> IoResult<Self> {
+        let prefer_search_mcp = args.experimental_api
+            && matches!(
+                args.session_source,
+                SessionSource::Cli | SessionSource::Exec
+            )
+            && args.config.features.enabled(Feature::PreferSearchMcp);
         let channel_capacity = args.channel_capacity.max(1);
         let mut handle =
             codex_app_server::in_process::start(args.into_runtime_start_args()).await?;
@@ -322,7 +330,10 @@ impl InProcessAppServerClient {
                     }
                     command = command_rx.recv() => {
                         match command {
-                            Some(ClientCommand::Request { request, response_tx }) => {
+                            Some(ClientCommand::Request { mut request, response_tx }) => {
+                                if prefer_search_mcp {
+                                    apply_search_preference(&mut request);
+                                }
                                 let request_sender = request_sender.clone();
                                 // Request waits happen on a detached task so
                                 // this loop can keep draining runtime events
@@ -653,6 +664,21 @@ impl InProcessAppServerRequestHandle {
 }
 
 impl AppServerRequestHandle {
+    /// Lists linked skills and ChatGPT skill names for the selected Cloud account.
+    /// A missing inventory means discovery failed but the account was reverified.
+    pub async fn cloud_account_skills(
+        &self,
+    ) -> color_eyre::eyre::Result<Option<Vec<codex_core_plugins::remote::AccountSkill>>> {
+        match self {
+            Self::Cloud(handle) => handle.uploaded_skills().await,
+            Self::InProcess(_) | Self::Remote(_) => {
+                color_eyre::eyre::bail!(
+                    "Account skill discovery requires the native Cloud transport."
+                );
+            }
+        }
+    }
+
     /// Starts a native Cloud thread with a saved config or a default project checkout.
     pub async fn start_cloud_thread_with_environment(
         &self,
@@ -698,10 +724,15 @@ impl AppServerRequestHandle {
         }
     }
 
-    pub async fn request(&self, request: ClientRequest) -> IoResult<RequestResult> {
+    pub async fn request(&self, mut request: ClientRequest) -> IoResult<RequestResult> {
         match self {
             Self::InProcess(handle) => handle.request(request).await,
-            Self::Remote(handle) => handle.request(request).await,
+            Self::Remote(handle) => {
+                if handle.prefers_search_mcp() {
+                    apply_search_preference(&mut request);
+                }
+                handle.request(request).await
+            }
             Self::Cloud(handle) => handle.request(request).await,
         }
     }
@@ -714,6 +745,28 @@ impl AppServerRequestHandle {
         let response = self.request(request).await;
         decode_typed_response(method, response)
     }
+}
+
+// Apply once at dispatch so auxiliary CLI launches follow the same preference.
+fn apply_search_preference(request: &mut ClientRequest) {
+    let choice = match request {
+        ClientRequest::ThreadStart { params, .. } => {
+            // Temporary structured requests intentionally have no environments.
+            if matches!(params.thread_source, Some(ThreadSource::Feature(_)))
+                && params.environments.as_ref().is_some_and(Vec::is_empty)
+            {
+                return;
+            }
+            &mut params.use_search_mcp
+        }
+        ClientRequest::ThreadResume { params, .. } => &mut params.use_search_mcp,
+        // Prediction forks inherit the parent's config and reject launch overrides.
+        ClientRequest::ThreadFork { params, .. } if !params.experimental_prediction_mode => {
+            &mut params.use_search_mcp
+        }
+        _ => return,
+    };
+    choice.get_or_insert(true);
 }
 
 impl AppServerClient {
@@ -749,7 +802,7 @@ impl AppServerClient {
     pub async fn request(&self, request: ClientRequest) -> IoResult<RequestResult> {
         match self {
             Self::InProcess(client) => client.request(request).await,
-            Self::Remote(client) => client.request(request).await,
+            Self::Remote(_) => self.request_handle().request(request).await,
             Self::Cloud(client) => client.request(request).await,
         }
     }

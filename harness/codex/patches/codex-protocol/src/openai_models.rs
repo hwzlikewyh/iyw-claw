@@ -420,6 +420,22 @@ const fn is_true(value: &bool) -> bool {
     *value
 }
 
+/// How skills are presented in the model-visible catalog.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillCatalogLayout {
+    #[default]
+    Legacy,
+    Descriptions,
+    DescriptionsAndNames,
+}
+
+impl SkillCatalogLayout {
+    pub fn is_grouped(self) -> bool {
+        self != Self::Legacy
+    }
+}
+
 /// Model metadata returned by the Codex backend `/models` endpoint.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct ModelInfo {
@@ -450,6 +466,15 @@ pub struct ModelInfo {
     pub upgrade: Option<ModelInfoUpgrade>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_messages: Option<ModelMessages>,
+    /// Default layout when the client has not explicitly selected one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_catalog_layout: Option<SkillCatalogLayout>,
+    /// Defer native skill tools on models with tool search or Code Mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_skill_tools: Option<bool>,
+    /// Use concise skill tool descriptions independently of catalog layout and exposure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_skill_tool_descriptions: Option<bool>,
     #[serde(default)]
     pub include_skills_usage_instructions: bool,
     #[serde(default)]
@@ -495,6 +520,9 @@ pub struct ModelInfo {
     /// Opt in to the message_user namespace and tool search for asynchronous messaging.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deferred_message_user_tools: bool,
+    /// Keep environment IDs in context and expose details through the environment_info tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defer_environment_context: bool,
     /// Whether experimental context management may be activated at session startup.
     #[serde(default)]
     pub supports_experimental_context: bool,
@@ -537,6 +565,9 @@ pub struct ModelInfo {
     /// Abbreviate host skill paths when enabled. If absent, use the runtime feature setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compress_skill_paths: Option<bool>,
+    /// Omit host skill paths when skills.read is available. If absent, use the runtime feature setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pathless_host_skills: Option<bool>,
 }
 
 /// Where model metadata was obtained during local catalog resolution.
@@ -604,6 +635,10 @@ impl ModelInfo {
 /// retained for model catalog compatibility.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct ModelMessages {
+    /// Optional framing for the conversation retained after async compaction.
+    /// The trigger and removal of intervening reasoning are independent of this pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub async_compaction: Option<AsyncCompactionMessages>,
     /// Optional time budget for each root Persistent turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent_turn_budget: Option<PersistentTurnBudget>,
@@ -636,6 +671,16 @@ pub struct ModelMessages {
     /// Replacement confirmation-policy documents forwarded in actor MCP request metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation_policies: Option<ConfirmationPolicies>,
+}
+
+/// Literal developer messages around the items appended since the summary's snapshot.
+/// Both must be nonblank and at most 512 UTF-8 bytes each to take effect.
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
+pub struct AsyncCompactionMessages {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_suffix: Option<CodexCachedStr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_suffix: Option<CodexCachedStr>,
 }
 
 /// Instructions and duration for one root Persistent turn.

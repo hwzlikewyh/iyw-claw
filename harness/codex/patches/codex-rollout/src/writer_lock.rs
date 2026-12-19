@@ -62,7 +62,18 @@ impl WriterLockCoordinator {
         } else {
             Self::wait_for_coordination(|| file.try_lock_shared())?;
         }
-        self.acquire_thread_file(thread_id, file)
+        self.acquire_thread_lock(thread_id, file)
+    }
+
+    /// A scan can retry later. Skip busy writers and avoid waiting for home coordination
+    /// or sweeping stale locks for each repair candidate.
+    pub(crate) fn try_acquire_for_repair(
+        self: &Arc<Self>,
+        thread_id: ThreadId,
+    ) -> io::Result<WriterLockGuard> {
+        let file = self.open_coordination()?;
+        file.try_lock_shared()?;
+        self.acquire_thread_lock(thread_id, file)
     }
 
     /// 恢复前先订阅，避免探测失败至开始等待之间错过旧写入者退出。
@@ -75,12 +86,10 @@ impl WriterLockCoordinator {
         self: &Arc<Self>,
         thread_id: ThreadId,
     ) -> io::Result<WriterLockGuard> {
-        let file = self.open_coordination()?;
-        file.try_lock_shared()?;
-        self.acquire_thread_file(thread_id, file)
+        self.try_acquire_for_repair(thread_id)
     }
 
-    fn acquire_thread_file(
+    fn acquire_thread_lock(
         self: &Arc<Self>,
         thread_id: ThreadId,
         _coordination_lock: File,

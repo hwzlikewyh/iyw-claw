@@ -18,6 +18,7 @@ use crate::oauth::oauth_token_status;
 use crate::oauth_callback::McpOAuthCallbackMode;
 use crate::oauth_callback::callback_mode;
 use crate::oauth_http_client::OAuthHttpClientAdapter;
+use crate::perform_oauth_login::login_discovery_error;
 use crate::utils::build_default_headers;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
@@ -284,7 +285,7 @@ async fn discover_streamable_http_oauth_with_manager(
             }))
         }
         Err(AuthError::NoAuthorizationSupport) => Ok(None),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(login_discovery_error(err)),
     }
 }
 

@@ -119,7 +119,7 @@ the legacy public image service and Fusion. External agents keep their original 
 
 ## Embedded Desktop Integration
 
-The desktop now links the pinned 0.177.4 runtime into its executable. The local
+The desktop now links the pinned 0.179.0 runtime into its executable. The local
 `codex-app-server-client` production sources pass host credentials and runtime
 environment to the in-process server; no process-global credential mutation is
 required. The app-server reapplies tool environment on config reload and closes
@@ -138,10 +138,16 @@ after internal role dispatch, preserving the existing administrator UI launch.
 
 `qdrant-edge` 0.8.0 is copied from the published crate with only its incompatible
 `parking_lot/deadlock_detection` feature disabled; see `qdrant-edge/PATCH.md`.
-The plugin crate's `tar` pin is 0.4.46 to match Qdrant in the combined graph.
-SeaORM 2.0.3 and SQLx 0.9 share `libsqlite3-sys` 0.37.0. The 0.177.4 kernel
-adds the upstream thread history migration `0010_thread_turn_client_id.sql`.
-The app's conversation and input outbox schemas are unchanged.
+The 0.179.0 release moves plugin materialization into a separate crate.
+Both local plugin crates pin `tar` 0.4.46 to match Qdrant. SeaORM 2.0.3 and
+SQLx 0.9 share `libsqlite3-sys` 0.39.1. The new thread history migration
+`0011_thread_items_revision.sql` tracks the revision and byte offset of
+projected items. The app's conversation and input outbox schemas are unchanged.
+
+The Responses transport checks the managed loopback route before consulting
+the upstream HTTP cache. Keep that check aligned with the provider transport,
+managed image store and connection diagnostics. See
+[`docs/xinghe-upgrade-0.179.0.md`](../../../docs/xinghe-upgrade-0.179.0.md).
 
 The older worker/helper packaging descriptions below are historical. Normal
 desktop builds prepare only `runtime.json`, then validate the embedded identity
