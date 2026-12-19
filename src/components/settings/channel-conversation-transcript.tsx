@@ -87,6 +87,8 @@ function useTranscriptMessages(props: Props) {
             outputLimitReached: errors("outputLimitReached"),
             modelStreamInterrupted: errors("modelStreamInterrupted"),
             imageDownloadFailed: errors("imageDownloadFailed"),
+            imageResourceUnavailable: errors("imageResourceUnavailable"),
+            upstreamStreamTimeout: errors("upstreamStreamTimeout"),
             invalidRequest: errors("invalidRequest"),
           },
         },

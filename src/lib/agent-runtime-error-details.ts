@@ -15,7 +15,26 @@ export const REQUEST_ERROR_PATTERNS = [
       /file_local_fallback_failed|local file recovery failed|附件的本地副本恢复失败/i,
     ],
   ],
-  ["imageDownloadFailed", [FAILED_IMAGE_LOCATION]],
+  [
+    "imageDownloadFailed",
+    [FAILED_IMAGE_LOCATION, /stored input image is missing or invalid/i],
+  ],
+  [
+    "imageResourceUnavailable",
+    [
+      /\bimage_(?:resource|storage)_unavailable\b/i,
+      /stored input image (?:is unavailable|could not be read|could not be resolved)/i,
+      /input image storage is (?:unavailable|not configured)|stored images are unavailable/i,
+      /inline image could not be stored|image preparation exceeded the upstream wait budget/i,
+    ],
+  ],
+  [
+    "upstreamStreamTimeout",
+    [
+      /\bupstream stream timed out waiting for content\b/i,
+      /stream disconnected before completion:\s*upstream_timeout\b|^upstream_timeout$/i,
+    ],
+  ],
   [
     "imageAccessDenied",
     [

@@ -107,6 +107,7 @@ import { notifyConversationUsage } from "@/lib/conversation-usage-events"
 import { sendSystemNotification } from "@/lib/notification"
 import { getTaskCompletionNotificationEnabled } from "@/lib/notification-preferences"
 import {
+  classifyAgentRuntimeError,
   formatAgentRuntimeError,
   isInsufficientBalanceError,
   sanitizeAgentRuntimeErrorDetails,
@@ -3067,6 +3068,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       outputLimitReached: t("backendErrors.outputLimitReached"),
       modelStreamInterrupted: t("backendErrors.modelStreamInterrupted"),
       imageDownloadFailed: t("backendErrors.imageDownloadFailed"),
+      imageResourceUnavailable: t("backendErrors.imageResourceUnavailable"),
+      upstreamStreamTimeout: t("backendErrors.upstreamStreamTimeout"),
       imageAccessDenied: t("backendErrors.imageAccessDenied"),
       imageAuthorizationUnavailable: t("backendErrors.imageAuthorizationUnavailable"),
       documentInputUnsupported: t("backendErrors.documentInputUnsupported"),
@@ -4465,6 +4468,12 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
                   t("backendErrors.requestFailed")
                 )
               case "model_stream_interrupted":
+                if (
+                  classifyAgentRuntimeError(e.details || e.message) ===
+                  "upstreamStreamTimeout"
+                ) {
+                  return t("backendErrors.upstreamStreamTimeout")
+                }
                 return t("backendErrors.modelStreamInterrupted")
               case "session_rebind_required":
                 return t("backendErrors.sessionRebindRequired")

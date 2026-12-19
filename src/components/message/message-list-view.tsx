@@ -919,6 +919,8 @@ export function MessageListView({
         outputLimitReached: backendErrorT("outputLimitReached"),
         modelStreamInterrupted: backendErrorT("modelStreamInterrupted"),
         imageDownloadFailed: backendErrorT("imageDownloadFailed"),
+        imageResourceUnavailable: backendErrorT("imageResourceUnavailable"),
+        upstreamStreamTimeout: backendErrorT("upstreamStreamTimeout"),
         invalidRequest: backendErrorT("invalidRequest"),
       },
     }),
@@ -1108,6 +1110,11 @@ export function MessageListView({
     return null
   }, [threadItems])
 
+  // 旧记录把失败和取消都存成 cancelled。仅在最后一轮已有回复时补充中性结果。
+  const unfinishedReply =
+    session?.detail?.summary.status === "cancelled" &&
+    timelineTurns[timelineTurns.length - 1]?.turn.role === "assistant"
+
   const editT = useTranslations("ConversationFeatures")
   const editablePrompts = useMemo(() => {
     const prompts = new Map<string, EditablePrompt>()
@@ -1261,9 +1268,8 @@ export function MessageListView({
                   checkAnchor={checkAnchors[index]}
                   completion={
                     item.group.completion ??
-                    (item.key === lastAssistantItem?.key &&
-                    session?.detail?.summary.status === "cancelled"
-                      ? "stopped"
+                    (item.key === lastAssistantItem?.key && unfinishedReply
+                      ? "interrupted"
                       : null)
                   }
                   durationMs={item.durationMs}
@@ -1366,7 +1372,7 @@ export function MessageListView({
       lastAssistantItem?.key,
       modelOptions,
       gatewayModels,
-      session?.detail?.summary.status,
+      unfinishedReply,
       sessionActions,
       editablePrompts,
       botQuestionIndices,
