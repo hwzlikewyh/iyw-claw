@@ -6,6 +6,7 @@ use futures_util::StreamExt;
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::time::Instant;
 
 use super::{
     assets::Asset,
@@ -15,6 +16,7 @@ use super::{
     retry::CloudRequest,
     spool::{Spool, UploadBody},
     spool_budget::SpoolWriter,
+    transport::resource_url,
     Runtime,
 };
 
@@ -23,18 +25,33 @@ pub(super) struct RejectedImage {
     index: usize,
     field: &'static str,
     part: usize,
+    session_deadline: Option<Instant>,
 }
 
 impl RejectedImage {
-    pub(super) fn parse(value: &Value) -> Option<Self> {
+    pub(super) fn parse(value: &Value, session_deadline: Option<Instant>) -> Option<Self> {
         static LOCATION: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)^input\[([0-9]+)\]\.(content|output)\[([0-9]+)\]\s*:\s*failed to download image from ")
+            Regex::new(r"(?i)^input\[([0-9]+)\]\.(content|output)\[([0-9]+)\]\s*:\s*")
                 .expect("valid image error location")
         });
-        if value.pointer("/error/code")?.as_str()? != "invalid_request_error" {
+        let error = &value["error"];
+        let message = error["message"].as_str()?.trim_start();
+        let parts = LOCATION.captures(message)?;
+        let reason = &message[parts.get(0)?.end()..];
+        if session_deadline.is_some() {
+            if error["type"] != "relay_error"
+                || error["code"] != "image_resource_unavailable"
+                || reason != "stored input image is unavailable"
+            {
+                return None;
+            }
+        } else if error["code"] != "invalid_request_error"
+            || !reason
+                .to_ascii_lowercase()
+                .starts_with("failed to download image from ")
+        {
             return None;
         }
-        let parts = LOCATION.captures(value.pointer("/error/message")?.as_str()?.trim_start())?;
         let field = if parts[2].eq_ignore_ascii_case("output") {
             "output"
         } else {
@@ -44,10 +61,11 @@ impl RejectedImage {
             index: parts[1].parse().ok()?,
             field,
             part: parts[3].parse().ok()?,
+            session_deadline,
         })
     }
 
-    fn slot<'a>(&self, value: &'a mut Value) -> Option<&'a mut Value> {
+    pub(super) fn slot<'a>(&self, value: &'a mut Value) -> Option<&'a mut Value> {
         let item = value.get_mut("input")?.get_mut(self.index)?;
         let eligible = match self.field {
             "output" => matches!(
@@ -63,7 +81,7 @@ impl RejectedImage {
 
 pub(super) async fn recover(
     runtime: &Arc<Runtime>,
-    mut request: CloudRequest<'_>,
+    request: CloudRequest<'_>,
     (response, body, location): (reqwest::Response, UploadBody, RejectedImage),
 ) -> Result<reqwest::Response, GatewayError> {
     if request.headers.contains_key("idempotency-key")
@@ -71,8 +89,21 @@ pub(super) async fn recover(
     {
         return Ok(response);
     }
+    if location.session_deadline.is_some() {
+        return super::session_image::recover(runtime, request, (response, body, location)).await;
+    }
+    retry_original(runtime, request, (response, body, location)).await
+}
+
+pub(super) async fn retry_original(
+    runtime: &Runtime,
+    request: CloudRequest<'_>,
+    (response, body, location): (reqwest::Response, UploadBody, RejectedImage),
+) -> Result<reqwest::Response, GatewayError> {
     let prepare = prepare(runtime, &request, (body, location));
-    let prepared = match tokio::time::timeout(limits::PREPARE_TIMEOUT, prepare).await {
+    let limit = Instant::now() + limits::PREPARE_TIMEOUT;
+    let until = location.session_deadline.unwrap_or(limit).min(limit);
+    let prepared = match tokio::time::timeout_at(until, prepare).await {
         Ok(Ok(Some(prepared))) => prepared,
         Ok(Ok(None)) => return Ok(response),
         Ok(Err(error)) if matches!(error.status.as_u16(), 401 | 403 | 409) => return Err(error),
@@ -86,16 +117,35 @@ pub(super) async fn recover(
             return Ok(response);
         }
     };
+    send_original(request, (response, prepared), location).await
+}
+
+async fn send_original(
+    mut request: CloudRequest<'_>,
+    (response, prepared): (reqwest::Response, Spool),
+    location: RejectedImage,
+) -> Result<reqwest::Response, GatewayError> {
     request.scope.check(request.token)?;
     if let Some(turn) = &request.retry_turn {
         if !turn.active().await {
             return Ok(response);
         }
     }
+    let deadline = location
+        .session_deadline
+        .unwrap_or_else(|| Instant::now() + limits::HEADER_TIMEOUT);
+    if Instant::now() >= deadline {
+        return Ok(response);
+    }
     request.content_length = prepared.len();
     tracing::info!(target: "model_gateway", input_index = location.index, field = location.field,
         part_index = location.part, "retrying rejected image with verified original bytes");
-    let recovered = request.send_recovered(prepared.into_upload()).await?;
+    let mut recovered = request
+        .send_recovered(prepared.into_upload(), deadline)
+        .await?;
+    if location.session_deadline.is_some() && !recovered.status().is_success() {
+        super::error_response::stop_sdk_retry(recovered.headers_mut());
+    }
     // 内联传输本身超过上限或不受支持时，保留原始图片位置。其他错误原样返回。
     if matches!(recovered.status().as_u16(), 413 | 415) {
         tracing::warn!(target: "model_gateway", status = recovered.status().as_u16(),
@@ -125,6 +175,9 @@ async fn prepare(
     .await?;
     if !value["previous_response_id"].is_null() || value["background"] == true {
         return Ok(None);
+    }
+    if location.session_deadline.is_some() {
+        return super::session_image::prepare(runtime, request, (value, location)).await;
     }
     let Some(slot) = location.slot(&mut value) else {
         return Ok(None);
@@ -214,20 +267,6 @@ fn managed_id(runtime: &Runtime, slot: &Value) -> Option<(String, Option<reqwest
         }
         _ => None,
     }
-}
-
-fn resource_url(raw: &str) -> Option<reqwest::Url> {
-    let mut url = reqwest::Url::parse(raw).ok()?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
-    }
-    url.set_query(None);
-    Some(url)
 }
 
 async fn original_bytes(

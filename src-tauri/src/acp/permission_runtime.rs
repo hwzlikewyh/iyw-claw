@@ -1,9 +1,12 @@
+mod automation;
+
 use std::sync::Arc;
 
 use sacp::schema::RequestPermissionResponse;
 use sacp::Responder;
 use tokio::sync::{Mutex, RwLock};
 
+use crate::acp::permission_history::{save_delivered, PendingWrite};
 use crate::acp::permission_queue::{PermissionAdmission, PermissionQueue, QueuedPermission};
 use crate::acp::session_state::SessionState;
 use crate::acp::types::AcpEvent;
@@ -44,6 +47,10 @@ impl<'a> PermissionRuntime<'a> {
         card: QueuedPermission,
         meta: PermissionRequestMeta<'_>,
     ) {
+        if let Some(turn) = self.automation_turn().await {
+            self.answer_automation(turn, responder, &card).await;
+            return;
+        }
         let mut queue = self.permissions.lock().await;
         let request_id = card.request_id.clone();
         let admission = queue.admit(responder, card);
@@ -64,12 +71,7 @@ impl<'a> PermissionRuntime<'a> {
                     waiting = depth,
                     "[ACP] permission queued"
                 );
-                emit_with_state(
-                    self.state,
-                    self.emitter,
-                    AcpEvent::PermissionQueueDepth { depth },
-                )
-                .await;
+                self.emit_depth(depth).await;
             }
             PermissionAdmission::Closed { delivery_failed } => {
                 tracing::info!(
@@ -86,12 +88,10 @@ impl<'a> PermissionRuntime<'a> {
 
     pub(crate) async fn resolve(&self, request_id: String, option_id: String) {
         let mut queue = self.permissions.lock().await;
-        let response = response_context(self.state, &request_id, &option_id).await;
-        let record = super::permission_history::PendingWrite::capture(
-            &*self.state.read().await,
-            &request_id,
-            &option_id,
-        );
+        let snapshot = self.state.read().await;
+        let response = response_context(&snapshot, &request_id, &option_id);
+        let record = PendingWrite::capture(&snapshot, &request_id, &option_id);
+        drop(snapshot);
         let resolved = queue.resolve(&request_id, option_id);
         if !resolved.answered {
             tracing::warn!(
@@ -105,11 +105,7 @@ impl<'a> PermissionRuntime<'a> {
         }
         log_resolution(&request_id, &response, resolved.delivery_failed);
         if !resolved.delivery_failed {
-            if let Some(record) = record {
-                if let Err(error) = record.save().await {
-                    tracing::error!(%error, request_id, "保存权限处理记录失败");
-                }
-            }
+            save_delivered(record, &request_id).await;
         }
         if let Some(card) = resolved.next {
             let depth = queue.waiting_len() as u32;
@@ -150,12 +146,7 @@ impl<'a> PermissionRuntime<'a> {
             AcpEvent::PermissionResolved { request_id },
         )
         .await;
-        emit_with_state(
-            self.state,
-            self.emitter,
-            AcpEvent::PermissionQueueDepth { depth },
-        )
-        .await;
+        self.emit_depth(depth).await;
     }
 
     pub(crate) async fn close_and_drain(&self, reason: &'static str) {
@@ -167,6 +158,15 @@ impl<'a> PermissionRuntime<'a> {
         let mut queue = self.permissions.lock().await;
         self.drain_locked(&mut queue, reason, false).await;
         emit_with_state(self.state, self.emitter, follow_up).await;
+    }
+
+    async fn emit_depth(&self, depth: u32) {
+        emit_with_state(
+            self.state,
+            self.emitter,
+            AcpEvent::PermissionQueueDepth { depth },
+        )
+        .await;
     }
 
     async fn emit_card(&self, card: QueuedPermission, queued: u32) {
@@ -207,11 +207,7 @@ impl<'a> PermissionRuntime<'a> {
             self.emit_card(card, queue.waiting_len() as u32).await;
         }
         if drained.count > 0 && queue.visible_request_id().is_some() {
-            emit_with_state(
-                self.state,
-                self.emitter,
-                AcpEvent::PermissionQueueDepth { depth: queue.waiting_len() as u32 },
-            ).await;
+            self.emit_depth(queue.waiting_len() as u32).await;
         }
         if drained.count == 0 {
             return;
@@ -241,23 +237,17 @@ struct PermissionResponseContext {
     wait_ms: i64,
 }
 
-async fn response_context(
-    state: &Arc<RwLock<SessionState>>,
+fn response_context(
+    snapshot: &SessionState,
     request_id: &str,
     option_id: &str,
 ) -> PermissionResponseContext {
-    let snapshot = state.read().await;
     let pending = snapshot
         .pending_permission
         .as_ref()
         .filter(|pending| pending.request_id == request_id);
     let option_kind = pending
-        .and_then(|pending| {
-            pending
-                .options
-                .iter()
-                .find(|option| option.option_id == option_id)
-        })
+        .and_then(|p| p.options.iter().find(|o| o.option_id == option_id))
         .map(|option| option.kind.clone())
         .unwrap_or_else(|| "unknown".to_string());
     let wait_ms = pending

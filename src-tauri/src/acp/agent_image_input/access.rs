@@ -30,6 +30,25 @@ pub(crate) async fn validate_path(
     scoped_path(&scope, source).await
 }
 
+pub(crate) async fn attachment_roots(
+    data_dir: &Path,
+    session: CodexImageScope,
+) -> Result<Vec<PathBuf>, AcpError> {
+    let scope = prepare_scope(data_dir, session).await?;
+    let mut roots = Vec::new();
+    if let Some(chat) = scope.chat_dir {
+        roots.push(chat.join(super::ATTACHMENTS_DIR));
+    }
+    let base = scope.data_dir.join(super::CONVERSATION_ATTACHMENTS_DIR);
+    roots.extend(
+        scope
+            .allowed_buckets
+            .into_iter()
+            .map(|bucket| base.join(bucket)),
+    );
+    Ok(roots)
+}
+
 pub(super) async fn scoped_path(
     scope: &PreparedScope,
     source: &Path,

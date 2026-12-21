@@ -93,6 +93,9 @@ impl IntoResponse for GatewayError {
             }})),
         )
             .into_response();
+        if self.code == "image_recovery_unconfirmed" {
+            super::error_response::stop_sdk_retry(response.headers_mut());
+        }
         if self.status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(
                 axum::http::header::WWW_AUTHENTICATE,

@@ -1,4 +1,7 @@
+use std::io::Read;
 use std::path::Path;
+
+use sha2::{Digest, Sha256};
 
 use crate::app_error::AppCommandError;
 use crate::commands::chat_attachments::{
@@ -6,10 +9,34 @@ use crate::commands::chat_attachments::{
     user_facing_path, StagedChatAttachment,
 };
 
-use super::CHAT_IMAGE_INPUT_MAX_BYTES;
+use super::{inspect_input_image_mime, CHAT_IMAGE_INPUT_MAX_BYTES};
 
 const MAX_IMAGE_FILE_STEM_CHARS: usize = 170;
 const CONVERSATION_ATTACHMENTS_DIR: &str = "conversation-attachments";
+
+pub(crate) fn read_candidate(path: &Path, root: &Path, digest: Option<&str>) -> Option<Vec<u8>> {
+    let path = path.canonicalize().ok()?;
+    let relative = path.strip_prefix(root).ok()?;
+    let id = relative.parent()?.file_name()?.to_str()?;
+    if relative.components().count() != 2 || uuid::Uuid::parse_str(id).is_err() || !path.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    let limit = CHAT_IMAGE_INPUT_MAX_BYTES as u64;
+    if !metadata.is_file() || metadata.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > CHAT_IMAGE_INPUT_MAX_BYTES || inspect_input_image_mime(&bytes).is_err() {
+        return None;
+    }
+    if digest.is_some_and(|expected| format!("{:x}", Sha256::digest(&bytes)) != expected) {
+        return None;
+    }
+    Some(bytes)
+}
 
 pub(crate) struct StageChatImageBytes<'a> {
     pub chat_dir: Option<&'a Path>,
