@@ -93,6 +93,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { IywAccountProvider } from "@/contexts/iyw-account-context"
 import { StartupLoginGate } from "@/components/account/startup-login-gate"
 import { StartupCodexGate } from "@/components/account/startup-codex-gate"
+import { AnnouncementGate } from "@/components/announcements/announcement-gate"
 import { groupOfTab } from "@/stores/tab-store"
 import { APP_NAME } from "@/lib/brand"
 import type { LayoutNode } from "@/lib/tab-group-layout"
@@ -1082,6 +1083,7 @@ function FolderLayoutShell({ children }: { children: React.ReactNode }) {
         duration={TOAST_DURATION_MS}
         closeButton
       />
+      <AnnouncementGate />
     </div>
   )
 }

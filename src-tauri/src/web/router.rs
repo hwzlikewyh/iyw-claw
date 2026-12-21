@@ -166,6 +166,23 @@ pub fn build_router(
             post(handlers::iyw_account::list_models),
         )
         .route("/iyw_account_logout", post(handlers::iyw_account::logout))
+        // ─── announcements ───
+        .route(
+            "/iyw_announcements_list",
+            post(handlers::announcement::list),
+        )
+        .route(
+            "/iyw_announcements_state_get",
+            post(handlers::announcement::state_get),
+        )
+        .route(
+            "/iyw_announcements_mark_read",
+            post(handlers::announcement::mark_read),
+        )
+        .route(
+            "/iyw_announcements_dismiss_today",
+            post(handlers::announcement::dismiss_today),
+        )
         // Debug endpoint: operator-facing snapshot of `EventBusMetrics`
         // (emit volume, lag/eviction counts, attach decision counts).
         // Sits behind the same auth middleware as every other route.

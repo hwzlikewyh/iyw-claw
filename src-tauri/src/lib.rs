@@ -95,6 +95,7 @@ mod tauri_app {
     use crate::commands::{
         acp as acp_commands, agent_concurrency as agent_concurrency_commands,
         agent_input as agent_input_commands, agent_storage as agent_storage_commands,
+        announcement as announcement_commands,
         agent_version_center_tauri, app_update as app_update_commands,
         automation as automation_commands, automation_draft as automation_draft_commands, backup,
         browser as browser_commands, capability_policy_tauri,
@@ -1746,6 +1747,10 @@ mod tauri_app {
                 iyw_account_commands::iyw_account_get_profile,
                 iyw_account_commands::iyw_account_list_models,
                 iyw_account_commands::iyw_account_logout,
+                announcement_commands::iyw_announcements_list,
+                announcement_commands::iyw_announcements_state_get,
+                announcement_commands::iyw_announcements_mark_read,
+                announcement_commands::iyw_announcements_dismiss_today,
                 crate::commands::knowledge::knowledge_folders,
                 crate::commands::knowledge::knowledge_files,
                 crate::commands::knowledge::knowledge_selection_get,
