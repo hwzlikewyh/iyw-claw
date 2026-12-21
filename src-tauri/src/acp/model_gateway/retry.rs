@@ -42,7 +42,7 @@ impl CloudRequest<'_> {
             let started = Instant::now();
             let response = self.send_once(body.open(), deadline).await?;
             let elapsed = started.elapsed();
-            let response = super::error_response::inspect(response, deadline).await;
+            let response = super::error_response::inspect(response, deadline, attempt == 1).await;
             if self.forward_response_timeout(path, response.status()) {
                 tracing::warn!(target: "model_gateway", attempt, elapsed_ms = elapsed.as_millis() as u64,
                     "forwarding final Fusion upstream timeout without another gateway retry");
@@ -74,7 +74,7 @@ impl CloudRequest<'_> {
         let response = self
             .send_once(async move { body.open().await }, deadline)
             .await?;
-        Ok(super::error_response::inspect(response, deadline).await)
+        Ok(super::error_response::inspect(response, deadline, false).await)
     }
 
     // Fusion 已完成本轮上游选择，最终 504 交给星河按具体错误处理。
@@ -84,10 +84,13 @@ impl CloudRequest<'_> {
             && self.headers.contains_key("x-codex-turn-metadata")
     }
 
-    pub(super) async fn send_recovered(&self, body: UploadBody) -> Result<Response, GatewayError> {
-        let deadline = Instant::now() + HEADER_TIMEOUT;
+    pub(super) async fn send_recovered(
+        &self,
+        body: UploadBody,
+        deadline: Instant,
+    ) -> Result<Response, GatewayError> {
         let response = self.send_once(body.open(), deadline).await?;
-        Ok(super::error_response::inspect(response, deadline).await)
+        Ok(super::error_response::inspect(response, deadline, false).await)
     }
 
     async fn wait_for_retry(

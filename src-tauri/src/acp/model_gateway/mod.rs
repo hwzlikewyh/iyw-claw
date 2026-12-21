@@ -42,6 +42,7 @@ mod retry;
 mod retry_progress;
 mod rewrite;
 pub(crate) mod routing;
+mod session_image;
 mod spool;
 mod spool_budget;
 mod target;

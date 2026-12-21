@@ -16,7 +16,11 @@ pub(super) struct PointError(pub &'static str);
 pub(super) struct FileInputError(pub &'static str);
 
 // 仅探测有界的 JSON 错误；已读取的正文和读取错误均交还原响应流。
-pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Response {
+pub(super) async fn inspect(
+    mut response: Response,
+    deadline: Instant,
+    first_attempt: bool,
+) -> Response {
     if !matches!(
         response.status(),
         StatusCode::BAD_REQUEST
@@ -41,10 +45,13 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
     let mut response = replay(response, prefix);
     let Some(error) = error else { return response };
     if session_binding_unavailable(&error) || input_image_failure(&error) {
+        if first_attempt {
+            inspect_session_image(&mut response, &error, deadline);
+        }
         // 旧版 Fusion 可能只在 message 中保留图片准备错误。不要触发文档回退或整轮重放。
         stop_sdk_retry(response.headers_mut());
     } else if response.status() == StatusCode::BAD_REQUEST {
-        if let Some(location) = super::image_fallback::RejectedImage::parse(&error) {
+        if let Some(location) = super::image_fallback::RejectedImage::parse(&error, None) {
             response.extensions_mut().insert(location);
         }
     } else if let Some(code) = known_code(&error) {
@@ -55,6 +62,24 @@ pub(super) async fn inspect(mut response: Response, deadline: Instant) -> Respon
         }
     }
     response
+}
+
+fn inspect_session_image(response: &mut Response, error: &serde_json::Value, deadline: Instant) {
+    if response.status() != StatusCode::BAD_GATEWAY
+        || response
+            .headers()
+            .get("x-should-retry")
+            .is_none_or(|value| value != "false")
+        || error.as_object().is_none_or(|fields| fields.len() != 1)
+        || error["error"]
+            .as_object()
+            .is_none_or(|fields| fields.len() != 3)
+    {
+        return;
+    }
+    if let Some(location) = super::image_fallback::RejectedImage::parse(error, Some(deadline)) {
+        response.extensions_mut().insert(location);
+    }
 }
 
 fn input_image_failure(value: &serde_json::Value) -> bool {
