@@ -17,12 +17,20 @@ export interface ResourceState {
 }
 const RENEW_INTERVAL_MS = 30_000
 
+/// 工作区文件随当前连接（本机或远程工作区）打开；外部存储地址（如知识库文件）
+/// 始终由当前壳层（桌面本机或网页所连服务端）转发，与远程工作区连接无关。
+export type ResourceSource =
+  | { rootPath: string; path: string }
+  | { url: string }
+
 export function acquireResource(
-  options: { rootPath: string; path: string; key: string },
+  options: ResourceSource & { key: string },
   update: (state: ResourceState) => void
 ) {
-  const connectionId = getActiveRemoteConnectionId()
-  const transport = connectionId === null ? getTransport() : getShellTransport()
+  const external = "url" in options
+  const connectionId = external ? null : getActiveRemoteConnectionId()
+  const transport =
+    external || connectionId !== null ? getShellTransport() : getTransport()
   const command = (verb: string) =>
     `${verb}_${connectionId === null ? "" : "remote_"}preview_resource`
   const base = getServerBaseUrl()
@@ -39,11 +47,10 @@ export function acquireResource(
     })
   }
   void transport
-    .call<PreviewResource>(command("open"), {
-      rootPath: options.rootPath,
-      path: options.path,
-      ...(connectionId === null ? {} : { connectionId }),
-    })
+    .call<PreviewResource>(
+      external ? "open_url_preview_resource" : command("open"),
+      openArgs(options, connectionId)
+    )
     .then((value) => {
       if (state.disposed) {
         release(value)
@@ -76,6 +83,15 @@ export function acquireResource(
     state.stopRenew()
     if (state.resource) release(state.resource)
     state.resource = undefined
+  }
+}
+
+function openArgs(source: ResourceSource, connectionId: number | null) {
+  if ("url" in source) return { url: source.url }
+  return {
+    rootPath: source.rootPath,
+    path: source.path,
+    ...(connectionId === null ? {} : { connectionId }),
   }
 }
 
