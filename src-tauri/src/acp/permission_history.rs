@@ -1,4 +1,5 @@
 use super::session_state::SessionState;
+use super::types::PermissionOptionInfo;
 use crate::db::{error::DbError, service::app_metadata_service};
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
@@ -34,20 +35,26 @@ impl PendingWrite {
             .as_ref()
             .filter(|p| p.request_id == request)?;
         let selected = pending.options.iter().find(|o| o.option_id == option)?;
+        let tool = pending
+            .tool_call
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&pending.tool_call_id);
+        Self::for_option(state, (request, tool), selected)
+    }
+
+    pub(super) fn for_option(
+        state: &SessionState,
+        (request, tool): (&str, &str),
+        selected: &PermissionOptionInfo,
+    ) -> Option<Self> {
         let prefix = prefix(state.agent_type, state.external_id.as_deref()?);
         Some(Self {
             db: state.permission_history_db.clone()?,
             key: format!("{prefix}{}:{request}", state.connection_id),
             decision: Decision {
                 request_id: request.into(),
-                tool: pending
-                    .tool_call
-                    .get("kind")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(&pending.tool_call_id)
-                    .chars()
-                    .take(180)
-                    .collect(),
+                tool: tool.chars().take(180).collect(),
                 kind: selected.kind.clone(),
                 option: selected.name.clone(),
                 answered_at: Utc::now(),
@@ -55,10 +62,18 @@ impl PendingWrite {
         })
     }
 
-    pub async fn save(self) -> Result<(), DbError> {
+    async fn save(self) -> Result<(), DbError> {
         let value = serde_json::to_string(&self.decision)
             .map_err(|e| DbError::Validation(e.to_string()))?;
         app_metadata_service::upsert_value(&self.db, &self.key, &value).await
+    }
+}
+
+pub(super) async fn save_delivered(record: Option<PendingWrite>, request_id: &str) {
+    if let Some(record) = record {
+        if let Err(error) = record.save().await {
+            tracing::error!(%error, request_id, "保存权限处理记录失败");
+        }
     }
 }
 
