@@ -27,6 +27,28 @@ pub async fn get(conn: &DatabaseConnection, id: i32) -> Result<automation_run::M
         .ok_or_else(|| DbError::NotFound(format!("automation run {id}")))
 }
 
+/// 群聊会复用成员会话，只有仍在执行的定时投递可以代为授权。
+pub(crate) async fn is_running_bot_task(
+    conn: &DatabaseConnection,
+    connection_id: &str,
+    message_id: &str,
+) -> Result<bool, DbError> {
+    use crate::db::entities::bot_group::run_step;
+
+    let runs = automation_run::Entity::find()
+        .select_only()
+        .column(automation_run::Column::BotGroupRunId)
+        .filter(automation_run::Column::Status.eq(AutomationRunStatus::Running))
+        .filter(automation_run::Column::BotGroupRunId.is_not_null());
+    let step = run_step::Entity::find()
+        .filter(run_step::Column::ConnectionId.eq(connection_id))
+        .filter(run_step::Column::Status.is_in(["running", "waiting"]))
+        .filter(run_step::Column::RunId.in_subquery(runs.into_query()))
+        .one(conn)
+        .await?;
+    Ok(step.is_some_and(|step| message_id == format!("bot-group-{}-{}", step.run_id, step.id)))
+}
+
 pub async fn history(
     conn: &DatabaseConnection,
     query: AutomationRunQuery,

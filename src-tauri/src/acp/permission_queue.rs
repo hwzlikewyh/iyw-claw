@@ -33,6 +33,14 @@ pub(crate) struct QueuedPermission {
     pub(crate) options: Vec<PermissionOptionInfo>,
 }
 
+impl QueuedPermission {
+    fn request_key(&self) -> Option<&str> {
+        self.tool_call
+            .pointer("/_meta/iyw/requestKey")
+            .and_then(serde_json::Value::as_str)
+    }
+}
+
 pub(crate) struct PermissionResolution {
     pub(crate) answered: bool,
     pub(crate) delivery_failed: bool,
@@ -74,23 +82,21 @@ impl<R> Default for PermissionQueue<R> {
 }
 
 impl<R: PermissionResponder> PermissionQueue<R> {
+    pub(super) fn take_cancellation(&mut self, card: &QueuedPermission) -> bool {
+        self.closed
+            || card
+                .request_key()
+                .is_some_and(|key| self.cancelled_keys.remove(key))
+    }
+
     pub(crate) fn admit(&mut self, responder: R, card: QueuedPermission) -> PermissionAdmission {
-        if self.closed {
+        if self.take_cancellation(&card) {
             return PermissionAdmission::Closed {
                 delivery_failed: responder.respond_cancelled(),
             };
         }
         let request_id = card.request_id.clone();
-        if let Some(key) = card
-            .tool_call
-            .pointer("/_meta/iyw/requestKey")
-            .and_then(serde_json::Value::as_str)
-        {
-            if self.cancelled_keys.remove(key) {
-                return PermissionAdmission::Closed {
-                    delivery_failed: responder.respond_cancelled(),
-                };
-            }
+        if let Some(key) = card.request_key() {
             self.request_keys
                 .insert(key.to_string(), request_id.clone());
         }
