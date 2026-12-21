@@ -2,7 +2,7 @@ use axum::routing::get;
 use axum::Router;
 use tower_http::cors::{Any, CorsLayer};
 
-use super::{OpenPreviewParams, PreviewResource};
+use super::{OpenPreviewParams, OpenUrlPreviewParams, PreviewResource};
 use crate::app_error::AppCommandError;
 
 #[tauri::command]
@@ -10,7 +10,16 @@ pub async fn open_preview_resource(
     root_path: String,
     path: String,
 ) -> Result<PreviewResource, AppCommandError> {
-    let resource = super::open(OpenPreviewParams { root_path, path }).await?;
+    serve_locally(super::open(OpenPreviewParams { root_path, path }).await?).await
+}
+
+/// 知识库等外部存储文件经本机回环端口转发，绕过存储桶对桌面来源的 CORS 限制。
+#[tauri::command]
+pub async fn open_url_preview_resource(url: String) -> Result<PreviewResource, AppCommandError> {
+    serve_locally(super::open_url(OpenUrlPreviewParams { url }).await?).await
+}
+
+async fn serve_locally(resource: PreviewResource) -> Result<PreviewResource, AppCommandError> {
     match start_listener(&resource.id).await {
         Ok(base) => Ok(PreviewResource {
             url: format!("{base}{}", resource.url),

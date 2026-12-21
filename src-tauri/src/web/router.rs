@@ -779,6 +779,10 @@ pub fn build_router(
             post(crate::preview_resources::open_handler),
         )
         .route(
+            "/open_url_preview_resource",
+            post(crate::preview_resources::open_url_handler),
+        )
+        .route(
             "/close_preview_resource",
             post(crate::preview_resources::close_handler),
         )

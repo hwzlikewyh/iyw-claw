@@ -15,6 +15,7 @@ import {
   WorkspaceFilePreview,
   type PreviewState,
 } from "@/components/message/workspace-file-preview"
+import { BinaryUrlPreview } from "@/components/files/binary-file-preview"
 import { remoteArtifactFrameSrc } from "@/components/layout/task-artifact-preview-loader"
 import { artworkFormat, binaryPreviewKind } from "@/lib/binary-preview"
 import { isImageFile } from "@/lib/language-detect"
@@ -42,11 +43,10 @@ export function LibraryFilePreview({ file, onClose }: LibraryFilePreviewProps) {
         </DialogHeader>
         <div className="min-h-0 overflow-hidden">
           {state ? (
-            <WorkspaceFilePreview
+            <LibraryPreviewContent
               key={attempt}
               state={state}
-              displayName={file.fileName}
-              rootPath=""
+              fileName={file.fileName}
             />
           ) : (
             <LibraryError error={t("fileUrlUnavailable")} retry={retry} />
@@ -60,6 +60,29 @@ export function LibraryFilePreview({ file, onClose }: LibraryFilePreviewProps) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/// pdf.js、模型与设计稿渲染需 fetch 读取字节，而知识库存储只对网页端来源开放
+/// CORS，桌面与自部署服务端来源会被拒绝，因此改经后端预览租约转发；图片、
+/// 音视频和 iframe 不受跨域读取限制，仍直连存储地址。
+function LibraryPreviewContent({
+  state,
+  fileName,
+}: {
+  state: PreviewState
+  fileName: string
+}) {
+  if (state.status === "pdf" || state.status === "model")
+    return (
+      <BinaryUrlPreview url={state.src} kind={state.status} title={fileName} />
+    )
+  if (state.status === "binary" && state.src)
+    return (
+      <BinaryUrlPreview url={state.src} kind={state.kind} title={fileName} />
+    )
+  return (
+    <WorkspaceFilePreview state={state} displayName={fileName} rootPath="" />
   )
 }
 

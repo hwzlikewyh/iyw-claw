@@ -1625,6 +1625,7 @@ mod tauri_app {
                 folders::get_file_tree,
                 folders::read_file_base64,
                 crate::preview_resources::desktop::open_preview_resource,
+                crate::preview_resources::desktop::open_url_preview_resource,
                 crate::office_watch::preview_session::open_office_preview,
                 crate::office_watch::preview_session::close_office_preview,
                 crate::office_watch::preview_session::renew_office_preview,

@@ -1,5 +1,6 @@
 #[cfg(feature = "tauri-runtime")]
 pub mod desktop;
+mod external;
 #[cfg(feature = "tauri-runtime")]
 pub mod remote;
 mod serving;
@@ -32,11 +33,22 @@ fn byte_limit(path: &Path) -> u64 {
     }
 }
 
-pub(super) struct Resource {
+/// 工作区内文件：`root` 为授权根目录，`assets` 允许读取模型同目录资源。
+struct LocalFile {
     root: PathBuf,
     target: PathBuf,
     assets: bool,
     version: (u64, Option<std::time::SystemTime>),
+}
+
+enum Source {
+    File(LocalFile),
+    /// 外部存储地址（如知识库文件），字节由后端转发。
+    Url(reqwest::Url),
+}
+
+pub(super) struct Resource {
+    source: Source,
     touched: Mutex<Instant>,
     pub(super) cancelled: CancellationToken,
 }
@@ -54,6 +66,11 @@ pub struct OpenPreviewParams {
 #[derive(Deserialize)]
 pub struct PreviewIdParams {
     pub id: String,
+}
+
+#[derive(Deserialize)]
+pub struct OpenUrlPreviewParams {
+    pub url: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -140,12 +157,26 @@ async fn validate(
 pub async fn open(params: OpenPreviewParams) -> Result<PreviewResource, AppCommandError> {
     let (root, target, metadata) = validate(params).await?;
     let size = metadata.len();
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    let resource = Arc::new(Resource {
+    let source = Source::File(LocalFile {
         root,
         assets: matches!(extension(&target).as_str(), "glb" | "gltf"),
         version: (size, metadata.modified().ok()),
         target,
+    });
+    register(source, size)
+}
+
+/// 外部存储地址预览：校验域名、探测大小后登记租约，读取时由后端转发。
+pub async fn open_url(params: OpenUrlPreviewParams) -> Result<PreviewResource, AppCommandError> {
+    let url = external::parse_allowed_url(&params.url)?;
+    let size = external::probe(&url, byte_limit(Path::new(url.path()))).await?;
+    register(Source::Url(url), size)
+}
+
+fn register(source: Source, size: u64) -> Result<PreviewResource, AppCommandError> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let resource = Arc::new(Resource {
+        source,
         touched: Mutex::new(Instant::now()),
         cancelled: CancellationToken::new(),
     });
@@ -205,6 +236,12 @@ pub async fn open_handler(
     axum::Json(params): axum::Json<OpenPreviewParams>,
 ) -> Result<axum::Json<PreviewResource>, AppCommandError> {
     open(params).await.map(axum::Json)
+}
+
+pub async fn open_url_handler(
+    axum::Json(params): axum::Json<OpenUrlPreviewParams>,
+) -> Result<axum::Json<PreviewResource>, AppCommandError> {
+    open_url(params).await.map(axum::Json)
 }
 
 pub async fn close_handler(axum::Json(params): axum::Json<PreviewIdParams>) -> axum::Json<()> {
