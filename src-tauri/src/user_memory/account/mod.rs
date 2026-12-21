@@ -193,7 +193,10 @@ impl UserMemoryService {
                     continue;
                 }
                 if let Err(error) = current.sync_account(None).await {
-                    if error.code == crate::app_error::AppErrorCode::Conflict {
+                    if error.code == crate::app_error::AppErrorCode::Conflict
+                        && error.i18n_key.as_deref()
+                            != Some(super::authority_export::RESTORE_REQUIRED)
+                    {
                         tokio::time::sleep(DEBOUNCE).await;
                         let _ = current.sync_account(None).await;
                     }
@@ -231,25 +234,27 @@ impl UserMemoryService {
     }
 
     fn account_status(&self) -> AccountMemoryStatus {
-        let Some(auth) = access() else {
+        let bound = self.account.bound.load(Ordering::Acquire);
+        let Some(auth) = access().filter(|auth| !auth.cancel.is_cancelled()) else {
             return AccountMemoryStatus {
                 state: "signed_out".into(),
-                locked: self.account.bound.load(Ordering::Acquire),
+                locked: bound,
                 ..Default::default()
             };
         };
         let state = self.account.lock();
+        // 选定账号目录后即可对账，首次同步可能正因本地记忆冲突而暂停。
+        let locked = bound && state.fingerprint != Some(auth.fingerprint);
         if state.fingerprint.is_some_and(|f| f != auth.fingerprint) || state.status.state.is_empty()
         {
             return AccountMemoryStatus {
                 state: "connecting".into(),
-                locked: self.account.bound.load(Ordering::Acquire),
+                locked,
                 ..Default::default()
             };
         }
         let mut status = state.status.clone();
-        status.locked = self.account.bound.load(Ordering::Acquire)
-            && state.fingerprint != Some(auth.fingerprint);
+        status.locked = locked;
         status
     }
 }

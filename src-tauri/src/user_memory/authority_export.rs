@@ -8,6 +8,7 @@ pub(crate) const MARKER_FILE: &str = ".memory-authority.json";
 const MARKER_LIMIT: usize = 16_384;
 pub(super) const MISSING_MARKER: &str =
     "Active memory authority marker is missing; reconciliation required";
+pub(super) const RESTORE_REQUIRED: &str = "reconcile.restore_required";
 
 pub(super) fn marker(root: &Path) -> Result<Option<AuthorityMarker>, AppCommandError> {
     structured_file::read_json_optional(root, MARKER_FILE, MARKER_LIMIT)
@@ -24,11 +25,15 @@ pub(super) fn validate_marker(
                 && snapshot.epoch >= marker.epoch
                 && (snapshot.epoch > marker.epoch || snapshot.digest == marker.digest)
         }) {
-            return Err(super::helpers::conflict("Memory database is missing or older than its authority marker; restore requires reconciliation"));
+            return Err(super::helpers::conflict(
+                "Memory database is missing or older than its authority marker; restore requires reconciliation",
+            )
+            .with_i18n(RESTORE_REQUIRED, BTreeMap::new()));
         }
-    }
-    if snapshot.is_some_and(|value| value.mode == "active") && marker(root)?.is_none() {
-        return Err(super::helpers::conflict(MISSING_MARKER));
+    } else if snapshot.is_some_and(|value| value.mode == "active") {
+        return Err(
+            super::helpers::conflict(MISSING_MARKER).with_i18n(RESTORE_REQUIRED, BTreeMap::new())
+        );
     }
     Ok(())
 }

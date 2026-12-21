@@ -70,8 +70,14 @@ pub(super) fn open(
     );
     let state = app.state::<SettingsWindowState>();
     if let Some(existing) = app.get_webview_window(&label) {
-        navigate_existing(&existing, route, request.remote_connection_id)?;
-        state.set_owner(&label, owner.label());
+        let remote_window_id = state.remote_window_id(&label);
+        let route = append_remote_context(
+            route,
+            request.remote_connection_id,
+            remote_window_id.as_deref(),
+        );
+        navigate_existing(&existing, owner, route)?;
+        state.set_window(&label, owner.label(), remote_window_id);
         focus(&existing)?;
         tracing::info!(window_label = label, "[settings-window] reused");
         return Ok(());
@@ -89,7 +95,7 @@ pub(super) fn open(
         .map_err(|e| AppCommandError::window("Failed to create settings window", e.to_string()))?;
     register_remote_window_cleanup(app, &window, remote_window_id.as_deref());
     post_window_setup(&window);
-    state.set_owner(&label, owner.label());
+    state.set_window(&label, owner.label(), remote_window_id);
     focus(&window)?;
     tracing::info!(window_label = label, "[settings-window] created");
     Ok(())
@@ -97,18 +103,25 @@ pub(super) fn open(
 
 fn navigate_existing(
     window: &WebviewWindow,
+    owner: &WebviewWindow,
     route: String,
-    remote_connection_id: Option<i32>,
 ) -> Result<(), AppCommandError> {
     let current = window
         .url()
         .map_err(|e| AppCommandError::window("Failed to read settings URL", e.to_string()))?;
-    let remote_window_id = current
-        .query_pairs()
-        .find(|(key, _)| key == "remoteWindowId")
-        .map(|(_, value)| value.into_owned());
-    let route = append_remote_context(route, remote_connection_id, remote_window_id.as_deref());
-    let target = current
+    // 首次加载时 WebView 可能仍停在 about:blank，使用发起请求的应用窗口解析路径。
+    let base = if current.cannot_be_a_base() {
+        tracing::debug!(
+            window_label = window.label(),
+            "[settings-window] resolving from owner during initial load"
+        );
+        owner.url().map_err(|e| {
+            AppCommandError::window("Failed to read settings owner URL", e.to_string())
+        })?
+    } else {
+        current.clone()
+    };
+    let target = base
         .join(&format!("/{route}"))
         .map_err(|e| AppCommandError::window("Failed to resolve settings URL", e.to_string()))?;
     if current != target {

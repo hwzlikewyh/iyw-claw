@@ -98,7 +98,12 @@ pub async fn load_saved_appearance_mode(conn: &DatabaseConnection) {
 
 pub struct SettingsWindowState {
     opening: tokio::sync::Mutex<()>,
-    owner_by_settings_label: Mutex<HashMap<String, String>>,
+    windows: Mutex<HashMap<String, SettingsWindowContext>>,
+}
+
+struct SettingsWindowContext {
+    owner_label: String,
+    remote_window_id: Option<String>,
 }
 
 pub struct CommitWindowState {
@@ -282,24 +287,43 @@ impl SettingsWindowState {
     pub fn new() -> Self {
         Self {
             opening: tokio::sync::Mutex::new(()),
-            owner_by_settings_label: Mutex::new(HashMap::new()),
+            windows: Mutex::new(HashMap::new()),
         }
     }
 
-    fn set_owner(&self, settings_label: &str, owner_label: &str) {
+    fn set_window(
+        &self,
+        settings_label: &str,
+        owner_label: &str,
+        remote_window_id: Option<String>,
+    ) {
         if settings_label == owner_label {
             return;
         }
-        if let Ok(mut owners) = self.owner_by_settings_label.lock() {
-            owners.insert(settings_label.to_string(), owner_label.to_string());
+        if let Ok(mut windows) = self.windows.lock() {
+            let context = SettingsWindowContext {
+                owner_label: owner_label.to_string(),
+                remote_window_id,
+            };
+            windows.insert(settings_label.to_string(), context);
         }
     }
 
-    fn take_owner(&self, settings_label: &str) -> Option<String> {
-        self.owner_by_settings_label
+    fn remote_window_id(&self, settings_label: &str) -> Option<String> {
+        self.windows
             .lock()
-            .ok()
-            .and_then(|mut owners| owners.remove(settings_label))
+            .ok()?
+            .get(settings_label)?
+            .remote_window_id
+            .clone()
+    }
+
+    fn take_owner(&self, settings_label: &str) -> Option<String> {
+        self.windows
+            .lock()
+            .ok()?
+            .remove(settings_label)
+            .map(|context| context.owner_label)
     }
 }
 

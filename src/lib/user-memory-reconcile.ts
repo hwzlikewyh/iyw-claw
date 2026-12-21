@@ -1,3 +1,4 @@
+import { extractAppCommandError } from "./app-error"
 import { getTransport } from "./transport"
 import type { UserMemoryDocumentId } from "./user-memory-documents"
 
@@ -31,6 +32,12 @@ export interface MemoryReconciliation {
 
 export type ConflictAction = "keep_current" | "import_paused"
 export type ReconciliationResult = { backupPath: string }
+
+export function requiresMemoryRestore(error: unknown) {
+  return (
+    extractAppCommandError(error)?.i18n_key === "reconcile.restore_required"
+  )
+}
 
 export const getMemoryReconciliation = () =>
   getTransport().call<MemoryReconciliation>("get_user_memory_reconciliation")
