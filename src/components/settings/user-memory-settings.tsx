@@ -74,7 +74,7 @@ function LoadingMemorySettings() {
 function UnavailableMemorySettings({ error, reload }: ErrorStateProps) {
   const t = useTranslations("UserMemorySettings")
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-sm">
+    <div className="flex h-full flex-col items-center justify-center-safe gap-3 overflow-y-auto p-4 text-sm">
       {error && <ErrorNotice message={error} centered />}
       <Button size="sm" variant="outline" onClick={reload}>
         <RefreshCw className="h-3.5 w-3.5" />
@@ -188,7 +188,7 @@ function LoadedMemorySettings({ state, health }: LoadedProps) {
         description={t("description")}
         action={<HeaderActions state={state} health={health} />}
       />
-      <CloudSummary />
+      <CloudSummary onRestoreRequired={state.reload} />
       {!health.healthy && (
         <ErrorNotice message={health.detail ?? t("status.unavailable")} />
       )}
@@ -278,10 +278,13 @@ export function UserMemorySettings() {
 function AccountSettings() {
   const state = useUserMemorySettingsState()
   if (state.loading) return <LoadingMemorySettings />
+  if (state.restoreRequired) {
+    return <UnavailableMemorySettings error={null} reload={state.reload} />
+  }
   if (!state.settings || !state.draft) {
     return (
       <>
-        <CloudSummary />
+        <CloudSummary onRestoreRequired={state.reload} />
         <UnavailableMemorySettings error={state.error} reload={state.reload} />
       </>
     )
