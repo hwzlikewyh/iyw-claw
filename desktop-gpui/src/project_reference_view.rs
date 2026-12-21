@@ -123,7 +123,7 @@ impl Picker {
 impl Render for Picker {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
-        let metrics = Metrics(self.scale.get());
+        let metrics = Metrics::new(self.scale.get(), cx);
         let browse = line("reference-browse", "选择文件夹…", c)
             .track_focus(&self.browse_focus)
             .border_1()

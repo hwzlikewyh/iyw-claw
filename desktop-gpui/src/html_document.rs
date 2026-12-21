@@ -11,22 +11,35 @@ use std::{
 };
 #[path = "html_document_source.rs"]
 mod source;
-use source::Source;
 use crate::webview_corners as corners;
+use source::Source;
 #[path = "html_document_environment.rs"]
 mod environment;
+#[path = "html_loading.rs"]
+mod loading;
+#[path = "html_reader.rs"]
+mod reader;
+pub(crate) use reader::Content as StaticContent;
+use gpui_kit::component::text::TextViewState;
 
 pub(crate) struct HtmlDocument {
     path: PathBuf,
     root: Option<PathBuf>,
     source: Option<Arc<Source>>,
     web: Option<Entity<WebView>>,
+    recycle: Option<environment::Key>,
     error: Option<String>,
     cancel: Arc<AtomicBool>,
     generation: u64,
     bottom_radius: f32,
     clip_stamp: corners::ClipStamp,
     ready: bool,
+    building: Option<Task<()>>,
+    reveal: Option<Task<()>>,
+    reading: Option<reader::Reading>,
+    entry: Option<String>,
+    pub(crate) title: Option<String>,
+    prefer_reading: bool,
     ready_task: Option<Task<()>>,
     occlusion: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
@@ -43,21 +56,43 @@ impl HtmlDocument {
         w: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
+        Self::open_mode((path, root, false), w, cx)
+    }
+
+    pub(crate) fn open_mode(
+        (path, root, prefer_reading): (PathBuf, Option<PathBuf>, bool),
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
         cx.new(|cx| {
-            environment::acquire(cx);
-            cx.on_release(|_: &mut Self, cx| environment::release(cx))
-                .detach();
+            cx.on_release(|s: &mut Self, cx| {
+                s.release_reader(cx);
+                if let Some(key) = s.recycle.take() {
+                    if let (true, Some(web)) = (s.ready, s.web.take()) {
+                        environment::park(key, web, cx);
+                    }
+                    environment::release(cx);
+                }
+            })
+            .detach();
             let mut view = Self {
                 path,
                 root,
                 source: None,
                 web: None,
+                recycle: None,
                 error: None,
                 cancel: Arc::new(AtomicBool::new(false)),
                 generation: 0,
                 bottom_radius: 0.,
                 clip_stamp: Default::default(),
                 ready: false,
+                building: None,
+                reveal: None,
+                reading: None,
+                entry: None,
+                title: None,
+                prefer_reading,
                 ready_task: None,
                 occlusion: Default::default(),
             };
@@ -79,34 +114,48 @@ impl HtmlDocument {
         }
     }
 
-    fn load(&mut self, w: &Window, cx: &mut Context<Self>) {
+    fn reset(&mut self, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
         self.error = None;
+        self.building.take();
+        self.reveal.take();
+        self.ready_task.take();
+        self.web = None;
+        if self.recycle.take().is_some() {
+            environment::release(cx);
+        }
+        self.ready = false;
+        self.release_reader(cx);
+        self.entry = None;
+        self.title = None;
+        self.source = None;
         self.generation += 1;
+    }
+
+    fn load(&mut self, w: &Window, cx: &mut Context<Self>) {
+        self.reset(cx);
         let generation = self.generation;
         let (path, root, cancel) = (self.path.clone(), self.root.clone(), self.cancel.clone());
+        let prefer = self.prefer_reading;
         cx.spawn_in(w, async move |owner, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { Source::load((&path, root.as_deref()), cancel) })
+                .spawn(async move {
+                    let source = Source::load((&path, root.as_deref()), cancel.clone())?;
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("预览已关闭".to_owned());
+                    }
+                    let content = reader::read(&source, prefer)?;
+                    Ok::<_, String>((source, content))
+                })
                 .await;
             let _ = owner.update_in(cx, |s, w, cx| {
                 if s.generation != generation {
                     return;
                 }
                 match result {
-                    Ok(source) => {
-                        let entry = source
-                            .entries
-                            .first()
-                            .filter(|_| source.entries.len() == 1)
-                            .cloned();
-                        s.source = Some(source);
-                        if let Some(entry) = entry {
-                            s.mount(&entry, w, cx);
-                        }
-                    }
+                    Ok((source, content)) => s.loaded((source, content), w, cx),
                     Err(error) => s.error = Some(error),
                 }
                 cx.notify();
@@ -116,40 +165,89 @@ impl HtmlDocument {
         cx.notify();
     }
 
+    fn loaded(
+        &mut self,
+        (source, content): (Arc<Source>, Option<reader::Content>),
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.source = Some(source.clone());
+        let [entry] = source.entries.as_slice() else { return };
+        if let Some(mut html) = content {
+            self.entry = Some(entry.clone());
+            self.title = html.title.take();
+            self.reading = Some(html.mount(cx));
+        } else {
+            self.mount(entry, w, cx);
+        }
+    }
+
     fn mount(&mut self, entry: &str, w: &Window, cx: &mut Context<Self>) {
-        let Some(source) = self.source.clone() else {
-            return;
-        };
+        let Some(source) = self.source.clone() else { return };
         self.generation += 1;
+        self.entry = Some(entry.to_owned());
+        self.error = None;
+        cx.notify();
         let generation = self.generation;
-        let owner = cx.weak_entity();
         let ready = self.track_ready(cx);
-        let builder = environment::prepare(builder(source, entry, cx.background_executor().clone()), cx).with_on_page_load_handler(
-            move |event, url| {
-                if matches!(event, wry::PageLoadEvent::Finished)
-                    && (url.starts_with("iywhtml://localhost/")
-                        || url.starts_with("http://iywhtml.localhost/"))
-                {
-                    let _ = ready.try_send(());
-                }
-            },
-        );
-        crate::web_mount::mount(builder, w, cx, move |result, _, cx| {
-            let _ = owner.update(cx, |s, cx| {
+        if self.recycle.is_none() {
+            environment::acquire(cx);
+        }
+        let key = environment::Key::new(&source, entry, w);
+        if let Some((web, reused)) = environment::take(&key, ready.clone(), cx) {
+            self.recycle = Some(reused);
+            self.attach(web, cx);
+            return;
+        }
+        let builder = protocol::configured(source, (entry, &key), cx)
+            .with_url(Source::url(entry))
+            .with_visible(false);
+        key.bind(ready);
+        self.recycle = Some(key);
+        let pending = builder.build_as_child_async(w);
+        self.building = Some(cx.spawn_in(w, async move |owner, cx| {
+            let result = match pending {
+                Ok(build) => build.await,
+                Err(error) => Err(error),
+            };
+            let _ = owner.update_in(cx, |s, w, cx| {
                 if s.generation != generation {
                     return;
                 }
                 match result {
-                    Ok(web) => {
+                    Ok(raw) => {
+                        let web = WebView::new(raw, w, cx);
                         environment::remember(&web, cx);
-                        s.clip_stamp.set(None);
-                        s.web = Some(cx.new(|_| web));
+                        let view = cx.new(|_| web);
+                        s.attach(view, cx);
                     }
-                    Err(error) => s.error = Some(error),
+                    Err(error) => {
+                        s.error = Some(error.to_string());
+                        s.ready_task = None;
+                        cx.notify();
+                    }
                 }
-                cx.notify();
             });
-        });
+        }));
+    }
+
+    fn attach(&mut self, web: Entity<WebView>, cx: &mut Context<Self>) {
+        self.clip_stamp.set(None);
+        self.web = Some(web);
+        if self.ready {
+            self.show_document(cx);
+        } else {
+            self.wait_for_first_paint(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_document(&mut self, cx: &mut Context<Self>) {
+        self.reveal = None;
+        if let Some(view) = &self.web {
+            view.update(cx, |web, _| web.show());
+        }
+        cx.notify();
     }
 
     fn track_ready(&mut self, cx: &mut Context<Self>) -> async_channel::Sender<()> {
@@ -161,7 +259,7 @@ impl HtmlDocument {
                 let _ = owner.update(cx, |s, cx| {
                     if s.generation == generation {
                         s.ready = true;
-                        cx.notify();
+                        s.show_document(cx);
                     }
                 });
             }
@@ -170,104 +268,8 @@ impl HtmlDocument {
     }
 }
 
-fn builder(source: Arc<Source>, entry: &str, executor: BackgroundExecutor) -> wry::WebViewBuilder<'static> {
-    let url = Source::url(entry);
-    let allowed = url.replace("iywhtml://localhost", "http://iywhtml.localhost");
-    let navigation = url.clone();
-    wry::WebViewBuilder::new()
-        .with_incognito(true)
-        .with_devtools(false)
-        .with_asynchronous_custom_protocol("iywhtml".into(), move |_, request, respond| {
-            let source = source.clone();
-            executor.spawn(async move {
-                let result = (request.method() == wry::http::Method::GET)
-                    .then(|| source.resource(&request.uri().to_string()))
-                    .transpose();
-                respond.respond(response(result.ok().flatten()));
-            }).detach();
-        })
-        .with_navigation_handler(move |url| {
-            let base = url.split('#').next().unwrap_or("");
-            base == navigation || base == allowed || base == "about:blank"
-        })
-        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-        .with_download_started_handler(|_, _| false)
-        .with_url(url)
-}
+#[path = "html_protocol.rs"]
+mod protocol;
 
-fn response(resource: Option<(Vec<u8>, &'static str)>) -> wry::http::Response<Vec<u8>> {
-    // 与原 HtmlPreview 一样允许页面脚本，但不赋予文件页面宿主权限或同源身份。
-    const POLICY: &str = "sandbox allow-scripts allow-popups allow-forms allow-modals; default-src 'none'; img-src data: blob: https: http: iywhtml:; media-src data: blob: https: http: iywhtml:; style-src 'unsafe-inline' data: https: http: iywhtml:; font-src data: https: http: iywhtml:; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https: http: iywhtml:; connect-src https: http: iywhtml:; form-action https: http:; base-uri 'none'; frame-src 'none'";
-    let status = if resource.is_some() { 200 } else { 404 };
-    let (bytes, mime) = resource.unwrap_or_else(|| (Vec::new(), "text/plain"));
-    wry::http::Response::builder()
-        .status(status)
-        .header("Content-Type", mime)
-        .header("Content-Security-Policy", POLICY)
-        .header("Access-Control-Allow-Origin", "null")
-        .header("Cache-Control", "no-store")
-        .header("Referrer-Policy", "no-referrer")
-        .body(bytes)
-        .expect("constant HTML preview headers")
-}
-
-impl HtmlDocument {
-    fn document_view(&self, web: &Entity<WebView>) -> Div {
-        div().size_full().child(
-            div()
-                .id("html-preview-content")
-                .role(Role::Document)
-                .aria_label(if self.ready {
-                    "HTML 文档"
-                } else {
-                    "正在加载 HTML 文档"
-                })
-                .relative()
-                .size_full()
-                .child(web.clone())
-                .child(corners::clip(
-                    web.clone(),
-                    corners::Corners::Bottom(self.bottom_radius),
-                    (self.clip_stamp.clone(), Some(self.occlusion.clone())),
-                )),
-        )
-    }
-}
-
-impl Render for HtmlDocument {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(web) = &self.web {
-            return self.document_view(web);
-        }
-        let mut body = v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .p_6()
-            .text_sm()
-            .text_color(Colors::get(cx).muted_fg);
-        if let Some(error) = &self.error {
-            return body.child(text(error.clone())).child(
-                Button::new("reload-html")
-                    .accessibility_label("重新加载 HTML")
-                    .child(text("重新加载"))
-                    .on_click(cx.listener(|s, _, w, cx| s.load(w, cx))),
-            );
-        }
-        if let Some(source) = self.source.as_ref().filter(|s| s.entries.len() > 1) {
-            body = body.child(text("选择要预览的 HTML 文件"));
-            for (index, entry) in source.entries.iter().enumerate() {
-                let entry = entry.clone();
-                body = body.child(
-                    Button::new(("html-entry", index))
-                        .accessibility_label(entry.clone())
-                        .child(text(entry.clone()))
-                        .on_click(cx.listener(move |s, _, w, cx| s.mount(&entry, w, cx))),
-                );
-            }
-            return body;
-        }
-        body.child(text("正在加载 HTML…"))
-    }
-}
+#[path = "html_document_view.rs"]
+mod view;

@@ -9,6 +9,7 @@ pub(super) type TabId = Option<i32>;
 
 pub(crate) struct Tabs {
     pub order: Vec<TabId>,
+    pub(crate) recent: crate::transcript::Recent,
     pub contexts: HashMap<i32, (Project, Conversation)>,
     pub failures: HashMap<TabId, crate::chat_failure::ChatFailure>,
     pub completions: HashMap<i32, Vec<crate::turn_completion::Completion>>,
@@ -27,6 +28,7 @@ impl Default for Tabs {
     fn default() -> Self {
         Self {
             order: vec![None],
+            recent: Default::default(),
             contexts: HashMap::new(),
             failures: HashMap::new(),
             completions: HashMap::new(),
@@ -101,6 +103,10 @@ impl Workspace {
         }
         if let Some(id) = id {
             if let Some((folder, session)) = self.tabs.contexts.get(&id).cloned() {
+                let session = self.sessions.iter()
+                    .find(|item| item.id == id && item.folder_id == folder.id)
+                    .cloned()
+                    .unwrap_or(session);
                 self.show_sidebar_session(folder, session, w, cx);
             }
         } else {
@@ -113,6 +119,20 @@ impl Workspace {
             self.tabs.scroll.scroll_to_item(index);
         }
     }
+    // Textarea 的 set_value 不发 Change。清空、恢复和插入场景时同步按钮与侧问状态。
+    pub(crate) fn set_draft_content(
+        &mut self,
+        content: impl Into<InputContent>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = content.into();
+        self.can_send_draft = crate::composer_plugin::has_input(&content);
+        self.side.command = crate::side_question::parse(crate::side_question::command_text(&content)).is_some();
+        self.draft.update(cx, |draft, cx| draft.set_value(content, w, cx));
+        cx.notify();
+    }
+
     pub(crate) fn restore_draft(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.restore_draft_in(None, w, cx);
     }
@@ -128,7 +148,7 @@ impl Workspace {
             self.project = tab.project;
             self.home.independent = tab.independent;
             self.agent = tab.agent;
-            self.draft.update(cx, |s, cx| s.set_value(tab.input, w, cx));
+            self.set_draft_content(tab.input, w, cx);
         }
         self.failure = self.tabs.failures.remove(&None).unwrap_or_default();
         if let Some((project, agent)) = target {
@@ -174,7 +194,7 @@ impl Workspace {
         self.remove_tab((id,true),w,cx);
     }
     fn remove_tab(&mut self, (id,moving): (TabId,bool), w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.pending {
+        if self.busy || self.pending || self.uploading || self.delivery.submitting(id) {
             return;
         }
         let Some(index) = self.tabs.order.iter().position(|row| *row == id) else {
@@ -185,6 +205,7 @@ impl Workspace {
         if let Some(chat) = id {
             self.tasks.forget(chat);
             if !moving {if let Some(api) = &self.api { api.forget_connection(chat); }}
+            self.tabs.recent.forget(chat);
             self.tabs.contexts.remove(&chat);
             self.tabs.completions.remove(&chat);
             self.tabs.event_cursors.remove(&chat);
@@ -196,8 +217,10 @@ impl Workspace {
         if self.tab_id() == id {
             if self.tabs.order.is_empty() {
                 self.clear_selection(w, cx);
-                self.tabs.order.push(None);
-                self.home.independent = true;
+                if moving || !self.collapse_empty_pane(w, cx) {
+                    self.tabs.order.push(None);
+                    self.home.independent = true;
+                }
             } else {
                 let next = self.tabs.order[index.min(self.tabs.order.len() - 1)];
                 self.switch_tab(next, w, cx);

@@ -8,8 +8,11 @@ mod gallery;
 mod header;
 #[path = "reply_artifact_menu.rs"]
 mod menu;
+#[path="reply_artifact_design.rs"] mod design;
+use crate::workspace_pages::artwork::Artwork;
 
 enum FileContent {
+    Artwork(Entity<Artwork>),
     Text(Entity<crate::native_text_preview::TextPreview>),
     #[cfg(target_os = "windows")]
     Pdf(Entity<crate::native_pdf::Pdf>),
@@ -19,14 +22,15 @@ enum FileContent {
 
 impl FileContent {
     fn open(
-        (item, api, project): (
-            &Artifact,
-            Option<&crate::service::Service>,
-            Option<&std::path::Path>,
+        (item, api, project, reader): (
+            &Artifact, Option<&crate::service::Service>, Option<&std::path::Path>, bool,
         ),
         w: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
+        if let Some(source)=design::source(item){
+            return Some(Self::Artwork(Artwork::open((api?,source),w,cx)));
+        }
         if item.status != "available" || item.kind != "file" {
             return None;
         }
@@ -40,8 +44,8 @@ impl FileContent {
             #[cfg(target_os = "windows")]
             "pdf" => Self::Pdf(crate::native_pdf::Pdf::open(path, w, cx)),
             #[cfg(target_os = "windows")]
-            "html" | "htm" | "zip" => Self::Html(crate::html_document::HtmlDocument::open(
-                (path, project.map(std::path::Path::to_owned)),
+            "html" | "htm" | "zip" => Self::Html(crate::html_document::HtmlDocument::open_mode(
+                (path, project.map(std::path::Path::to_owned), reader),
                 w,
                 cx,
             )),
@@ -60,12 +64,13 @@ impl FileContent {
                 ))
             }
         };
-        body.set_radius(26., cx);
+        body.set_radius(crate::motion::ARTIFACT_RADIUS, cx);
         Some(body)
     }
 
     fn element(&self) -> AnyElement {
         match self {
+            Self::Artwork(view) => view.clone().into_any_element(),
             Self::Text(view) => view.clone().into_any_element(),
             #[cfg(target_os = "windows")]
             Self::Pdf(view) => view.clone().into_any_element(),
@@ -79,6 +84,7 @@ impl FileContent {
             Self::Pdf(view) => view.update(cx, |s, cx| s.set_radius(radius, cx)),
             #[cfg(target_os = "windows")]
             Self::Html(view) => view.update(cx, |s, cx| s.set_radius(radius, cx)),
+            Self::Artwork(view)=>view.update(cx,|s,cx|s.set_radius(radius,cx)),
             Self::Text(_) => {}
         }
     }
@@ -86,6 +92,7 @@ impl FileContent {
         match self {
             #[cfg(target_os = "windows")]
             Self::Html(view) => view.update(cx, |s, cx| s.set_occlusion(bounds, cx)),
+            Self::Artwork(view)=>view.update(cx,|s,cx|s.exclude(bounds,cx)),
             _ => {}
         }
     }
@@ -93,6 +100,7 @@ impl FileContent {
 
 struct Preview {
     item: Artifact,
+    api: crate::service::Service,
     modal: Option<WeakEntity<NativeDialog>>,
     body: Option<FileContent>,
     error: Option<String>,
@@ -105,15 +113,16 @@ struct Preview {
 }
 impl Workspace {
     pub(super) fn open_reply_artifact(&mut self, item: Artifact, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.active(item.conversation_id) {
-            return;
+        if !self.active(item.conversation_id) { return; }
+        if let Some(source) = design::source(&item).filter(|_| self.dialog_count == 0 && self.page_view.is_none()) {
+            return self.show_design_file(source, w, cx);
         }
         let root = self.project.as_ref().map(|p| PathBuf::from(&p.path));
-        self.present_artifact((item, root, vec![], false), w, cx);
+        self.present_artifact((item, root, vec![], false, false), w, cx);
     }
     pub(crate) fn open_resource_artifact(
         &mut self,
-        (item, folder, images): (crate::search::Artifact, i32, Vec<Artifact>),
+        (item, folder, images, reader): (crate::search::Artifact, i32, Vec<Artifact>, bool),
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -122,24 +131,25 @@ impl Workspace {
             .iter()
             .find(|p| p.id == folder)
             .map(|p| PathBuf::from(&p.path));
-        self.present_artifact((item.into(), root, images, true), w, cx);
+        self.present_artifact((item.into(), root, images, true, reader), w, cx);
     }
     fn present_artifact(
         &mut self,
-        (item, root, images, resource): (Artifact, Option<PathBuf>, Vec<Artifact>, bool),
+        (item, root, images, resource, reader): (Artifact, Option<PathBuf>, Vec<Artifact>, bool, bool),
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
+        let Some(api) = self.api.clone() else { return };
         let owner = cx.weak_entity();
-        let operations = cx.new(|cx| super::ArtifactOperations::new(api, owner, cx));
+        let operations = cx.new(|cx| super::ArtifactOperations::new(api.clone(), owner, cx));
         let root = root.as_deref();
-        let body = FileContent::open((&item, self.api.as_ref(), root), w, cx);
+        let body = FileContent::open((&item, self.api.as_ref(), root, reader), w, cx);
         let view = cx.new(|cx| {
             cx.observe(&operations, |_, _, cx| cx.notify()).detach();
+            #[cfg(windows)]
+            if let Some(FileContent::Html(doc)) = &body { cx.observe(doc, |_,_,cx|cx.notify()).detach(); }
             Preview {
+                api,
                 item,
                 modal: None,
                 body,
@@ -272,11 +282,7 @@ impl Render for Preview {
             -if self.error.is_some(){px(44.)}else{px(0.)}).max(px(1.));
         v_flex()
             .relative()
-            .h(if self.fullscreen {
-                w.viewport_size().height
-            } else {
-                (w.viewport_size().height - px(32.)).min(px(if self.resource { 768. } else { 672. }))
-            })
+            .h(height)
             .w_full()
             .rounded(px(if self.fullscreen { 0. } else { 26. }))
             .bg(c.background)
@@ -288,6 +294,6 @@ impl Render for Preview {
             .children(feedback)
             .children(navigation)
             .child(div().relative().flex_1().min_h_0().overflow_hidden().child(self.body(content_height)))
-            .child(Metrics(1.).close().top(px(8.)).right(px(8.)))
+            .child(Metrics::new(1., cx).close().top(px(8.)).right(px(8.)))
     }
 }

@@ -3,8 +3,8 @@ use crate::live_event_state::LiveEvents;
 use crate::service::Service;
 
 const FALLBACK_POLL: Duration = Duration::from_millis(150);
-const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
+const ACTIVE_SILENT_STREAM_REFRESH: Duration = Duration::from_secs(2);
 const SILENT_STREAM_REFRESH: Duration = Duration::from_secs(8);
 
 impl Workspace {
@@ -19,6 +19,7 @@ impl Workspace {
             self.sync_task_notifications(cx);
             return;
         }
+        let cadence = self.frame_interval.clone();
         self.watch = Some(cx.spawn(async move |view, cx| {
             let mut events = LiveEvents::new(cursor);
             let subscribe = |since, cx: &AsyncApp| {
@@ -34,6 +35,7 @@ impl Workspace {
             loop {
                 events.begin_batch();
                 let frame_started = std::time::Instant::now();
+                let frame_interval = cadence.get();
                 if stream.is_none() && reconnect_at.elapsed() >= RECONNECT_INTERVAL {
                     stream = subscribe(events.replay_from(), cx).await;
                     reconnect_at = std::time::Instant::now();
@@ -44,7 +46,7 @@ impl Workspace {
                     let (socket, result) = cx
                         .background_executor()
                         .spawn(async move {
-                            let result = socket.read_batch();
+                            let result = socket.read_for(frame_interval);
                             (socket, result)
                         })
                         .await;
@@ -63,7 +65,15 @@ impl Workspace {
                     }
                 }
                 let turn_ended = !events.completed.is_empty();
-                if stream.is_some() && !changed && last_sync.elapsed() >= SILENT_STREAM_REFRESH {
+                let silent_refresh = if events.data.is_null() || matches!(
+                    events.data["status"].as_str(),
+                    Some("connecting" | "prompting")
+                ) {
+                    ACTIVE_SILENT_STREAM_REFRESH
+                } else {
+                    SILENT_STREAM_REFRESH
+                };
+                if stream.is_some() && !changed && last_sync.elapsed() >= silent_refresh {
                     refresh = true;
                 }
                 if changed || refresh {
@@ -82,10 +92,16 @@ impl Workspace {
                 if refresh {
                     let result = read_snapshot(&api, &binding, cx).await;
                     let terminal = !matches!(result, Ok(Some(_)));
-                    if let Ok(Some(data)) = &result {
-                        events.snapshot(data.clone());
-                    }
-                    active = apply(&view, (id, &binding), result, cx);
+                    // HTTP 快照交给事件流持有，界面只借用，长回复不复制整棵 JSON。
+                    let snapshot = match result {
+                        Ok(Some(data)) => {
+                            events.snapshot(data);
+                            Ok(Some(&events.data))
+                        }
+                        Ok(None) => Ok(None),
+                        Err(error) => Err(error),
+                    };
+                    active = apply(&view, (id, &binding), snapshot, cx);
                     if terminal {
                         break;
                     }
@@ -114,7 +130,7 @@ impl Workspace {
                 if stream.is_none() {
                     cx.background_executor().timer(FALLBACK_POLL).await;
                 } else if changed {
-                    let remaining = FRAME_INTERVAL.saturating_sub(frame_started.elapsed());
+                    let remaining = frame_interval.saturating_sub(frame_started.elapsed());
                     if !remaining.is_zero() {
                         cx.background_executor().timer(remaining).await;
                     }
@@ -164,14 +180,14 @@ fn apply_live(
                 return true;
             }
         }
-        this.apply_snapshot(Ok(Some(events.data.clone())), cx)
+        this.apply_snapshot(Ok(Some(&events.data)), cx)
     })
     .unwrap_or(false)
 }
 fn apply(
     view: &WeakEntity<Workspace>,
     (id, binding): (i32, &str),
-    data: Result<Option<Value>, String>,
+    data: Result<Option<&Value>, String>,
     cx: &mut AsyncApp,
 ) -> bool {
     view.update(cx, |this, cx| {

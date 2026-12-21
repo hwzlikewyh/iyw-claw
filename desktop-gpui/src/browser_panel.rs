@@ -1,3 +1,4 @@
+use crate::browser_downloads::Item as DownloadItem;
 use crate::{service::Service, workspace::Workspace};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -7,128 +8,197 @@ use gpui_webview::WebView;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-#[path = "browser_local_tabs.rs"]
-mod local_tabs;
-#[path = "browser_page.rs"]
-mod page;
+
+const DOWNLOAD_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+#[path = "browser_activity.rs"]
+mod activity;
+#[path = "browser_chromix.rs"]
+mod chromix;
 #[path = "browser_find.rs"]
 mod find;
+#[path = "browser_local_tabs.rs"]
+mod local_tabs;
+#[path = "browser_native_agent.rs"]
+mod native_agent;
+#[path = "browser_page.rs"]
+mod page;
+#[path = "browser_panel_downloads.rs"]
+mod panel_downloads;
+#[path = "browser_prompts.rs"]
+mod prompts;
+#[path = "browser_site_data.rs"]
+mod site_data;
+#[path = "browser_tabs.rs"]
+mod tabs;
+#[path = "browser_tools.rs"]
+mod tools;
+#[path = "browser_transfer.rs"]
+mod transfer;
+#[path = "browser_transport.rs"]
+mod transport;
 #[path = "browser_panel_view.rs"]
 mod view;
+#[path = "browser_window.rs"]
+mod window;
+#[path = "browser_window_close.rs"]
+mod window_close;
 
 #[derive(Clone, Deserialize)]
 struct Tab {
     id: String,
     url: String,
     title: String,
+    #[serde(default)]
+    generation: u64,
+    #[serde(skip)]
+    host_generation: u64,
+    #[serde(default, rename = "pageErrors")]
+    page_errors: u32,
 }
 #[derive(Default, Deserialize)]
 struct Snapshot {
+    #[serde(default)]
+    full: bool,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    ack: bool,
+    #[serde(default)]
     tabs: Vec<Tab>,
     active: Option<String>,
+    #[serde(default)]
+    downloads: Vec<crate::browser_downloads::Remote>,
+    #[serde(default, rename = "pageTools")]
+    page_tools: bool,
+    #[serde(default)]
+    transfers: bool,
+    moved: Option<String>,
+    #[serde(rename = "moveError")]
+    move_error: Option<String>,
+    #[serde(rename = "toolReply")]
+    reply: Option<tools::Reply>,
+    #[serde(default)]
+    held: bool,
+    reason: Option<String>,
+    login: Option<String>,
+    prompt: Option<prompts::Request>,
     error: Option<String>,
 }
 enum Notice {
     Snapshot(Snapshot),
+    FrameState(u64, Snapshot),
+    StreamIssue(Value, String),
+    Activity(String, bool),
     Failed(String),
     Page(String, String),
     Title(String, String),
+    DownloadsChanged,
 }
 pub(crate) struct Browser {
     owner: WeakEntity<Workspace>,
     api: Service,
     address: Entity<InputState>,
     find: Option<Entity<InputState>>,
+    tab_scroll: ScrollHandle,
+    activity: activity::Activity,
+    tools: tools::Tools,
+    host: window::WindowState,
     state: Snapshot,
+    surface: Option<Entity<chromix::Surface>>,
+    closing: Option<String>,
+    prompt: Option<Entity<prompts::Dialog>>,
+    choosing: Option<String>,
     pages: HashMap<String, Entity<WebView>>,
-    pending: HashMap<String, Option<String>>,
+    site_data: Option<Value>,
+    loading: std::collections::HashSet<String>,
+    pending: HashMap<String, page::PendingPage>,
     initialized: bool,
     link_url: Option<String>,
+    creating: bool,
     commands: async_channel::Sender<Value>,
     events: async_channel::Sender<Notice>,
     visible: bool,
     error: Option<String>,
     disconnected: bool,
+    downloads: crate::browser_downloads::Downloads,
+    download_items: Vec<DownloadItem>,
+    download_polling: bool,
 }
-impl Workspace {
-    pub(crate) fn open_browser_url(&mut self, url: String, w: &mut Window, cx: &mut Context<Self>) {
-        if crate::display_preferences::Display::browser_hidden(cx) {
-            self.status = "请在常规设置中启用内置浏览器。".into();
-            cx.notify();
-            return;
-        }
-        if self.browser.is_none() { self.toggle_browser(w, cx); }
-        if let Some(browser) = &self.browser {
-            browser.update(cx, |b, cx| {
-                b.set_open(true, w, cx);
-                if b.state.active.is_some() {
-                    b.navigate(url, w, cx);
-                } else {
-                    if b.initialized && b.link_url.is_none() {
-                        b.send(json!({"action":"create"}));
-                    }
-                    b.link_url = Some(url);
-                }
-            });
-            cx.notify();
-        }
-    }
-    pub(crate) fn set_browser_visibility(
-        &mut self,
-        visible: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let mut display = crate::display_preferences::Display::current(cx);
-        display.hide_browser = !visible;
-        display.persist()?;
-        cx.set_global(display);
-        if !visible {
-            self.browser.take();
-        }
-        if let Some(aux) = &self.auxiliary {
-            aux.read(cx).sync_browser_visibility(visible, cx);
-        }
-        cx.notify();
-        Ok(())
-    }
-    pub(crate) fn toggle_browser(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog_count > 0 || crate::display_preferences::Display::browser_hidden(cx) {
-            return;
-        }
-        if let Some(browser) = &self.browser {
-            browser.update(cx, |b, cx| b.set_open(!b.visible, w, cx));
-        } else if let Some(api) = self.api.clone() {
-            let owner = cx.weak_entity();
-            self.browser = Some(cx.new(|cx| Browser::new(owner, api, w, cx)));
-        }
-        cx.notify();
-    }
-}
+#[path = "browser_workspace.rs"]
+mod workspace;
 impl Browser {
     pub(crate) fn opened(&self) -> bool {
         self.visible
     }
     fn new(
-        owner: WeakEntity<Workspace>,
-        api: Service,
-        w: &mut Window,
-        cx: &mut Context<Self>,
+        (owner, api, downloads): window::Source,
+        origin: Option<window::Origin>,
+        (w, cx): (&mut Window, &mut Context<Self>),
     ) -> Self {
+        cx.on_release(|s: &mut Browser, cx| s.tools.dismiss(cx))
+            .detach();
+        let address = Self::make_address(w, cx);
+        let (events, rx) = async_channel::unbounded();
+        let sender = Self::connect((api.clone(), origin.is_some()), events.clone(), cx);
+        let host = window::WindowState::new(origin, w, cx);
+        let download_items = downloads.items();
+        if download_items
+            .iter()
+            .any(|item| item.status == crate::browser_downloads::Status::InProgress)
+        {
+            let _ = events.try_send(Notice::DownloadsChanged);
+        }
+        Self::listen(rx, w, cx);
+        Self {
+            owner,
+            api,
+            host,
+            address,
+            tab_scroll: ScrollHandle::new(),
+            activity: Default::default(),
+            tools: Default::default(),
+            find: None,
+            state: Default::default(),
+            surface: None,
+            closing: None,
+            prompt: None,
+            choosing: None,
+            pages: HashMap::new(),
+            pending: Default::default(),
+            site_data: None,
+            loading: Default::default(),
+            initialized: false,
+            link_url: None,
+            creating: true,
+            commands: sender,
+            events,
+            visible: true,
+            error: None,
+            disconnected: false,
+            downloads,
+            download_items,
+            download_polling: false,
+        }
+    }
+
+    fn make_address(w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let address = cx.new(|cx| InputState::new(w, cx).placeholder("搜索或输入网址"));
         cx.subscribe_in(
             &address,
             w,
-            |b: &mut Browser, field, event: &InputEvent, w, cx| {
-                match event {
-                    InputEvent::PressEnter { .. } => b.navigate(field.read(cx).value().to_string(), w, cx),
-                    InputEvent::Focus => field.update(cx, |f, cx| f.select_all(w, cx)),
-                    _ => {}
+            |b: &mut Browser, field, event: &InputEvent, w, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    b.navigate(field.read(cx).value().to_string(), w, cx)
                 }
+                InputEvent::Focus => field.update(cx, |f, cx| f.select_all(w, cx)),
+                _ => {}
             },
         )
         .detach();
-        let (events, rx) = async_channel::unbounded();
-        let sender = Self::connect(api.clone(), events.clone(), cx);
+        address
+    }
+
+    fn listen(rx: async_channel::Receiver<Notice>, w: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(w, async move |browser, cx| {
             while let Ok(event) = rx.recv().await {
                 if browser
@@ -140,141 +210,15 @@ impl Browser {
             }
         })
         .detach();
-        Self {
-            owner,
-            api,
-            address,
-            find: None,
-            state: Default::default(),
-            pages: HashMap::new(),
-            pending: Default::default(),
-            initialized: false,
-            link_url: None,
-            commands: sender,
-            events,
-            visible: true,
-            error: None,
-            disconnected: false,
+    }
+    fn request_tab(&mut self) {
+        if self.creating || self.host.busy() || self.disconnected {
+            return;
         }
+        self.creating = true;
+        self.send(json!({"action":"create"}));
     }
-    fn connect(
-        api: Service,
-        events: async_channel::Sender<Notice>,
-        cx: &App,
-    ) -> async_channel::Sender<Value> {
-        let (tx, rx) = async_channel::unbounded();
-        cx.background_executor()
-            .spawn(async move {
-                let result = Self::serve(api, rx, &events).await;
-                if let Err(error) = result {
-                    let _ = events.send(Notice::Failed(error)).await;
-                }
-            })
-            .detach();
-        tx
-    }
-    async fn serve(
-        api: Service,
-        rx: async_channel::Receiver<Value>,
-        events: &async_channel::Sender<Notice>,
-    ) -> Result<(), String> {
-        let Some(mut socket) = api.browser_socket()? else {
-            return Self::local_tabs(rx, events).await;
-        };
-        let initial = Self::exchange(&mut socket, json!({"action":"create"}))?;
-        if initial.legacy_create_conflict() {
-            // 旧宿主已经创建了标签，但后续激活、切换都会使用过期代次。
-            eprintln!("浏览器宿主使用旧标签协议，当前窗口使用本地标签");
-            let _ = socket.close(None);
-            drop(socket);
-            return Self::local_tabs(rx, events).await;
-        }
-        if events.send(Notice::Snapshot(initial)).await.is_ok() {
-            while let Ok(command) = rx.recv().await {
-                let snapshot = Self::exchange(&mut socket, command)?;
-                if events.send(Notice::Snapshot(snapshot)).await.is_err() { break; }
-            }
-        }
-        let _ = socket.close(None);
-        Ok(())
-    }
-    fn exchange(
-        socket: &mut tungstenite::WebSocket<std::net::TcpStream>,
-        command: Value,
-    ) -> Result<Snapshot, String> {
-        socket.send(tungstenite::Message::Text(command.to_string().into()))
-            .map_err(|e| e.to_string())?;
-        loop {
-            match socket.read().map_err(|e| e.to_string())? {
-                tungstenite::Message::Text(text) => return serde_json::from_str(&text)
-                    .map_err(|_| "浏览器状态无效".into()),
-                tungstenite::Message::Close(_) => return Err("浏览器服务连接已关闭".into()),
-                _ => continue,
-            }
-        }
-    }
-    fn send(&self, command: Value) {
-        let _ = self.commands.try_send(command);
-    }
-    fn current(&self) -> Option<&Tab> {
-        self.state
-            .tabs
-            .iter()
-            .find(|t| Some(&t.id) == self.state.active.as_ref())
-    }
-    fn receive(&mut self, event: Notice, w: &mut Window, cx: &mut Context<Self>) {
-        match event {
-            Notice::Failed(error) => {
-                self.error = Some(error);
-                self.disconnected = true;
-            }
-            Notice::Snapshot(mut next) => {
-                self.initialized = true;
-                // 页面事件按宿主产生的顺序发送。较早请求的回执不能倒退正在显示的地址或标题。
-                for tab in &mut next.tabs {
-                    if let Some(local) = self.state.tabs.iter().find(|t| t.id == tab.id) {
-                        tab.url.clone_from(&local.url);
-                        tab.title.clone_from(&local.title);
-                    }
-                }
-                let current = self.current().map(|t| (t.id.clone(), t.url.clone()));
-                self.error = next.error.clone();
-                self.pages
-                    .retain(|id, _| next.tabs.iter().any(|t| &t.id == id));
-                if self.state.active != next.active {
-                    self.find = None;
-                    if self.visible {
-                        self.set_tab_memory(self.state.active.as_ref(), false, cx);
-                        self.set_tab_memory(next.active.as_ref(), true, cx);
-                    }
-                }
-                self.state = next;
-                if self.state.active.is_some() {
-                    if let Some(url) = self.link_url.take() { self.navigate(url, w, cx); }
-                }
-                if current != self.current().map(|t| (t.id.clone(), t.url.clone())) {
-                    self.sync_address(w, cx);
-                    self.show_active(self.visible, cx);
-                }
-            }
-            Notice::Title(id, title) => {
-                if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == id) {
-                    tab.title = title.clone();
-                    self.send_page(&id);
-                }
-            }
-            Notice::Page(id, url) => {
-                if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == id) {
-                    tab.url = url;
-                    self.send_page(&id);
-                    if self.state.active.as_ref() == Some(&id) {
-                        self.sync_address(w, cx);
-                    }
-                }
-            }
-        }
-        cx.notify();
-    }
+
     fn send_page(&self, id: &str) {
         if let Some(t) = self.state.tabs.iter().find(|t| t.id == id) {
             self.send(json!({"action":"page","tab":id,"url":t.url,"title":t.title}));
@@ -283,15 +227,28 @@ impl Browser {
     fn sync_address(&self, w: &mut Window, cx: &mut App) {
         let url = self
             .current()
-            .map(|t| t.url.as_str())
+            .map(|t| self.pending.get(&t.id).map_or(t.url.as_str(), |p| p.url.as_str()))
             .filter(|s| *s != "about:blank")
             .unwrap_or("");
         self.address
             .update(cx, |f, cx| f.set_value(url.to_owned(), w, cx));
     }
     pub(crate) fn show_active(&self, visible: bool, cx: &mut App) {
+        if let Some(surface) = &self.surface {
+            let shown = visible
+                && self.visible
+                && self.host.outgoing.is_none()
+                && self.host.incoming.is_none();
+            surface.update(cx, |s, cx| s.set_shown(shown, cx));
+        }
+        let active = self.current().filter(|t| t.url != "about:blank");
         for (id, web) in &self.pages {
-            let show = visible && self.visible && self.state.active.as_ref() == Some(id);
+            let show = visible
+                && self.visible
+                && self.host.outgoing.is_none()
+                && self.host.incoming.is_none()
+                && !self.tools.covering()
+                && active.is_some_and(|tab| &tab.id == id);
             web.update(cx, |page, _| if show { page.show() } else { page.hide() });
         }
     }
@@ -306,10 +263,13 @@ impl Browser {
         }
         self.visible = open;
         if !open {
+            self.tools.dismiss(cx);
             self.find = None;
         }
-        self.show_active(open, cx);
         self.send(json!({"action":"visible","visible":open}));
+        if !open || !self.state.full {
+            self.show_active(open, cx);
+        }
         if open {
             self.address.update(cx, |f, cx| f.focus(w, cx));
         }

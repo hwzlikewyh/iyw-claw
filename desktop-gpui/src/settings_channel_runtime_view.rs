@@ -1,6 +1,8 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 impl Runtime {
     fn selectors(&self, cx: &Context<Self>) -> Div {
+        let selected = self.channel;
         let choices = self.channels.clone();
         let owner = cx.weak_entity();
         let caption = self
@@ -12,29 +14,24 @@ impl Runtime {
         let channel = form::select("runtime-channel", caption, cx)
             .max_w(rems(16.))
             .rounded(px(8.))
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices("渠道", move |menu| {
                 for item in &choices {
                     let (owner, id) = (owner.clone(), item["id"].as_i64().unwrap_or_default());
-                    menu = menu.item(PopupMenuItem::new(text_value(item, "name")).on_click(
-                        move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                if s.channel == id {
-                                    return;
-                                }
-                                s.channel = id;
-                                s.generation += 1;
-                                s.items.clear();
-                                s.cursor = Value::Null;
-                                s.selected = None;
-                                s.detail = None;
-                                s.loading = false;
-                                s.more = false;
-                                s.load(false, cx);
-                            });
-                        },
-                    ));
+                    menu.option(text_value(item, "name"), id == selected, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            if s.channel == id { return; }
+                            s.channel = id;
+                            s.generation += 1;
+                            s.items.clear();
+                            s.cursor = Value::Null;
+                            s.selected = None;
+                            s.detail = None;
+                            s.loading = false;
+                            s.more = false;
+                            s.load(false, cx);
+                        });
+                    });
                 }
-                menu
             });
         let status = self.host.root.upgrade().and_then(|root| {
             root.read(cx)
@@ -89,29 +86,21 @@ impl Runtime {
                     .to_string(),
             );
         let owner = cx.weak_entity();
-        let filter = form::select(
-            "runtime-filter",
-            label(&["runtime", "filters", self.filter]),
-            cx,
-        )
+        let selected_filter = self.filter;
+        let filter = form::select("runtime-filter", label(&["runtime", "filters", self.filter]), cx)
         .h_8()
         .rounded(px(8.))
         .text_xs()
-        .dropdown_menu(move |mut menu, _, _| {
+        .choices("会话状态", move |menu| {
             for filter in ["all", "active", "waiting", "attention"] {
                 let owner = owner.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(label(&["runtime", "filters", filter])).on_click(
-                        move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.filter = filter;
-                                cx.notify();
-                            });
-                        },
-                    ),
-                );
+                menu.option(label(&["runtime", "filters", filter]), filter == selected_filter, move |_, cx| {
+                    let _ = owner.update(cx, |s, cx| {
+                        s.filter = filter;
+                        cx.notify();
+                    });
+                });
             }
-            menu
         });
         v_flex()
             .gap_3()

@@ -59,24 +59,33 @@ impl Workspace {
         let version = update.and_then(|u| u.available());
         let update_label =
             version.map_or_else(|| "软件更新".to_owned(), |v| format!("发现新版本 v{v}"));
-        TitleBar::new().h(px(32.)).child(
+        let narrow = crate::sidebar::narrow(w);
+        let compact = w.viewport_size().width < px(680.).max(w.rem_size() * 40.);
+        let icon_only = w.viewport_size().width < px(340.) + w.rem_size() * 8.;
+        TitleBar::new().h(px(if narrow { 44. } else { 32. })).child(
             h_flex()
-                .flex_1()
-                .gap_2()
-                .child(logo)
+                .flex_1().min_w_0()
+                .gap(px(if compact { 4. } else { 8. }))
+                .when(narrow && !self.panes.secondary, |r| {
+                    r.child(self.sidebar_toggle(self.home.drawer.is_none(), cx).occlude())
+                })
                 .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(brand()),
+                    h_flex().id("title-version").min_w_0().gap_2()
+                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(brand()).build(w, cx))
+                        .when(!compact || icon_only, |v| v.child(logo))
+                        .when(!icon_only, |v| v.child(
+                            div().min_w_0().max_w(rems(12.)).truncate()
+                                .text_xs().font_weight(FontWeight::SEMIBOLD).child(brand()),
+                        )),
                 )
                 .child(div().flex_1())
-                .when(!self.panes.secondary, |bar|bar.child(self.chrome_status(cx)))
+                .when(!self.panes.secondary, |bar| bar.child(self.chrome_status(compact, cx)))
                 .child(
                     Button::new("aux-panel")
                         .occlude()
                         .ghost()
                         .small()
+                        .flex_shrink_0().when(compact, |b| b.size(px(26.)))
                         .icon(IconName::PanelRight)
                         .tooltip("切换辅助面板")
                         .accessibility_label("切换辅助面板")
@@ -87,6 +96,7 @@ impl Workspace {
                         .occlude()
                         .ghost()
                         .small()
+                        .flex_shrink_0().when(compact, |b| b.size(px(26.)))
                         .relative()
                         .icon(glyph(include_bytes!("../assets/sidebar/CircleArrowUp.svg")))
                         .loading(update.is_some_and(|u| u.checking()))
@@ -113,6 +123,7 @@ impl Workspace {
                                 .occlude()
                                 .ghost()
                                 .small()
+                                .flex_shrink_0().when(compact, |b| b.size(px(26.)))
                                 .icon(IconName::Globe)
                                 .tooltip("内置浏览器")
                                 .accessibility_label("内置浏览器")
@@ -125,6 +136,7 @@ impl Workspace {
                         .occlude()
                         .ghost()
                         .small()
+                        .flex_shrink_0().when(compact, |b| b.size(px(26.)))
                         .icon(IconName::Search)
                         .accessibility_label("搜索会话")
                         .tooltip("搜索会话")

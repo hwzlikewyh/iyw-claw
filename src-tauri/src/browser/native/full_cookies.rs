@@ -146,7 +146,7 @@ impl BrowserSessionManager {
     }
 }
 
-fn full_cookie_values(cookies: &[Value]) -> Vec<Value> {
+pub(super) fn full_cookie_values(cookies: &[Value]) -> Vec<Value> {
     cookies.iter().filter_map(cookie_param).collect()
 }
 

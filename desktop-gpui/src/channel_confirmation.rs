@@ -1,6 +1,6 @@
 use super::*;
 impl Workspace {
-    pub(super) fn channel_card(&self, v: &Value, cx: &Context<Self>) -> Div {
+    pub(super) fn channel_card(&self, (v,cards):(&Value,&Cards), cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let delete = v["action"] == "delete_channel";
         let known = delete || v["action"] == "delete_credential";
@@ -68,7 +68,7 @@ impl Workspace {
             )
             .child(info);
         let mut actions = h_flex().mt_3().flex_wrap().justify_end().gap_2().when(
-            self.cards.channel.failed,
+            cards.channel.failed,
             |r| {
                 r.child(
                     div()
@@ -80,6 +80,7 @@ impl Workspace {
             },
         );
         for (label, confirm) in [("取消", false), ("确认删除", true)] {
+            let target=cards.target.clone();
             let id = v["confirmation_id"].as_str().unwrap_or_default().to_owned();
             actions = actions.child(
                 button(label, label, c)
@@ -92,9 +93,9 @@ impl Workspace {
                             .border_color(transparent_black())
                             .hover(move |b| b.bg(c.danger().opacity(0.2)))
                     })
-                    .disabled(self.cards.channel.sending.is_some() || !known || id.is_empty())
+                    .disabled(cards.channel.sending.is_some() || !known || id.is_empty())
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.send_reply(&id, Reply::Channel(confirm), cx)
+                        s.send_reply((target.clone(),&id), Reply::Channel(confirm), cx)
                     })),
             );
         }

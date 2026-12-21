@@ -217,6 +217,7 @@ impl Login {
         let action = |name: &'static str, label: &'static str, svg: &'static [u8]| {
             gpui_kit::base::Button::new(name)
                 .accessibility_label(label)
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
                 .size(px(24.))
                 .rounded(px(8.))
                 .flex()

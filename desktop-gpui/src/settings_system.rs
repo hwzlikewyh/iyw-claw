@@ -3,7 +3,6 @@ use gpui_kit::{
     assets::IconName,
     component::{
         button::{Button, ButtonVariants},
-        menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
         Disableable,
     },

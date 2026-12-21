@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[path = "composer_followup_request.rs"]
 mod request;
+#[path="composer_queue.rs"] mod queue;
 use request::{Followup, Receipt};
 use std::{collections::HashMap, path::PathBuf};
 
@@ -50,6 +51,7 @@ pub(crate) struct Delivery {
     pub behavior: Behavior,
     pub commands: Vec<String>,
     pub share_available: bool,
+    queue: queue::Queue,
     attempts: HashMap<i32, Attempt>,
 }
 
@@ -71,6 +73,7 @@ impl Delivery {
     }
     pub fn reset(&mut self) {
         self.commands.clear();
+        self.queue = Default::default();
     }
     pub fn forget(&mut self, chat: i32) {
         self.attempts.remove(&chat);
@@ -100,7 +103,12 @@ impl Delivery {
     }
 }
 impl Workspace {
+    pub(crate) fn followup_blocked(&self) -> bool {
+        self.pending || self.uploading || self.controls.saving.is_some() || self.delivery.submitting(self.tab_id())
+    }
+
     pub(crate) fn retry_followup(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if self.followup_blocked() { return; }
         let Some(chat) = self.selected.as_ref() else {
             return;
         };
@@ -131,11 +139,7 @@ impl Workspace {
         let Some(chat) = self.selected.clone() else {
             return;
         };
-        if self.pending
-            || self.uploading
-            || self.delivery.submitting(Some(chat.id))
-            || draft.blocks.is_empty()
-        {
+        if self.followup_blocked() || draft.blocks.is_empty() {
             return;
         }
         let Some(api) = self.api.clone() else { return };
@@ -208,8 +212,7 @@ impl Workspace {
         self.delivery.forget(chat);
         if self.active(chat) {
             if receipt.accepted() && self.draft.read(cx).content() == original {
-                self.draft
-                    .update(cx, |input, cx| input.set_value(crate::composer_plugin::retained(&original), w, cx));
+                self.set_draft_content(crate::composer_plugin::retained(&original), w, cx);
             }
             self.status = receipt.label().into();
             if receipt.accepted() && !self.streaming && !self.busy && !self.pending {

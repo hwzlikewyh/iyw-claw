@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 impl Setup {
     pub(super) fn field(&self, key: &'static str, caption: &str, cx: &Context<Self>) -> Div {
@@ -74,20 +75,20 @@ impl Setup {
             (Some(key), name)
         }));
         let owner = cx.weak_entity();
+        let selected_agent = self.agent.clone();
         let control = form::select("channel-default-agent", caption, cx)
             .w_full()
             .disabled(self.busy)
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices("默认智能体", move |menu| {
                 for (key, name) in &choices {
                     let (owner, key) = (owner.clone(), key.clone());
-                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
+                    menu.option(name.clone(), key == selected_agent, move |_, cx| {
                         let _ = owner.update(cx, |s, cx| {
                             s.agent = key.clone();
                             cx.notify();
                         });
-                    }));
+                    });
                 }
-                menu
             });
         v_flex()
             .gap_1p5()

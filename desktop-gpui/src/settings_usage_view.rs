@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 
 impl Render for Usage {
@@ -55,8 +56,8 @@ impl Render for Usage {
                 > 0.
             {
                 body = body
-                    .child(self.chart(cx))
-                    .child(self.daily(cx))
+                    .child(self.chart(w, cx))
+                    .child(self.daily(w, cx))
                     .child(self.models(cx));
             } else {
                 body = body.child(
@@ -98,6 +99,7 @@ impl Render for Usage {
 }
 impl Usage {
     fn controls(&self, cx: &Context<Self>) -> Div {
+        let selected = self.days;
         let owner = cx.weak_entity();
         h_flex()
             .gap_2()
@@ -110,30 +112,27 @@ impl Usage {
                     .line_height(rems(1.25))
                     .rounded(px(8.))
                     .icon(IconName::CalendarDays)
+                    .dropdown_caret(true)
                     .outline()
                     .label(if self.days == 1 {
                         "今天".into()
                     } else {
                         format!("最近 {} 天", self.days)
                     })
-                    .dropdown_menu(move |mut menu, _, _| {
+                    .choices("统计周期", move |menu| {
                         for days in PERIODS {
                             let owner = owner.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(if days == 1 {
+                            menu.option(if days == 1 {
                                     "今天".into()
                                 } else {
                                     format!("最近 {days} 天")
-                                })
-                                .on_click(move |_, _, cx| {
-                                    let _ = owner.update(cx, |s, cx| {
-                                        s.days = days;
-                                        s.load(cx)
-                                    });
-                                }),
-                            );
+                                }, days == selected, move |_, cx| {
+                                let _ = owner.update(cx, |s, cx| {
+                                    s.days = days;
+                                    s.load(cx)
+                                });
+                            });
                         }
-                        menu
                     }),
             )
             .child(
@@ -143,6 +142,7 @@ impl Usage {
                     .rounded(px(8.))
                     .icon(IconName::RefreshCw)
                     .accessibility_label("刷新")
+                    .tooltip("刷新用量")
                     .disabled(self.loading)
                     .on_click(cx.listener(|s, _, _, cx| s.load(cx))),
             )

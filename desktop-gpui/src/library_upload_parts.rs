@@ -88,6 +88,9 @@ impl UploadDialog {
         } else {
             "移除文件"
         };
+        let name = row.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let hint = name.clone();
+        let action = format!("{label}，{name}");
         let phase = match row.phase.as_str() {
             "ready" => "等待上传",
             "receiving" => "传输文件",
@@ -105,13 +108,9 @@ impl UploadDialog {
                     .min_w_0()
                     .flex_1()
                     .child(
-                        div().truncate().child(text(
-                            row.path
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned(),
-                        )),
+                        div().id(("upload-name", index)).truncate()
+                            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
+                            .child(text(name)),
                     )
                     .child(
                         div()
@@ -123,12 +122,10 @@ impl UploadDialog {
             )
             .child(div().text_xs().text_color(c.muted_fg).child(text(phase)))
             .child(
-                Button::new(("remove-upload", index))
-                    .accessibility_label(label)
-                    .size(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                c.button(("remove-upload", index), label, Icon::from(IconName::X).size_3p5())
+                    .accessibility_label(action)
+                    .size_8().rounded_full()
+                    .styles(|s| s.disabled(|b| b.opacity(0.45)))
                     .disabled(
                         self.running > 0
                             && matches!(
@@ -136,7 +133,6 @@ impl UploadDialog {
                                 "complete" | "failed" | "cancelled" | "invalid"
                             ),
                     )
-                    .child(Icon::from(IconName::X).size(px(14.)))
                     .on_click(cx.listener(move |s, _, _, cx| s.remove(&id, cx))),
             )
     }

@@ -111,7 +111,7 @@ pub(super) fn rotate(
     }
 }
 
-fn write_image(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_image(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let temporary = path.with_file_name(format!(".iyw-image-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| {

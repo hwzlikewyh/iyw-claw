@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::view::warning;
 use super::*;
 impl Backup {
@@ -195,6 +196,7 @@ impl Backup {
             .find(|(key, _)| *key == self.mode)
             .map(|(_, label)| *label)
             .unwrap_or("modeOriginal");
+        let selected = self.mode;
         let select = Button::new("external-restore-location")
             .outline()
             .h_8()
@@ -204,26 +206,23 @@ impl Backup {
             .line_height(rems(1.))
             .rounded(px(26.))
             .label(label(&["BackupSettings", "restore", "external", caption]))
+            .dropdown_caret(true)
             .disabled(self.busy)
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices("恢复位置", move |menu| {
                 for (mode, caption) in choices {
                     let owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label(&[
+                    menu.option(label(&[
                             "BackupSettings",
                             "restore",
                             "external",
                             caption,
-                        ]))
-                        .on_click(move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.mode = mode;
-                                cx.notify();
-                            });
-                        }),
-                    );
+                        ]), mode == selected, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.mode = mode;
+                            cx.notify();
+                        });
+                    });
                 }
-                menu
             });
         v_flex()
             .gap_2()

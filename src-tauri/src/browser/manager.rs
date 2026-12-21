@@ -1,152 +1,154 @@
 use std::collections::HashMap;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use std::collections::{BTreeMap, HashSet};
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use std::path::PathBuf;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::{Mutex, RwLock};
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use tokio_util::sync::CancellationToken;
 
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::agent_turn_leases::AgentTurnLeaseRegistry;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::agent_window::{PendingWindowClose, PendingWindowOpen};
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::cdp_observer::CdpObserverHandle;
 use super::control::ControlGate;
 use super::control_lease::AgentControlLease;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::engine_prefetch::BrowserEnginePrefetch;
 use super::error::BrowserError;
 use super::records::{RuntimeStartDecision, RuntimeTicket, TabTicket};
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::runtime::BrowserRuntime;
 use super::state::BrowserState;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::stream::BrowserStreamRegistry;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::tab_cleanup_registry::PendingTabCleanupRegistry;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::tabs::BrowserTabRegistry;
 use super::types::{BrowserCapability, BrowserStateSnapshot};
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::user_action::PendingUserAction;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 use super::user_control_lease::UserControlLease;
 
 #[derive(Debug, Clone)]
 pub struct BrowserSessionManager {
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) managed_browser_enabled: Arc<AtomicBool>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) browser_visibility_lock: Arc<Mutex<()>>,
     pub(super) state: Arc<RwLock<BrowserState>>,
     pub(super) controls: Arc<Mutex<HashMap<String, ControlGate>>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) user_action_requests: Arc<Mutex<BTreeMap<String, PendingUserAction>>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) window_open_requests: Arc<Mutex<BTreeMap<String, PendingWindowOpen>>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) window_close_requests: Arc<Mutex<BTreeMap<String, PendingWindowClose>>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) preserved_host_closures: Arc<Mutex<HashSet<String>>>,
     pub(super) snapshot_revision: Arc<AtomicU64>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) shutdown_lock: Arc<Mutex<()>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) shutdown_cancellation: Arc<Mutex<CancellationToken>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) runtime_start_lock: Arc<Mutex<()>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) tab_open_lock: Arc<Mutex<()>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) shutdown_epoch: Arc<AtomicU64>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) runtime: Option<Arc<BrowserRuntime>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) native: Arc<super::native::NativeBrowser>,
     #[cfg(feature = "tauri-runtime")]
     pub(super) obscura: Arc<super::obscura::ObscuraRoutes>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) resource_governor: Option<Arc<super::resource_gate::BrowserResourceGovernor>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) tabs: Arc<BrowserTabRegistry>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) tab_cleanups: Arc<PendingTabCleanupRegistry>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) streams: Arc<BrowserStreamRegistry>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) observer: Arc<Mutex<Option<CdpObserverHandle>>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) agent_turn_leases: Arc<AgentTurnLeaseRegistry>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) runtime_recoveries: Arc<Mutex<HashSet<u64>>>,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) browser_engine_prefetch: BrowserEnginePrefetch,
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) account_database: Arc<RwLock<Option<sea_orm::DatabaseConnection>>>,
 }
 
 impl BrowserSessionManager {
     pub fn new(capability: BrowserCapability) -> Self {
         Self {
+            #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+            managed_browser_enabled: Arc::new(AtomicBool::new(true)),
             #[cfg(feature = "tauri-runtime")]
             managed_browser_enabled: Arc::new(AtomicBool::new(
                 crate::preferences::load()
                     .builtin_browser_enabled
                     .unwrap_or(true),
             )),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             browser_visibility_lock: Arc::new(Mutex::new(())),
             state: Arc::new(RwLock::new(BrowserState::new(capability))),
             controls: Arc::new(Mutex::new(HashMap::new())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             user_action_requests: Arc::new(Mutex::new(BTreeMap::new())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             window_open_requests: Arc::new(Mutex::new(BTreeMap::new())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             window_close_requests: Arc::new(Mutex::new(BTreeMap::new())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             preserved_host_closures: Arc::new(Mutex::new(HashSet::new())),
             snapshot_revision: Arc::new(AtomicU64::new(0)),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             shutdown_lock: Arc::new(Mutex::new(())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             shutdown_cancellation: Arc::new(Mutex::new(CancellationToken::new())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             runtime_start_lock: Arc::new(Mutex::new(())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             tab_open_lock: Arc::new(Mutex::new(())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             shutdown_epoch: Arc::new(AtomicU64::new(0)),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             runtime: None,
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             native: Arc::new(super::native::NativeBrowser::default()),
             #[cfg(feature = "tauri-runtime")]
             obscura: Arc::new(super::obscura::ObscuraRoutes::default()),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             resource_governor: None,
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             tabs: Arc::new(BrowserTabRegistry::default()),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             tab_cleanups: Arc::new(PendingTabCleanupRegistry::default()),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             streams: Arc::new(BrowserStreamRegistry::default()),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             observer: Arc::new(Mutex::new(None)),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             agent_turn_leases: Arc::new(AgentTurnLeaseRegistry::default()),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             runtime_recoveries: Arc::new(Mutex::new(HashSet::new())),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             browser_engine_prefetch: BrowserEnginePrefetch::new(PathBuf::new()),
-            #[cfg(feature = "tauri-runtime")]
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
             account_database: Arc::new(RwLock::new(None)),
         }
     }
@@ -155,12 +157,12 @@ impl BrowserSessionManager {
         self.state.write().await.set_capability(capability);
     }
 
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) fn current_shutdown_epoch(&self) -> u64 {
         self.shutdown_epoch.load(Ordering::Acquire)
     }
 
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) fn ensure_shutdown_epoch(&self, observed: u64) -> Result<(), BrowserError> {
         if observed % 2 == 0 && self.current_shutdown_epoch() == observed {
             return Ok(());
@@ -171,12 +173,12 @@ impl BrowserSessionManager {
         ))
     }
 
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) async fn shutdown_cancellation(&self) -> CancellationToken {
         self.shutdown_cancellation.lock().await.clone()
     }
 
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub async fn run_browser_window_creation<T, F>(&self, create: F) -> Result<T, BrowserError>
     where
         T: Send,
@@ -216,7 +218,7 @@ impl BrowserSessionManager {
                 tab.generations.control_epoch = control.epoch;
             }
         }
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         {
             snapshot.user_action_requests = self
                 .user_action_requests
@@ -280,11 +282,11 @@ impl BrowserSessionManager {
         for gate in controls {
             gate.close().await;
         }
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         self.cancel_user_action_requests(Vec::new()).await;
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         self.cancel_window_close_requests(Vec::new()).await;
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         self.cancel_window_open_requests(Vec::new()).await;
     }
 
@@ -345,16 +347,16 @@ impl BrowserSessionManager {
     pub(super) async fn finish_tab_close(&self, ticket: &TabTicket) -> Result<(), BrowserError> {
         let result = self.state.write().await.finish_tab_close(ticket);
         self.controls.lock().await.remove(&ticket.tab_id);
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         self.cancel_user_action_requests(vec![ticket.tab_id.clone()])
             .await;
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         self.cancel_window_close_requests(vec![ticket.tab_id.clone()])
             .await;
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         self.cancel_window_open_requests(vec![ticket.tab_id.clone()])
             .await;
-        #[cfg(feature = "tauri-runtime")]
+        #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
         self.agent_turn_leases.forget_tab(&ticket.tab_id).await;
         result
     }
@@ -372,7 +374,7 @@ impl BrowserSessionManager {
         Ok(())
     }
 
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(super) async fn acquire_user_control(
         &self,
         tab_id: &str,

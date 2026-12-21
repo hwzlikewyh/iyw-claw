@@ -33,17 +33,13 @@ impl Search {
             ),
         ] {
             if forward {
-                bar = bar.child(div().text_xs().child(label.clone()));
+                bar = bar.child(div().text_xs().text_color(Colors::get(cx).muted_fg).child(label.clone()));
             }
             bar = bar.child(
-                Button::new(name)
-                    .accessibility_label(name)
-                    .size(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                Colors::get(cx).button(name, name, Icon::from(glyph).size_4())
+                    .size_8().rounded_full()
+                    .styles(|s| s.disabled(|v| v.opacity(0.45)))
                     .disabled(disabled || self.loading.is_some())
-                    .child(Icon::from(glyph).size(px(16.)))
                     .on_click(cx.listener(move |s, _, _, cx| s.turn_page(forward, cx))),
             );
         }

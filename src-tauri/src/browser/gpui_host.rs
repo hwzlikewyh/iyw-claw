@@ -1,3 +1,16 @@
+#[path = "gpui_engine.rs"]
+mod engine;
+#[path = "gpui_frames.rs"]
+mod frames;
+#[path = "gpui_page_actions.rs"]
+mod page_actions;
+#[path = "gpui_tabs.rs"]
+mod tabs;
+#[path = "gpui_transfer.rs"]
+mod transfer;
+#[path = "gpui_target.rs"]
+mod target;
+
 use super::{
     records::RuntimeStartDecision, BrowserCapability, BrowserEngineKind, BrowserEngineSummary,
     BrowserHostKind, BrowserRuntimeStatus, BrowserSessionManager,
@@ -11,17 +24,26 @@ use axum::{
     routing::get,
     Router,
 };
-use serde::Deserialize;
+#[path = "gpui_requests.rs"]
+mod requests;
+use requests::Request;
 use serde_json::{json, Value};
 
 /// 仅在 GPUI 启动器指定的回环监听器上装载，沿用外层 API 身份校验。
-pub(crate) fn routes() -> Router {
-    if std::env::var("IYW_GPUI_BROWSER_HOST").as_deref() != Ok("1")
-        || std::env::var("IYW_CLAW_HOST").as_deref() != Ok("127.0.0.1")
-    {
-        return Router::new();
+pub(super) fn available() -> bool {
+    std::env::var("IYW_GPUI_BROWSER_HOST").as_deref() == Ok("1")
+        && std::env::var("IYW_CLAW_HOST").as_deref() == Ok("127.0.0.1")
+}
+
+pub fn manager(state: &crate::app_state::AppState) -> Option<BrowserSessionManager> {
+    if !available() {
+        return None;
     }
-    let capability = BrowserCapability {
+    Some(engine::shared(state))
+}
+
+fn lightweight() -> BrowserCapability {
+    BrowserCapability {
         supported: true,
         status: BrowserRuntimeStatus::Ready,
         reason: None,
@@ -33,10 +55,34 @@ pub(crate) fn routes() -> Router {
             kind: BrowserEngineKind::Webview,
             version: "system".into(),
         }),
+    }
+}
+
+pub(crate) fn routes(state: &crate::app_state::AppState) -> Router {
+    let Some(manager) = manager(state) else {
+        return Router::new();
     };
     Router::new()
         .route("/browser_workspace_host", get(connect))
-        .layer(Extension(BrowserSessionManager::new(capability)))
+        .route("/browser_workspace_native", get(super::native::connect))
+        .route("/browser_workspace_frames", get(frames::connect))
+        .route(
+            "/browser_get_engine_settings",
+            axum::routing::post(engine::settings),
+        )
+        .route(
+            "/browser_install_full_engine",
+            axum::routing::post(engine::install),
+        )
+        .route(
+            "/browser_set_full_engine",
+            axum::routing::post(engine::select),
+        )
+        .route(
+            "/browser_set_visibility",
+            axum::routing::post(engine::visibility),
+        )
+        .layer(Extension(manager))
 }
 async fn connect(
     ws: WebSocketUpgrade,
@@ -45,49 +91,23 @@ async fn connect(
     ws.max_message_size(32 * 1024)
         .on_upgrade(move |socket| serve(socket, manager))
 }
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-enum Request {
-    Create,
-    Activate {
-        tab: String,
-    },
-    Close {
-        tab: String,
-    },
-    Page {
-        tab: String,
-        url: String,
-        title: String,
-    },
-    Visible {
-        visible: bool,
-    },
-}
-
+#[derive(Clone)]
 struct Host {
     id: String,
     manager: BrowserSessionManager,
 }
 impl Host {
     async fn open(manager: BrowserSessionManager) -> Result<Self, String> {
+        manager
+            .ensure_managed_browser_enabled()
+            .map_err(|e| e.message)?;
         let mut state = manager.state.write().await;
-        if let RuntimeStartDecision::Start(ticket) =
-            state.begin_runtime_start().map_err(|e| e.message)?
-        {
-            state
-                .complete_runtime_start(&ticket)
-                .map_err(|e| e.message)?;
-        }
         let label = format!("gpui-{}", uuid::Uuid::new_v4());
         let (id, _, _) = state
             .register_host(label, BrowserHostKind::Docked)
             .map_err(|e| e.message)?;
         drop(state);
-        Ok(Self {
-            id,
-            manager,
-        })
+        Ok(Self { id, manager })
     }
     async fn owns(&self, tab: &str) -> bool {
         self.manager
@@ -98,94 +118,118 @@ impl Host {
             .get(&self.id)
             .is_some_and(|host| host.tab_order.iter().any(|id| id == tab))
     }
-    async fn apply(&self, request: Request) -> Result<(), String> {
+    async fn apply(&mut self, request: Request) -> Result<(), String> {
         match request {
-            Request::Create => {
-                let url = "about:blank".to_owned();
-                let ticket = self
-                    .manager
-                    .reserve_tab(url.clone(), Some(self.id.clone()))
-                    .await
-                    .map_err(|e| e.message)?;
-                if let Err(e) = self
-                    .manager
-                    .commit_tab_live(&ticket, ticket.tab_id.clone(), String::new(), url)
-                    .await
-                {
-                    let _ = self.manager.rollback_tab(&ticket).await;
-                    return Err(e.message);
-                }
-                self.activate(&ticket.tab_id).await
-            }
+            Request::Create => self.create().await,
+            Request::Register { detached } => self.register_empty(detached).await,
             Request::Visible { visible } => self.set_visible(visible).await,
             Request::Activate { tab } => self.activate(&tab).await,
             Request::Close { tab } if self.owns(&tab).await => self.close_tab(&tab).await,
             Request::Page { tab, url, title } if self.owns(&tab).await => {
-                if url != "about:blank"
-                    && !reqwest::Url::parse(&url)
-                        .is_ok_and(|u| matches!(u.scheme(), "https" | "http"))
-                {
-                    return Err("网址无效".into());
-                }
-                let mut state = self.manager.state.write().await;
-                let ticket = state.begin_tab_navigation(&tab).map_err(|e| e.message)?;
-                state
-                    .finish_tab_navigation(&ticket, title.chars().take(512).collect(), url)
-                    .map_err(|e| e.message)
+                self.record_page(&tab, url, title).await
             }
-            _ => Err("标签已关闭".into()),
+            Request::Refresh => Ok(()),
+            Request::Find {
+                tab,
+                text,
+                backwards,
+            } => self.find(&tab, text, backwards).await,
+            Request::Stop { tab } => self.page_action(&tab, "window.stop()".into()).await,
+            Request::Dialog {
+                tab,
+                id,
+                accept,
+                text,
+            } => self.answer(tab, id, (accept, text)).await,
+            Request::Choose { tab, id, files } => self.choose(tab, id, files).await,
+            Request::CancelDownload { id } => self.cancel_download(&id).await,
+            action => self.full_command(action).await,
         }
     }
     async fn activate(&self, id: &str) -> Result<(), String> {
         let mut state = self.manager.state.write().await;
         // 新建／关闭标签会增加宿主代次，不能继续使用连接注册时的快照。
-        let generation = state.hosts.get(&self.id)
-            .ok_or("浏览器宿主已关闭，请重新打开浏览器")?.generation;
-        state.activate_host_tab(&self.id, generation, id)
+        let generation = state
+            .hosts
+            .get(&self.id)
+            .ok_or("浏览器宿主已关闭，请重新打开浏览器")?
+            .generation;
+        state
+            .activate_host_tab(&self.id, generation, id)
             .map(|_| ())
             .map_err(|e| e.message)
     }
     async fn set_visible(&self, visible: bool) -> Result<(), String> {
         let mut state = self.manager.state.write().await;
-        let generation = state.hosts.get(&self.id)
-            .ok_or("浏览器宿主已关闭，请重新打开浏览器")?.generation;
-        state.heartbeat_host(&self.id, generation, visible)
+        if !state.hosts.contains_key(&self.id) {
+            return Ok(());
+        }
+        let generation = state
+            .hosts
+            .get(&self.id)
+            .ok_or("浏览器宿主已关闭，请重新打开浏览器")?
+            .generation;
+        state
+            .heartbeat_host(&self.id, generation, visible)
             .map(|_| ())
-            .map_err(|e| e.message)
-    }
-    async fn close_tab(&self, id: &str) -> Result<(), String> {
-        let ticket = self
-            .manager
-            .begin_tab_close(id)
-            .await
-            .map_err(|e| e.message)?;
-        self.manager
-            .finish_tab_close(&ticket)
-            .await
             .map_err(|e| e.message)
     }
     async fn snapshot(&self) -> Value {
         let state = self.manager.state.read().await;
-        let host = &state.hosts[&self.id];
+        let Some(host) = state.hosts.get(&self.id) else {
+            return json!({"tabs": [], "active": null, "downloads":page_actions::downloads(&state)});
+        };
+        let full = state
+            .capability
+            .engine
+            .as_ref()
+            .is_some_and(|e| e.kind == BrowserEngineKind::Chromix);
         let tabs: Vec<_> = host
             .tab_order
             .iter()
             .filter_map(|id| state.tabs.get(id))
-            .map(|t| json!({"id":t.id,"url":t.url,"title":t.title}))
+            .map(|t| json!({"id":t.id,"url":t.url,"title":t.title,"generation":t.tab_generation,"pageErrors":t.page_error_count}))
             .collect();
-        json!({"tabs":tabs,"active":host.active_tab_id})
+        let prompt = host
+            .active_tab_id
+            .as_ref()
+            .and_then(|id| page_actions::prompt(&state, id));
+        let active = host.active_tab_id.clone();
+        let mut result = json!({"tabs":tabs,"active":active,"full":full,"host":self.id,
+            "login":state.runtime.iyw_login_status, "pageTools":true, "transfers":true,
+            "downloads":page_actions::downloads(&state), "prompt":prompt});
+        drop(state);
+        if let Some(tab) = active {
+            self.add_control_status(&tab, &mut result).await;
+        }
+        result
     }
     async fn release(self) {
-        let tabs = self.manager.state.read().await.host_tab_ids(&self.id);
-        for id in tabs {
-            let _ = self.close_tab(&id).await;
+        let tabs = self
+            .manager
+            .state
+            .write()
+            .await
+            .unregister_host(&self.id)
+            .tab_ids;
+        let closable = self
+            .manager
+            .agent_turn_leases
+            .mark_close_pending(&tabs)
+            .await;
+        for id in closable {
+            if self.close_owned(&id).await.is_err() {
+                tracing::warn!("GPUI tab release failed");
+            }
         }
-        self.manager.state.write().await.unregister_host(&self.id);
+        self.manager
+            .stop_browser_runtime_if_idle("gpui_disconnected")
+            .await;
     }
 }
 
 async fn serve(mut socket: WebSocket, manager: BrowserSessionManager) {
-    let host = match Host::open(manager).await {
+    let mut host = match Host::open(manager).await {
         Ok(host) => host,
         Err(error) => {
             let _ = socket
@@ -200,14 +244,7 @@ async fn serve(mut socket: WebSocket, manager: BrowserSessionManager) {
             Message::Close(_) => break,
             _ => continue,
         };
-        let result = match serde_json::from_str::<Request>(&text) {
-            Ok(request) => host.apply(request).await,
-            Err(_) => Err("无法读取浏览器请求".into()),
-        };
-        let mut snapshot = host.snapshot().await;
-        if let Err(error) = result {
-            snapshot["error"] = Value::from(error);
-        }
+        let snapshot = host.reply(&text).await;
         if socket
             .send(Message::Text(snapshot.to_string().into()))
             .await

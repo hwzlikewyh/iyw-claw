@@ -50,6 +50,7 @@ impl Pending {
 }
 #[derive(Default)]
 pub(crate) struct Cards {
+    pub(crate) target:Option<crate::bot_groups::pending::Target>,
     pub permission: Pending,
     pub channel: Pending,
     pub question: Pending,
@@ -82,8 +83,8 @@ pub(crate) enum Reply {
     Question(Value),
 }
 impl Workspace {
-    pub(crate) fn send_reply(&mut self, id: &str, reply: Reply, cx: &mut Context<Self>) {
-        let Some(conn) = self.connection.clone() else {
+    pub(crate) fn send_reply(&mut self, (target,id):(Option<crate::bot_groups::pending::Target>,&str), reply: Reply, cx: &mut Context<Self>) {
+        let Some(conn) = target.as_ref().map(|t|t.connection.clone()).or_else(||self.connection.clone()) else {
             return;
         };
         let (kind, command, args, choice) = match reply {
@@ -106,21 +107,30 @@ impl Workspace {
                 "answer".into(),
             ),
         };
-        let state = self.cards.get_mut(kind);
+        let Some(cards)=self.cards_for(target.as_ref()) else{return};
+        let state = cards.get_mut(kind);
         if state.id(kind) != Some(id) || state.sending.is_some() {
             return;
         }
         state.sending = Some(choice);
         state.failed = false;
         let id = id.to_owned();
+        let verify=target.clone();
+        let expected=state.value.clone();
         self.run(
             cx,
-            move |api| api.call::<Value>(command, args),
+            move |api| {
+                if let Some(step)=verify{
+                    step.verify(&api,kind,expected.as_ref())?;
+                }
+                api.call::<Value>(command,args)
+            },
             move |s, res, cx| {
-                if s.connection.as_deref() != Some(&conn) {
+                if target.is_none() && s.connection.as_deref() != Some(&conn) {
                     return;
                 }
-                let state = s.cards.get_mut(kind);
+                let Some(cards)=s.cards_for(target.as_ref()) else{return};
+                let state = cards.get_mut(kind);
                 if state.id(kind) != Some(&id) {
                     return;
                 }
@@ -141,26 +151,32 @@ impl Workspace {
         cx.notify();
     }
     pub(super) fn pending_rows(&self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if !self.cards.waiting() {
+        self.pending_for(&self.cards,w,cx)
+    }
+    fn cards_for(&mut self,target:Option<&crate::bot_groups::pending::Target>)->Option<&mut Cards>{
+        match target{Some(t)=>self.bots.cards.get_mut(t),None=>Some(&mut self.cards)}
+    }
+    pub(crate) fn pending_for(&self,cards:&Cards,w:&mut Window,cx:&mut Context<Self>)->AnyElement{
+        if !cards.waiting() {
             return div().into_any_element();
         }
         let mut rows = v_flex().min_w_0();
-        if let Some(v) = &self.cards.permission.value {
+        if let Some(v) = &cards.permission.value {
             rows = rows.child(
                 h_flex().w_full().justify_center().child(
                     div().w_full().max_w(rems(56.)).px_4()
-                        .child(self.permission_card(v, w, cx)),
+                        .child(self.permission_card((v,cards), w, cx)),
                 ),
             );
         }
-        if let Some(v) = &self.cards.channel.value {
-            rows = rows.child(self.channel_card(v, cx));
+        if let Some(v) = &cards.channel.value {
+            rows = rows.child(self.channel_card((v,cards), cx));
         }
-        if let Some(v) = &self.cards.question.value {
-            rows = rows.child(self.question_card(v, w, cx));
+        if let Some(v) = &cards.question.value {
+            rows = rows.child(self.question_card((v,cards), w, cx));
         }
         let height = f32::from(w.viewport_size().height);
-        let limit = if self.cards.question.value.is_some() {
+        let limit = if cards.question.value.is_some() {
             (height * 0.7).min(height - 272.)
         } else {
             height * 0.5

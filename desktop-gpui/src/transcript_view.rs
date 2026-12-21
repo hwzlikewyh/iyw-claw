@@ -14,7 +14,7 @@ use std::{cell::Cell, rc::Rc};
 #[derive(Default)]
 pub(crate) struct Turn {
     records: Vec<Rc<Record>>,
-    pub(super) content: String,
+    pub(super) content: SharedString,
     body_id: SharedString,
     enter: crate::message_entrance::Entrance,
     pictures: Vec<(usize, Arc<Picture>)>,
@@ -31,6 +31,9 @@ pub(crate) struct Turn {
 }
 
 impl Turn {
+    pub(crate) fn bot_boundary(&self) -> i64 {
+        self.records.first().and_then(|r| r.timestamp_ms).unwrap_or(i64::MAX)
+    }
     pub(crate) fn share_ids(&self) -> Vec<String> {
         self.records
             .iter()
@@ -64,28 +67,33 @@ impl Turn {
         self.records[0].role
     }
 
-    pub(super) fn update(&mut self, records: &[Rc<Record>], cx: &mut App) {
+    pub(super) fn update(&mut self, records: &[Rc<Record>], _cx: &mut App) {
         let group = Projection::group(records);
-        let last = records.iter().flat_map(|r| &r.blocks).last();
         self.registration = crate::reply_artifacts::Registration::from_records(
             records
                 .iter()
                 .map(|r| (r.key.as_str(), r.artifacts.as_slice())),
         );
         self.has_result = self.registration.has_references()
+            || !self.registration.artwork.0.is_empty()
             || group
                 .pictures
                 .iter()
                 .any(|(_, picture)| picture.has_content())
-            || matches!(last, Some(super::source::Block::Text(_)));
+            || group.ends_with_text;
         if self.body_id.is_empty()
-            || self.content != group.content
+            || self.records.first().and_then(|r| r.edit.as_ref()) != records[0].edit.as_ref()
+            || self.content.as_str() != group.content
             || self.pictures != group.pictures
             || self.resources != group.resources
         {
             self.resources = group.resources;
             self.pictures = group.pictures;
-            self.content = group.content;
+            // 单块归档正文与可见行共享存储，拼接或提取引用后仍保留独立文本。
+            self.content = match records.last().and_then(|record| record.blocks.last()) {
+                Some(super::source::Block::Text(text)) if text.as_str() == group.content => text.clone(),
+                _ => group.content.into(),
+            };
             // GPUI 的虚拟列表在分配行元素 ID 前测量正文。跨会话的相同消息 ID 也须隔离。
             self.body_id = uuid::Uuid::new_v4().to_string().into();
         }
@@ -98,7 +106,7 @@ impl Turn {
             .unwrap_or_default();
         self.duration = group.duration;
         self.stats = footer::Stats::read(records, group.duration);
-        self.timeline.update(group.order, group.steps, cx);
+        self.timeline.update(group.order, group.steps);
         self.records.clear();
         self.records.extend_from_slice(records);
     }
@@ -217,6 +225,7 @@ impl Turn {
                         self.pictures.iter().map(|(_, p)| p.name.clone()).collect(),
                     ),
                     (agent.to_owned(), host.clone()),
+                    self.records[0].edit.clone(),
                 )
             },
         );
@@ -256,62 +265,9 @@ impl Turn {
             })
     }
 
-    fn system(&self, host: &PictureHost, window: &mut Window, cx: &mut App) -> Div {
-        let colors = Colors::get(cx);
-        let yellow = Hsla::from(rgb(0xeab308));
-        let state = self.system_open.clone();
-        let open = state.get();
-        let header = Button::new("system-message")
-            .accessibility_label("系统消息")
-            .flex()
-            .justify_start()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py(px(10.))
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(if colors.dark { 0xfacc15 } else { 0xa16207 }))
-            .hover(move |s| s.bg(yellow.opacity(0.1)))
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(14.)),
-            )
-            .child(Icon::new(IconName::Info).size(px(14.)))
-            .child("系统消息")
-            .when(!self.clock.is_empty(), |b| {
-                b.child(self.timestamp(colors).ml_auto())
-            })
-            .on_click(move |_, w, _| {
-                state.set(!state.get());
-                w.refresh();
-            });
-        v_flex()
-            .min_w_0()
-            .border_1()
-            .rounded(px(8.))
-            .border_color(yellow.opacity(0.3))
-            .bg(yellow.opacity(0.05))
-            .child(header)
-            .when(open, |s| {
-                s.child(
-                    div()
-                        .px_3()
-                        .pb_3()
-                        .pt(px(10.))
-                        .border_t_1()
-                        .border_color(yellow.opacity(0.2))
-                        .text_sm()
-                        .text_color(colors.muted_fg)
-                        .child(self.body(host, window, cx)),
-                )
-            })
-    }
 }
+#[path = "transcript_system.rs"]
+mod system;
 #[path = "transcript_completion.rs"]
 mod completion;
 #[path = "turn_footer.rs"]

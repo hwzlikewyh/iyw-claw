@@ -10,7 +10,7 @@ impl Snapshot {
 }
 
 fn blank_tab() -> Tab {
-    Tab { id: uuid::Uuid::new_v4().to_string(), url: "about:blank".into(), title: String::new() }
+    Tab { id: uuid::Uuid::new_v4().to_string(), url: "about:blank".into(), title: String::new(), generation: 0, host_generation: 0, page_errors: 0 }
 }
 
 impl Browser {
@@ -23,7 +23,7 @@ impl Browser {
         const MAX_TABS: usize = 20;
         let mut tabs = vec![blank_tab()];
         let mut active = Some(tabs[0].id.clone());
-        if events.send(Notice::Snapshot(Snapshot { tabs: tabs.clone(), active: active.clone(), error: None }))
+        if events.send(Notice::Snapshot(Snapshot { tabs: tabs.clone(), active: active.clone(), error: None, ..Default::default() }))
             .await.is_err() { return Ok(()); }
         while let Ok(command) = commands.recv().await {
             let target = command["tab"].as_str();
@@ -53,6 +53,7 @@ impl Browser {
                     tabs: tabs.clone(),
                     active: active.clone(),
                     error,
+                    ..Default::default()
                 }))
                 .await
                 .is_err()

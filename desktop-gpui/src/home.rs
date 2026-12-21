@@ -10,18 +10,23 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{json, Value};
 
+#[path = "builtin_scenarios.rs"]
+pub(crate) mod builtin;
+
 #[derive(Default)]
 pub struct Home {
     pub transition: Option<crate::motion::SidebarTransition>,
     pub(super) viewport: Option<Size<Pixels>>,
     pub independent: bool,
     pub collapsed: bool,
+    pub(crate) drawer: Option<crate::sidebar::Drawer>,
     pub sidebar_width: f32,
     pub(crate) auxiliary_width: Option<f32>,
     pub resizing: bool,
     pub resize_grab_offset: std::rc::Rc<std::cell::Cell<f32>>,
     pub folded: bool,
-    pub status_filter: Option<String>,
+    pub(crate) automation_badge: u64,
+    pub(crate) automation_request: u64,
     pub category: String,
     pub scenarios: Option<Result<std::rc::Rc<Value>, String>>,
     pub scenario_images: std::collections::HashMap<String, Option<std::sync::Arc<Image>>>,
@@ -33,37 +38,28 @@ impl Workspace {
         self.run(
             cx,
             |api| api.call::<Value>("scenarios_catalog", json!({})),
-            |this, mut result, cx| {
-                if let Ok(catalog) = &mut result {
-                    if let Some(entries) = catalog.get_mut("scenarios").and_then(Value::as_array_mut) {
-                        entries.sort_by_key(|entry| entry["sortOrder"].as_i64().unwrap_or_default());
+            |this, result, cx| {
+                let mut catalog = match result {
+                    Ok(value) => value,
+                    Err(error) => {
+                        this.home.scenarios = Some(Err(error));
+                        this.home.scenario_images.clear();
+                        return;
                     }
+                };
+                if let Some(entries) = catalog["scenarios"].as_array_mut() {
+                    entries.sort_by_key(|entry| entry["sortOrder"].as_i64().unwrap_or_default());
                 }
-                if let Ok(catalog) = &result {
-                    let categories = catalog["categories"].as_array().into_iter().flatten();
-                    let entries = catalog["scenarios"].as_array();
-                    if let Some(category) = categories
-                        .clone()
-                        .find(|c| {
-                            entries.is_some_and(|list| {
-                                list.iter().any(|e| e["categoryKey"] == c["key"])
-                            })
-                        })
-                        .or_else(|| categories.into_iter().next())
-                    {
-                        this.home.category = category["key"].as_str().unwrap_or_default().into();
-                    }
+                let categories = catalog["categories"].as_array().into_iter().flatten();
+                let entries = catalog["scenarios"].as_array().into_iter().flatten();
+                let active = categories.clone().find(|c| c["key"] == this.home.category)
+                    .or_else(|| categories.clone().find(|c| entries.clone().any(|e|e["categoryKey"]==c["key"])))
+                    .or_else(|| categories.into_iter().next());
+                if let Some(category)=active {
+                    this.home.category=category["key"].as_str().unwrap_or_default().into();
                 }
-                this.home.scenario_images.retain(|url, _| {
-                    result.as_ref().is_ok_and(|catalog| {
-                        catalog["scenarios"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .any(|item| item["icon"] == *url)
-                    })
-                });
-                this.home.scenarios = Some(result.map(std::rc::Rc::new));
+                this.home.scenario_images.retain(|url,_|entries.clone().any(|item|item["icon"]==*url));
+                this.home.scenarios=Some(Ok(std::rc::Rc::new(catalog)));
                 this.load_scenario_images(cx);
             },
         );
@@ -71,9 +67,10 @@ impl Workspace {
 
     pub fn welcome(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = self.home.viewport.unwrap_or_else(|| window.viewport_size());
+        let padding = (f32::from(viewport.width) * 0.02).clamp(6., 16.);
         let size = WelcomeSize {
-            width: viewport.width.into(),
-            height: viewport.height.into(),
+            width: f32::from(viewport.width) - padding * 2.,
+            height: f32::from(viewport.height) - padding * 2.,
         };
         let editor = v_flex().w_full()
             .child(h_flex().w_full().justify_center().child(self.composer_activity.clone()))
@@ -82,16 +79,27 @@ impl Workspace {
         let content = v_flex()
             .w_full()
             .max_w(px(1029.))
+            .max_h(px(size.height.max(0.)))
             .gap(px(size.vh(2., 6., 24.)))
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .justify_center()
+                    .line_height(relative(1.15))
                     .text_size(px(size.heading()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("原助理，你的")
                     .child(div().text_color(rgb(0x2162ff)).child("工作搭子")),
             )
-            .child(self.scenarios(size, window, cx))
+            // 分屏或草稿增高时只滚动场景，保留输入框和发送工具栏。
+            .child(
+                div()
+                    .id(SharedString::from(format!("welcome-scenarios:{}", self.home.category)))
+                    .w_full()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.scenarios(size, window, cx)),
+            )
             .child(self.chat_status_view(cx))
             .when_some(self.controls.error.clone(), |view, error| {
                 view.child(
@@ -103,6 +111,7 @@ impl Workspace {
             })
             .child(
                 v_flex()
+                    .flex_shrink_0()
                     .gap(px(size.vh(1., 4., 8.)))
                     .child(self.agent_picker(cx))
                     .child(editor),
@@ -135,7 +144,7 @@ impl Workspace {
                         v_flex()
                             .min_h_full()
                             .w_full()
-                            .p_4()
+                            .p(px(padding))
                             .justify_center()
                             .items_center()
                             .child(content),
@@ -166,6 +175,10 @@ impl Workspace {
         for (index, category) in items.iter().enumerate() {
             let key = category["key"].as_str().unwrap_or_default().to_string();
             let button = Button::new(("scenario-category", index))
+                .flex_shrink_0()
+                .text_size(px(size.vh(2., 12., 14.)))
+                .px(px((size.width * 0.015).clamp(6., 12.)))
+                .gap(px(size.vh(1., 4., 8.)))
                 .h(px(size.vh(5., 28., 36.)))
                 .when(
                     category["icon"].as_str().is_some_and(|s| !s.is_empty()),
@@ -243,10 +256,8 @@ impl Workspace {
             Ok(content) => {
                 self.page_request.take();
                 self.page_view.take();
-                self.draft.update(cx, |input, cx| {
-                    input.set_value(content, w, cx);
-                    input.focus(w, cx);
-                });
+                self.set_draft_content(content, w, cx);
+                self.draft.update(cx, |input, cx| input.focus(w, cx));
                 self.status.clear();
             }
             Err(error) => self.status = format!("场景模板无法载入：{error}"),

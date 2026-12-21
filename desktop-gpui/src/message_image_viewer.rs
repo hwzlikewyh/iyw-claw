@@ -51,6 +51,14 @@ pub(super) fn open(
     w: &mut Window,
     cx: &mut App,
 ) {
+    open_mode(host, picture, (false,w,cx));
+}
+
+pub(super) fn open_mode(
+    host: &PictureHost,
+    picture: (Arc<super::Picture>, LoadedPicture),
+    (edit,w,cx): (bool,&mut Window,&mut App),
+) {
     let (source, picture) = picture;
     let gallery = gallery::Gallery::new(host, &source);
     let title = source.name.clone();
@@ -77,6 +85,9 @@ pub(super) fn open(
     if let Ok(dialog) = result {
         viewer.update(cx, |v, cx| {
             v.modal = Some(dialog.downgrade());
+            if edit {
+                v.toggle_editor(true,w,cx);
+            }
             w.focus(&v.focus, cx);
         });
     }

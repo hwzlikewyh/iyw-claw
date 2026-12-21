@@ -80,7 +80,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn bind_editor_conversation(
+    pub(crate) fn bind_editor_conversation(
         &mut self,
         folder: crate::service::Project,
         chat: crate::service::Conversation,

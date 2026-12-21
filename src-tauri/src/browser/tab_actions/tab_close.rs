@@ -42,6 +42,16 @@ impl BrowserSessionManager {
         &self,
         tab_id: &str,
     ) -> Result<BrowserStateSnapshot, BrowserError> {
+        #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+        if self.is_native_browser().await {
+            self.native.snapshot_webview(tab_id).await;
+            let ticket = self.begin_tab_close(tab_id).await?;
+            self.finish_tab_close(&ticket).await?;
+            let _ = self.native.refresh().await;
+            self.spawn_runtime_idle_check("gpui_native_tab_closed");
+            return Ok(self.snapshot().await);
+        }
+        #[cfg(feature = "tauri-runtime")]
         if self.is_native_browser().await {
             if !self.state.read().await.tabs.contains_key(tab_id) {
                 return Ok(self.snapshot().await);

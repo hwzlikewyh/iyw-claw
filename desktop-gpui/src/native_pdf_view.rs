@@ -1,32 +1,12 @@
 use super::*;
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{assets::IconName, base::Button, component::Icon};
+use gpui_kit::assets::IconName;
 impl Pdf {
-    fn button(
-        &self,
-        key: &'static str,
-        label: &'static str,
-        icon: IconName,
-        cx: &Context<Self>,
-    ) -> Button {
-        let c = Colors::get(cx);
-        Button::new(key)
-            .accessibility_label(label)
-            .size(px(28.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .text_color(c.muted_fg)
-            .hover(move |v| v.bg(c.muted))
-            .styles(|s| s.disabled(|v| v.opacity(0.4)))
-            .child(Icon::from(icon).size(px(16.)))
-    }
     fn zoom_controls(&self, cx: &Context<Self>) -> Div {
         h_flex()
             .gap_1()
             .child(
-                self.button("pdf-zoom-out", "缩小", IconName::Minus, cx)
+                crate::preview_zoom::action(("pdf-zoom-out", "缩小", IconName::Minus), cx)
                     .disabled(self.zoom <= 0.5)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.rescale((s.width, s.zoom - 0.25), cx);
@@ -40,14 +20,14 @@ impl Pdf {
                     .child(text(format!("{:.0}%", self.zoom * 100.))),
             )
             .child(
-                self.button("pdf-zoom-in", "放大", IconName::Plus, cx)
+                crate::preview_zoom::action(("pdf-zoom-in", "放大", IconName::Plus), cx)
                     .disabled(self.zoom >= 3.)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.rescale((s.width, s.zoom + 0.25), cx);
                     })),
             )
             .child(
-                self.button("pdf-reset", "重置缩放", IconName::RotateCcw, cx)
+                crate::preview_zoom::action(("pdf-reset", "重置缩放", IconName::RotateCcw), cx)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.rescale((s.width, 1.), cx);
                     })),
@@ -60,6 +40,7 @@ impl Pdf {
             .min_h(px(40.))
             .py_1()
             .px_2()
+            .pr_10()
             .flex_shrink_0()
             .gap_2()
             .border_b_1()
@@ -73,7 +54,7 @@ impl Pdf {
                     .border_l_1()
                     .border_color(c.border)
                     .child(
-                        self.button("pdf-previous", "上一页", IconName::ChevronLeft, cx)
+                        crate::preview_zoom::action(("pdf-previous", "上一页", IconName::ChevronLeft), cx)
                             .disabled(self.loading || self.page == 0)
                             .on_click(
                                 cx.listener(|s, _, w, cx| s.load(s.page.saturating_sub(1), w, cx)),
@@ -92,7 +73,7 @@ impl Pdf {
                     )
                     .child(div().text_xs().child(text(format!("/ {}", self.pages))))
                     .child(
-                        self.button("pdf-next", "下一页", IconName::ChevronRight, cx)
+                        crate::preview_zoom::action(("pdf-next", "下一页", IconName::ChevronRight), cx)
                             .disabled(self.loading || self.page + 1 >= self.pages)
                             .on_click(cx.listener(|s, _, w, cx| s.load(s.page + 1, w, cx))),
                     ),
@@ -131,9 +112,9 @@ impl Pdf {
                     },
                 )
                 .child(
-                    Button::new("retry-pdf")
+                    crate::dialog_controls::Metrics::new(1., cx)
+                        .button("retry-pdf", "重新加载", false)
                         .accessibility_label("重新加载 PDF")
-                        .child(text("重新加载"))
                         .on_click(cx.listener(|s, _, w, cx| s.load(s.page, w, cx))),
                 );
         }

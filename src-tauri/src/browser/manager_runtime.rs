@@ -13,6 +13,7 @@ use super::state::BrowserState;
 use super::types::{BrowserCapability, BrowserRuntimeStatus, BrowserStateSnapshot};
 
 impl BrowserSessionManager {
+    #[cfg(feature = "tauri-runtime")]
     pub fn new_desktop(
         data_root: PathBuf,
         connections: crate::acp::manager::ConnectionManager,
@@ -32,6 +33,7 @@ impl BrowserSessionManager {
         *self.account_database.write().await = Some(database);
     }
 
+    #[cfg(feature = "tauri-runtime")]
     pub fn schedule_engine_prefetch(&self) {
         if !crate::preferences::load().full_browser_enabled {
             return;
@@ -55,6 +57,7 @@ impl BrowserSessionManager {
         self.runtime.as_ref()?.process_snapshot().await
     }
 
+    #[cfg(feature = "tauri-runtime")]
     pub async fn start_browser_runtime(&self) -> Result<BrowserStateSnapshot, BrowserError> {
         let epoch = self.current_shutdown_epoch();
         let _tab_guard = self.tab_open_lock.lock().await;
@@ -108,6 +111,7 @@ impl BrowserSessionManager {
         let runtime = self.desktop_runtime()?;
         let status = self.state.read().await.runtime.status;
         if status == BrowserRuntimeStatus::Running {
+            #[cfg(feature = "tauri-runtime")]
             self.sync_iyw_login().await;
             return runtime.context().await.ok_or_else(runtime_state_mismatch);
         }
@@ -210,6 +214,7 @@ impl BrowserSessionManager {
     }
 
     async fn shutdown_resources(&self) -> Result<(), BrowserError> {
+        #[cfg(feature = "tauri-runtime")]
         self.obscura.clear().await;
         self.close_all_controls().await;
         self.stop_cdp_observer().await;
@@ -242,6 +247,7 @@ impl BrowserSessionManager {
     }
 
     async fn stop_runtime_owners(&self, runtime: &BrowserRuntime) -> Result<(), BrowserError> {
+        #[cfg(feature = "tauri-runtime")]
         if self.native.app.get().is_some() {
             self.native
                 .command("", "close_all", serde_json::json!({}))
@@ -285,6 +291,7 @@ impl BrowserSessionManager {
             && state.runtime.status == BrowserRuntimeStatus::Failed
     }
 
+    #[cfg(feature = "tauri-runtime")]
     pub(super) fn with_runtime(
         capability: BrowserCapability,
         runtime: Option<Arc<BrowserRuntime>>,
@@ -390,6 +397,7 @@ impl BrowserSessionManager {
                             "browser cookie transfer failed; continuing runtime start"
                         );
                     }
+                    #[cfg(feature = "tauri-runtime")]
                     self.sync_iyw_login().await;
                     match self.complete_runtime_start(&ticket).await {
                         Ok(()) => {

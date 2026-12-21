@@ -25,26 +25,24 @@ impl Skills {
             0 => cx
                 .new(|cx| skill_pack::SkillPack::new(api, skill_pack::Family::Office, w, cx))
                 .into(),
-            1 => cx
-                .new(|cx| skill_pack::SkillPack::new(api, skill_pack::Family::Internet, w, cx))
-                .into(),
             _ => cx.new(|cx| computer::Computer::new(api, w, cx)).into(),
         });
         cx.notify();
     }
 }
 impl Render for Skills {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let mut tabs = h_flex()
-            .px_4()
+            .id("skill-pack-tabs").role(Role::TabList).aria_label("技能包")
+            .w_full().min_w_0().overflow_x_scroll().flex_shrink_0()
+            .px(px(if w.viewport_size().width < px(768.) {15.} else {19.}))
             .py_2()
             .gap_1()
             .border_b_1()
             .border_color(c.border);
         for (index, (title, icon)) in [
             ("办公工具", IconName::FileStack),
-            ("联网工具", IconName::Earth),
             ("电脑操作", IconName::MonitorCog),
         ]
         .into_iter()
@@ -55,8 +53,10 @@ impl Render for Skills {
                 gpui_kit::base::Button::new(("skill-pack-category", index))
                     .accessibility_label(title)
                     .role(Role::Tab)
-                    .selected(active)
-                    .h_9()
+                    .selected(active).aria_selected(active).flex_shrink_0()
+                    .h_9().relative().rounded(px(14.))
+                    .hover(move|v|v.text_color(c.foreground))
+                    .focus_visible(move|v|v.bg(c.muted))
                     .px_2()
                     .flex()
                     .items_center()
@@ -66,12 +66,7 @@ impl Render for Skills {
                     .line_height(rems(1.25))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c.foreground.opacity(if active { 1. } else { 0.6 }))
-                    .border_b_2()
-                    .border_color(if active {
-                        c.foreground
-                    } else {
-                        transparent_black()
-                    })
+                    .when(active,|b|b.child(div().absolute().bottom(px(-2.)).left_0().right_0().h(px(2.)).bg(c.foreground)))
                     .child(Icon::from(icon).size_4())
                     .child(title)
                     .on_click(cx.listener(move |s, _, w, cx| s.activate(index, w, cx))),

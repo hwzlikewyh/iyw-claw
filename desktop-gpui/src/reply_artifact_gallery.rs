@@ -35,10 +35,10 @@ impl Preview {
         };
         self.header_button((key, label, icon), cx)
             .disabled(!enabled || self.operations.read(cx).busy())
-            .on_click(cx.listener(move |s, _, _, cx| s.select_image(index, previous, cx)))
+            .on_click(cx.listener(move |s, _, w, cx| s.select_image((index, previous), w,cx)))
     }
 
-    fn select_image(&mut self, index: usize, previous: bool, cx: &mut Context<Self>) {
+    fn select_image(&mut self, (index, previous): (usize,bool), w:&mut Window, cx: &mut Context<Self>) {
         let images = image_group(&self.images);
         let next = if previous {
             index.saturating_sub(1)
@@ -49,7 +49,10 @@ impl Preview {
             return;
         };
         self.item = item;
-        self.body = None;
+        self.body = FileContent::open((&self.item,Some(&self.api),None,false),w,cx);
+        if self.fullscreen {
+            if let Some(body)=&self.body {body.set_radius(0.,cx);}
+        }
         self.image_cache = RetainAllImageCache::new(cx);
         self.menu = None;
         self.error = None;

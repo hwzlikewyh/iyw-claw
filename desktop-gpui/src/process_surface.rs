@@ -20,6 +20,9 @@ mod reasoning;
 mod rows;
 #[path = "process_segments.rs"]
 mod segments;
+#[path = "archived_process.rs"]
+mod archive;
+pub(crate) use archive::ArchivedProcess;
 pub(crate) use controls::fold_button;
 use controls::row_button;
 
@@ -66,6 +69,10 @@ pub fn completion_label(duration_ms: Option<u64>) -> String {
 }
 
 impl ProcessSurface {
+    pub(crate) fn reasoning_only(&self) -> bool {
+        self.rows.iter().all(|row| row.data.thinking())
+    }
+
     pub fn new(steps: Vec<Step>, stage: Stage) -> Self {
         Self {
             rows: steps.into_iter().map(Row::new).collect(),

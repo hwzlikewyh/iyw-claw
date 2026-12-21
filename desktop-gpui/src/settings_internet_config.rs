@@ -1,7 +1,7 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use gpui_kit::component::{
     checkbox::Checkbox,
-    menu::{DropdownMenu, PopupMenuItem},
 };
 
 const CONFIG_KEYS: &[(&str, &str)] = &[
@@ -117,11 +117,12 @@ impl Config {
         .small()
         .outline()
         .label(label)
+        .dropdown_caret(true)
         .disabled(self.busy)
-        .dropdown_menu(move |mut menu, _, _| {
+        .choices(if browser { "浏览器" } else { "配置项" }, move |menu| {
             for &(key, label) in choices {
                 let owner = owner.clone();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                menu.option(label, key == selected, move |_, cx| {
                     let _ = owner.update(cx, |s, cx| {
                         if browser {
                             s.browser = key;
@@ -130,9 +131,8 @@ impl Config {
                         }
                         cx.notify();
                     });
-                }));
+                });
             }
-            menu
         })
     }
 }

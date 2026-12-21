@@ -2,7 +2,7 @@ use super::*;
 use gpui_kit::component::Icon;
 
 impl Usage {
-    pub(super) fn daily(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn daily(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = Colors::get(cx);
         let mut header = h_flex()
             .border_b_1()
@@ -24,7 +24,7 @@ impl Usage {
         header = header.child(div().w_8());
         let mut rows = v_flex().child(header);
         for (index, row) in self.rows.iter().enumerate().rev() {
-            rows = rows.child(self.daily_row((index, row), cx));
+            rows = rows.child(self.daily_row((index, row), w, cx));
             if self
                 .expanded
                 .contains(row["date"].as_str().unwrap_or_default())
@@ -43,10 +43,11 @@ impl Usage {
             )
             .child(rows)
     }
-    fn daily_row(&self, (index, row): (usize, &Value), cx: &Context<Self>) -> impl IntoElement {
+    fn daily_row(&self, (index, row): (usize, &Value), w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let date = row["date"].as_str().unwrap_or_default().to_owned();
         let expanded = self.expanded.contains(&date);
+        let angle = crate::control_motion::arrow(SharedString::from(format!("usage-day:{date}")), expanded, w, cx);
         let mut line = h_flex()
             .id(("daily-line", index))
             .border_b_1()
@@ -66,7 +67,7 @@ impl Usage {
             }
         }
         if self.content_width >= 512. {
-            line = line.child(cell(count(&row["sessions"]), false, false).text_color(c.muted_fg));
+            line = line.child(cell(requests(&row["sessions"]), false, false).text_color(c.muted_fg));
         }
         let hint = label(&["daily", "details"]).replace("{date}", &date);
         line.child(
@@ -77,11 +78,14 @@ impl Usage {
                 .items_center()
                 .justify_center()
                 .rounded_md()
-                .accessibility_label(hint)
+                .accessibility_label(hint.clone())
+                .aria_expanded(expanded)
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
+                .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
                 .text_color(c.muted_fg)
                 .hover(move |s| s.bg(c.muted))
                 .child(Icon::from(IconName::ChevronDown).size_4().transform(
-                    Transformation::rotate(percentage(if expanded { 0.5 } else { 0. })),
+                    Transformation::rotate(percentage(angle)),
                 ))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if !s.expanded.remove(&date) {
@@ -98,7 +102,7 @@ impl Usage {
             ("output", count(&row["output"])),
             ("cacheRead", count(&row["cacheRead"])),
             ("cacheWrite", count(&row["cacheWrite"])),
-            ("sessions", count(&row["sessions"])),
+            ("sessions", requests(&row["sessions"])),
             (
                 "cacheHitRate",
                 format!("{:.1}%", number(&row["cacheHitRate"]) * 100.),

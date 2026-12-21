@@ -1,6 +1,6 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use crate::selector_data::{Model, OptionItem, Selection, Setting};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 #[path="settings_delegation_reconcile.rs"] mod reconcile;
 
 impl General {
@@ -136,6 +136,7 @@ impl General {
                 .or_else(|| explicit.map(str::to_owned))
                 .unwrap_or_else(|| default_label.clone());
             let owner = cx.weak_entity();
+            let selected_id = explicit.unwrap_or_default().to_owned();
             let key = setting.id.clone();
             let options = std::iter::once(OptionItem {
                 id: String::new(),
@@ -146,18 +147,15 @@ impl General {
             .collect::<Vec<_>>();
             let menu=form::select(SharedString::from(format!("default-option-{key}")),label,cx).h_8().w(rems(if key=="mode"{11.}else{14.}))
                 .disabled(disabled)
-                .dropdown_menu(move |mut menu, _, _| {
+                .choices(setting.label.clone(), move |menu| {
                     for option in &options {
                         let (owner, key, value) = (owner.clone(), key.clone(), option.id.clone());
-                        menu = menu.item(PopupMenuItem::new(option.name.clone()).on_click(
-                            move |_, _, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    s.update_default((key.clone(), value.clone()), cx)
-                                });
-                            },
-                        ));
+                        menu.option(option.name.clone(), value == selected_id, move |_, cx| {
+                            let _ = owner.update(cx, |s, cx| {
+                                s.update_default((key.clone(), value.clone()), cx)
+                            });
+                        });
                     }
-                    menu.max_h(px(300.)).scrollable(true)
                 });
             options_body=options_body.child(h_flex().items_start().justify_between().gap_3()
                 .child(v_flex().min_w_0().gap_0p5().child(div().text_sm().line_height(rems(1.25)).font_weight(FontWeight::MEDIUM).child(setting.label))

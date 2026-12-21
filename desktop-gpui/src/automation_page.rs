@@ -29,6 +29,9 @@ mod view;
 #[path = "automation_task_card.rs"] mod card;
 #[path = "automation_notification.rs"] mod notification;
 const PAGE_SIZE: usize = 50;
+fn unseen(tasks:&[Value])->u64 {
+    tasks.iter().map(|task|task["unseen_failures"].as_u64().unwrap_or_default()).sum()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
@@ -224,7 +227,13 @@ impl Automations {
                     Some(request) => Some(request.await?),
                     None => None,
                 };
-                Ok::<_, String>((tasks.await?, folders.await?, history, channels.await?))
+                let mut tasks:Vec<Value> = tasks.await?;
+                let mut badge=unseen(&tasks);
+                if badge>0 && api.read_async::<Value>(executor,"automation_mark_seen",json!({})).await.is_ok(){
+                    badge=0;
+                    for task in &mut tasks {task["unseen_failures"]=0.into();}
+                }
+                Ok::<_, String>((tasks, folders.await?, history, channels.await?,badge))
             }.await;
             let _ = owner.update(cx, |s, cx| {
                 if s.request != request {
@@ -233,7 +242,11 @@ impl Automations {
                 s.loading = false;
                 s.query = None;
                 match result {
-                    Ok((tasks, folders, history, channels)) => {
+                    Ok((tasks, folders, history, channels,badge)) => {
+                        let _=s.owner.update(cx,|work,cx|{
+                            work.home.automation_request=work.home.automation_request.wrapping_add(1);
+                            if work.home.automation_badge!=badge {work.home.automation_badge=badge;cx.notify();}
+                        });
                         s.tasks = tasks;
                         s.folders = folders;
                         s.channels = channels;

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tauri::ipc::{Channel, InvokeResponseBody};
+
 use tokio::sync::{mpsc, RwLock};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
@@ -27,7 +27,7 @@ pub(super) struct StreamTaskContext {
     pub cli: AgentBrowserCli,
     pub cdp_url: String,
     pub generations: BrowserGenerations,
-    pub channel: Channel<InvokeResponseBody>,
+    pub channel: super::stream::FrameChannel,
     pub cancellation: CancellationToken,
     pub control: mpsc::Receiver<StreamControl>,
     pub status: Arc<RwLock<BrowserFrameSubscriptionStatus>>,
@@ -82,9 +82,12 @@ pub(super) async fn run(mut context: StreamTaskContext) -> Result<(), BrowserErr
                                     send_consumed_ack(&mut sink, seq).await?;
                                     continue;
                                 }
+                                #[cfg(feature = "tauri-runtime")]
                                 context.channel
-                                    .send(InvokeResponseBody::Raw(bytes))
+                                    .send(tauri::ipc::InvokeResponseBody::Raw(bytes))
                                     .map_err(|_| disconnected())?;
+                                #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+                                context.channel.try_send(bytes).map_err(|_| disconnected())?;
                                 pending_seq = Some(seq);
                                 last_seq = Some(seq);
                             }

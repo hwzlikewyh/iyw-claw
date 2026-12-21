@@ -8,6 +8,7 @@ use std::path::PathBuf;
 impl Workspace {
     pub(crate) fn pick_attachments(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let epoch = self.epoch;
+        let topic = self.displayed_topic();
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -17,7 +18,7 @@ impl Workspace {
         cx.spawn_in(w, async move |view, cx| {
             if let Ok(Ok(Some(paths))) = picker.await {
                 let _ = view.update_in(cx, |s, w, cx| {
-                    if s.epoch == epoch {
+                    if s.epoch == epoch && s.displayed_topic() == topic {
                         s.attach_paths(paths, w, cx);
                     }
                 });
@@ -43,8 +44,9 @@ impl Workspace {
             return;
         }
         let Some(api) = self.api.clone() else { return };
-        let mut sources: std::collections::HashSet<PathBuf> = self
-            .draft
+        let topic = self.displayed_topic();
+        let input = topic.and_then(|id| self.bot_input(id)).unwrap_or_else(|| self.draft.clone());
+        let mut sources: std::collections::HashSet<PathBuf> = input
             .read(cx)
             .tokens()
             .iter()
@@ -77,7 +79,7 @@ impl Workspace {
                     let _temporary_files = clipboard_images;
                     paths
                         .into_iter()
-                        .map(|path| attachment::prepare(&api, path, &context))
+                        .map(|path| if topic.is_some() { crate::bot_groups::files::prepare(path) } else { attachment::prepare(&api, path, &context) })
                         .collect::<Vec<_>>()
                 })
                 .await;
@@ -87,7 +89,7 @@ impl Workspace {
                 }
                 s.uploading = false;
                 let current=&s.home.account.profile;
-                if (current.user_id.clone(),current.org_code.clone())!=account
+                if s.displayed_topic() != topic || (current.user_id.clone(),current.org_code.clone())!=account
                     || s.selector_scope()!=source_scope || s.selector_selection().values.get("model")!=model.as_ref() {
                     s.status="附件准备期间账号、会话或模型已变化，请重新添加".into();cx.notify();return;
                 }
@@ -104,6 +106,7 @@ impl Workspace {
                     }
                 }
                 s.status = failures.join(" · ");
+                if topic.is_some() { s.bots.error = (!s.status.is_empty()).then(||s.status.clone()); s.status.clear(); }
                 cx.notify();
             });
         })
@@ -116,7 +119,8 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let exists = self.draft.read(cx).tokens().iter().any(|span| {
+        let input = self.displayed_topic().and_then(|id| self.bot_input(id)).unwrap_or_else(|| self.draft.clone());
+        let exists = input.read(cx).tokens().iter().any(|span| {
             Attachment::read(span.token())
                 .is_some_and(|a| a.path == file.path || a.source == file.source)
         });
@@ -124,7 +128,7 @@ impl Workspace {
             return;
         }
         let Ok(token) = file.token() else { return };
-        self.draft.update(cx, |draft, cx| {
+        input.update(cx, |draft, cx| {
             draft.focus(w, cx);
             if let Err(error) = draft.replace_with_token(token, w, cx) {
                 eprintln!("附件引用插入失败：{error}");

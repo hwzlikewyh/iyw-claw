@@ -46,6 +46,8 @@ impl Workspace {
             ))
             .child(div().flex_1())
             .child(h_flex().flex_shrink_0().gap_1()
+                .children(self.tool_tasks_trigger(cx))
+                .child(self.bot_trigger(cx))
                 .children(self.side_eligible().then(|| self.side_trigger(cx)))
                 .children(self.selected.as_ref().filter(|s|s.id>0).map(|_|self.share_trigger(cx))))
     }

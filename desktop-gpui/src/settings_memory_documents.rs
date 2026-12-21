@@ -1,5 +1,58 @@
 use super::*;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    List,
+    Map,
+    Source,
+}
+
 impl Memory {
+    pub(super) fn create_entries(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let api = self.api.clone();
+        let owner = cx.weak_entity();
+        let document = DOCUMENTS[self.active_document];
+        let entries = cx.new(|cx| entries::Entries::new(api, owner, document, w, cx));
+        cx.subscribe(&entries, |_, _, _: &entries::EditingChanged, cx| cx.notify()).detach();
+        self.entries = Some(entries);
+    }
+
+    pub(super) fn editing_entry(&self, cx: &App) -> bool {
+        self.entries.as_ref().is_some_and(|e| e.read(cx).editing())
+    }
+    fn mode_buttons(&self, cx: &Context<Self>) -> Div {
+        let disabled = self.saving || self.dirty(cx) || self.editing_entry(cx);
+        let mut bar = h_flex().flex_wrap().gap_1().px_3().py_2().border_b_1().border_color(Colors::get(cx).border);
+        for (mode, icon, key) in [
+            (Mode::List, IconName::List, "list"),
+            (Mode::Map, IconName::Network, "title"),
+            (Mode::Source, IconName::Code, "sourceView"),
+        ] {
+            let caption = label(&["map", key]);
+            bar = bar.child(
+                Button::new(("memory-mode", mode as usize))
+                    .h_8()
+                    .px_3()
+                    .rounded(px(26.))
+                    .icon(icon)
+                    .label(caption.clone())
+                    .tooltip(caption)
+                    .when(self.mode == mode, |b| b.secondary())
+                    .when(self.mode != mode, |b| b.ghost())
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.mode != mode && !s.editing_entry(cx) {
+                            s.mode = mode;
+                            if let Some(entries) = &s.entries {
+                                entries.update(cx, |e, cx| e.reset_graph(cx));
+                            }
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        bar
+    }
+
     pub(super) fn documents_view(&self, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let dirty = self.dirty(cx);
@@ -12,12 +65,7 @@ impl Memory {
                 h_flex()
                     .items_start()
                     .gap_2()
-                    .child(
-                        Icon::from(IconName::FileText)
-                            .size_4()
-                            .mt_0p5()
-                            .text_color(c.muted_fg),
-                    )
+                    .child(Icon::from(IconName::FileText).size_4().mt_0p5().text_color(c.muted_fg))
                     .child(
                         v_flex()
                             .child(
@@ -46,46 +94,9 @@ impl Memory {
             .rounded(px(26.))
             .icon(IconName::Trash)
             .label(label(&["clear", "trigger"]))
-            .disabled(self.saving || dirty)
-            .on_click(move |_, w, cx| {
-                entries::deletion::Deletion::open(api.clone(), owner.clone(), None, w, cx)
-            });
-        let actions = h_flex()
-            .flex_wrap()
-            .gap_1()
-            .px_4()
-            .py_1()
-            .border_b_1()
-            .border_color(c.border)
-            .child(div().flex_1().child(clear))
-            .child(
-                Button::new("memory-entries-mode")
-                    .size_9()
-                    .rounded(px(26.))
-                    .icon(IconName::List)
-                    .accessibility_label(label(&["entries", "listView"]))
-                    .when(!self.source_view, |b| b.secondary())
-                    .when(self.source_view, |b| b.ghost())
-                    .disabled(self.saving || dirty)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.source_view = false;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("memory-source-mode")
-                    .size_9()
-                    .rounded(px(26.))
-                    .icon(IconName::Code)
-                    .accessibility_label(label(&["entries", "sourceView"]))
-                    .when(self.source_view, |b| b.secondary())
-                    .when(!self.source_view, |b| b.ghost())
-                    .disabled(self.saving)
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.source_view = true;
-                        cx.notify();
-                    })),
-            );
+            .disabled(self.saving || dirty || self.editing_entry(cx))
+            .on_click(move |_, w, cx| entries::deletion::Deletion::open(api.clone(), owner.clone(), None, w, cx));
+        let actions = self.mode_buttons(cx).child(div().ml_auto().child(clear));
         v_flex()
             .rounded_md()
             .border_1()
@@ -94,23 +105,19 @@ impl Memory {
             .overflow_hidden()
             .child(head)
             .child(actions)
-            .when(self.source_view, |v| v.child(self.source_editor(cx)))
-            .when(!self.source_view, |v| v.children(self.entries.clone()))
+            .when(self.mode == Mode::Source, |v| v.child(self.source_editor(cx)))
+            .when(self.mode != Mode::Source, |v| v.children(self.entries.clone()))
     }
     fn document_tabs(&self, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
-        let mut tabs = h_flex()
-            .w_full()
-            .h_9()
-            .p(px(3.))
-            .rounded(px(26.))
-            .bg(c.muted);
+        let mut tabs = h_flex().w_full().h_9().p(px(3.)).rounded(px(26.)).bg(c.muted);
         for (index, key) in DOCUMENTS.into_iter().enumerate() {
             let active = index == self.active_document;
             tabs = tabs.child(
                 gpui_kit::base::Button::new(key)
                     .accessibility_label(label(&["documents", key, "label"]))
                     .role(Role::Tab)
+                    .disabled(self.editing_entry(cx))
                     .selected(active)
                     .flex()
                     .items_center()
@@ -126,7 +133,7 @@ impl Memory {
                     .when(active, |b| b.bg(c.background))
                     .child(label(&["documents", key, "label"]))
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        if s.active_document != index {
+                        if s.active_document != index && !s.editing_entry(cx) {
                             s.active_document = index;
                             s.create_entries(w, cx);
                             cx.notify();
@@ -161,19 +168,9 @@ impl Memory {
         let statuses = h_flex()
             .flex_wrap()
             .gap_3()
-            .when(self.dirty(cx), |v| {
-                v.child(div().text_color(rgb(0xf59e0b)).child(label(&["dirty"])))
-            })
-            .when(readonly, |v| {
-                v.child(div().text_color(rgb(0xf87171)).child(label(&["readonly"])))
-            })
-            .when(marked, |v| {
-                v.child(
-                    div()
-                        .text_color(rgb(0xf59e0b))
-                        .child(label(&["markerProtected"])),
-                )
-            })
+            .when(self.dirty(cx), |v| v.child(div().text_color(rgb(0xf59e0b)).child(label(&["dirty"]))))
+            .when(readonly, |v| v.child(div().text_color(rgb(0xf87171)).child(label(&["readonly"]))))
+            .when(marked, |v| v.child(div().text_color(rgb(0xf59e0b)).child(label(&["markerProtected"]))))
             .child(stats);
         let meta = h_flex()
             .flex_wrap()
@@ -225,14 +222,12 @@ impl Memory {
 }
 fn has_markers(source: &str) -> bool {
     source.split("<!--").skip(1).any(|part| {
-        part.trim_start()
-            .strip_prefix("iyw-memory-")
-            .is_some_and(|id| {
-                id.strip_prefix("fallback-")
-                    .unwrap_or(id)
-                    .bytes()
-                    .next()
-                    .is_some_and(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
+        part.trim_start().strip_prefix("iyw-memory-").is_some_and(|id| {
+            id.strip_prefix("fallback-")
+                .unwrap_or(id)
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
     })
 }

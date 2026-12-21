@@ -289,7 +289,7 @@ fn invalid_navigation() -> BrowserError {
     )
 }
 
-fn validate_viewport(width: u32, height: u32, scale: f64) -> Result<(), BrowserError> {
+pub(super) fn validate_viewport(width: u32, height: u32, scale: f64) -> Result<(), BrowserError> {
     if (320..=4096).contains(&width)
         && (240..=4096).contains(&height)
         && scale.is_finite()

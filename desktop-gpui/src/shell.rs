@@ -13,7 +13,13 @@ const SAMPLE: &str = include_str!("../../docs/plans/2026-11-21-gpui-desktop-migr
 const CHUNK_CHARS: usize = 48;
 const FLUSH: Duration = Duration::from_millis(33);
 
+#[path = "preview_window.rs"]
+mod preview_window;
+
+pub(super) use preview_window::open_window;
+
 pub struct Shell {
+    standalone: bool,
     draft: Entity<InputState>,
     transcript: crate::live_markdown::LiveMarkdown,
     playback: Option<Task<()>>,
@@ -24,11 +30,15 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn open(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn open(standalone: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        if standalone {
+            self::preview_window::apply_display(window, cx);
+        }
         let draft = cx.new(|cx| {
             InputState::new(window, cx).placeholder("输入中文草稿，点“回放”查看逐段输出")
         });
         Self {
+            standalone,
             draft,
             transcript: Default::default(),
             playback: None,
@@ -87,10 +97,14 @@ impl Shell {
                 .spawn(async move { Document::read(path) })
                 .await;
             let _ = view.update_in(cx, |this, window, cx| {
+                this.pending_file.take();
                 match result.and_then(|doc| doc.mount(window, cx)) {
                     Ok(preview) => {
                         if window.has_active_dialog(cx) {
                             preview.visible(false, cx);
+                        }
+                        if this.standalone {
+                            window.set_window_title(&preview.title);
                         }
                         this.preview = Some(preview);
                         this.status.clear();
@@ -241,32 +255,14 @@ impl Shell {
                     ),
             )
     }
-
-    fn preview_pane(&self, preview: &Preview, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .p_2()
-                    .child(div().flex_1().child(preview.title.clone()))
-                    .child(
-                        Button::new("close-file")
-                            .ghost()
-                            .label("关闭预览")
-                            .on_click(cx.listener(|this, _, _, cx| this.close_preview(cx))),
-                    ),
-            )
-            .child(div().flex_1().min_h_0().child(preview.element()))
-    }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.standalone {
+            crate::appearance::Preferences::selected(cx).apply_zoom(window);
+            return self.document_window(window, cx);
+        }
         let body = h_flex()
             .flex_1()
             .min_h_0()

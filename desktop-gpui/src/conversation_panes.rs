@@ -8,6 +8,9 @@ pub(crate) struct Panes {
 impl Panes {
     pub fn new(secondary:bool)->Self {Self{secondary,detached:false,tiled:false,down:false,children:vec![],parent:None}}
 }
+#[path = "conversation_pane_close.rs"]
+mod close;
+
 struct Transfer {
     context:Option<(Project,Conversation)>, folder:Option<Project>, agent:String, input:InputContent, images:Payloads,
     completion:Vec<crate::turn_completion::Completion>,
@@ -81,7 +84,7 @@ impl Workspace {
         if let Some((folder,chat))=t.context{self.show_sidebar_session(folder,chat,w,cx);}
         else{self.register_tab(None,cx);self.restore_draft_in(Some((t.folder,t.agent)),w,cx);}
         self.attachments.extend(t.images);
-        self.draft.update(cx,|d,cx|d.set_value(t.input,w,cx));
+        self.set_draft_content(t.input, w, cx);
         self.failure=failure;
         if id.is_some(){self.history.completions=t.completion;}
         self.retain_attachment_payloads(cx);cx.notify();
@@ -112,29 +115,6 @@ impl Workspace {
             self.close_moved_tab(id,w,cx);self.panes.children.push(child);
         }
         self.panes.tiled=true;self.panes.down=false;cx.notify();
-    }
-    fn join_panes(&mut self,one:Option<EntityId>,w:&mut Window,cx:&mut Context<Self>){
-        if self.busy||self.pending{return;}
-        let list=self.panes.children.clone();
-        for child in list.into_iter().filter(|c|one.is_none_or(|id|id==c.entity_id())){
-            if child.read(cx).busy||child.read(cx).pending||!child.read(cx).panes.children.is_empty(){continue;}
-            let ids=child.read(cx).tabs.order.clone();
-            if ids.iter().any(|&id|child.read(cx).delivery.submitting(id)){continue;}
-            for id in ids{
-                let s=child.read(cx);
-                if id.is_none() && self.tabs.order.contains(&None) && s.draft.read(cx).content().text().is_empty(){continue;}
-                if self.tabs.order.contains(&id) || self.tabs.order.len()>=8{
-                    self.status="请先处理重复的草稿或关闭多余标签".into();cx.notify();return;
-                }
-                if let Some(t)=s.transfer(id,cx){
-                    let failure=child.update(cx,|s,_|s.take_tab_failure(id));
-                    self.receive(t,failure,w,cx);
-                    child.update(cx,|s,cx|s.close_moved_tab(id,w,cx));
-                }
-            }
-            self.panes.children.retain(|c| c!=&child);
-        }
-        self.panes.tiled=!self.panes.children.is_empty()&&self.panes.tiled;cx.notify();
     }
     fn take_tab_failure(&mut self,id:TabId)->ChatFailure{
         if self.tab_id()==id{std::mem::take(&mut self.failure)}else{self.tabs.failures.remove(&id).unwrap_or_default()}

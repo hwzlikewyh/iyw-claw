@@ -1,13 +1,16 @@
 use crate::{
-    appearance::Colors, selector_data::Setting, selector_state::Scope, workspace::Workspace,
+    appearance::Colors,
+    composer_dropdown::{accent, radio, secondary, Menu},
+    selector_data::{OptionItem, Setting},
+    selector_state::Scope,
+    workspace::Workspace,
 };
 use gpui_kit::{
-    component::{Disableable, Sizable},
+    assets::IconName,
+    prelude::FluentBuilder,
     component::{
         button::{Button, ButtonVariants},
-        h_flex,
-        menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-        popover::Popover,
+        h_flex, popover::Popover, v_flex, ActiveTheme, Disableable, Icon, Sizable,
     },
     *,
 };
@@ -20,11 +23,10 @@ impl Workspace {
         let owner = cx.weak_entity();
         let mut row = h_flex().min_w_0().gap_1().flex_wrap();
         if settings.first().is_some_and(|s| s.id == "mode") {
-            row = row.child(setting_button(
+            row = row.child(session_setting(
                 settings.remove(0),
                 (owner.clone(), scope.clone()),
-                self.controls.saving.is_some(),
-                cx,
+                (self.controls.saving.is_some(), cx),
             ));
         }
         row = row.child(self.model_selector(w, cx));
@@ -32,20 +34,22 @@ impl Workspace {
             .into_iter()
             .filter(|s| s.id == "collaboration_mode")
         {
-            row = row.child(setting_button(
+            row = row.child(session_setting(
                 setting,
                 (owner.clone(), scope.clone()),
-                self.controls.saving.is_some(),
-                cx,
+                (self.controls.saving.is_some(), cx),
             ));
         }
         row
     }
     fn model_selector(&self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scope = self.selector_scope();
-        let choice = self.selector_selection();
+        self.member_model_selector((self.selector_scope(), None),cx)
+    }
+    pub(crate) fn member_model_selector(&self,(scope,member):(Scope,Option<crate::model_picker::Member>),cx:&Context<Self>)->impl IntoElement{
+        let choice = self.picker_selection(member,&scope);
         let catalog = self.controls.catalogs.get(&scope.0);
-        let selected = self.controls.requested_model.as_ref().or_else(||choice.values.get("model"));
+        let requested = self.controls.requested_model.as_ref().filter(|_|member.is_none());
+        let selected = requested.or_else(||choice.values.get("model"));
         let model = catalog.and_then(|c| c.models.iter().find(|m| Some(&m.id) == selected));
         let label = model.map(|m| m.name.clone()).unwrap_or_else(|| {
             selected
@@ -76,9 +80,13 @@ impl Workspace {
             .bg(c.primary.opacity(0.1))
             .text_size(px(12.))
             .accessibility_label(format!("模型：{label}"))
-            .tooltip(if self.controls.requested_model.is_some(){format!("正在切换到 {label}")}else{"选择模型".into()})
+            .tooltip(if requested.is_some() {
+                format!("正在切换到 {label}")
+            } else {
+                format!("选择模型 · {label}")
+            })
             .disabled(self.pending || self.busy)
-            .children(self.controls.requested_model.as_ref().map(|_|gpui_kit::component::spinner::Spinner::new().with_size(px(12.))))
+            .children(requested.map(|_|gpui_kit::component::spinner::Spinner::new().with_size(px(12.))))
             .child(
                 model
                     .and_then(|m| m.icon.as_ref())
@@ -97,6 +105,7 @@ impl Workspace {
                     .size(rems(0.75))
                     .text_color(c.muted_fg),
             );
+        let agent = scope.0.clone();
         Popover::new("model-picker")
             .overlay_closable(false)
             .anchor(Anchor::BottomLeft)
@@ -105,86 +114,127 @@ impl Workspace {
             .p_0()
             .on_open_change(move |open, _, cx| {
                 if *open {
-                    let _ = owner.update(cx, |s, cx| s.load_models(true, cx));
+                    let _ = owner.update(cx, |s, cx| s.load_agent_models((agent.clone(),true), cx));
                 }
             })
             .content(move |_, w, cx| {
                 let popup = cx.weak_entity();
-                crate::model_picker::view((picker_owner.clone(), scope.clone()), popup, w, cx)
+                crate::model_picker::member_view((picker_owner.clone(), scope.clone(),member), popup, w, cx)
             })
     }
 }
+fn session_setting(
+    setting: Setting,
+    (owner, scope): (WeakEntity<Workspace>, Scope),
+    (disabled, cx): (bool, &App),
+) -> impl IntoElement {
+    setting_button(setting, (disabled, cx), move |id, value, cx| {
+        let _ = owner.update(cx, |s, cx| {
+            if s.selector_scope() == scope {
+                s.set_selector(id.to_owned(), value.to_owned(), cx);
+            }
+        });
+    })
+}
+
 pub(crate) fn setting_button(
     setting: Setting,
-    target: (WeakEntity<Workspace>, Scope),
-    disabled: bool,
-    cx: &App,
+    (disabled, cx): (bool, &App),
+    select: impl Fn(&str, &str, &mut App) + 'static,
 ) -> impl IntoElement {
     let name = setting
         .options
         .iter()
         .find(|o| o.id == setting.current)
-        .map(|o| o.name.as_str())
-        .unwrap_or(&setting.current)
-        .to_owned();
-    let c = Colors::get(cx);
-    Button::new(SharedString::from(format!("selector:{}", setting.id)))
-        .ghost()
+        .map(|option| option.name.as_str())
+        .unwrap_or_else(|| if setting.current.is_empty() { &setting.label } else { &setting.current });
+    let muted = cx.theme().muted_foreground;
+    let trigger = Button::new(SharedString::from(format!("selector:{}", setting.id)))
+        .custom(crate::composer_dropdown::trigger_style(cx))
         .xsmall()
-        .h(px(24.))
+        .h_6()
         .rounded_full()
-        .px_2()
-        .text_size(px(12.))
-        .text_color(c.muted_fg)
-        .label(name.clone())
-        .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::ChevronDown)
-            .size(rems(0.75)).text_color(c.muted_fg))
-        .tooltip(setting.label.clone())
+        .px_1()
+        .gap(rems(0.125))
+        .text_xs()
+        .text_color(muted)
         .accessibility_label(format!("{}：{name}", setting.label))
-        .disabled(disabled)
-        .dropdown_menu(move |menu, _, _| options(menu, &setting, &target))
-}
-fn options(
-    mut menu: PopupMenu,
-    setting: &Setting,
-    (owner, scope): &(WeakEntity<Workspace>, Scope),
-) -> PopupMenu {
-    for option in &setting.options {
-        let description = option.description.clone();
-        let name = option.name.clone();
-        let (owner, scope, id, value) = (
-            owner.clone(),
-            scope.clone(),
-            setting.id.clone(),
-            option.id.clone(),
-        );
-        menu = menu.item(
-            PopupMenuItem::element(move |_, cx| {
-                let c = Colors::get(cx);
-                gpui_kit::component::v_flex()
-                    .id(SharedString::from(format!("option:{name}")))
-                    .role(Role::MenuItem)
-                    .aria_label(name.clone())
-                    .gap_1()
-                    .py_1()
-                    .max_w(px(320.))
-                    .child(div().child(name.clone()))
-                    .children(description.clone().map(|description| {
-                        div().text_xs().text_color(c.muted_fg).child(description)
-                    }))
-            })
-            .checked(option.id == setting.current)
-            .on_click(move |_, _, cx| {
-                let _ = owner.update(cx, |s, cx| {
-                    if s.selector_scope() == scope {
-                        s.set_selector(id.clone(), value.clone(), cx);
+        .tooltip(setting.label.clone())
+        .disabled(disabled || setting.options.is_empty())
+        .child(div().max_w(rems(10.)).truncate().child(name.to_owned()))
+        .child(Icon::from(IconName::ChevronDown).size_3().text_color(muted));
+    let select = std::rc::Rc::new(select);
+    Popover::new(SharedString::from(format!("choices:{}", setting.id)))
+        .anchor(Anchor::BottomLeft)
+        .appearance(false)
+        .trigger(trigger)
+        .content(move |_, w, cx| {
+            let mut menu = Menu::default();
+            for choice in &setting.options {
+                let (key, value) = (setting.id.clone(), choice.id.clone());
+                let select = select.clone();
+                let checked = value == setting.current;
+                let row = menu.row(choice.name.clone(), cx, move |_, cx| {
+                    if !checked {
+                        select(&key, &value, cx);
                     }
                 });
-            }),
-        );
+                menu.push(option_row(row, (choice, checked, &setting.id), cx), w, cx);
+            }
+            menu.render((setting.label.clone(), 20., 0.6), w, cx)
+        })
+}
+
+fn option_row(
+    row: gpui_kit::base::Button,
+    (option, checked, kind): (&OptionItem, bool, &str),
+    cx: &App,
+) -> gpui_kit::base::Button {
+    let muted = secondary(cx);
+    let description = option.description.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let text = option_text(&option.name, description, cx);
+    let row = row
+        .when_some(description, |r, note| r.aria_description(note.to_owned()))
+        .child(Icon::from(choice_icon(kind, &option.id)).size_4()
+            .flex_shrink_0().text_color(if checked { accent(cx) } else { muted }))
+        .child(text);
+    radio(row, checked, cx)
+}
+
+fn option_text(name: &str, description: Option<&str>, cx: &App) -> Div {
+    let muted = secondary(cx);
+    let note = description.unwrap_or_default();
+    let (detail, caution) = note.strip_suffix('】').and_then(|s| s.rsplit_once('【'))
+        .map_or((note, None), |(body, warning)| (body, Some(warning)));
+    let title = h_flex()
+        .min_w_0()
+        .gap_2()
+        .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
+        .when_some(caution, |v, warning| {
+            let ink = cx.theme().warning.blend(cx.theme().popover_foreground.opacity(0.55));
+            v.child(div().flex_shrink_0().text_xs().text_color(ink).child(warning.to_owned()))
+        });
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(rems(0.125))
+        .child(title)
+        .when(!detail.is_empty(), |v| {
+            v.child(div().text_xs().line_height(rems(1.0625)).text_color(muted).child(detail.to_owned()))
+        })
+}
+
+fn choice_icon(kind: &str, id: &str) -> IconName {
+    match id {
+        "default" if kind == "collaboration_mode" => IconName::Workflow,
+        "read-only" => IconName::Eye,
+        "plan" => IconName::ClipboardList,
+        "agent" => IconName::Bot,
+        "agent-full-access" | "bypassPermissions" | "yolo" => IconName::ShieldAlert,
+        "auto_edit" | "acceptEdits" => IconName::PencilLine,
+        "build" | "act" => IconName::Play,
+        "auto" => IconName::Zap,
+        "dontAsk" => IconName::ShieldOff,
+        _ => IconName::ShieldCheck,
     }
-    menu.min_w(px(200.))
-        .max_w(px(360.))
-        .max_h(px(320.))
-        .scrollable(true)
 }

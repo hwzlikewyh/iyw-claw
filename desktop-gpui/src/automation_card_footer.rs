@@ -84,6 +84,7 @@ impl Automations {
         let c = Colors::get(cx);
         Button::new(key)
             .accessibility_label(label)
+            .tooltip(move|w,cx|gpui_kit::component::tooltip::Tooltip::new(label).build(w,cx))
             .size(px(28.))
             .flex()
             .items_center()

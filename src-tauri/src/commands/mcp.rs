@@ -227,7 +227,7 @@ pub async fn mcp_scan_local_core(
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn mcp_list_marketplaces() -> Result<Vec<McpMarketplaceProvider>, AppCommandError> {
     Ok(vec![McpMarketplaceProvider {
-        id: market::PROVIDER.to_string(), name: "爱原物连接器市场".to_string(),
+        id: market::PROVIDER.to_string(), name: "官方市场".to_string(),
         description: "由爱原物网关统一发布的连接器和安装资料".to_string(),
     }])
 }
@@ -257,7 +257,7 @@ pub async fn mcp_search_marketplace_core(
     conn: &DatabaseConnection,
     input: McpMarketplaceSearch,
 ) -> Result<Vec<McpMarketplaceItem>, AppCommandError> {
-    if input.provider_id != market::PROVIDER { return Err(mcp_invalid_input("仅支持爱原物连接器市场")); }
+    if input.provider_id != market::PROVIDER { return Err(mcp_invalid_input("仅支持官方市场")); }
     market::search(conn, &input).await
 }
 
@@ -273,7 +273,7 @@ pub async fn mcp_get_marketplace_server_detail(
 pub async fn mcp_get_marketplace_server_detail_core(
     conn: &DatabaseConnection, provider_id: String, server_id: String,
 ) -> Result<McpMarketplaceServerDetail, AppCommandError> {
-    if provider_id != market::PROVIDER { return Err(mcp_invalid_input("仅支持爱原物连接器市场")); }
+    if provider_id != market::PROVIDER { return Err(mcp_invalid_input("仅支持官方市场")); }
     market::detail(conn, &server_id).await
 }
 
@@ -487,7 +487,7 @@ pub async fn mcp_install_from_marketplace_core(
 ) -> Result<LocalMcpServer, AppCommandError> {
     require_private_agent_storage_for_write()?;
     let selection = InstallSelection::new(option_id, protocol, parameter_values)?;
-    if provider_id != market::PROVIDER { return Err(mcp_invalid_input("仅支持爱原物连接器市场")); }
+    if provider_id != market::PROVIDER { return Err(mcp_invalid_input("仅支持官方市场")); }
     if spec_override.is_some() { return Err(mcp_invalid_input("市场安装请通过参数表单配置；自定义配置使用手动添加")); }
     super::mcp_install::progress::stage("preparing")?;
     let slot = market_commit::prepare(conn, &server_id).await?;

@@ -1,13 +1,14 @@
 use super::*;
+use gpui_kit::base::ElementExt;
 const SEGMENTS: [(&str, u32); 4] = [
-    ("input", 0x3b82f6),
-    ("output", 0x10b981),
-    ("cacheRead", 0xf59e0b),
-    ("cacheWrite", 0xf43f5e),
+    ("input", 0x2b7fff),
+    ("output", 0x00bc7d),
+    ("cacheRead", 0xfe9a00),
+    ("cacheWrite", 0xff2056),
 ];
 const AXIS_LABELS: usize = 7;
 impl Usage {
-    pub(super) fn chart(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn chart(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = Colors::get(cx);
         let metric = if self.points { "totalPoints" } else { "total" };
         let max = self
@@ -42,7 +43,10 @@ impl Usage {
                             .shadow_sm()
                     })
                     .when(self.points != points, |b| b.text_color(c.muted_fg))
+                    .hover(move |v| v.text_color(c.foreground))
+                    .focus_visible(move |v| v.border_1().border_color(c.primary))
                     .on_click(cx.listener(move |s, _, _, cx| {
+                        s.day_hint = None;
                         s.points = points;
                         cx.notify();
                     })),
@@ -58,7 +62,7 @@ impl Usage {
                 self.rows
                     .iter()
                     .enumerate()
-                    .map(|(i, row)| self.bar((i, row), max, cx)),
+                    .map(|(i, row)| self.bar((i, row, max), w, cx)),
             );
         let step = self.rows.len().div_ceil(AXIS_LABELS).max(1);
         let dates = h_flex()
@@ -68,7 +72,11 @@ impl Usage {
                 let show = (i % step == 0
                     && (i as f64) < self.rows.len() as f64 - step as f64 / 2.)
                     || i + 1 == self.rows.len();
-                div().flex_1().min_w_0().h_4().text_center().child(if show {
+                div().flex_1().min_w_0().h_4().whitespace_nowrap()
+                    .text_center()
+                    .when(self.rows.len() > AXIS_LABELS && i == 0, |v| v.text_left())
+                    .when(self.rows.len() > AXIS_LABELS && i + 1 == self.rows.len(), |v| v.text_right())
+                    .child(if show {
                     row["date"]
                         .as_str()
                         .unwrap_or_default()
@@ -112,6 +120,7 @@ impl Usage {
                     .child(bars)
                     .child(dates),
             )
+            .children(self.day_tooltip(w, cx))
             .when(!self.points, |v| {
                 v.child(
                     h_flex()
@@ -131,7 +140,7 @@ impl Usage {
                 )
             })
     }
-    fn bar(&self, (i, row): (usize, &Value), max: f64, cx: &Context<Self>) -> impl IntoElement {
+    fn bar(&self, (i, row, max): (usize, &Value, f64), w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let value = number(&row[if self.points { "totalPoints" } else { "total" }]);
         let height = if value > 0. {
@@ -163,19 +172,20 @@ impl Usage {
                 }
             }
         }
-        let hint = format!(
-            "{}\n点数：{}\n输入：{}\n输出：{}\n缓存读取：{}\n缓存写入：{}",
-            row["date"].as_str().unwrap_or_default(),
-            points(&row["totalPoints"]),
-            count(&row["input"]),
-            count(&row["output"]),
-            count(&row["cacheRead"]),
-            count(&row["cacheWrite"])
-        );
+        let date = row["date"].as_str().unwrap_or_default();
+        let metric = if self.points { label(&["table", "points"]) } else { "Token".into() };
+        let amount = if self.points { points(&row["totalPoints"]) } else { requests(&row["total"]) };
+        let owner = cx.weak_entity();
+        let anchor = w.use_keyed_state(("usage-day-anchor", i), cx, move |w, cx| {
+            tooltip::Bar::new((owner, i), w, cx)
+        });
+        let measure = anchor.clone();
+        let focus = anchor.read(cx).focus.clone();
         div()
             .id(("usage-day-bar", i))
             .role(Role::Image)
-            .aria_label(hint.clone())
+            .aria_label(format!("{date}: {amount} {metric}"))
+            .track_focus(&focus)
             .tab_stop(true)
             .flex()
             .flex_1()
@@ -185,7 +195,20 @@ impl Usage {
             .justify_center()
             .rounded_sm()
             .hover(move |s| s.bg(c.muted.opacity(0.2)))
+            .focus_visible(move |s| s.bg(c.muted.opacity(0.2)).border_2().border_color(c.primary))
             .child(stack)
-            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+            .on_prepaint(move |b, _, cx| measure.read(cx).bounds.set(b))
+            .on_hover(cx.listener(move |s, over: &bool, _, cx| {
+                s.day_hover((i, anchor.read(cx).bounds.get()), *over, cx);
+            }))
+            .on_key_down(cx.listener(|s, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && s.day_hint.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_scroll(cx.listener(|s, _: &ScrollEvent, _, cx| {
+                if s.day_hint.take().is_some() { cx.notify(); }
+            }))
     }
 }

@@ -31,7 +31,13 @@ pub(crate) const ARTIFACT_RADIUS: f32 = 26.;
 #[derive(Clone, Copy)]
 pub enum DialogLayout {
     Standard,
+    BotForm,
+    BotTopic,
+    MarketDetail,
+    MarketInstall,
+    SkillInventory,
     SessionDetails,
+    WindowPicker,
     MemoryCorrection,
     Update,
     Knowledge,
@@ -56,6 +62,9 @@ impl DialogLayout {
     pub fn width(self, viewport: f32) -> f32 {
         match self {
             Self::FileFullscreen => viewport,
+            Self::MarketDetail => 600.,
+            Self::MarketInstall => 576.,
+            Self::SkillInventory => 768.,
             Self::LibraryForm => 448.,
             Self::LibraryUpload => 672.,
             Self::LibraryPoints => 768.,
@@ -63,8 +72,10 @@ impl DialogLayout {
             Self::ProjectReference | Self::SessionDetails => 576.,
             Self::Knowledge => 864.,
             Self::ConversationTools => 1152.,
-            Self::Artifact | Self::Manager => 1024.,
-            Self::Logout | Self::SpaceSwitch => 384.,
+            Self::Artifact | Self::Manager | Self::WindowPicker => 1024.,
+            Self::Logout | Self::SpaceSwitch | Self::BotTopic => 384.,
+            Self::BotForm if viewport >= 640. => 512.,
+            Self::BotForm => 448.,
             Self::Standard | Self::Project => 448.,
             Self::Account | Self::LoginGate | Self::Update | Self::MemoryCorrection => 512.,
             Self::Directory => {
@@ -89,6 +100,7 @@ pub fn configure_dialogs(cx: &mut App) {
 
 impl Workspace {
     pub(crate) fn show_web_layers(&self, visible: bool, cx: &mut App) {
+        let visible = visible && self.home.drawer.is_none();
         if let Some(share) = &self.conversation_share {
             share.update(cx, |s, cx| s.sync_visibility(visible && self.page_view.is_none(), cx));
         }

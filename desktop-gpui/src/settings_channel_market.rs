@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 const CARDS: [(&str, IconName, &str, &str); 5] = [
     ("weixin", IconName::MessageCircle, "scan", "recommended"),
@@ -16,27 +17,23 @@ impl Channels {
         let width = f32::from(w.viewport_size().width) - if w.viewport_size().width >= px(768.) {208.} else {0.};
         let wide = width >= 640.;
         let owner = cx.weak_entity();
+        let selected_mode = self.mode;
         let mode = form::select(
             "channel-access-mode",
             label(&["market", "filters", self.mode]),
             cx,
         )
         .when(wide,|s|s.w(rems(12.))).when(!wide,|s|s.w_full())
-        .dropdown_menu(move |mut menu, _, _| {
+        .choices("接入方式", move |menu| {
             for mode in ["all", "scan", "stream", "callback"] {
                 let owner = owner.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(label(&["market", "filters", mode])).on_click(
-                        move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.mode = mode;
-                                cx.notify();
-                            });
-                        },
-                    ),
-                );
+                menu.option(label(&["market", "filters", mode]), mode == selected_mode, move |_, cx| {
+                    let _ = owner.update(cx, |s, cx| {
+                        s.mode = mode;
+                        cx.notify();
+                    });
+                });
             }
-            menu
         });
         let query = self.query.read(cx).value().trim().to_lowercase();
         let c = Colors::get(cx);
@@ -173,6 +170,7 @@ impl Channels {
                             .rounded(px(26.))
                             .icon(IconName::Trash)
                             .accessibility_label(label(&["market", "abandonDraft"]))
+                            .tooltip(label(&["market", "abandonDraft"]))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.confirm_delete(discard.clone(), w, cx)
                             })),

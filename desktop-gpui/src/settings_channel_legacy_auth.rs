@@ -44,6 +44,7 @@ impl Render for LegacyAuth {
                 .child(h_flex().gap_1p5().child(Button::new("open-legacy-wecom-auth").outline().h_8().px_2().rounded(px(8.)).flex_1().text_xs().icon(IconName::ExternalLink)
                     .label(label(&["wecomOpenAuthPage"])).on_click(move|_,_,cx|cx.open_url(&url)))
                     .child(Button::new("copy-legacy-wecom-auth").ghost().size_7().rounded(px(26.)).icon(if self.copied{IconName::Check}else{IconName::Copy})
+                        .accessibility_label("复制授权链接").tooltip(if self.copied {"已复制"} else {"复制授权链接"})
                         .on_click(cx.listener(move|s,_,_,cx|{cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));s.copied=true;
                             cx.spawn(async move|view,cx|{cx.background_executor().timer(Duration::from_secs(2)).await;let _=view.update(cx,|s,cx|{s.copied=false;cx.notify();});}).detach();cx.notify();}))))
                 .child(form::status(&label(&["wecomWaitingScan"]),false,cx).text_xs()));

@@ -1,6 +1,6 @@
 use super::*;
 impl Memory {
-    pub(super) fn open_source(
+    pub(crate) fn open_source(
         &mut self,
         conversation: Value,
         w: &mut Window,

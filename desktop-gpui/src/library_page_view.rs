@@ -1,24 +1,11 @@
 use super::*;
 
 fn page_arrow(id: &'static str, label: &'static str, next: bool, cx: &App) -> Button {
-    let color = Colors::get(cx).muted_fg;
-    Button::new(id)
-        .accessibility_label(label)
-        .size(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .text_color(color)
+    let glyph = crate::sidebar_controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 16.)
+        .transform(Transformation::rotate(percentage(if next { 0. } else { 0.5 })));
+    Colors::get(cx).button(id, label, glyph)
+        .size_8().rounded_full()
         .styles(|s| s.disabled(|b| b.opacity(0.45)))
-        .child(
-            crate::sidebar_controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 14.)
-                .transform(Transformation::rotate(percentage(if next {
-                    0.
-                } else {
-                    0.5
-                }))),
-        )
 }
 
 impl Render for Library {
@@ -44,11 +31,13 @@ impl Render for Library {
         )
         .absolute()
         .size_full();
-        let mut tabs = h_flex().mt(px(16.)).gap(px(24.));
+        let mut tabs = h_flex().id("library-categories").role(Role::TabList).aria_label("知识库分类")
+            .mt(px(16.)).gap(px(24.));
         for (i, label) in ["知识库", "客户库"].into_iter().enumerate() {
             tabs = tabs.child(
                 Button::new(("library-category", i))
                     .accessibility_label(label)
+                    .role(Role::Tab).aria_selected(i == self.category as usize)
                     .h(px(40.))
                     .px_1()
                     .pb_2()
@@ -64,6 +53,7 @@ impl Render for Library {
                         c.muted_fg
                     })
                     .child(text(label))
+                    .hover(move|style|style.text_color(c.foreground))
                     .disabled(self.busy)
                     .when(i == self.category as usize, |b| {
                         b.font_weight(FontWeight::MEDIUM).border_color(c.foreground)
@@ -83,7 +73,7 @@ impl Render for Library {
             );
         }
         let header = v_flex()
-            .px_6()
+            .px(if width < px(640.) {rems(1.)} else {rems(1.5)})
             .pt_5()
             .border_b_1()
             .border_color(c.border)
@@ -128,10 +118,14 @@ impl Render for Library {
 impl Library {
     fn file_area(&self, narrow: bool, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
+        let path = self.folder_path();
+        let hint = path.clone();
         let mut toolbar = h_flex()
             .justify_between()
             .gap_2()
-            .child(div().flex_1().truncate().child(text(self.folder_path())));
+            .child(div().id("current-folder-path").flex_1().min_w_0().truncate()
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
+                .child(text(path)));
         if narrow {
             toolbar = toolbar.child(button("library-folder-picker", "选择文件夹", cx).on_click(
                 cx.listener(|s, _, _, cx| {
@@ -157,6 +151,9 @@ impl Library {
                 .child(text("上传"))
                 .bg(c.foreground)
                 .text_color(c.background)
+                .hover(move |s| s.bg(c.foreground.opacity(0.86)))
+                .focus_visible(move |s| s.bg(c.primary))
+                .styles(|s| s.disabled(|v| v.opacity(0.5)))
                 .disabled(self.folder.is_empty() || self.busy)
                 .on_click(cx.listener(|s, _, w, cx| s.pick_uploads(w, cx))),
         );

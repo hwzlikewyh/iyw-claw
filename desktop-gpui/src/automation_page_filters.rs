@@ -1,7 +1,7 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use gpui_kit::component::{
     button::Button,
-    menu::{DropdownMenu, PopupMenuItem},
     Disableable, Sizable,
 };
 
@@ -55,27 +55,24 @@ impl Automations {
         Button::new(("automation-filter", index))
             .small()
             .outline()
+            .max_w(rems(12.))
+            .tooltip(label.clone())
             .label(label)
             .dropdown_caret(true)
             .h(px(32.))
             .rounded_full()
             .disabled(self.busy)
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices(["任务状态", "触发方式", "文件夹", "任务"][index], move |menu| {
                 for (key, label) in &options {
                     let owner = owner.clone();
                     let key = key.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .checked(key == selected)
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    s.filters[index] = key.clone();
-                                    s.filter_changed(cx);
-                                });
-                            }),
-                    );
+                    menu.option(label.clone(), key == selected, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.filters[index] = key.clone();
+                            s.filter_changed(cx);
+                        });
+                    });
                 }
-                menu
             })
             .into_any_element()
     }
@@ -86,6 +83,7 @@ impl Automations {
                 div().w(px(188.)).child(Styled::h(
                     Input::new(&self.search)
                         .aria_label("搜索任务名称")
+                        .cleanable(true)
                         .prefix(
                             gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Search)
                                 .size(px(14.)),
@@ -106,26 +104,12 @@ impl Automations {
         if self.screen == Screen::Runs {
             row = row.child(self.filter_menu(3, cx));
         }
-        if self.screen == Screen::Tasks {
-            return row;
-        }
-        row.child(
-            self.button(
-                "refresh-automations",
-                if self.loading {
-                    "刷新中…"
-                } else {
-                    "刷新"
-                },
-                cx,
-            )
-            .disabled(self.loading || self.busy)
-            .on_click(cx.listener(|s, _, _, cx| s.reload(cx))),
-        )
+        row
     }
-    pub(super) fn task_segments(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn task_segments(&self, cx: &Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let mut row = h_flex()
+            .id("task-states").role(Role::Group).aria_label("任务状态")
             .gap(px(2.))
             .p(px(3.))
             .h(px(42.))
@@ -145,11 +129,12 @@ impl Automations {
                 .count();
             row = row.child(
                 self.button(key, label, cx)
+                    .aria_toggled((self.enabled == enabled).into())
                     .gap(px(6.))
                     .child(
                         div()
                             .text_size(px(10.))
-                            .text_color(c.muted_fg.opacity(0.6))
+                            .text_color(c.muted_fg)
                             .child(count.to_string()),
                     )
                     .h(px(34.))

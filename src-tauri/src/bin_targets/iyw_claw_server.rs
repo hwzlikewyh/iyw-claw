@@ -509,6 +509,10 @@ async fn async_main() -> ExitCode {
 
     // Build process HTTP MCP from the delegation business listener before any
     // Agent-spawning background task starts.
+    #[cfg(not(feature = "tauri-runtime"))]
+    let browser = iyw_claw_lib::browser::gpui_host::manager(&state);
+    #[cfg(feature = "tauri-runtime")]
+    let browser: Option<iyw_claw_lib::browser::BrowserSessionManager> = None;
     let listener = iyw_claw_lib::acp::delegation::listener::DelegationListener::new(
         delegation_broker,
         delegation_tokens,
@@ -576,7 +580,7 @@ async fn async_main() -> ExitCode {
             }),
             state.chat_channel_manager.clone_ref(),
         )),
-        None,
+        browser.clone(),
         Arc::new(
             iyw_claw_lib::acp::ConnectionManagerChannelConfirmationLookup {
                 manager: Arc::new(state.connection_manager.clone_ref()),
@@ -715,7 +719,7 @@ async fn async_main() -> ExitCode {
         state.acp_event_bus.clone(),
         Some(state.delegation_broker.clone()),
         Some(state.user_memory.clone()),
-        None,
+        browser.clone(),
     ));
 
     // Spawn the idle/stall/capacity sweep. The persisted preference controls
@@ -846,6 +850,11 @@ async fn async_main() -> ExitCode {
     let serve_result = serve_until_shutdown(listener, router, shutdown).await;
     if let Err(e) = &serve_result {
         tracing::error!("[SERVER] Server error: {}", e);
+    }
+    if let Some(browser) = browser {
+        if let Err(error) = browser.shutdown().await {
+            tracing::warn!(code=?error.code, "GPUI browser shutdown incomplete");
+        }
     }
     let services_completed = shutdown_server_services(&state, builtin_mcp_service.as_ref()).await;
     if serve_result.is_ok() && services_completed {

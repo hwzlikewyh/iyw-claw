@@ -1,6 +1,6 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use gpui_kit::component::{
-    menu::{DropdownMenu, PopupMenuItem},
     notification::Notification,
 };
 pub(in super::super) struct Deletion {
@@ -11,6 +11,7 @@ pub(in super::super) struct Deletion {
     purge: bool,
     confirmed: bool,
     revision: Value,
+    cloud_version: Value,
     loading: bool,
     busy: bool,
     error: Option<String>,
@@ -35,7 +36,7 @@ impl Deletion {
                 scope: "memory",
                 purge: false,
                 confirmed: false,
-                revision,
+                revision, cloud_version:Value::Null,
                 loading: false,
                 busy: false,
                 error: None,
@@ -69,6 +70,7 @@ impl Deletion {
         self.error = None;
         self.confirmed = false;
         self.revision = Value::Null;
+        self.cloud_version = self.owner.upgrade().map(|s|s.read(cx).account.status["version"].clone()).unwrap_or_default();
         let api = self.api.clone();
         cx.spawn(async move|view,cx|{
             let result=cx.background_executor().spawn(async move{api.call::<Value>("list_user_memory_entries",json!({"request":{"document":"memory","query":"","offset":0,"includeInactive":true}}))}).await;
@@ -85,11 +87,12 @@ impl Deletion {
             return;
         }
         let forget = self.entry.is_some();
-        let request = if let Some(entry) = &self.entry {
+        let mut request = if let Some(entry) = &self.entry {
             json!({"id":entry["id"],"document":entry["document"],"expectedRevision":self.revision,"purgeBackups":self.purge,"confirmation":"FORGET"})
         } else {
             json!({"scope":self.scope,"expectedRevision":self.revision,"purgeBackups":self.purge,"confirmation":"CLEAR"})
         };
+        if !forget && self.cloud_version.as_str().is_some_and(|v|!v.is_empty()) {request["cloudVersion"]=self.cloud_version.clone();}
         let command = if forget {
             "forget_user_memory"
         } else {
@@ -119,7 +122,7 @@ impl Deletion {
                         } else {
                             label(&["clear", "cleared"])
                         };
-                        let detail = if forget {
+                        let mut detail = if forget {
                             label(&[
                                 "entries",
                                 if residual > 0 {
@@ -132,6 +135,7 @@ impl Deletion {
                             label(&["clear", if residual > 0 { "residual" } else { "complete" }])
                         }
                         .replace("{count}", &residual.to_string());
+                        if let Some(n)=value["cloudPending"].as_u64().filter(|n|*n>0){detail.push_str(&format!(" 另有 {n} 项云端变更待同步。"));}
                         w.close_dialog(cx);
                         w.push_notification(
                             Notification::success(format!("{caption}\n{detail}")),
@@ -149,24 +153,22 @@ impl Deletion {
     }
     fn scope_choice(&self, cx: &Context<Self>) -> Div {
         let owner = cx.weak_entity();
+        let selected = self.scope;
         let choice = form::select("memory-clear-scope", label(&["clear", self.scope]), cx)
             .w_full()
             .rounded(px(8.))
             .disabled(self.busy)
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices(label(&["clear", "scope"]), move |menu| {
                 for scope in ["memory", "all"] {
                     let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(label(&["clear", scope])).on_click(
-                        move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.scope = scope;
-                                s.confirmed = false;
-                                cx.notify();
-                            });
-                        },
-                    ));
+                    menu.option(label(&["clear", scope]), scope == selected, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.scope = scope;
+                            s.confirmed = false;
+                            cx.notify();
+                        });
+                    });
                 }
-                menu
             });
         v_flex()
             .gap_2()
@@ -216,7 +218,7 @@ impl Render for Deletion {
                 })),
         );
         if !forget {
-            body = body
+            body = body.when(self.cloud_version.as_str().is_some_and(|v|!v.is_empty()),|v|v.child("同时清除当前账号对应的云端记忆。"))
                 .child(
                     Checkbox::new("confirm-clear-user-memory")
                         .label(label(&["clear", "confirm"]))
@@ -245,6 +247,7 @@ impl Render for Deletion {
                                 .rounded(px(26.))
                                 .icon(IconName::RefreshCw)
                                 .accessibility_label(label(&["clear", "refresh"]))
+                                .tooltip(label(&["clear", "refresh"]))
                                 .disabled(self.busy)
                                 .on_click(cx.listener(|s, _, _, cx| s.load(cx))),
                         )
@@ -275,16 +278,7 @@ impl Render for Deletion {
                         .px_3()
                         .rounded(px(26.))
                         .icon(IconName::Trash)
-                        .label(label(&[
-                            namespace,
-                            if forget {
-                                "forget"
-                            } else if self.busy {
-                                "clearing"
-                            } else {
-                                "submit"
-                            },
-                        ]))
+                        .label(label(&[namespace, if forget {"forget"} else if self.busy {"clearing"} else {"submit"}]))
                         .disabled(
                             self.busy
                                 || self.loading

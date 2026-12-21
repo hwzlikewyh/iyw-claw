@@ -1,8 +1,8 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use batch::Action;
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
     Disableable, IconName, Sizable,
 };
 use gpui_kit::prelude::FluentBuilder;
@@ -83,7 +83,7 @@ impl Manager {
             .small()
             .accessibility_label(f.label())
             .when(batch, |b| {
-                b.ghost().size(px(32.)).icon(IconName::ChevronDown)
+                b.ghost().size(px(32.)).icon(IconName::ChevronDown).tooltip(f.label())
             })
             .when(!batch, |b| {
                 b.outline()
@@ -100,19 +100,14 @@ impl Manager {
             .disabled(self.pending || batch && (self.query.is_some() || self.selected.is_empty()));
         let owner = cx.weak_entity();
         trigger
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices(f.label(), move |menu| {
                 for (value, label) in &options {
                     let owner = owner.clone();
                     let value = value.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .checked(!batch && value == key)
-                            .on_click(move |_, w, cx| {
-                                let _ = owner.update(cx, |s, cx| s.apply_filter(f, &value, w, cx));
-                            }),
-                    );
+                    menu.option(label.clone(), !batch && value == key, move |w, cx| {
+                        let _ = owner.update(cx, |s, cx| s.apply_filter(f, &value, w, cx));
+                    });
                 }
-                menu
             })
             .into_any_element()
     }
@@ -144,6 +139,8 @@ impl Manager {
                 div().flex_1().min_w(px(160.)).child(Styled::h(
                     Input::new(&self.input)
                         .focus_bordered(false)
+                        .cleanable(true)
+                        .prefix(gpui_kit::component::Icon::from(IconName::Search).size_4().text_color(c.muted_fg))
                         .rounded(px(26.))
                         .bg(c.field())
                         .border_color(c.border)
@@ -192,7 +189,7 @@ impl Manager {
             row = row.child(
                 Button::new(label)
                     .ghost()
-                    .small()
+                    .small().h_8().px_3().rounded_full()
                     .label(label)
                     .icon(crate::sidebar_controls::icon(icon, 14.))
                     .accessibility_label(label)
@@ -204,7 +201,7 @@ impl Manager {
             .child(
                 Button::new("manager-delete")
                     .ghost()
-                    .small()
+                    .small().h_8().px_3().rounded_full()
                     .icon(crate::sidebar_controls::icon(
                         include_bytes!("../assets/dialog/Trash2.svg"),
                         14.,
@@ -224,7 +221,9 @@ impl Manager {
                         include_bytes!("../assets/account/RefreshCw.svg"),
                         14.,
                     ))
-                    .accessibility_label("刷新")
+                    .accessibility_label("刷新").tooltip("刷新会话列表")
+                    .rounded_full()
+                    .loading(self.query.is_some())
                     .disabled(self.pending || self.query.is_some())
                     .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
             )

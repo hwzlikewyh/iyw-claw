@@ -3,8 +3,6 @@ use gpui_kit::{
     assets::IconName,
     component::{
         button::{Button, ButtonVariants},
-        menu::{DropdownMenu, PopupMenuItem},
-        tooltip::Tooltip,
         Disableable,
     },
 };
@@ -12,6 +10,8 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 #[path = "settings_usage_chart.rs"]
 mod chart;
+#[path = "settings_usage_tooltip.rs"]
+mod tooltip;
 #[path = "settings_usage_daily.rs"]
 mod daily;
 #[path = "settings_usage_sessions.rs"]
@@ -41,6 +41,7 @@ pub(super) struct Usage {
     session_error: Option<String>,
     expanded: HashSet<String>,
     points: bool,
+    day_hint: Option<tooltip::Hint>,
     content_width: f32,
     page_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -63,6 +64,7 @@ impl Usage {
             session_error: None,
             expanded: HashSet::new(),
             points: true,
+            day_hint: None,
             content_width: 0.,
             page_cancel: Default::default(),
         };
@@ -80,6 +82,7 @@ impl Usage {
         self.loading = true;
         self.stats = Value::Null;
         self.rows.clear();
+        self.day_hint = None;
         self.session_rows.clear();
         self.page_generation += 1;
         self.page_cancel
@@ -223,10 +226,20 @@ fn label(path: &[&str]) -> String {
     }
     value.as_str().unwrap_or_default().into()
 }
+fn requests(value: &Value) -> String {
+    crate::session_usage::number(Some(value.as_u64().unwrap_or_else(|| number(value) as u64)))
+}
+
 fn points(value: &Value) -> String {
     let value = number(value);
-    format!("{value:.4}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_owned()
+    let rounded = format!("{value:.4}");
+    let (whole, fraction) = rounded.split_once('.').unwrap_or((&rounded, ""));
+    let Ok(integer) = whole.parse::<u64>() else { return rounded };
+    let mut result = crate::session_usage::number(Some(integer));
+    let fraction = fraction.trim_end_matches('0');
+    if !fraction.is_empty() {
+        result.push('.');
+        result.push_str(fraction);
+    }
+    result
 }

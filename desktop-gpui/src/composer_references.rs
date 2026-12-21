@@ -4,19 +4,47 @@ use gpui_kit::component::input::InlineToken;
 #[derive(Clone)]
 pub(super) enum Candidate {
     Skill(Choice),
+    Bot(Option<crate::bot_groups::Profile>, String),
     Command(String),
-    Link(String, String),
+    Link {
+        label: String,
+        uri: String,
+        agent: String,
+        detail: String,
+    },
     File(String, bool),
     Artifact(crate::project_reference::Choice),
     Knowledge,
 }
 impl Candidate {
+    fn session(item: &crate::service::Conversation) -> Self {
+        let title = item
+            .title
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .map(crate::user_message_copy::display_text)
+            .unwrap_or_else(|| format!("#{}", item.id));
+        Candidate::Link {
+            label: title,
+            uri: format!("iyw-claw://session/{}", item.id),
+            agent: item.agent_type.clone(),
+            detail: item
+                .git_branch
+                .clone()
+                .filter(|branch| !branch.trim().is_empty())
+                .unwrap_or_else(|| item.status.clone()),
+        }
+    }
+
     pub(super) fn label(&self) -> &str {
         match self {
+            Self::Bot(Some(bot), _) => &bot.name,
+            Self::Bot(None, _) => "所有人",
             Self::Skill(s) => s.label(),
             Self::Artifact(a) => &a.label,
-            Self::Knowledge => "选择知识库内容",
-            Self::Command(s) | Self::Link(s, _) | Self::File(s, _) => s,
+            Self::Knowledge => "知识库",
+            Self::File(path, _) => path.rsplit('/').next().unwrap_or(path),
+            Self::Command(s) | Self::Link { label: s, .. } => s,
         }
     }
     pub(super) fn apply(
@@ -26,6 +54,7 @@ impl Candidate {
         cx: &mut Context<Workspace>,
     ) -> Result<(), String> {
         match self {
+            Self::Bot(bot, _) => { s.mention_bot(bot, w, cx); Ok(()) }
             Self::Artifact(a) => {
                 s.insert_attachment(&a.attachment(), w, cx);
                 Ok(())
@@ -42,25 +71,16 @@ impl Candidate {
             }
             Self::File(label, directory) => {
                 let project = s.project.as_ref().ok_or("当前项目已关闭")?;
-                let path = std::path::Path::new(&project.path)
-                    .join(&label)
-                    .to_string_lossy()
-                    .into_owned();
-                s.insert_attachment(
-                    &crate::attachment::Attachment {
-                        id: uuid::Uuid::new_v4().to_string(),
-                        name: label,
-                        source: path.clone(),
-                        path,
-                        image: false,
-                        directory,
-                    },
-                    w,
-                    cx,
-                );
+                let file = crate::project_reference::Choice {
+                    path: std::path::Path::new(&project.path).join(&label),
+                    label: label.rsplit('/').next().unwrap_or(&label).to_owned(),
+                    directory,
+                    conversation: None,
+                };
+                s.insert_attachment(&file.attachment(), w, cx);
                 Ok(())
             }
-            Self::Link(label, uri) => {
+            Self::Link { label, uri, .. } => {
                 let escaped = label
                     .replace('\\', "\\\\")
                     .replace('[', "\\[")
@@ -96,25 +116,44 @@ impl ComposerField {
             }
         } else {
             if s.api.is_some() && !s.pending && !s.busy {
+                let mut available = s.bots.candidates();
+                let joined = available.partition_point(|bot|s.bots.joined(bot.id));
+                let invite = available.split_off(joined);
+                choices.extend(available.into_iter().map(|bot| {
+                    let agent = s.bot_agent(&bot);
+                    Candidate::Bot(Some(bot),agent)
+                }));
+                if s.bots.participating() {
+                    choices.push(Candidate::Bot(None,"全体成员".into()));
+                }
+                choices.extend(invite.into_iter().map(|bot| {
+                    let detail = format!("加入并提及 · {}",s.bot_agent(&bot));
+                    Candidate::Bot(Some(bot),detail)
+                }));
                 choices.push(Candidate::Knowledge);
             }
-            choices.extend(s.sessions.iter().map(|item| {
-                let title = item
-                    .title
-                    .as_deref()
-                    .filter(|t| !t.trim().is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("#{}", item.id));
-                Candidate::Link(title, format!("iyw-claw://session/{}", item.id))
-            }));
-            choices.extend(s.agents.iter().map(|a| {
-                Candidate::Link(a.name.clone(), format!("iyw-claw://agent/{}", a.agent_type))
+            choices.extend(s.sessions.iter().map(Candidate::session));
+            choices.extend(s.agents.iter().map(|a| Candidate::Link {
+                label: a.name.clone(),
+                uri: format!("iyw-claw://agent/{}", a.agent_type),
+                agent: a.agent_type.clone(),
+                detail: a.description.clone().unwrap_or_default(),
             }));
         }
         self.suggestions.extra = choices
             .into_iter()
             .map(|c| {
-                let key = c.label().to_lowercase();
+                let key = match &c {
+                    Candidate::Bot(Some(b), detail) => format!("bot {} {} {detail}", b.name,b.description).to_lowercase(),
+                    Candidate::Bot(None, _) => "everyone 所有人".into(),
+                    Candidate::Link {
+                        label,
+                        agent,
+                        detail,
+                        ..
+                    } => format!("{label} {agent} {detail}").to_lowercase(),
+                    _ => c.label().to_lowercase(),
+                };
                 (c, key)
             })
             .collect();

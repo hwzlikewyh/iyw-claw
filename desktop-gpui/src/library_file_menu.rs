@@ -48,6 +48,7 @@ impl Library {
             .ghost()
             .small()
             .accessibility_label("更多操作")
+            .tooltip("更多操作")
             .w(px(32.))
             .h(px(32.))
             .rounded_full()

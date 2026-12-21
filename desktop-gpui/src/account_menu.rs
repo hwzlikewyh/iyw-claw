@@ -31,6 +31,8 @@ impl Workspace {
             .font_weight(FontWeight::MEDIUM)
             .text_size(px(12.))
             .hover(move |s| s.bg(colors.muted))
+            .focus_visible(move |v| v.bg(colors.muted).text_color(colors.primary_text()))
+            .active(move |v| v.bg(colors.primary.opacity(0.1)))
             .gap(px(4.))
             .when(matches!(key, "manager" | "system" | "logout"), |button| {
                 let icon = match key {
@@ -47,7 +49,7 @@ impl Workspace {
         let colors = crate::appearance::Colors::get(cx);
         let failed = self.home.account.error.is_some();
         let label = if failed { "重试" } else { "登录" };
-        let login = Metrics(1.)
+        let login = Metrics::new(1., cx)
             .button("account-access", label, true)
             .h(px(32.))
             .bg(colors.primary)
@@ -85,11 +87,14 @@ impl Workspace {
         let profile = &self.home.account.profile;
         let refresh = Button::new("refresh-points")
             .accessibility_label("刷新点数")
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new("刷新点数").build(w, cx))
             .flex()
             .items_center()
             .justify_center()
             .size(px(24.))
             .rounded(px(10.))
+            .hover(move |v| v.bg(colors.primary.opacity(0.12)))
+            .focus_visible(move |v| v.bg(colors.primary.opacity(0.12)))
             .child(Icon::from(IconName::RefreshCw).size(px(12.)))
             .disabled(self.home.account.refreshing)
             .on_click(cx.listener(|s, _, w, cx| s.refresh_account(w, cx)));
@@ -217,13 +222,16 @@ impl Workspace {
                     .px(px(10.))
                     .gap(px(8.))
                     .rounded(px(14.))
-                    .bg(colors.muted.opacity(0.35))
+                    .min_w_0()
+                    .border_1().border_color(transparent_black())
+                    .bg(colors.muted.opacity(0.25))
                     .text_xs()
-                    .hover(move |s| s.bg(colors.primary.opacity(0.05)))
+                    .focus_visible(move|v|v.border_color(colors.primary))
+                    .hover(move |s| s.bg(colors.primary.opacity(0.05)).border_color(colors.primary.opacity(0.1)))
                     .child(h_flex().size(px(28.)).flex_shrink_0().justify_center()
-                        .rounded(px(6.)).bg(colors.primary.opacity(0.05))
+                        .rounded(px(8.)).bg(colors.primary.opacity(0.05))
                         .child(Icon::from(icon).size(px(14.)).text_color(colors.primary)))
-                    .child(text(label))
+                    .child(div().min_w_0().truncate().child(text(label)))
                     .on_click(cx.listener(move |s, _, w, cx| s.account_menu_action(key, w, cx))),
             );
         }

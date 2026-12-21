@@ -1,7 +1,7 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use gpui_kit::component::{
     button::Button,
-    menu::{DropdownMenu, PopupMenuItem},
     Disableable,
 };
 impl Automations {
@@ -38,7 +38,7 @@ impl Automations {
             .label(label)
             .dropdown_caret(true)
             .disabled(self.busy)
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices("通知渠道", move |menu| {
                 let choices = std::iter::once((None, "不发送通知".to_owned(), true)).chain(
                     channels
                         .iter()
@@ -46,21 +46,15 @@ impl Automations {
                 );
                 for (id, label, enabled) in choices {
                     let owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(selected == id)
-                            .disabled(!enabled && selected != id)
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    if let Some((_, value)) = &mut s.notification {
-                                        *value = id;
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                    );
+                    menu.option(label, selected == id, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            if let Some((_, value)) = &mut s.notification {
+                                *value = id;
+                            }
+                            cx.notify();
+                        });
+                    }).disabled(!enabled && selected != id);
                 }
-                menu
             })
     }
     fn save_notification(&mut self, w: &mut Window, cx: &mut Context<Self>) {

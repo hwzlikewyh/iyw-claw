@@ -21,6 +21,7 @@ impl Preview {
                     .ghost()
                     .small()
                     .accessibility_label("更多操作")
+                    .size_8().rounded_full().tooltip("更多操作")
                     .icon(IconName::Ellipsis),
             )
             .on_open_change(move |open, _, cx| {

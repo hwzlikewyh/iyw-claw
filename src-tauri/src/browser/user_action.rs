@@ -47,6 +47,10 @@ impl BrowserSessionManager {
         self.agent_turn_leases.keep_tab_open(&tab_id).await;
         let (request_id, gate, initial_activity, request_cancellation) =
             self.begin_user_action_request(&tab_id, reason).await?;
+        #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+        if self.is_native_browser().await {
+            let _ = self.native.refresh().await;
+        }
         let result = self
             .wait_for_user_action(
                 context,
@@ -59,6 +63,10 @@ impl BrowserSessionManager {
             )
             .await;
         self.finish_user_action_request(&request_id, &tab_id).await;
+        #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+        if self.is_native_browser().await {
+            let _ = self.native.refresh().await;
+        }
         result
     }
 

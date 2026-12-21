@@ -78,11 +78,16 @@ impl Service {
 impl Events {
     /// 一次读取最多一帧预算的数据；仅在有输出时唤醒 UI，不积累无界队列。
     pub(crate) fn read_batch(&mut self) -> Result<Vec<Value>, String> {
+        self.read_for(Duration::from_millis(16))
+    }
+
+    pub(crate) fn read_for(&mut self, interval: Duration) -> Result<Vec<Value>, String> {
         if let Some(error) = self.pending_error.take() {
             return Err(error);
         }
         let mut frames = Vec::new();
         let mut bytes = 0;
+        let mut draining = false;
         let started = std::time::Instant::now();
         for _ in 0..BATCH_LIMIT {
             match self.read_frame(&mut frames, &mut bytes) {
@@ -93,16 +98,21 @@ impl Events {
                     break;
                 }
             }
-            if bytes >= FRAME_LIMIT || started.elapsed() >= Duration::from_millis(16) {
+            if bytes >= FRAME_LIMIT || started.elapsed() >= interval {
                 break;
             }
-            if let Err(error) = self.socket.get_mut().set_nonblocking(true) {
-                self.pending_error = Some(error.to_string());
-                break;
+            if !draining {
+                if let Err(error) = self.socket.get_mut().set_nonblocking(true) {
+                    self.pending_error = Some(error.to_string());
+                    break;
+                }
+                draining = true;
             }
         }
-        if let Err(error) = self.socket.get_mut().set_nonblocking(false) {
-            self.pending_error.get_or_insert_with(|| error.to_string());
+        if draining {
+            if let Err(error) = self.socket.get_mut().set_nonblocking(false) {
+                self.pending_error.get_or_insert_with(|| error.to_string());
+            }
         }
         // 先交付本批已收到的完成事件，下一批再通知断线或解析失败。
         if frames.is_empty() {

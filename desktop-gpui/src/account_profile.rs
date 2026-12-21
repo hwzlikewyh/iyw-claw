@@ -5,7 +5,7 @@ use gpui_kit::prelude::FluentBuilder;
 
 impl Login {
     pub(super) fn profile_panel(&self, cx: &mut Context<Self>) -> Div {
-        let m = Metrics(self.scale.get());
+        let m = Metrics::new(self.scale.get(), cx);
         let p = &self.profile;
         let mut avatar = h_flex()
             .justify_center()
@@ -176,7 +176,7 @@ impl Login {
     }
 
     pub(super) fn logout_panel(&self, cx: &mut Context<Self>) -> Div {
-        let m = Metrics(self.scale.get());
+        let m = Metrics::new(self.scale.get(), cx);
         let prompt = v_flex()
             .gap(m.dp(6.))
             .child(
@@ -198,7 +198,8 @@ impl Login {
             )
             .child(
                 m.button("confirm-signout", "退出登录", true)
-                    .bg(self.colors.danger())
+                    .bg(self.colors.danger()).text_color(white())
+                    .hover({let danger=self.colors.danger();move|v|v.bg(danger.opacity(0.85))})
                     .disabled(self.busy)
                     .on_click(cx.listener(|s, _, w, cx| s.profile_action(true, w, cx))),
             );

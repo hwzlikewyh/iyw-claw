@@ -4,11 +4,13 @@ pub(super) const PLUGIN_MARKET_INDEX: usize = usize::MAX;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
     File,
+    Bot,
     Reference,
     Share,
     Knowledge,
     Delivery,
     Quick,
+    Create,
     Task,
     Skill,
     Connector,
@@ -18,11 +20,13 @@ impl Section {
     pub fn label(self) -> &'static str {
         match self {
             Self::File => "附加文件",
+            Self::Bot => "加入 Bot",
             Self::Reference => "引用项目内容",
             Self::Share => "共享窗口…",
             Self::Knowledge => "云端知识库…",
             Self::Delivery => "回复时发送",
             Self::Quick => "快捷消息",
+            Self::Create => crate::home::builtin::title(),
             Self::Task => "任务方式",
             Self::Skill => "技能",
             Self::Connector => "连接器",
@@ -32,18 +36,20 @@ impl Section {
     pub fn icon(self) -> IconName {
         match self {
             Self::File => IconName::Paperclip,
+            Self::Bot => IconName::MessageSquareText,
             Self::Reference => IconName::FolderSearch,
             Self::Share => IconName::Monitor,
             Self::Knowledge | Self::Skill => IconName::BookOpenText,
             Self::Delivery => IconName::Cog,
             Self::Quick => IconName::MessageSquareText,
+            Self::Create => IconName::Sparkles,
             Self::Task => IconName::Workflow,
             Self::Connector => IconName::Link2,
             Self::Plugin => IconName::Boxes,
         }
     }
     pub fn has_children(self) -> bool {
-        !matches!(self, Self::File | Self::Reference | Self::Share | Self::Knowledge)
+        !matches!(self, Self::File | Self::Bot | Self::Reference | Self::Share | Self::Knowledge)
     }
     pub fn placeholder(self) -> &'static str {
         match self {
@@ -59,6 +65,7 @@ pub(super) enum Action {
     Root(Section),
     Source(Choice),
     Quick(String),
+    Create(&'static str),
     Delivery(Behavior),
     Task(String),
     Connector(String),
@@ -107,11 +114,13 @@ impl Item {
 impl Action {
     pub fn apply(self, s: &mut Workspace, w: &mut Window, cx: &mut Context<Workspace>) -> Result<(), String> {
         match self {
+            Self::Root(Section::Bot) => s.invite_bots(w, cx),
             Self::Root(Section::File) => s.pick_attachments(w, cx),
             Self::Root(Section::Reference) => s.open_project_reference(w, cx),
             Self::Root(Section::Knowledge) => s.open_knowledge(w, cx),
             Self::Root(Section::Share) => s.open_share_picker(w, cx),
             Self::Source(choice) => return choice.insert(s, w, cx),
+            Self::Create(key) => return s.quick_create(key,w,cx),
             Self::Quick(text) => s.draft.update(cx, |q, cx| {
                 q.focus(w, cx);
                 q.replace(text, w, cx);
@@ -157,7 +166,7 @@ impl Menu {
     pub fn sections(&self, cx: &App) -> Vec<Section> {
         use Section::*;
         let show_share = self.owner.upgrade().is_some_and(|s| s.read(cx).delivery.share_available);
-        [File, Reference, Share, Knowledge, Delivery, Quick, Task, Skill, Connector, Plugin]
+        [File, Reference, Share, Knowledge, Bot, Delivery, Quick, Create, Task, Skill, Connector, Plugin]
             .into_iter()
             .filter(|s| match s {
                 Share => show_share,
@@ -179,6 +188,12 @@ impl Menu {
     pub fn visible_rows(&self, section: Section, cx: &App) -> Vec<Item> {
         match section {
             Section::Task => return self.task_items(cx),
+            Section::Create => return crate::home::builtin::actions().map(|(key,icon,title,detail)|{
+                let mut row=Item::new(title,Action::Create(key));
+                row.detail=detail.into();
+                row.icon=Some(icon);
+                row
+            }).collect(),
             Section::Delivery => {
                 let selected = self.owner.upgrade().map(|s| s.read(cx).delivery.behavior);
                 return Behavior::ALL

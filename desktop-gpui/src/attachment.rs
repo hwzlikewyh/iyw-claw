@@ -148,6 +148,10 @@ pub(crate) fn wire_blocks(api: &Service, mut blocks: Vec<Value>) -> Result<Vec<V
         if block["type"] != "image" {
             continue;
         }
+        // 编辑重发的失败回执可以直接携带原图，不依赖本机临时路径。
+        if block["data"].as_str().is_some_and(|data| !data.is_empty()) {
+            continue;
+        }
         let data = if block["uri"].is_string() {
             String::new()
         } else {

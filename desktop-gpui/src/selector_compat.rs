@@ -20,6 +20,21 @@ pub(crate) fn live_option<'a>(options: &'a Value, id: &str) -> Option<&'a Value>
     let first = candidates.next()?;
     candidates.next().is_none().then_some(first)
 }
+pub(crate) fn resolve_session(data: &Value, agent: &str, (id, value): (&str, &str)) -> Option<(String, String)> {
+    let options = &data["config_options"];
+    if id == "model" && matches!(agent, "codex" | "claude_code")
+        && data["model_switch_capability"] == "interactive"
+        && data["selectors_ready"] == true
+        && data["is_viewer"] != true && data["is_delegation_child"] != true
+        && !value.trim().is_empty()
+    {
+        // 会话快照可能只列出启动时的模型，最新可用范围由宿主网关核验。
+        let key = live_option(options, id)?["id"].as_str()?;
+        return Some((key.to_owned(), value.to_owned()));
+    }
+    resolve(options, id, value)
+}
+
 pub(crate) fn resolve(options: &Value, id: &str, value: &str) -> Option<(String, String)> {
     let option = live_option(options, id)?;
     let choices = option["kind"]["options"].as_array()?;
@@ -42,6 +57,9 @@ pub(crate) fn resolve(options: &Value, id: &str, value: &str) -> Option<(String,
     Some((option["id"].as_str()?.to_owned(), value.to_owned()))
 }
 pub(crate) fn current(options: &Value, (id, value): (&str, &str)) -> bool {
+    if id == "model" {
+        return live_option(options, id).is_some_and(|item| item["kind"]["current_value"] == value);
+    }
     resolve(options, id, value).is_some_and(|(key, value)| {
         live_option(options, &key).is_some_and(|item| item["kind"]["current_value"] == value)
     })

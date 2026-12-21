@@ -46,10 +46,13 @@ impl Workspace {
         for item in &items {
             cards = cards.child(self.reply_artifact_tile(item, cx));
         }
-        let all = items.iter().map(|item| (*item).clone()).collect::<Vec<_>>();
         let more = (items.len() > 4).then(|| {
+            let all = items.iter().map(|item| (*item).clone()).collect::<Vec<_>>();
             Button::new(("reply-artifact-all", items[0].id as usize))
                 .accessibility_label("查看全部本轮成果")
+                .h_7().rounded_full()
+                .hover(move |v| v.bg(c.muted))
+                .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
                 .text_xs()
                 .px_2()
                 .child("查看全部")
@@ -84,6 +87,10 @@ impl Workspace {
         };
         Button::new(("reply-artifact", item.id as usize))
             .accessibility_label(format!("预览成果：{}", item.display_name))
+             .tooltip({
+                let name = item.display_name.clone();
+                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(w, cx)
+            })
             .flex()
             .items_center()
             .justify_start()
@@ -127,7 +134,7 @@ pub(super) fn artifact_type(item: &Artifact) -> (&'static str, IconName) {
     match extension.as_str() {
         "pdf" | "doc" | "docx" | "txt" | "md" | "markdown" => ("文档", IconName::FileText),
         "zip" | "7z" | "rar" => ("压缩包", IconName::FileArchive),
-        "png" | "jpg" | "jpeg" | "webp" | "svg" => ("图片", IconName::FileImage),
+        "png" | "jpg" | "jpeg" | "webp" | "svg" | "gif" => ("图片", IconName::FileImage),
         "xls" | "xlsx" | "csv" | "tsv" => ("表格", IconName::FileSpreadsheet),
         "html" | "htm" | "js" | "ts" | "py" | "rs" => ("代码", IconName::FileCode),
         _ => ("文件", IconName::File),

@@ -1,6 +1,7 @@
 use crate::{transcript::History, workspace::Workspace};
 use gpui_kit::{
     component::{button::Button, button::ButtonVariants, v_flex},
+    prelude::FluentBuilder,
     *,
 };
 
@@ -21,6 +22,7 @@ impl Workspace {
                     .update_current(event.visible_range.start, event.is_following_tail);
                 if changed || s.reading_history == event.is_following_tail {
                     s.reading_history = !event.is_following_tail;
+                    s.schedule_history_reclaim(cx);
                     cx.notify();
                 }
             });
@@ -81,6 +83,7 @@ impl Workspace {
                         workspace.live_tail(&host, w, cx).into_any_element(),
                     )
                 };
+                let content = workspace.before_turn(index, content, cx);
                 let mut frame = div();
                 if narrow {
                     frame = frame.pl(rems(3.));
@@ -111,7 +114,7 @@ impl Workspace {
             .min_h_0()
             .min_w_0()
             .child(list);
-        if self.history.confirmed_empty
+        if !self.has_bot_history() && self.history.confirmed_empty
             && self.history.is_empty()
             && self.tail.is_empty()
             && !self.pending
@@ -147,10 +150,12 @@ impl Workspace {
                 .p_0()
                 .rounded_full()
                 .accessibility_label("查看最新回复")
+                .tooltip("查看最新回复")
                 .icon(gpui_kit::component::IconName::ArrowDown)
                 .on_click(cx.listener(|s, _, _, cx| {
                     s.history.layout.set_follow_mode(FollowMode::Tail);
                     s.reading_history = false;
+                    s.schedule_history_reclaim(cx);
                     cx.notify();
                 }));
             area = area.child(
@@ -226,11 +231,17 @@ fn history_button(owner: &Entity<Workspace>, cx: &App) -> AnyElement {
         return container.into_any_element();
     }
     let view = owner.downgrade();
+    let loading = owner.read(cx).older_pending;
     container
         .child(
             Button::new("previous")
                 .ghost()
-                .label("加载更早的消息")
+                .h_8().px_3().rounded_full().text_sm()
+                .loading(loading)
+                .when(!loading, |v| v.icon(crate::sidebar_controls::icon(
+                    include_bytes!("../assets/dialog/ChevronRight.svg"), 14.,
+                ).transform(Transformation::rotate(percentage(0.75)))))
+                .label(if loading { "正在加载…" } else { "加载更早的消息" })
                 .accessibility_label("加载更早的消息")
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |s, cx| s.load_history(true, cx));

@@ -11,6 +11,7 @@ use crate::models::DbConversationDetail;
 use super::conversation_history_cache_prune::{prune, remove_old_generations};
 
 mod scheduling;
+mod unchanged;
 pub(super) use scheduling::schedule;
 mod reading;
 pub use reading::load;
@@ -21,13 +22,13 @@ const MAX_HISTORY_PAGE_TURNS: usize = HISTORY_PAGE_TURNS * 8;
 const HISTORY_CACHE_DIR: &str = "conversation-history";
 const HISTORY_CACHE_PARSER_REVISION: u8 = 15;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct PageMeta {
     start: usize,
     end: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct HistoryCacheIndex {
     revision: String,
     #[serde(default)]
@@ -117,7 +118,9 @@ fn count_assistants(turns: &[crate::models::MessageTurn]) -> usize {
         .count()
 }
 
-pub fn store(conversation_id: i32, cache_revision: String, detail: DbConversationDetail) {
+pub fn store(conversation_id: i32, cache_revision: String, mut detail: DbConversationDetail) {
+    // 仅本次响应使用的账单不能参与缓存，也无需在等待写锁时继续占用内存。
+    detail.backend_consumption = None;
     let _guard = write_lock()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -153,7 +156,10 @@ fn store_inner(
     cache_revision: String,
     detail: &DbConversationDetail,
 ) -> Result<(), AppCommandError> {
-    if newer_index_exists(root, conversation_id, &cache_revision, detail) {
+    let prior = fs::read(index_path(root, conversation_id)).ok()
+        .and_then(|bytes| serde_json::from_slice::<HistoryCacheIndex>(&bytes).ok())
+        .filter(|index| index.parser_revision == HISTORY_CACHE_PARSER_REVISION);
+    if prior.as_ref().is_some_and(|index| is_newer(index, &cache_revision, detail)) {
         tracing::debug!(
             conversation_id,
             cache_revision,
@@ -161,6 +167,20 @@ fn store_inner(
         );
         return Ok(());
     }
+    let stamp = unchanged::fingerprint(detail);
+    if let Some(index) = prior.filter(|index| index.revision == cache_revision) {
+        if unchanged::matches(root, (conversation_id, &index), stamp.as_ref()) {
+            return Ok(());
+        }
+    }
+    publish(root, (conversation_id, cache_revision), (detail, stamp))
+}
+
+fn publish(
+    root: &Path,
+    (conversation_id, cache_revision): (i32, String),
+    (detail, stamp): (&DbConversationDetail, Option<[u8; 32]>),
+) -> Result<(), AppCommandError> {
     let generation = format!(
         "{conversation_id}-{}-{}-{}",
         std::process::id(),
@@ -188,26 +208,13 @@ fn store_inner(
         let _ = fs::remove_dir_all(&generation_dir);
         return Err(error);
     }
+    unchanged::remember(root, (conversation_id, &index), stamp);
     remove_old_generations(root, conversation_id, &generation);
     prune(root);
     Ok(())
 }
 
-fn newer_index_exists(
-    root: &Path,
-    conversation_id: i32,
-    revision: &str,
-    detail: &DbConversationDetail,
-) -> bool {
-    let Ok(bytes) = fs::read(index_path(root, conversation_id)) else {
-        return false;
-    };
-    let Ok(existing) = serde_json::from_slice::<HistoryCacheIndex>(&bytes) else {
-        return false;
-    };
-    if existing.parser_revision != HISTORY_CACHE_PARSER_REVISION {
-        return false;
-    }
+fn is_newer(existing: &HistoryCacheIndex, revision: &str, detail: &DbConversationDetail) -> bool {
     let existing_revision = revision_timestamp(&existing.revision);
     let incoming_revision = revision_timestamp(revision);
     if let Some((existing, incoming)) = existing_revision.zip(incoming_revision) {

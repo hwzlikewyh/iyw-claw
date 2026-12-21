@@ -77,8 +77,11 @@ impl Agents {
             .id(("agent-drag-handle", index))
             .role(Role::Button)
             .aria_label(format!("拖拽排序 {title}"))
-            .p(px(2.))
-            .rounded(px(4.))
+            .size_6().flex_shrink_0().flex().items_center().justify_center()
+            .rounded(px(6.))
+            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("拖拽排序").build(w, cx))
+            .hover(move |v| v.bg(c.muted).text_color(c.foreground))
+            .on_click(|_, _, cx| cx.stop_propagation())
             .cursor_grab()
             .text_color(c.muted_fg)
             .child(Icon::from(IconName::GripVertical).size(px(14.)))
@@ -111,7 +114,7 @@ impl Agents {
                             })),
                     )
                     .child(
-                        form::status(if enabled { "已启用" } else { "已停用" }, false, cx)
+                        form::status(self.install_label(agent, enabled), false, cx)
                             .text_size(rems(0.6875))
                             .line_height(rems(1.5)),
                     ),
@@ -124,6 +127,7 @@ impl Agents {
             .icon(IconName::RefreshCw)
             .disabled(self.busy)
             .accessibility_label(format!("刷新检测 {title}"))
+            .tooltip(format!("刷新检测 {title}"))
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.select(&refresh_id, cx);
                 s.detect(cx);
@@ -185,6 +189,10 @@ impl Agents {
             );
         gpui_kit::base::Button::new(("agent-card", index))
             .accessibility_label(title)
+            .selected(selected)
+            .hover(move |v| v.border_color(c.primary.opacity(0.45)))
+            .active(move |v| v.bg(c.panel.blend(c.primary.opacity(0.08))))
+            .focus_visible(move |v| v.border_color(c.primary))
             .flex()
             .items_stretch()
             .w_full()

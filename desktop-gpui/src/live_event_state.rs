@@ -55,10 +55,10 @@ impl LiveEvents {
         }
         self.data = data;
     }
-    pub fn apply(&mut self, frame: Value, connection: &str) -> (bool, bool) {
+    pub fn apply(&mut self, mut frame: Value, connection: &str) -> (bool, bool) {
         match frame["type"].as_str() {
             Some("snapshot") if frame["connection_id"] == connection => {
-                let mut data = frame["snapshot"].clone();
+                let mut data = frame["snapshot"].take();
                 data["event_seq"] = frame["event_seq"].clone();
                 self.received.set(frame["event_seq"].as_u64());
                 self.snapshot(data);

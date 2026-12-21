@@ -21,12 +21,13 @@ impl Workspace {
             return;
         }
         let chat = self.tab_id();
-        if self.delivery.submitting(chat) {
+        if self.controls.saving.is_some() || self.delivery.submitting(chat) {
             return;
         }
         if self.pending || self.busy {
             return;
         }
+        if self.route_bot(&content, window, cx) { return; }
         let followup = self.streaming || self.delivery.retrying(chat, &content);
         let agent = self
             .selected
@@ -74,9 +75,7 @@ impl Workspace {
         self.pending = true;
         self.composer_activity.update(cx, |s, cx| s.begin(cx));
         if self.draft.read(cx).content() == draft.content {
-            self.draft.update(cx, |input, cx| {
-                input.set_value(crate::composer_plugin::retained(&draft.content), window, cx)
-            });
+            self.set_draft_content(crate::composer_plugin::retained(&draft.content), window, cx);
         }
         self.status.clear();
         cx.notify();

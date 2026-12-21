@@ -58,29 +58,45 @@ impl Workspace {
                     return div();
                 };
                 let c = Colors::get(cx);
+                let height = (w.viewport_size().height * 0.6).min(px(384.));
+                let width = (w.viewport_size().width - px(36.)).min(w.rem_size() * 25.);
+                let rail_width = (width * 0.36).min(px(144.));
                 let rail = settings
                     .iter()
-                    .fold(v_flex().w(px(144.)).gap(px(2.)).pr_1(), |rail, entry| {
+                    .fold(v_flex().w(rail_width).gap(px(2.)).pr_1(), |rail, entry| {
                         rail.child(tab(entry, active.id == entry.id, owner.clone(), c))
                     });
                 let detail = if active.id == "model" {
                     crate::model_picker::view((owner.clone(), scope.clone()), popup, w, cx)
                         .into_any_element()
                 } else {
-                    values(active, (owner.clone(), popup), scope.clone(), c).into_any_element()
+                    let key = SharedString::from(format!("compact-options:{}", active.id));
+                    let scroll = w.use_keyed_state(key, cx, |_, _| {
+                        let scroll = ScrollHandle::new();
+                        if let Some(ix) = active.options.iter().position(|o| o.id == active.current) {
+                            scroll.scroll_to_item(ix);
+                        }
+                        scroll
+                    });
+                    let scroll = scroll.read(cx).clone();
+                    let list = values(active, (owner.clone(), popup), scope.clone(), c)
+                        .max_h(height).track_scroll(&scroll);
+                    div().relative().child(list)
+                        .child(gpui_kit::base::Scrollbar::vertical(&scroll)
+                            .mode(gpui_kit::base::ScrollbarMode::Hover))
+                        .into_any_element()
                 };
-                let height = (f32::from(w.viewport_size().height) * 0.6).min(384.);
-                let width = (f32::from(w.viewport_size().width) - 24.).min(352.);
                 h_flex()
                     .items_start()
-                    .max_h(px(height))
-                    .w(px(width))
+                    .max_h(height)
+                    .w(width)
                     .child(
                         div()
-                            .id("session-setting-rail")
+                            .id("session-setting-rail").role(Role::Group).aria_label("智能体设置")
+                            .flex_shrink_0().w(rail_width)
                             .border_r_1()
                             .border_color(c.border)
-                            .max_h(px(height))
+                            .max_h(height)
                             .overflow_y_scroll()
                             .child(rail),
                     )
@@ -88,7 +104,7 @@ impl Workspace {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .max_h(px(height))
+                            .max_h(height)
                             .overflow_hidden()
                             .pl_1()
                             .child(detail),
@@ -129,8 +145,13 @@ fn tab(setting: &Setting, active: bool, owner: WeakEntity<Workspace>, colors: Co
         .find(|o| o.id == setting.current)
         .map(|v| v.name.clone())
         .unwrap_or_else(|| setting.current.clone());
+    let hint = format!("{} · {label}", setting.label);
     Button::new(SharedString::from(format!("compact-tab:{id}")))
         .accessibility_label(setting.label.clone())
+        .selected(active)
+        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
+        .hover(move |v| v.bg(colors.muted))
+        .focus_visible(move |v| v.bg(colors.primary.opacity(0.12)))
         .flex()
         .flex_col()
         .items_start()
@@ -140,10 +161,11 @@ fn tab(setting: &Setting, active: bool, owner: WeakEntity<Workspace>, colors: Co
         .py(px(6.))
         .gap(px(2.))
         .when(active, |b| b.bg(colors.muted))
-        .child(div().text_sm().child(setting.label.clone()))
+        .child(div().w_full().truncate().text_sm().line_height(rems(1.25))
+            .font_weight(FontWeight::MEDIUM).child(setting.label.clone()))
         .child(
             div()
-                .text_xs()
+                .w_full().text_xs().line_height(rems(1.))
                 .truncate()
                 .text_color(colors.muted_fg)
                 .child(label),
@@ -160,38 +182,42 @@ fn values(
     target: (WeakEntity<Workspace>, WeakEntity<PopoverState>),
     scope: crate::selector_state::Scope,
     colors: Colors,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let mut list = v_flex()
         .id("compact-setting-values")
-        .max_h(px(364.))
+        .role(Role::Group).aria_label(setting.label.clone())
         .overflow_y_scroll()
         .gap(px(2.));
     for option in &setting.options {
         let (owner, popup) = target.clone();
         let scope = scope.clone();
         let (key, value) = (setting.id.clone(), option.id.clone());
+        let chosen = setting.current == value;
         list = list.child(
             Button::new(SharedString::from(format!("compact-value:{value}")))
                 .accessibility_label(option.name.clone())
-                .w_full()
-                .min_h(px(32.))
-                .px_2()
-                .py_1()
-                .rounded(px(8.))
-                .when(setting.current == value, |b| {
-                    b.bg(colors.primary.opacity(0.1))
-                })
+                .selected(chosen)
+                .flex().items_start().justify_start().gap_1p5().w_full().min_w_0()
+                .min_h(rems(2.25)).flex_shrink_0()
+                .px_2().py_2().rounded(px(8.))
+                .hover(move |v| v.bg(colors.muted))
+                .focus_visible(move |v| v.bg(colors.primary.opacity(0.14)))
+                .when(chosen, |b| b.bg(colors.primary.opacity(0.09)))
                 .child(
-                    v_flex()
+                    v_flex().min_w_0().flex_1().gap_0p5()
                         .items_start()
-                        .child(div().text_sm().child(option.name.clone()))
+                        .child(div().text_sm().line_height(rems(1.25)).child(option.name.clone()))
                         .children(
                             option
                                 .description
                                 .clone()
-                                .map(|d| div().text_xs().text_color(colors.muted_fg).child(d)),
+                                .map(|d| div().w_full().text_xs().line_height(rems(1.125)).text_color(colors.muted_fg).child(d)),
                         ),
                 )
+                .child(div().size_4().mt_0p5().flex_shrink_0().when(chosen, |v| {
+                    v.child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Check)
+                        .size_4().text_color(colors.primary_text()))
+                }))
                 .on_click(move |_, w, cx| {
                     let _ = owner.update(cx, |s, cx| {
                         if s.selector_scope() == scope {

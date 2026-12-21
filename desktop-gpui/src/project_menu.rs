@@ -229,16 +229,18 @@ pub(super) fn row(
     let button = MenuButton::new(("project-more", id as usize))
         .ghost()
         .small()
-        .size(px(24.))
-        .icon(Icon::from(IconName::Ellipsis))
+        .size_6().px_0().rounded_md()
+        .child(h_flex().w_full().justify_end()
+            .child(Icon::from(IconName::Ellipsis).size(px(crate::sidebar_controls::TREE_ICON))))
         .accessibility_label(format!("更多选项：{}", project.name))
         .tooltip("更多选项")
-        .dropdown_menu(menu.clone());
+        .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone());
     let create = MenuButton::new(("project-new", id as usize))
         .ghost()
         .small()
-        .size(px(24.))
-        .icon(Icon::from(IconName::SquarePen))
+        .size_6().px_0().rounded_md()
+        .child(h_flex().w_full().justify_end()
+            .child(Icon::from(IconName::SquarePen).size(px(crate::sidebar_controls::TREE_ICON))))
         .accessibility_label(format!("新建会话：{}", project.name))
         .tooltip("新建会话")
         .on_click(move |_, w, cx| {

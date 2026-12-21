@@ -81,6 +81,8 @@ impl Picker {
             return div().w(px(36.)).flex_shrink_0().into_any_element();
         };
         let id = item.id.clone();
+        let c = Colors::get(cx);
+        let hint = if open { "收起文件夹" } else { "展开文件夹" };
         Button::new(("knowledge-expand", index))
             .size(px(36.))
             .flex_shrink_0()
@@ -88,6 +90,10 @@ impl Picker {
             .items_center()
             .justify_center()
             .disabled(automatic || self.saving)
+            .aria_expanded(open).rounded_full()
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint).build(w, cx))
+            .hover(move |v| v.bg(c.muted))
+            .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
             .accessibility_label(format!(
                 "{} {}",
                 if open { "收起" } else { "展开" },

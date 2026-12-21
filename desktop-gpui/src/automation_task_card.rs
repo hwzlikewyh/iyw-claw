@@ -84,10 +84,13 @@ impl Automations {
             .border_1()
             .border_color(c.border.blend(c.primary.opacity(0.12)))
             .bg(c.primary.opacity(0.05))
-            .when_some(
-                crate::agent_glyph::image(s(task, "agent_type")),
-                |v, img| v.child(gpui_kit::img(img).size(px(20.))),
-            )
+            .when(task["config"]["bot_target"].is_object(), |v| {
+                let index = task["config"]["label_snapshot"]["bot_avatar"].as_u64().map(|n|n as usize);
+                v.child(crate::bot_groups::avatar::badge(index,false,cx))
+            })
+            .when(!task["config"]["bot_target"].is_object(), |v| {
+                v.children(crate::agent_glyph::image(s(task, "agent_type")).map(|im|gpui_kit::img(im).size(px(20.))))
+            })
             .when(!enabled, |v| v.opacity(0.65));
         h_flex()
             .h(px(50.))

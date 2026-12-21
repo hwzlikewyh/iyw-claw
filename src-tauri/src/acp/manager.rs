@@ -3832,7 +3832,11 @@ impl ConnectionManager {
                 crate::acp::resource_governor::completion_grace(),
                 false,
             );
+            let buffers = (state.agent_pid.is_none()
+                && crate::internal_xinghe_worker::is_desktop_agent(state.agent_type))
+                .then(|| crate::acp::resource_governor::SessionBuffers::measure(&state));
             snapshots.push(crate::acp::resource_governor::RuntimeSessionSnapshot {
+                buffers,
                 connection_id,
                 conversation_id: state.conversation_id,
                 agent_type: state.agent_type,

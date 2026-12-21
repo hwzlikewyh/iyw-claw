@@ -106,10 +106,10 @@ fn source_links(
 
 fn excerpt(mut body: Div, row: &Row, (index, window): (usize, &Window)) -> Div {
     let narrow = f32::from(window.viewport_size().width) <= 640.;
-    let text = if row.data.thinking() {
-        &row.data.detail
+    let text: SharedString = if row.data.thinking() {
+        row.data.detail.clone()
     } else {
-        &row.data.sources.excerpt
+        row.data.sources.excerpt.clone().into()
     };
     if !text.is_empty() {
         body = body.child(
@@ -130,7 +130,7 @@ fn excerpt(mut body: Div, row: &Row, (index, window): (usize, &Window)) -> Div {
                 .w_full()
                 .overflow_y_scroll()
                 .child(
-                    TextView::markdown(("step-excerpt", index), text.clone())
+                    TextView::markdown(("step-excerpt", index), text)
                         .selectable(row.fold.open),
                 ),
         );

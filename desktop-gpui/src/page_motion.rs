@@ -6,6 +6,7 @@ const TRAVEL: f32 = 4.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkspacePage {
+    Bot(Option<i32>),
     Chat(Option<i32>),
     Native(EntityId),
     Web,
@@ -55,8 +56,8 @@ pub(crate) fn present(element: Div, opacity: f32) -> Div {
 pub(crate) fn drawer(open: bool, narrow: bool, w: &mut Window, cx: &mut App)
     -> gpui_kit::base::motion::PresenceSample {
     use gpui_kit::base::motion::{Presence, Transition};
-    let duration = if narrow && w.is_visible() { Duration::from_millis(200) } else { Duration::ZERO };
-    Presence::new("settings-drawer-motion", narrow && open)
+    let duration = if narrow && w.is_visible() && !cx.reduce_motion() { Duration::from_millis(200) } else { Duration::ZERO };
+    Presence::new("sidebar-drawer-motion", narrow && open)
         .transition(Transition::new(duration).ease(|t| Easing::EaseInOut.sample(t)))
         .sample(w, cx)
 }

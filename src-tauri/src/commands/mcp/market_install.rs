@@ -65,13 +65,13 @@ fn bind_spec(
     }
     let mut resolved = spec.clone();
     substitute(&mut resolved, &values, false)?;
-    let resolved = super::canonicalize_spec(&resolved, "爱原物连接器市场")?;
+    let resolved = super::canonicalize_spec(&resolved, "官方市场")?;
     let has_secret = option.parameters.iter().any(|field| field.secret);
     for field in option.parameters.iter().filter(|field| field.secret) {
         values.remove(&field.key);
     }
     substitute(&mut spec, &values, true)?;
-    let mut spec = super::canonicalize_spec(&spec, "爱原物连接器市场")?;
+    let mut spec = super::canonicalize_spec(&spec, "官方市场")?;
     if has_secret {
         let key = uuid::Uuid::new_v4().to_string();
         crate::keyring_store::set_connector_secret(

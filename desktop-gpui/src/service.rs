@@ -13,6 +13,7 @@ pub struct Service {
     pub origin: String,
     token: Arc<str>,
     owned_connections: Arc<Mutex<HashMap<i32, String>>>,
+    pub(super) confirmed_model: Arc<Mutex<Option<(String, String)>>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -37,6 +38,7 @@ pub struct Conversation {
     pub id: i32,
     pub folder_id: i32,
     pub title: Option<String>,
+    pub git_branch: Option<String>,
     #[serde(default)]
     pub kind: String,
     pub pinned_at: Option<String>,
@@ -53,6 +55,7 @@ pub struct Conversation {
 #[derive(Clone, Deserialize)]
 pub struct Agent {
     pub name: String,
+    pub description: Option<String>,
     pub agent_type: String,
     pub enabled: bool,
     pub available: bool,
@@ -68,21 +71,22 @@ pub struct Catalog {
 impl Service {
     pub(crate) fn browser_socket(
         &self,
+        endpoint: &'static str,
     ) -> Result<Option<tungstenite::WebSocket<std::net::TcpStream>>, String> {
         use tungstenite::client::IntoClientRequest;
         let url = url::Url::parse(&self.origin).map_err(|_| "本机服务地址无效")?;
         let port = url.port().ok_or("本机服务端口缺失")?;
         let timeout = Duration::from_secs(4);
-        let endpoint = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let stream =
-            std::net::TcpStream::connect_timeout(&endpoint, timeout).map_err(|e| e.to_string())?;
+            std::net::TcpStream::connect_timeout(&address, timeout).map_err(|e| e.to_string())?;
         stream
             .set_read_timeout(Some(timeout))
             .map_err(|e| e.to_string())?;
         stream
             .set_write_timeout(Some(timeout))
             .map_err(|e| e.to_string())?;
-        let mut request = format!("ws://127.0.0.1:{port}/api/browser_workspace_host")
+        let mut request = format!("ws://127.0.0.1:{port}/api/{endpoint}")
             .into_client_request()
             .map_err(|e| e.to_string())?;
         request.headers_mut().insert(
@@ -92,7 +96,13 @@ impl Service {
                 .map_err(|_| "本机浏览器凭据无效")?,
         );
         match tungstenite::client(request, stream) {
-            Ok((socket, _)) => Ok(Some(socket)),
+            Ok((socket, _)) => {
+                let stream = socket.get_ref();
+                stream.set_nodelay(true).map_err(|e| e.to_string())?;
+                let timeout = (endpoint == "browser_workspace_host").then(|| Duration::from_secs(90));
+                stream.set_read_timeout(timeout).map_err(|e| e.to_string())?;
+                Ok(Some(socket))
+            },
             Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)))
                 if matches!(response.status().as_u16(), 404 | 501) =>
             {
@@ -127,6 +137,7 @@ impl Service {
             origin: format!("http://127.0.0.1:{port}"),
             token: token.into(),
             owned_connections: Default::default(),
+            confirmed_model: Default::default(),
         })
     }
 
@@ -147,6 +158,14 @@ impl Service {
         let (status, bytes) = self.response_bytes(command, data)?;
         if !(200..300).contains(&status) {
             let error = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+            if matches!(command, "get_user_memory_settings" | "account_memory")
+                && error["i18n_key"] == "reconcile.restore_required"
+            {
+                return Err(crate::workspace_settings::MEMORY_RESTORE_REQUIRED.into());
+            }
+            if command == "acp_prompt" && status == 409 && error["code"] == "turn_in_progress" {
+                return Err("turn_in_progress".into());
+            }
             let message = error
                 .get("message")
                 .and_then(Value::as_str)
@@ -175,7 +194,10 @@ impl Service {
             .post(format!("{}/api/{}", self.origin, command))
             .header("Authorization", format!("Bearer {}", self.token));
         let request = match command {
+            "acp_prompt" | "acp_fork" => request.config()
+                .timeout_global(Some(Duration::from_secs(60))).build(),
             "send_artifact_to_channels" => request.config().timeout_global(Some(Duration::from_secs(300))).build(),
+            "mcp_connector_check" => request.config().timeout_global(Some(Duration::from_secs(80))).build(),
             "health" => request.config().timeout_global(Some(Duration::from_secs(4))).build(),
             "inspect_request_host" => request.config()
                 .timeout_global(Some(Duration::from_secs(10))).build(),
@@ -205,6 +227,7 @@ impl Service {
                 .config().timeout_global(Some(Duration::from_secs(150))).build(),
             "agent_version_center_install_agent" | "agent_version_center_install_tool" | "acp_uninstall_agent" => request
                 .config().timeout_global(Some(Duration::from_secs(900))).build(),
+            "browser_install_full_engine" => request.config().timeout_global(Some(Duration::from_secs(31 * 60))).build(),
             "bootstrap_initialize" | "skill_market_install" => request
                 .config()
                 .timeout_global(Some(Duration::from_secs(1800)))
@@ -256,10 +279,21 @@ impl Service {
     }
 
     pub fn history(&self, id: i32, page: (Option<usize>, bool)) -> Result<Value, String> {
-        self.call(
+        self.history_sized(id, page).map(|(value, _)| value)
+    }
+
+    pub(crate) fn history_sized(
+        &self,
+        id: i32,
+        page: (Option<usize>, bool),
+    ) -> Result<(Value, usize), String> {
+        let bytes = self.request_bytes(
             "get_folder_conversation",
             json!({"conversationId":id,"before":page.0,"forceRefresh":page.1}),
-        )
+        )?;
+        serde_json::from_slice(&bytes)
+            .map(|data| (data, bytes.len()))
+            .map_err(|_| "get_folder_conversation：后端返回了无法读取的数据".into())
     }
 
     pub fn find(&self, conversation: &Conversation) -> Result<Option<String>, String> {
@@ -278,7 +312,7 @@ impl Service {
             return Err("工作区已切换，请重新选择会话".into());
         }
         if let Some(binding) = self.find(conversation)? {
-            self.apply_selection(&binding, choice)?;
+            self.apply_selection((&binding, &conversation.agent_type), choice)?;
             return Ok(binding);
         }
         let mut config = choice.values.clone();
@@ -358,6 +392,7 @@ impl Service {
             id,
             folder_id: folder.id,
             title: None,
+            git_branch: None,
             kind: if independent { "chat" } else { "regular" }.into(),
             pinned_at: None,
             updated_at: String::new(),

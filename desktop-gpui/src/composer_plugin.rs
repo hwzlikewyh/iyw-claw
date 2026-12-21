@@ -104,7 +104,7 @@ impl Plugin {
         self.require_ready(&view)?;
         skills::prepare(self, api, (agent, workspace))
     }
-    fn require_ready(&self, view: &Value) -> Result<(), String> {
+    pub(crate) fn require_ready(&self, view: &Value) -> Result<(), String> {
         self.check_installation(view)?;
         if !matches!(view["state"].as_str(), Some("unchecked" | "legacy")) {
             return Err(format!(

@@ -15,6 +15,8 @@ impl Channels {
             .rounded(px(26.))
             .icon(IconName::Ellipsis)
             .accessibility_label(label(&["market", "moreActions"]))
+            .tooltip(label(&["market","moreActions"]))
+            .disabled(self.busy.contains(&id))
             .dropdown_menu(move |mut menu, _, _| {
                 for (action, caption, icon) in [
                     (

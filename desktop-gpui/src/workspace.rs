@@ -5,6 +5,7 @@ use gpui_kit::*;
 use std::collections::HashMap;
 
 pub struct Workspace {
+    pub(crate) bots: crate::bot_groups::Bots,
     pub(crate) panes: crate::conversation_panes::Panes,
     pub(crate) fork_available: bool,
     pub(crate) fork_pending: bool,
@@ -40,7 +41,7 @@ pub struct Workspace {
     pub tail: crate::live_reply::LiveReply,
     pub before: usize,
     pub reading_history: bool,
-    older_pending: bool,
+    pub(crate) older_pending: bool,
     latest_request: u64,
     pub status: String,
     pub(crate) failure: crate::chat_failure::ChatFailure,
@@ -57,9 +58,11 @@ pub struct Workspace {
     pub(crate) composer_activity: Entity<crate::composer_activity::Activity>,
     pub(crate) reply_artifacts: crate::reply_artifacts::Artifacts,
     pub visible: bool,
+    pub(crate) frame_interval: std::rc::Rc<std::cell::Cell<std::time::Duration>>,
     pub watch: Option<Task<()>>,
     pub(crate) notifications: crate::task_notifications::HiddenWatch,
     pub preview: Option<Preview>,
+    pub(crate) browser_downloads: crate::browser_downloads::Downloads,
     pub(crate) browser: Option<Entity<crate::browser_panel::Browser>>,
     pub(crate) hovered_tool: Option<crate::conversation_tools::Tool>,
     pub(crate) auxiliary: Option<Entity<crate::conversation_tools::ToolSurface>>,
@@ -105,7 +108,9 @@ impl Workspace {
             .unwrap_or_else(|| "正在加载工作区…".into());
         let activity_owner=cx.weak_entity();
         let composer_activity=cx.new(|_|crate::composer_activity::Activity::new(activity_owner));
+        let browser_downloads = crate::browser_downloads::Downloads::global(cx);
         let mut this = Self {
+            bots: Default::default(),
             composer_activity,
             reply_artifacts:Default::default(),
             panes: crate::conversation_panes::Panes::new(pane),
@@ -152,6 +157,7 @@ impl Workspace {
             can_send_draft: false,
             activity_label: String::new(),
             visible: window.is_visible(),
+            frame_interval: crate::control_motion::track_display(window, cx),
             history: Default::default(),
             tail: Default::default(),
             before: 0,
@@ -170,6 +176,7 @@ impl Workspace {
             watch: None,
             notifications: Default::default(),
             preview: None,
+            browser_downloads,
             browser: None,
             hovered_tool: None,
             auxiliary: None,
@@ -190,6 +197,8 @@ impl Workspace {
             move |s, draft, event: &gpui_kit::component::input::InputEvent, cx| {
                 if matches!(event, gpui_kit::component::input::InputEvent::Change) {
                     let content = draft.read(cx).content();
+                    s.bots.remember(s.tab_id(), content.text());
+                    s.update_bot_audience(&content,cx);
                     let side = crate::side_question::parse(crate::side_question::command_text(&content)).is_some();
                     if !side { s.prepare_session(cx); }
                     let enabled = crate::composer_plugin::has_input(&content);
@@ -220,14 +229,17 @@ impl Workspace {
         .detach();
         this.reload(cx);
         this.refresh_sharing_available(cx);
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |s, window, cx| {
+            s.frame_interval.set(crate::control_motion::stream_interval(window, cx));
             if window.is_window_active() {
                 crate::motion::sync_system_preference(cx);
             }
+            window.refresh();
         })
         .detach();
         cx.observe_window_visibility(window, |this, visibility, window, cx| {
             this.visible = visibility.is_visible();
+            this.sync_filter_timer(cx);
             if !this.visible {
                 this.close_title_popover(window,cx);
                 this.watch.take();
@@ -245,6 +257,7 @@ impl Workspace {
         this.load_home(cx);
         if !pane {
             if let Some(api)=this.api.clone(){crate::native_language::load(api,cx);}
+            this.bind_browser_agent(window, cx);
             this.bind_settings_lifetime(window, cx);
             this.init_update_check(cx);
             this.watch_latency(cx);
@@ -296,6 +309,7 @@ impl Workspace {
 
     pub(crate) fn retain_attachment_payloads(&mut self, cx: &App) {
         let current = self.draft.read(cx).content();
+        let bot_drafts: Vec<_> = self.bots.inputs.values().map(|input| input.read(cx).content()).collect();
         let ids: std::collections::HashSet<_> = self
             .drafts
             .values()
@@ -303,6 +317,7 @@ impl Workspace {
             .chain(self.delivery.drafts())
             .chain(self.tabs.failures.values().chain(std::iter::once(&self.failure))
                 .filter_map(|failure| failure.last_prompt.as_ref().map(|draft| &draft.content)))
+            .chain(bot_drafts.iter())
             .chain(std::iter::once(&current))
             .flat_map(|content| content.tokens())
             .filter_map(|span| crate::attachment::Attachment::read(span.token()))
@@ -327,6 +342,7 @@ impl Workspace {
         self.failure.retry.timer.take();
         self.failure.diagnostics.cancel();
         if let Some(id) = id.filter(|id| self.tabs.order.contains(&Some(*id))) {
+            self.remember_latest(cx);
             self.tabs.completions.insert(id, std::mem::take(&mut self.history.completions));
         }
         if self.tabs.order.contains(&id) && self.failure.last_prompt.is_some() {
@@ -348,6 +364,7 @@ impl Workspace {
         self.fork_pending = false;
         self.snapshot_after = None;
         self.session_usage = Default::default();
+        self.tasks.background = 0;
         self.delivery.reset();
         self.side.reset(cx);
         self.conversation_share.take();
@@ -359,8 +376,7 @@ impl Workspace {
         self.before = 0;
         self.reading_history = false;
         self.older_pending = false;
-        self.draft
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.set_draft_content("", window, cx);
         self.history.clear();
         self.tail.clear();
         self.retain_attachment_payloads(cx);
@@ -379,6 +395,7 @@ impl Workspace {
         if !self.register_tab(None, cx) {
             return;
         }
+        self.close_sidebar_drawer(window, cx);
         let agent = project.default_agent_type.as_ref()
             .filter(|key| self.agents.iter().any(|a| a.enabled && &a.agent_type == *key))
             .cloned().unwrap_or_else(|| self.selector_scope().0);
@@ -401,8 +418,7 @@ impl Workspace {
         self.clear_selection(window, cx);
         self.project = Some(folder);
         let draft = self.drafts.remove(&item.id).unwrap_or_else(|| "".into());
-        self.draft
-            .update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.set_draft_content(draft, window, cx);
         self.home.independent = item.kind == "chat";
         self.failure = self
             .tabs
@@ -412,8 +428,7 @@ impl Workspace {
         self.selected = Some(item.clone());
         self.history.completions = self.tabs.completions.remove(&item.id).unwrap_or_default();
         self.load_models(false, cx);
-        self.status = "正在打开会话…".into();
-        self.load_history(false, cx);
+        self.open_latest(&item, cx);
         let epoch = self.epoch;
         self.run(
             cx,

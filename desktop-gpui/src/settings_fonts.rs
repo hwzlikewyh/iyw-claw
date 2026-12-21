@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::appearance_page::{description, section, title};
 use super::*;
 use crate::display_preferences::{Display, FontChoice, FAMILIES, SIZES};
@@ -5,7 +6,6 @@ use gpui_kit::{
     assets::IconName,
     component::{
         button::Button,
-        menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
         Disableable,
     },
@@ -119,22 +119,21 @@ impl Settings {
             .max_w_full()
             .h_9()
             .accessibility_label(format!("{}字体", area.label()))
+            .rounded_full()
+            .dropdown_caret(true)
             .label(font.label().to_string())
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices(format!("{}字体", area.label()), move |menu| {
                 for (id, name) in FAMILIES.into_iter().chain([("custom", "自定义…")]) {
                     if mono && matches!(id, "system-ui" | "inter" | "geist") {
                         continue;
                     }
                     let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(name).checked(selected == id).on_click(
-                        move |_, w, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.change_display(|d| area.edit(d).id = id.into(), w, cx)
-                            });
-                        },
-                    ));
+                    menu.option(name, selected == id, move |w, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.change_display(|d| area.edit(d).id = id.into(), w, cx)
+                        });
+                    });
                 }
-                menu
             });
         let mut row = h_flex().gap_2().flex_wrap().child(trigger);
         if mono {
@@ -193,22 +192,21 @@ impl Settings {
         let owner = cx.weak_entity();
         Button::new(("font-size", area.index()))
             .outline()
+            .h_9()
+            .w(rems(6.))
+            .rounded_full()
+            .dropdown_caret(true)
             .label(format!("{current} px"))
             .accessibility_label(format!("{}字号", area.label()))
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices(format!("{}字号", area.label()), move |menu| {
                 for size in SIZES {
                     let owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(format!("{size} px"))
-                            .checked(size == current)
-                            .on_click(move |_, w, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    s.change_display(|d| area.edit(d).size = size, w, cx)
-                                });
-                            }),
-                    );
+                    menu.option(format!("{size} px"), size == current, move |w, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.change_display(|d| area.edit(d).size = size, w, cx)
+                        });
+                    });
                 }
-                menu
             })
     }
 }

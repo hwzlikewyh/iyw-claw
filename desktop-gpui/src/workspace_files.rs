@@ -10,6 +10,7 @@ impl Workspace {
             return;
         }
         let Some(api) = self.api.clone() else { return };
+        self.close_sidebar_drawer(window, cx);
         let epoch = self.epoch;
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -73,16 +74,8 @@ impl Workspace {
                 });
                 return;
             }
-            let result = cx
-                .background_executor()
-                .spawn(async move { Document::read(path) })
-                .await;
             let _ = view.update_in(cx, |this, window, cx| {
-                match result.and_then(|doc| doc.mount(window, cx)) {
-                    Ok(preview) => this.mount_preview(preview, cx),
-                    Err(message) => this.status = message,
-                }
-                cx.notify();
+                this.load_local_preview(path, window, cx);
             });
         }));
     }
@@ -109,31 +102,11 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let extension = relative
-            .extension()
-            .and_then(|v| v.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if matches!(extension.as_str(), "md" | "txt" | "html" | "htm")
-            || cfg!(windows) && extension == "pdf" {
-            self.page_request.take();
-            self.page_view.take();
-            self.file_task = Some(cx.spawn_in(w, async move |view, cx| {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { Document::read(selected) })
-                    .await;
-                let _ = view.update_in(cx, |this, w, cx| {
-                    match result.and_then(|doc| doc.mount(w, cx)) {
-                        Ok(p) => {
-                            this.mount_preview(p, cx);
-                        }
-                        Err(e) => this.status = e,
-                    };
-                    cx.notify();
-                });
-            }));
-        } else {
+        let extension = file_extension(relative);
+        let text = matches!(extension.as_str(), "md" | "markdown" | "txt" | "csv" | "tsv");
+        let native = text || matches!(extension.as_str(), "html" | "htm")
+            || cfg!(windows) && matches!(extension.as_str(), "gif" | "pdf");
+        if !native {
             let query = url::form_urlencoded::Serializer::new(String::new())
                 .append_pair("section", "file")
                 .append_pair("folder", &project.id.to_string())
@@ -141,7 +114,39 @@ impl Workspace {
                 .finish();
             let name = relative.file_name().unwrap_or_default().to_string_lossy();
             self.open_page(&name, &format!("/workspace/panel?{query}"), w, cx);
+            return;
         }
+        self.page_request.take();
+        self.page_view.take();
+        self.file_task.take();
+        #[cfg(windows)]
+        if extension == "gif" {
+            let view = Preview::workspace_gif((root.to_owned(), selected), w, cx);
+            return self.mount_preview(view, cx);
+        }
+        if let Some(api) = self.api.clone().filter(|_| text) {
+            let view = Preview::project_text((api, root.to_owned(), relative.to_owned()), w, cx);
+            return self.mount_preview(view, cx);
+        }
+        self.load_local_preview(selected, w, cx);
+    }
+
+    fn load_local_preview(&mut self, path: std::path::PathBuf, w: &Window, cx: &mut Context<Self>) {
+        self.file_task = Some(cx.spawn_in(w, async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { Document::read(path) })
+                .await;
+            let _ = view.update_in(cx, |this, w, cx| {
+                match result.and_then(|doc| doc.mount(w, cx)) {
+                    Ok(p) => this.mount_preview(p, cx),
+                    Err(e) => {
+                        this.status = e;
+                        cx.notify();
+                    }
+                }
+            });
+        }));
     }
 
     fn mount_preview(&mut self, preview: Preview, cx: &mut Context<Self>) {
@@ -149,5 +154,14 @@ impl Workspace {
             preview.visible(false, cx);
         }
         self.preview = Some(preview);
+        cx.notify();
     }
+}
+
+fn file_extension(relative: &std::path::Path) -> String {
+    relative
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }

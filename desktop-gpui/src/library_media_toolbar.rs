@@ -3,7 +3,7 @@ use gpui_kit::{
     assets::IconName,
     component::{
         button::{Button as Trigger, ButtonVariants},
-        Icon, Sizable,
+        Sizable,
     },
 };
 #[path = "library_media_speed.rs"]
@@ -30,7 +30,7 @@ impl Document {
             .border_b_1()
             .border_color(c.border)
             .child(
-                control("media-zoom-out", "缩小", IconName::Minus, cx)
+                crate::preview_zoom::action(("media-zoom-out", "缩小", IconName::Minus), cx)
                     .disabled(self.zoom <= MIN_ZOOM)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.zoom_to(s.zoom - ZOOM_STEP, cx);
@@ -44,14 +44,14 @@ impl Document {
                     .child(text(format!("{:.0}%", self.zoom * 100.))),
             )
             .child(
-                control("media-zoom-in", "放大", IconName::Plus, cx)
+                crate::preview_zoom::action(("media-zoom-in", "放大", IconName::Plus), cx)
                     .disabled(self.zoom >= MAX_ZOOM)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.zoom_to(s.zoom + ZOOM_STEP, cx);
                     })),
             )
             .child(
-                control("media-zoom-reset", "重置缩放", IconName::RotateCcw, cx).on_click(
+                crate::preview_zoom::action(("media-zoom-reset", "重置缩放", IconName::RotateCcw), cx).on_click(
                     cx.listener(|s, _, _, cx| {
                         s.zoom_to(1., cx);
                     }),
@@ -72,18 +72,4 @@ impl Document {
         }
         false
     }
-}
-fn control(id: &'static str, label: &'static str, icon: IconName, cx: &App) -> Button {
-    let c = Colors::get(cx);
-    Button::new(id)
-        .accessibility_label(label)
-        .size(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .text_color(c.muted_fg)
-        .hover(move |s| s.bg(c.muted))
-        .styles(|s| s.disabled(|v| v.opacity(0.4)))
-        .child(Icon::from(icon).size(px(16.)))
 }

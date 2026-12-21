@@ -86,7 +86,7 @@ impl Menu {
         let desired = w.rem_size()
             * match section {
                 Section::Skill => 20.,
-                Section::Plugin | Section::Connector | Section::Task => 18.,
+                Section::Plugin | Section::Connector | Section::Task | Section::Create => 18.,
                 Section::Quick => 10.,
                 _ => 12.,
             };

@@ -16,8 +16,8 @@ impl Channels {
                 .child(label(&["market", "noConnected"]));
         }
         v_flex()
-            .border_y_1()
-            .border_color(c.border)
+            .gap_3()
+            .min_w_0()
             .children(rows.into_iter().map(|row| self.connected_row(row, w, cx)))
     }
     fn connected_row(&self, row: &Value, w: &Window, cx: &Context<Self>) -> Div {
@@ -35,6 +35,15 @@ impl Channels {
             .iter()
             .find(|value| value["channelId"] == id)
             .unwrap_or(&Value::Null);
+        let enabled=row["enabled"]==true;
+        let connected = enabled && status == "connected";
+        let mut name=text_value(row,"name");
+        if connected && kind!="wecom" && name==label(&["market","draftNames",kind]) {
+            name=format!("{} #{id}",type_label(kind));
+        }
+        let status_label=if enabled {label(&["market","status",status])}
+            else {crate::native_language::label("ChatChannelSettings",&["market","disabled"])
+                .unwrap_or(if crate::native_language::english() {"Disabled"}else{"已停用"}).to_owned()};
         let mut badges = h_flex()
             .flex_wrap()
             .gap_2()
@@ -45,10 +54,12 @@ impl Channels {
                     .text_sm()
                     .line_height(rems(1.25))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(text_value(row, "name")),
+                    .child(name),
             )
             .child(badge(&type_label(kind), cx))
-            .child(status_dot(status, w, cx));
+            .child(h_flex().gap_1p5().text_xs().text_color(c.muted_fg)
+                .child(status_dot(if enabled {status} else {"disconnected"},w,cx))
+                .child(status_label));
         if kind == "wecom_agent" {
             badges = badges.child(badge(
                 &label(&[
@@ -77,7 +88,6 @@ impl Channels {
             .text_xs()
             .line_height(rems(1.))
             .text_color(c.muted_fg)
-            .child(label(&["market", "status", status]))
             .when(row["daily_report_enabled"] == true, |v| {
                 v.child(format!(
                     "{}: {}",
@@ -88,28 +98,20 @@ impl Channels {
             .when(!error.is_empty(), |v| {
                 v.child(
                     div()
-                        .truncate()
+                        .max_w_full()
                         .text_color(c.danger())
                         .child(error.to_owned()),
                 )
             });
-        let info = v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(badges)
-            .child(meta)
-            .when(kind == "wecom_ai_bot", |v| {
-                v.child(self.group_reply(row, cx))
-            });
-        let connected = status == "connected";
+        let info = v_flex().min_w_0().child(badges).child(meta);
         let busy = self.busy.contains(&id);
         let channel = row.clone();
         let connection = row.clone();
         let diagnose = row.clone();
         let controls = h_flex()
             .flex_shrink_0()
-            .justify_end()
-            .gap_1p5()
+            .flex_wrap()
+            .gap_2()
             .child(
                 Switch::new(SharedString::from(format!("channel-enabled-{id}")))
                     .checked(row["enabled"] == true)
@@ -135,6 +137,7 @@ impl Channels {
                         IconName::Play
                     })
                     .accessibility_label(label(&[if connected { "disconnect" } else { "connect" }]))
+                    .tooltip(label(&[if connected { "disconnect" } else { "connect" }]))
                     .disabled(busy || row["enabled"] != true)
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.run(
@@ -155,9 +158,10 @@ impl Channels {
             .child(
                 Button::new(SharedString::from(format!("channel-quick-check-{id}")))
                     .outline()
-                    .size_8()
-                    .rounded(px(26.))
+                    .h_8().px_3()
+                    .rounded_full()
                     .icon(IconName::Activity)
+                    .label(label(&["quickCheck"]))
                     .accessibility_label(label(&["quickCheck"]))
                     .disabled(busy || row["enabled"] != true)
                     .on_click(cx.listener(move |s, _, w, cx| {
@@ -170,23 +174,18 @@ impl Channels {
                     })),
             )
             .child(self.more_menu(row, connected, cx));
-        let width = f32::from(w.viewport_size().width)
-            - if w.viewport_size().width >= px(768.) {
-                248.
-            } else {
-                40.
-            };
-        div()
-            .flex()
-            .gap_3()
-            .py_3()
-            .border_b_1()
-            .border_color(c.border)
-            .when(width < 640., |v| v.flex_col())
-            .when(width >= 640., |v| v.items_center())
-            .child(info)
+        let sidebar = if w.viewport_size().width >= px(768.) {248.}else{40.};
+        let wide = w.viewport_size().width - px(sidebar) >= w.rem_size() * 42.;
+        let main=h_flex().w_full().min_w_0().gap_4()
+            .when(!wide,|v|v.flex_col().items_stretch())
+            .child(info.when(wide,|v|v.flex_1())).child(controls);
+        let footer=h_flex().w_full().flex_wrap().justify_between().gap_3().border_t_1()
+            .border_color(c.border).pt_3()
             .children(self.notifications.get(&id).cloned())
-            .child(controls)
+            .when(kind=="wecom_ai_bot",|v|v.child(self.group_reply(row,cx)));
+        v_flex().min_w_0().gap_4().rounded_xl().border_1().border_color(c.border).bg(c.panel)
+            .p_4().child(main)
+            .when(self.notifications.contains_key(&id)||kind=="wecom_ai_bot",|v|v.child(footer))
     }
     fn group_reply(&self, row: &Value, cx: &Context<Self>) -> Div {
         let id = row["id"].as_i64().unwrap_or_default();

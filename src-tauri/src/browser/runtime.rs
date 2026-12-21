@@ -31,6 +31,7 @@ pub(super) struct BrowserRuntime {
 #[derive(Debug, Clone)]
 pub(super) struct VerifiedDependencies {
     pub sidecar: PathBuf,
+    pub sidecar_version: String,
     pub engine: BrowserEngine,
 }
 
@@ -249,7 +250,7 @@ impl VerifiedDependencies {
             reason: None,
             platform: std::env::consts::OS.to_string(),
             architecture: std::env::consts::ARCH.to_string(),
-            sidecar_version: AGENT_BROWSER_VERSION.to_string(),
+            sidecar_version: self.sidecar_version.clone(),
             sidecar_verified: true,
             engine: Some(self.engine.summary()),
         }

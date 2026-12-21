@@ -6,6 +6,7 @@ import { AutomationsPage } from "@/components/automations/automations-page"
 import { LibraryPage } from "@/components/library/library-page"
 import { ResourcePage } from "@/components/resources/resource-page"
 import { SkillMarketPage } from "@/components/skills/skill-market-page"
+import { NativeArtworkPreview } from "@/components/files/native-artwork-preview"
 import { NativeWorkspacePreview } from "@/components/files/native-workspace-preview"
 import { NativeConversationTools } from "@/components/layout/native-conversation-tools"
 
@@ -20,6 +21,8 @@ function WorkbenchPanel() {
   const params = useSearchParams()
   const section = params.get("section")
   switch (section) {
+    case "artwork":
+      return <NativeArtworkPreview />
     case "conversation-share":
       return <NativeConversationShare conversationId={Number(params.get("conversation"))}
         agent={params.get("agent") ?? ""} view={params.get("view") ?? ""} />

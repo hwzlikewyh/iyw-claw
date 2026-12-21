@@ -4,6 +4,8 @@ pub(super) struct History {
     api: Service,
     owner: WeakEntity<Memory>,
     id: String,
+    content: String,
+    scroll: ScrollHandle,
     history: Vec<Value>,
     receipts: Vec<Value>,
     loading: bool,
@@ -12,9 +14,7 @@ pub(super) struct History {
 }
 impl History {
     pub(super) fn open(
-        api: Service,
-        owner: WeakEntity<Memory>,
-        id: String,
+        (api,owner,entry): (Service,WeakEntity<Memory>,Value),
         w: &mut Window,
         cx: &mut App,
     ) {
@@ -22,7 +22,9 @@ impl History {
             let mut s = Self {
                 api,
                 owner,
-                id,
+                id: entry["id"].as_str().unwrap_or_default().to_owned(),
+                content: entry["content"].as_str().unwrap_or_default().to_owned(),
+                scroll: Default::default(),
                 history: vec![],
                 receipts: vec![],
                 loading: false,
@@ -77,6 +79,7 @@ impl History {
         if self.busy {
             return;
         }
+        let retired=request["verdict"]=="outdated";
         self.busy = true;
         self.error = None;
         let api = self.api.clone();
@@ -90,7 +93,15 @@ impl History {
             let _ = view.update(cx, |s, cx| {
                 s.busy = false;
                 match result {
-                    Ok(_) => s.load(cx),
+                    Ok(_) => {
+                        let _=s.owner.update(cx,|memory,cx|{
+                            if let Some(panel)=memory.panels.get(&panels::Kind::Effectiveness){
+                                panel.update(cx,|p,cx|p.load(cx));
+                            }
+                            if retired {memory.changed(cx);}
+                        });
+                        s.load(cx);
+                    }
                     Err(error) => s.error = Some(error),
                 }
                 cx.notify();
@@ -251,6 +262,8 @@ impl History {
                 .rounded(px(26.))
                 .icon(icon)
                 .accessibility_label(label(&["authority", verdict]))
+                .tooltip(label(&["authority", verdict]))
+                    .toggled(active)
                 .when(active, |b| b.secondary())
                 .when(!active, |b| b.ghost())
                 .disabled(self.busy || id.is_null())
@@ -264,55 +277,7 @@ impl History {
             .child(actions)
     }
 }
-impl Render for History {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut body = v_flex().gap_4().child(
-            form::status(&self.id, false, cx)
-                .text_xs()
-                .font_family(cx.theme().mono_font_family.clone()),
-        );
-        if self.loading {
-            body = body.child(form::status(&label(&["authority", "loading"]), false, cx));
-        } else if let Some(error) = &self.error {
-            body = body.child(form::status(error, true, cx));
-        } else {
-            if self.history.is_empty() {
-                body = body.child(form::status(&label(&["authority", "noHistory"]), false, cx));
-            }
-            body = body
-                .children(
-                    self.history
-                        .iter()
-                        .enumerate()
-                        .map(|(index, entry)| self.revision((index, entry), cx)),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(label(&["authority", "receipts"])),
-                );
-            if self.receipts.is_empty() {
-                body = body
-                    .child(form::status(&label(&["authority", "noReceipts"]), false, cx).text_xs());
-            } else {
-                body = body.child(
-                    v_flex().gap_2().children(
-                        self.receipts
-                            .iter()
-                            .enumerate()
-                            .map(|(index, receipt)| self.receipt((index, receipt), cx)),
-                    ),
-                );
-            }
-        }
-        div()
-            .id("memory-history-scroll")
-            .max_h((w.viewport_size().height * 0.85 - px(100.)).max(px(160.)))
-            .overflow_y_scroll()
-            .child(body)
-    }
-}
+#[path="settings_memory_evidence.rs"] mod evidence;
 fn value(data: &Value, key: &str) -> String {
     match &data[key] {
         Value::String(value) => value.clone(),

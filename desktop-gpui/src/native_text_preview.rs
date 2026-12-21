@@ -1,6 +1,5 @@
 use crate::{appearance::Colors, service::Service};
 use gpui_kit::{
-    base::Button,
     component::{
         input::{Textarea, TextareaState},
         text::{TextView, TextViewState},
@@ -89,20 +88,16 @@ impl TextPreview {
 
     fn content(&self, cx: &Context<Self>) -> AnyElement {
         match &self.body {
-            Body::Loading => div()
-                .p_4()
-                .text_sm()
-                .child("正在加载预览…")
-                .into_any_element(),
+            Body::Loading => loading("正在加载预览", cx).into_any_element(),
             Body::Error(error) => v_flex()
                 .p_4()
                 .gap_2()
                 .text_sm()
                 .child(error.clone())
                 .child(
-                    Button::new("retry-file-preview")
+                    crate::dialog_controls::Metrics::new(1., cx)
+                        .button("retry-file-preview", "重新加载", false)
                         .accessibility_label("重新加载预览")
-                        .child("重新加载")
                         .on_click(cx.listener(|s, _, w, cx| s.load(w, cx))),
                 )
                 .into_any_element(),
@@ -195,4 +190,24 @@ impl Render for TextPreview {
         }
         view
     }
+}
+
+pub(crate) fn loading(message: &'static str, cx: &App) -> Div {
+    let colors = Colors::get(cx);
+    let spinner = crate::running_badge::spinner(
+        px(16.), colors.primary, crate::running_badge::SESSION_PERIOD,
+    );
+    v_flex().size_full().items_center().justify_center().child(
+        gpui_kit::component::h_flex()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .id("preview-loading")
+            .role(Role::Status)
+            .aria_label(message)
+            .text_sm()
+            .text_color(colors.muted_fg)
+            .child(spinner)
+            .child(format!("{message}…")),
+    )
 }

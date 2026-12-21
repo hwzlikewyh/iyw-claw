@@ -6,9 +6,12 @@ use gpui_kit::{
 };
 use gpui_kit::component::button::Button;
 pub(super) fn select(id:impl Into<ElementId>,label:impl Into<SharedString>,cx:&App)->Button {
-    Button::new(id).outline().h_9().px_3().rounded(px(26.)).text_sm().line_height(rems(1.25))
-        .child(h_flex().w_full().justify_between().gap_2().child(label.into())
-            .child(Icon::from(IconName::ChevronDown).size_4().text_color(Colors::get(cx).muted_fg)))
+    let label = label.into();
+    Button::new(id).outline().h_9().px_3().rounded_full().text_sm().line_height(rems(1.25))
+        .accessibility_label(label.clone()).max_w_full()
+        .child(h_flex().w_full().min_w_0().justify_between().gap_2()
+            .child(div().min_w_0().truncate().child(label))
+            .child(Icon::from(IconName::ChevronDown).size_4().flex_shrink_0().text_color(Colors::get(cx).muted_fg)))
 }
 
 pub(super) fn page(

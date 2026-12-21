@@ -131,7 +131,7 @@ impl Login {
             ))
             .when(!self.error.is_empty(), |s| s.child(self.inline_error()))
             .child(
-                Metrics(1.)
+                Metrics::new(1., cx)
                     .button("refresh-qr", "刷新二维码", false)
                     .bg(self.colors.field())
                     .text_color(self.colors.foreground)
@@ -158,7 +158,7 @@ impl Login {
 impl Render for Login {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.colors = crate::appearance::Colors::get(cx);
-        let m = Metrics(self.scale.get());
+        let m = Metrics::new(self.scale.get(), cx);
         if self.mode == Mode::Logout {
             return self.logout_panel(cx);
         }

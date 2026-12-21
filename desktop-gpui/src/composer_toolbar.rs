@@ -12,7 +12,9 @@ impl Workspace {
             .items_center()
             .gap_1()
             .child(self.quick_message_menu(w,cx))
-            .child(if compact {
+            .child(if let Some((topic,bot))=self.chat_recipient(){
+                self.bot_selectors((topic,bot,compact),cx)
+            } else if compact {
                 self.compact_selectors(cx).into_any_element()
             } else {
                 self.session_selectors(w, cx).into_any_element()

@@ -19,6 +19,7 @@ mod fullscreen;
 #[path = "library_media_toolbar.rs"]
 mod media_toolbar;
 use content::LocalCopy;
+use crate::workspace_pages::artwork;
 
 pub(super) fn file_url(file: &Value) -> Option<url::Url> {
     ["fileUrl", "tosUrl"]
@@ -28,6 +29,7 @@ pub(super) fn file_url(file: &Value) -> Option<url::Url> {
 }
 enum Body {
     Loading,
+    Artwork(Entity<artwork::Artwork>),
     Image(PathBuf, Entity<RetainAllImageCache>),
     #[cfg(target_os = "windows")]
     Pdf(Entity<crate::native_pdf::Pdf>),
@@ -36,6 +38,7 @@ enum Body {
     Error(String),
 }
 struct Document {
+    api: Service,
     file: Value,
     body: Body,
     copy: Option<LocalCopy>,
@@ -62,6 +65,7 @@ pub(super) fn open(library: &Library, file: Value, w: &mut Window, cx: &mut Cont
         cx.on_release(|s: &mut Document, cx| s.release_browser(cx))
             .detach();
         Document {
+            api: library.api.clone(),
             file,
             body: Body::Loading,
             copy: None,
@@ -144,6 +148,14 @@ impl Document {
             return;
         };
         let ext = content::extension(&self.file);
+        let title=field(&self.file,"fileName");
+        if let Some(kind)=artwork::format(&format!("preview.{ext}"))
+            .or_else(||artwork::format(title)).or_else(||artwork::format(url.path())) {
+            let source=json!({"kind":kind,"title":title,"src":url.as_str()});
+            self.body=Body::Artwork(artwork::Artwork::open((&self.api,source),w,cx));
+            cx.notify();
+            return;
+        }
         if matches!(ext.as_str(), "glb" | "gltf") {
             self.body =
                 Body::Error("当前原生预览尚不支持此 3D 模型，请从文件菜单下载后打开。".into());

@@ -30,20 +30,7 @@ impl Render for Document {
             )
             .child(footer)
             .child(
-                Button::new("library-preview-x")
-                    .accessibility_label("关闭预览")
-                    .absolute()
-                    .top_4()
-                    .right_4()
-                    .size(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .child(crate::sidebar_controls::icon(
-                        include_bytes!("../assets/dialog/X.svg"),
-                        16.,
-                    ))
+                close_control("library-preview-x", "关闭预览", cx)
                     .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
             )
             .into_any_element()
@@ -53,6 +40,8 @@ impl Render for Document {
 impl Document {
     fn heading(&self, cx: &App) -> Div {
         let c = Colors::get(cx);
+        let name = field(&self.file, "fileName").to_owned();
+        let hint = name.clone();
         v_flex()
             .px_4()
             .py_3()
@@ -69,11 +58,13 @@ impl Document {
             )
             .child(
                 div()
+                    .id("library-preview-name")
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
                     .text_sm()
                     .text_color(c.muted_fg)
                     .truncate()
                     .pr_10()
-                    .child(text(field(&self.file, "fileName").to_owned())),
+                    .child(text(name)),
             )
     }
     pub(super) fn body(&self, cx: &Context<Self>) -> AnyElement {
@@ -102,13 +93,14 @@ impl Document {
                 .into_any_element(),
             #[cfg(target_os = "windows")]
             Body::Pdf(pdf) => pdf.clone().into_any_element(),
+            Body::Artwork(view) => view.clone().into_any_element(),
             Body::Text(preview) => preview.element(),
             Body::Browser(web) => self.browser_body(web, cx).into_any_element(),
         }
     }
     fn footer(&self, w: &Window, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
-        crate::dialog_controls::Metrics(1.)
+        crate::dialog_controls::Metrics::new(1., cx)
             .footer(w)
             .flex_shrink_0()
             .px_4()

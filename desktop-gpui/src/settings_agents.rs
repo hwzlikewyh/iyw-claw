@@ -3,7 +3,6 @@ use gpui_kit::{
     assets::IconName,
     component::{
         button::{Button, ButtonVariants},
-        menu::{DropdownMenu, PopupMenuItem},
         switch::Switch,
         Disableable,
     },
@@ -164,6 +163,8 @@ impl Agents {
             return;
         }
         self.selected = agent.to_owned();
+        self.error = None;
+        self.message.clear();
         self.version.clear();
         self.checks = Value::Null;
         self.load_versions(false, cx);

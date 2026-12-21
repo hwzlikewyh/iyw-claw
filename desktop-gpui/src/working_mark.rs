@@ -81,7 +81,7 @@ impl Render for WorkingMark {
                     clock.set(time);
                     return;
                 }
-                let moving = !cx.reduce_motion();
+                let moving = crate::control_motion::decorative_motion(window, cx);
                 let now = Instant::now();
                 if let Some(last) = time.last.filter(|_| moving) {
                     time.elapsed += now.duration_since(last).as_secs_f32();

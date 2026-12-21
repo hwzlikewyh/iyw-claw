@@ -59,7 +59,7 @@ fn generation(tool: &Value) -> bool {
         || label.ends_with("generate-iyw-image")
 }
 
-fn output(tool: &Value) -> &Value {
+pub(crate) fn output(tool: &Value) -> &Value {
     let output = &tool["output"];
     match output["kind"].as_str() {
         Some("json") => &output["value"],

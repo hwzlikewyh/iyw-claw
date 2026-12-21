@@ -43,6 +43,18 @@ impl Stage {
 }
 
 impl Usage {
+    pub(crate) fn session(page: &Value) -> Option<Self> {
+        let mut usage = Self::deserialize(&page["session_stats"]["total_usage"]).ok()?;
+        let ledger = &page["backend_consumption"]["session"];
+        usage.confirmed_points = Confirmed::deserialize(ledger).ok();
+        if !ledger.is_object()
+            && matches!(page["summary"]["agent_type"].as_str(), Some("codex" | "claude_code"))
+        {
+            usage.estimated_points = None;
+        }
+        Some(usage)
+    }
+
     pub fn read(raw: &Value, page: &Value) -> Option<Self> {
         let key = raw["fork_message_id"].as_str().or(raw["id"].as_str())?;
         let confirmed = &page["backend_consumption"]["turns"][key];

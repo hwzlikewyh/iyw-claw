@@ -154,6 +154,6 @@ impl ArtifactPreview {
         } else {
             body = body.child(self.status(cx));
         }
-        body.child(Metrics(1.).close().top(px(8.)).right(px(8.)))
+        body.child(Metrics::new(1., cx).close().top(px(8.)).right(px(8.)))
     }
 }

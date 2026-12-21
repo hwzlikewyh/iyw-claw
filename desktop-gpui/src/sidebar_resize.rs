@@ -25,7 +25,7 @@ fn file() -> Option<PathBuf> {
 }
 
 impl Home {
-    pub fn restore_sidebar(w: &Window) -> Self {
+    pub fn restore_sidebar(_w: &Window) -> Self {
         let saved: Option<PanelState> = file()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok());
@@ -41,8 +41,7 @@ impl Home {
         Self {
             independent: true,
             sidebar_width: width.clamp(MIN_WIDTH, MAX_WIDTH),
-            collapsed: f32::from(w.viewport_size().width) < 768.
-                || saved.is_some_and(|s| !s.is_open),
+            collapsed: saved.is_some_and(|s| !s.is_open),
             ..Default::default()
         }
     }

@@ -210,7 +210,7 @@ fn valid_npm_package_name(name: &str) -> bool {
     !name.contains('/') && valid_segment(name)
 }
 
-/// Whether `package` is resolvable from `start` under Node's algorithm: every
+/// Resolve a package file from `start` under Node's algorithm: every
 /// `node_modules` on the walk up from the declaring package to `prefix`.
 ///
 /// Checking only "nested inside the declaring package" and "hoisted to the
@@ -222,22 +222,13 @@ fn valid_npm_package_name(name: &str) -> bool {
 /// — a sibling of the declaring package, neither nested under it nor at the
 /// prefix root. Node finds it there; a two-location check does not, and the
 /// audit then rejects a perfectly good install on every machine.
-fn npm_dependency_resolves(prefix: &Path, start: &Path, package: &str) -> bool {
-    let mut current = Some(start);
-    while let Some(dir) = current {
-        if npm_package_dir(dir, package).join("package.json").is_file() {
-            return true;
-        }
-        if dir == prefix {
-            break;
-        }
-        current = dir.parent();
-    }
-    // `start` is normally under `prefix`; check the prefix regardless so an
-    // unexpected layout cannot turn into a false negative.
-    npm_package_dir(prefix, package)
-        .join("package.json")
-        .is_file()
+fn npm_dependency_file(prefix: &Path, start: &Path, relative: &str) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .take_while(|dir| *dir != prefix)
+        .chain(std::iter::once(prefix))
+        .map(|dir| npm_package_dir(dir, relative))
+        .find(|path| path.is_file())
 }
 
 /// Every `package.json` under `<prefix>/node_modules` that declares
@@ -302,7 +293,8 @@ pub fn verify_host_platform_optional_deps(prefix: &Path) -> Result<(), AcpError>
             // npm may satisfy it nested under the declaring package, hoisted to
             // the install prefix, or at any intermediate `node_modules` in
             // between; Node's resolution accepts all of them.
-            if npm_dependency_resolves(prefix, package_dir.as_path(), &dependency) {
+            let manifest = format!("{dependency}/package.json");
+            if npm_dependency_file(prefix, &package_dir, &manifest).is_some() {
                 continue;
             }
             return Err(AcpError::DownloadFailed(format!(
@@ -323,7 +315,7 @@ pub fn resolve_private_npm_command(
     command: &str,
 ) -> Option<PathBuf> {
     let prefix = private_npm_prefix(paths, agent_type, version).ok()?;
-    resolve_npm_command_from_prefix(&prefix, command)
+    resolve_npm_command_from_prefix(&prefix, agent_type, command)
 }
 
 /// Resolve an npm package's real Node entrypoint instead of its Windows `.cmd`
@@ -434,7 +426,14 @@ pub fn private_npm_staging_prefix(paths: &AgentStoragePaths, agent_type: AgentTy
     ))
 }
 
-fn resolve_npm_command_from_prefix(prefix: &Path, command: &str) -> Option<PathBuf> {
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod claude_windows;
+
+fn resolve_npm_command_from_prefix(
+    prefix: &Path,
+    _agent_type: AgentType,
+    command: &str,
+) -> Option<PathBuf> {
     let bin_dir = npm_prefix_bin_dir(prefix);
     let local_bin = prefix.join("node_modules").join(".bin");
 
@@ -450,9 +449,14 @@ fn resolve_npm_command_from_prefix(prefix: &Path, command: &str) -> Option<PathB
     #[cfg(not(windows))]
     let candidates = [bin_dir.join(command), local_bin.join(command)];
 
-    candidates
+    let entry = candidates
         .into_iter()
-        .find(|candidate| is_command_candidate(candidate))
+        .find(|candidate| is_command_candidate(candidate))?;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if _agent_type == AgentType::ClaudeCode && !claude_windows::native_cli_present(prefix) {
+        return None;
+    }
+    Some(entry)
 }
 
 pub fn activate_private_npm_runtime(
@@ -540,7 +544,7 @@ pub fn begin_private_npm_runtime_activation(
     required_commands: &[&str],
 ) -> Result<PrivateNpmActivation, AcpError> {
     for command in required_commands {
-        if resolve_npm_command_from_prefix(staging_prefix, command).is_none() {
+        if resolve_npm_command_from_prefix(staging_prefix, agent_type, command).is_none() {
             let _ = std::fs::remove_dir_all(staging_prefix);
             return Err(AcpError::DownloadFailed(format!(
                 "private npm install did not produce command '{command}'"

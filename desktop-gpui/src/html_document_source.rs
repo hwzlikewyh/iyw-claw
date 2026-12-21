@@ -15,16 +15,14 @@ mod cache;
 const ORIGIN: &str = "iywhtml://localhost/";
 
 pub(super) struct Source {
-    root: Option<PathBuf>,
+    pub(super) root: Option<PathBuf>,
     files: BTreeMap<String, Vec<u8>>,
     pub entries: Vec<String>,
+    reader_size: Option<u64>,
 }
 
 impl Source {
-    pub fn load(
-        (path, root): (&Path, Option<&Path>),
-        cancel: Arc<AtomicBool>,
-    ) -> Result<Arc<Self>, String> {
+    pub fn load((path, root): (&Path, Option<&Path>), cancel: Arc<AtomicBool>) -> Result<Arc<Self>, String> {
         if path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
@@ -50,6 +48,7 @@ impl Source {
             root: Some(root),
             files: BTreeMap::new(),
             entries: vec![entry],
+            reader_size: Some(metadata.len()),
         }))
     }
 
@@ -63,8 +62,7 @@ impl Source {
         struct Bundle {
             files: Vec<Entry>,
         }
-        let request =
-            serde_json::to_vec(&serde_json::json!({"path":path})).map_err(|e| e.to_string())?;
+        let request = serde_json::to_vec(&serde_json::json!({"path":path})).map_err(|e| e.to_string())?;
         let (status, bytes) = crate::preview_worker::run(
             (include_str!("html_bundle.ps1"), 96 * 1024 * 1024),
             &request,
@@ -72,10 +70,7 @@ impl Source {
         )?;
         if !status.success() {
             let error: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-            return Err(error["error"]
-                .as_str()
-                .unwrap_or("无法读取 HTML 压缩包")
-                .into());
+            return Err(error["error"].as_str().unwrap_or("无法读取 HTML 压缩包").into());
         }
         let bundle: Bundle = serde_json::from_slice(&bytes).map_err(|_| "压缩包预览结果无效")?;
         let mut files = BTreeMap::new();
@@ -102,10 +97,15 @@ impl Source {
                 name.len(),
             )
         });
+        let reader_size = match entries.as_slice() {
+            [entry] => files.get(entry).map(|bytes| bytes.len() as u64),
+            _ => None,
+        };
         Ok(Self {
             root: None,
             files,
             entries,
+            reader_size,
         })
     }
 
@@ -115,6 +115,28 @@ impl Source {
             .expect("preview path")
             .extend(entry.split('/'));
         url.to_string()
+    }
+
+    pub(super) fn reader_available(&self, limit: u64) -> bool {
+        self.reader_size.is_some_and(|size| size <= limit)
+    }
+
+    pub(super) fn reader_bytes(&self, limit: u64) -> Result<Option<std::borrow::Cow<'_, [u8]>>, String> {
+        if !self.reader_available(limit) {
+            return Ok(None);
+        }
+        let [entry] = self.entries.as_slice() else { return Ok(None) };
+        let Some(root) = &self.root else {
+            return Ok(self.files.get(entry).map(|bytes| std::borrow::Cow::Borrowed(bytes.as_slice())));
+        };
+        let target = root.join(entry).canonicalize().map_err(|e| e.to_string())?;
+        if !target.starts_with(root) {
+            return Err("资源超出 HTML 所在文件夹".into());
+        }
+        if target.metadata().map_err(|e| e.to_string())?.len() > limit {
+            return Ok(None);
+        }
+        read(&target, limit).map(|bytes| Some(std::borrow::Cow::Owned(bytes)))
     }
 
     pub fn resource(&self, uri: &str) -> Result<(Vec<u8>, &'static str), String> {
@@ -148,7 +170,7 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     if !info.is_file() || info.len() > limit {
         return Err("文件超过预览大小限制".into());
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(info.len() as usize);
     file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;

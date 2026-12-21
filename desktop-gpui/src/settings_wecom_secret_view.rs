@@ -50,6 +50,7 @@ impl Wizard {
                             .rounded(px(26.))
                             .icon(IconName::RefreshCw)
                             .accessibility_label(label(&["market", "regenerate"]))
+                            .tooltip(label(&["market", "regenerate"]))
                             .on_click(cx.listener(|s, _, w, cx| s.regenerate(w, cx))),
                     )
                     .child(
@@ -62,6 +63,8 @@ impl Wizard {
                             } else {
                                 IconName::Eye
                             })
+                            .tooltip(label(&["market", if visible { "hide" } else { "show" }]))
+                            .toggled(visible)
                             .accessibility_label(label(&[
                                 "market",
                                 if visible { "hide" } else { "show" },
@@ -84,6 +87,7 @@ impl Wizard {
                                 IconName::Copy
                             })
                             .accessibility_label(label(&["market", "copy"]))
+                            .tooltip(label(&["market", "copy"]))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                                 s.copied = Some(key);

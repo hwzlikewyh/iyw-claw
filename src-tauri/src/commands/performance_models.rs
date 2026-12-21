@@ -40,6 +40,8 @@ pub struct AppSystemMemoryInfo {
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AppAgentSessionInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buffers: Option<crate::acp::resource_governor::SessionBuffers>,
     pub connection_id: String,
     pub conversation_id: Option<i32>,
     pub conversation_title: Option<String>,

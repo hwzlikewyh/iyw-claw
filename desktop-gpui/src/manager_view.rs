@@ -19,6 +19,7 @@ impl Render for Manager {
             .font(crate::dialog_controls::font())
             .child(
                 div()
+                    .pr_10().min_w_0().truncate()
                     .text_size(px(18.))
                     .line_height(px(28.))
                     .font_weight(FontWeight::MEDIUM)
@@ -44,7 +45,7 @@ impl Render for Manager {
                     .child(
                         Button::new("retry-manager")
                             .outline()
-                            .small()
+                            .small().h_8().rounded_full()
                             .label("重试")
                             .disabled(self.pending || self.query.is_some())
                             .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
@@ -81,6 +82,6 @@ impl Render for Manager {
         content
             .child(self.table(cx))
             .child(footer)
-            .child(Metrics(1.).close())
+            .child(Metrics::new(1., cx).close())
     }
 }

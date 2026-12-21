@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
-use tauri::ipc::{Channel, InvokeResponseBody};
+
 use tokio::sync::{mpsc, oneshot, RwLock};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +16,11 @@ use super::stream_task::StreamTaskContext;
 use super::types::{
     BrowserFrameSubscriptionSnapshot, BrowserFrameSubscriptionStatus, BrowserGenerations,
 };
+
+#[cfg(feature = "tauri-runtime")]
+pub type FrameChannel = tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>;
+#[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+pub type FrameChannel = tokio::sync::mpsc::Sender<Vec<u8>>;
 
 const MAX_STREAMS_PER_TAB: usize = 2;
 
@@ -57,7 +62,7 @@ impl BrowserStreamRegistry {
         session: String,
         cli: AgentBrowserCli,
         cdp_url: String,
-        channel: Channel<InvokeResponseBody>,
+        channel: super::stream::FrameChannel,
         claim_id: Option<String>,
     ) -> Result<BrowserFrameSubscriptionSnapshot, BrowserError> {
         let mut inner = self.inner.lock().await;

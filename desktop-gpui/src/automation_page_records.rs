@@ -24,6 +24,9 @@ impl Automations {
             .map(id)
             .collect();
         self.button("retry-failed-runs", "补跑失败任务", cx)
+            .flex_row_reverse().gap_1p5()
+            .border_1().border_color(Colors::get(cx).border)
+            .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::RotateCw).size_3p5())
             .disabled(self.busy || ids.is_empty())
             .on_click(cx.listener(move |s, _, w, cx| {
                 s.confirm(
@@ -48,6 +51,15 @@ impl Automations {
                         cx.listener(move |s, _, w, cx| s.open_conversation(chat as i32, w, cx)),
                     ),
             );
+        } else if let Some(topic) = self.owner.upgrade().and_then(|s|s.read(cx).automation_topic(&run["bot_target"])) {
+            let target=run["bot_target"].clone();
+            row=row.child(self.button("open-run-topic","查看群聊话题",cx)
+                .text_color(Colors::get(cx).primary)
+                .on_click(cx.listener(move|s,_,w,cx|{
+                    let _=s.owner.update(cx,|owner,cx|{
+                        if owner.automation_topic(&target)==Some(topic){owner.open_bot_topic(topic,w,cx);}
+                    });
+                })));
         } else {
             row = row.child(div().text_xs().child(text("未生成会话")));
         }
@@ -189,6 +201,18 @@ impl Automations {
                     })),
             )
     }
+    fn history_actions(&self, single: bool, cx: &Context<Self>) -> Div {
+        use gpui_kit::{assets::IconName, component::Icon};
+        let refresh = Colors::get(cx)
+            .button("refresh-automations", "刷新", Icon::from(IconName::RotateCw).size_3p5())
+            .size_8().rounded_full()
+            .disabled(self.loading || self.busy)
+            .styles(|styles| styles.disabled(|v| v.opacity(0.5)))
+            .on_click(cx.listener(|s, _, _, cx| s.reload(cx)));
+        h_flex().gap_2().flex_shrink_0().child(refresh)
+            .when(!single, |v| v.child(self.retry_batch_button(cx)))
+    }
+
     pub(super) fn history_view(&self, single: bool, cx: &Context<Self>) -> Div {
         v_flex()
             .gap_2()
@@ -201,11 +225,10 @@ impl Automations {
                     .mb_5()
                     .justify_between()
                     .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(text(format!("运行记录 · {} 次执行", self.total))),
+                        h_flex().flex_shrink_0().gap_2()
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text("运行记录")))
+                            .child(div().text_xs().text_color(Colors::get(cx).muted_fg)
+                                .child(text(format!("{} 次执行", self.total)))),
                     )
                     .child(
                         h_flex()
@@ -214,7 +237,7 @@ impl Automations {
                             .flex_wrap()
                             .gap_2()
                             .child(self.filters_view(cx))
-                            .when(!single, |v| v.child(self.retry_batch_button(cx))),
+                            .child(self.history_actions(single, cx)),
                     ),
             )
             .child(if single {

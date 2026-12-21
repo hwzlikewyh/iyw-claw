@@ -1,13 +1,14 @@
 use crate::{
     appearance::Colors,
+    choice_menu::ChoiceMenu,
     scenario_content::{Skill, Variable},
 };
 use gpui_kit::{
+    prelude::FluentBuilder,
     component::{
         button::{Button, ButtonVariants},
         h_flex,
         input::{InlineTokenContext, Input, InputEvent, InputState, InputToken, TextareaState},
-        menu::{DropdownMenu, PopupMenu, PopupMenuItem},
         v_flex,
     },
     *,
@@ -39,9 +40,10 @@ pub(crate) fn render(
     let custom =
         variable.kind == "input" || variable.custom || (value == "自定义" && variable.allow_custom);
     let c = Colors::get(cx);
-    let mut controls = h_flex();
+    let mut controls = h_flex().min_w_0();
     if variable.kind == "select" {
-        controls = controls.child(select(&variable, &value, draft));
+        controls = controls.child(select(&variable, &value, draft))
+            .when(custom, |v| v.child(div().w(px(1.)).h(rems(1.72)).bg(c.border)));
     }
     if custom {
         let input = field(
@@ -56,10 +58,10 @@ pub(crate) fn render(
                 .aria_label(format!("{}自定义值", variable.label))
                 .appearance(false)
                 .bordered(false)
-                .w(px(128.))
-                .h(px(27.5))
-                .text_size(px(12.5))
-                .line_height(px(13.75)),
+                .w(rems(8.))
+                .h(rems(1.72))
+                .text_size(rems(0.78))
+                .line_height(rems(0.858)),
         );
     }
     variable_frame(&variable.label, controls, c)
@@ -67,25 +69,29 @@ pub(crate) fn render(
 
 fn variable_frame(label: &str, controls: Div, c: Colors) -> AnyElement {
     v_flex()
-        .mx(px(3.52))
-        .my(px(3.2))
-        .min_w(px(88.))
-        .min_h(px(39.2))
-        .rounded(px(9.6))
+        .mx(rems(0.22))
+        .my(rems(0.2))
+        .min_w(rems(5.5))
+        .min_h(rems(2.45))
+        .rounded(rems(0.6))
         .border_1()
         .border_color(c.border)
         .bg(c.background)
+        .shadow(vec![BoxShadow::new(px(0.), px(1.), c.foreground.opacity(0.05)).blur_radius(px(1.))])
+        .in_focus(move |v| v.border_color(c.border.blend(c.primary.opacity(0.72)))
+            .bg(c.background.blend(c.primary.opacity(0.04)))
+            .shadow(vec![BoxShadow::new(px(0.), px(0.), c.primary.opacity(0.18)).spread_radius(px(2.))]))
         .overflow_hidden()
         .child(
             div()
-                .px(px(9.92))
-                .pt(px(4.48))
-                .pb(px(3.2))
+                .px(rems(0.62))
+                .pt(rems(0.28))
+                .pb(rems(0.2))
                 .border_b_1()
                 .border_color(c.border.opacity(0.75))
                 .bg(c.muted.opacity(0.32))
-                .text_size(px(10.56))
-                .line_height(px(10.56))
+                .text_size(rems(0.66))
+                .line_height(rems(0.66))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.muted_fg)
                 .child(label.to_owned()),
@@ -137,13 +143,14 @@ fn field(
     input
 }
 fn select(variable: &Variable, value: &str, draft: &Entity<TextareaState>) -> impl IntoElement {
-    let label = if variable.custom {
+    let label = if variable.custom || (value == "自定义" && variable.allow_custom) {
         "自定义"
     } else if value.is_empty() {
         "请选择"
     } else {
         value
     };
+    let selected = label.to_owned();
     let (spec, owner) = (variable.clone(), draft.downgrade());
     Button::new(SharedString::from(format!(
         "scenario-select:{}",
@@ -151,15 +158,28 @@ fn select(variable: &Variable, value: &str, draft: &Entity<TextareaState>) -> im
     )))
     .ghost()
     .accessibility_label(variable.label.clone())
-    .h(px(27.5))
-    .min_w(px(88.))
-    .px(px(9.92))
-    .text_size(px(12.5))
-    .label(label.to_owned())
-    .icon(gpui_kit::component::IconName::ChevronDown)
-    .dropdown_menu(move |menu, _, _| options(menu, &spec, &owner))
+    .h(rems(1.72))
+    .min_w(rems(5.5))
+    .px(rems(0.62))
+    .text_size(rems(0.78))
+    .max_w(rems(12.))
+    .rounded_none()
+    .label(selected.clone())
+    .dropdown_caret(true)
+    .choices(variable.label.clone(), move |menu| {
+        for label in options(&spec) {
+            let (owner, spec) = (owner.clone(), spec.clone());
+            menu.option(label.clone(), selected == label, move |w, cx| {
+                let mut spec = spec.clone();
+                spec.custom = label == "自定义";
+                let value = if spec.custom || label == "请选择" { String::new() } else { label.clone() };
+                let owner = owner.clone();
+                w.defer(cx, move |w, cx| update(&owner, &spec, &value, w, cx));
+            });
+        }
+    })
 }
-fn options(mut menu: PopupMenu, spec: &Variable, owner: &WeakEntity<TextareaState>) -> PopupMenu {
+fn options(spec: &Variable) -> Vec<String> {
     let mut labels = vec!["请选择".to_owned()];
     labels.extend(
         spec.options
@@ -170,21 +190,7 @@ fn options(mut menu: PopupMenu, spec: &Variable, owner: &WeakEntity<TextareaStat
     if spec.allow_custom && !labels.iter().any(|s| s == "自定义") {
         labels.push("自定义".into());
     }
-    for label in labels {
-        let (owner, spec) = (owner.clone(), spec.clone());
-        menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, w, cx| {
-            let mut spec = spec.clone();
-            spec.custom = label == "自定义";
-            let value = if spec.custom || label == "请选择" {
-                ""
-            } else {
-                label.as_str()
-            };
-            let (spec, owner, value) = (spec.clone(), owner.clone(), value.to_owned());
-            w.defer(cx, move |w, cx| update(&owner, &spec, &value, w, cx));
-        }));
-    }
-    menu.max_h(px(320.)).scrollable(true)
+    labels
 }
 fn update(
     owner: &WeakEntity<TextareaState>,

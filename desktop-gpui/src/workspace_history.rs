@@ -3,6 +3,8 @@ use serde_json::Value;
 use std::time::Duration;
 
 const ARCHIVE_RETRY_MS: [u64; 5] = [120, 300, 700, 1500, 3000];
+// 快速切过的空闲标签先显示末页。停留后再解析完整历史并按当前身份核对账单。
+const SETTLE_BEFORE_REFRESH: Duration = Duration::from_millis(220);
 
 impl Workspace {
     pub fn load_history(&mut self, older: bool, cx: &mut Context<Self>) {
@@ -15,24 +17,51 @@ impl Workspace {
     }
 
     fn read_history(&mut self, (older, attempt): (bool, usize), cx: &mut Context<Self>) {
-        let Some(id) = self.selected.as_ref().map(|s| s.id) else {
+        if self.selected.is_none() || self.api.is_none() {
             return;
-        };
+        }
         if older {
             if self.older_pending || self.before == 0 {
                 return;
             }
             self.older_pending = true;
-        } else {
-            self.latest_request += 1;
+            cx.notify();
+            return self.fetch_history((true, attempt), cx);
         }
+        // 同一轮状态、完成事件和发送回执可能同时要求刷新。保留强制回读与重试级别。
+        self.history.queued_read = Some(self.history.queued_read.unwrap_or(0).max(attempt));
+        if self.history.fetching {
+            return;
+        }
+        self.history.fetching = true;
+        self.latest_request += 1;
+        let ticket = (self.epoch, self.latest_request);
+        let owner = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = owner.update(cx, |s, cx| {
+                if (s.epoch, s.latest_request) == ticket {
+                    if let Some(attempt) = s.history.queued_read.take() {
+                        s.fetch_history((false, attempt), cx);
+                    }
+                }
+            });
+        });
+    }
+
+    fn fetch_history(&mut self, (older, attempt): (bool, usize), cx: &mut Context<Self>) {
+        let Some(id) = self.selected.as_ref().map(|s| s.id) else { return };
         let epoch = self.epoch;
         let request = self.latest_request;
+        let account = self.controls.epoch;
         let before = older.then_some(self.before);
         let settled = !self.pending && !self.busy && !self.streaming;
         self.run(
             cx,
-            move |api| api.history(id, (before, attempt > 0)),
+            move |api| {
+                let (data, bytes) = api.history_sized(id, (before, attempt > 0))?;
+                let usage = (!older).then(|| crate::session_usage::SessionUsage::read(&data));
+                Ok((data, bytes, usage))
+            },
             move |this, result, cx| {
                 if this.epoch != epoch
                     || !this.active(id)
@@ -42,13 +71,23 @@ impl Workspace {
                 }
                 if older {
                     this.older_pending = false;
+                } else {
+                    this.history.fetching = false;
+                    if let Some(next) = this.history.queued_read.take() {
+                        // 进行中的读取最多追加一次。旧结果不能清空新一轮的待归档消息。
+                        this.read_history((false, next.max(attempt)), cx);
+                        return;
+                    }
                 }
                 match result {
-                    Ok(data) => {
+                    Ok((data, bytes, usage)) => {
+                        if account != this.controls.epoch {
+                            return this.load_history(older, cx);
+                        }
                         if older && this.before != before.unwrap_or_default() {
                             return;
                         }
-                        this.apply_history(&data, (older, attempt, settled), cx);
+                        this.apply_history((&data, bytes, usage), (older, attempt, settled), cx);
                     }
                     Err(message) => this.status = message,
                 }
@@ -58,7 +97,7 @@ impl Workspace {
 
     fn apply_history(
         &mut self,
-        data: &Value,
+        (data, bytes, usage): (&Value, usize, Option<crate::session_usage::SessionUsage>),
         (older, attempt, settled): (bool, usize, bool),
         cx: &mut Context<Self>,
     ) {
@@ -75,31 +114,28 @@ impl Workspace {
             self.retry_archive(attempt, cx);
             return;
         }
-        if !older {
-            self.refresh_reply_artifacts(cx);
-        }
-        if !older {
-            self.session_usage.history(data);
-        }
         self.history.update(data, older, cx);
-        if !older
-            && idle
-            && (!stale || self.tail.has_final_text(cx))
-            && data["in_flight_user_turn_id"].is_null()
-        {
-            if !self.tail.is_empty() {
-                self.history.stream_ended();
-            }
-            self.history.clear_pending();
-            self.tail.acknowledge_archive();
-            self.history.set_live_visible(false, cx);
-            self.history.tail_changed();
+        if let Some(usage) = usage {
+            self.history.received(bytes, stale);
+            self.refresh_reply_artifacts(cx);
+            self.session_usage.accept(usage);
         }
-        if !older && attempt == 0 && data["history_stale"] == true {
-            self.read_history((false, 1), cx);
+        if !older && idle {
+            self.settle_archived_tail(data, cx);
+        }
+        if !older && stale && attempt == 0 {
+            if idle && !has_live_row && data["in_flight_user_turn_id"].is_null() {
+                self.refresh_after(SETTLE_BEFORE_REFRESH, 1, cx);
+            } else {
+                self.refresh_archived_reply(cx);
+            }
         }
         self.before = self.history.first();
-        if !older && idle && !stale && !data["in_flight_user_turn_id"].is_null() {
+        if !older && idle {
+            self.schedule_history_reclaim(cx);
+        }
+        // 切入正在生成的历史时，仅有归档标记不代表本地有消息等落盘。
+        if !older && idle && !stale && has_live_row && !data["in_flight_user_turn_id"].is_null() {
             self.retry_archive(attempt, cx);
         }
         if self.status == "正在打开会话…" {
@@ -107,15 +143,32 @@ impl Workspace {
         }
     }
 
+    fn settle_archived_tail(&mut self, data: &Value, cx: &mut Context<Self>) {
+        if !data["in_flight_user_turn_id"].is_null()
+            || (data["history_stale"] == true && !self.tail.has_final_text(cx))
+        {
+            return;
+        }
+        if !self.tail.is_empty() {
+            self.history.stream_ended();
+        }
+        self.history.clear_pending();
+        self.tail.acknowledge_archive();
+        self.history.set_live_visible(false, cx);
+        self.history.tail_changed();
+    }
+
     fn retry_archive(&self, attempt: usize, cx: &mut Context<Self>) {
         let Some(delay) = ARCHIVE_RETRY_MS.get(attempt).copied() else {
             return;
         };
+        self.refresh_after(Duration::from_millis(delay), attempt + 1, cx);
+    }
+
+    fn refresh_after(&self, delay: Duration, attempt: usize, cx: &mut Context<Self>) {
         let (epoch, request) = (self.epoch, self.latest_request);
         cx.spawn(async move |owner, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(delay))
-                .await;
+            cx.background_executor().timer(delay).await;
             let _ = owner.update(cx, |s, cx| {
                 if s.epoch == epoch
                     && s.latest_request == request
@@ -123,7 +176,7 @@ impl Workspace {
                     && !s.busy
                     && !s.streaming
                 {
-                    s.read_history((false, attempt + 1), cx);
+                    s.read_history((false, attempt), cx);
                 }
             });
         })

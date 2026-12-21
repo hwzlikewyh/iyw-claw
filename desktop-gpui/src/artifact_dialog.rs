@@ -138,7 +138,7 @@ impl Render for ArtifactPreview {
         }
         surface
             .child(self.status(cx))
-            .child(Metrics(1.).close().top(px(8.)).right(px(8.)))
+            .child(Metrics::new(1., cx).close().top(px(8.)).right(px(8.)))
     }
 }
 impl ArtifactPreview {
@@ -156,7 +156,7 @@ impl ArtifactPreview {
                 .unwrap_or_else(|| "正在加载成果...".into()),
         );
         if self.error.is_some() {
-            state = state.child(Metrics(1.).button("preview-retry", "重试", false).on_click(
+            state = state.child(Metrics::new(1., cx).button("preview-retry", "重试", false).on_click(
                 cx.listener(|s, _, w, cx| {
                     if s.is_text() {
                         s.load_text(w, cx);

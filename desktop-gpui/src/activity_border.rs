@@ -146,7 +146,7 @@ impl Render for ActivityBorder {
                 let Some(track) = Track::from_bounds(bounds) else {
                     return;
                 };
-                let moving = !cx.reduce_motion();
+                let moving = crate::control_motion::decorative_motion(window, cx);
                 let opacity = if cx.reduce_motion() { 0.35 } else { 0.12 };
                 window.paint_quad(
                     outline(bounds, color.opacity(opacity), BorderStyle::Solid)

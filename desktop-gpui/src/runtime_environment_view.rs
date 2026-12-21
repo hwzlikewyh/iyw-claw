@@ -2,7 +2,7 @@ use super::*;
 use crate::workspace_settings::navigation::glyph;
 const PAGE_DESCRIPTION: &str = "检测并修复当前连接宿主所需的运行组件。";
 const REPAIR_DESCRIPTION: &str =
-    "仅校验并修复检测异常的组件，保留已就绪的工具。工作区、设置、对话及桌面共享授权会保留。";
+    "仅修复异常的基础工具，保留工作区、设置、对话及桌面共享授权。智能体请在「设置 → 智能体」中检测和修复。";
 
 fn section(title: &'static str, description: Option<&'static str>, body: Div, c: Colors) -> Div {
     let heading = v_flex()
@@ -140,7 +140,7 @@ impl RuntimeEnvironment {
                     div()
                         .text_sm()
                         .text_color(rgb(0x16a34a))
-                        .child(text("运行环境已修复并通过检测。")),
+                        .child(text("基础工具已修复并通过检测。")),
                 )
             });
         section("修复运行环境", Some(REPAIR_DESCRIPTION), body, c)

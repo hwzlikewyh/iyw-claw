@@ -15,7 +15,7 @@ fn glyph(name: &str, scale: f32) -> Icon {
 
 impl DirectoryBrowser {
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let metrics = controls::Metrics(self.scale.get());
+        let metrics = controls::Metrics::new(self.scale.get(), cx);
         let home = BaseButton::new("directory-home")
             .accessibility_label("回到主目录")
             .size(metrics.dp(32.))
@@ -49,7 +49,7 @@ impl DirectoryBrowser {
     }
 
     fn entry_row(&self, entry: &Entry, depth: usize, cx: &mut Context<Self>) -> Div {
-        let metrics = controls::Metrics(self.scale.get());
+        let metrics = controls::Metrics::new(self.scale.get(), cx);
         let expanded = self.expanded.contains(&entry.path);
         let dir = entry.path.clone();
         let arrow_dir = dir.clone();
@@ -116,7 +116,7 @@ impl DirectoryBrowser {
     }
 
     fn tree_rows(&self, parent: &str, depth: usize, cx: &mut Context<Self>) -> Div {
-        let metrics = controls::Metrics(self.scale.get());
+        let metrics = controls::Metrics::new(self.scale.get(), cx);
         let mut list = v_flex().min_w_0();
         if self.loading.contains(parent) {
             return list.child(
@@ -148,7 +148,7 @@ impl DirectoryBrowser {
     }
 
     fn footer(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let metrics = controls::Metrics(self.scale.get());
+        let metrics = controls::Metrics::new(self.scale.get(), cx);
         let enabled = !self.path.read(cx).value().trim().is_empty() && !self.confirming;
         let cancel = metrics
             .button("directory-cancel", "取消", false)
@@ -170,7 +170,7 @@ impl DirectoryBrowser {
 
 impl Render for DirectoryBrowser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let metrics = controls::Metrics(self.scale.get());
+        let metrics = controls::Metrics::new(self.scale.get(), cx);
         let content = v_flex()
             .p(metrics.dp(4.))
             .child(self.tree_rows(&self.root, 0, cx))

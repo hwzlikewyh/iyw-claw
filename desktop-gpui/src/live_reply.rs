@@ -35,11 +35,17 @@ pub struct LiveReply {
     archived: Option<String>,
     started_at: Option<i64>,
     entrance: crate::message_entrance::Entrance,
+    pub(crate) artwork: crate::reply_artifacts::Batch,
+    pub(crate) fresh_artwork: Option<usize>,
+    seen_artwork: crate::reply_artifacts::Batch,
+    was_live: bool,
+    artwork_key: Option<u64>,
 }
 
 impl LiveReply {
     pub fn clear(&mut self) {
-        self.parts.clear();
+        self.reset_artwork();
+        self.parts = Vec::new();
         self.message = None;
         self.archived = None;
         self.started_at = None;
@@ -48,7 +54,8 @@ impl LiveReply {
         if let Some(id) = self.message.take() {
             self.archived = Some(id);
         }
-        self.parts.clear();
+        self.reset_artwork();
+        self.parts = Vec::new();
         self.started_at = None;
     }
     pub(crate) fn is_archived(&self, snapshot: &Value) -> bool {
@@ -80,6 +87,7 @@ impl LiveReply {
     pub fn replace(&mut self, snapshot: &Value, reveal: bool, cx: &mut App) {
         let id = snapshot["live_message"]["id"].as_str();
         if self.message.as_deref() != id {
+            self.reset_artwork();
             self.parts.clear();
             self.message = id.map(str::to_owned);
             self.started_at = None;
@@ -90,6 +98,7 @@ impl LiveReply {
         if let Some(start) = crate::turn_completion::millis(&snapshot["activity"]["started_at"]) {
             self.started_at = Some(start);
         }
+        self.sync_artwork(snapshot, reveal);
         let mut old: HashMap<_, _> = self.parts.drain(..).collect();
         let calls: HashMap<_, _> = snapshot["active_tool_calls"]
             .as_array()
@@ -102,10 +111,11 @@ impl LiveReply {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let mut run = Vec::new();
-        let last_activity = blocks.iter().rposition(|b| {
-            b["kind"] == "tool_call_ref"
-                || (b["kind"] == "thinking"
-                    && (reveal || !b["text"].as_str().unwrap_or("").trim().is_empty()))
+        // 正文后的思考摘要仍归入过程，不能反过来把最终正文折叠成说明。
+        let last_text = blocks.iter().rposition(|b| b["kind"] == "text"
+            && b["text"].as_str().is_some_and(|t| !t.trim().is_empty()));
+        let last_activity = blocks.iter().enumerate().rposition(|(i,b)| {
+            b["kind"] == "tool_call_ref" || (b["kind"] == "thinking" && last_text.is_some_and(|end| i < end))
         });
         for (index, block) in blocks.iter().enumerate() {
             match block["kind"].as_str() {
@@ -260,7 +270,7 @@ impl LiveReply {
                 )),
             };
         }
-        self.entrance.row(content, w, cx)
+        self.entrance.row(content.children(self.artwork.buttons(&host.workspace, cx)), w, cx)
     }
 }
 

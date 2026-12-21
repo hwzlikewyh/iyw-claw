@@ -5,6 +5,7 @@ impl Preview {
     pub(super) fn header(&self, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let (kind, icon) = super::super::view::artifact_type(&self.item);
+        let title = self.item.display_name.clone();
         h_flex()
             .h(px(48.))
             .flex_shrink_0()
@@ -23,6 +24,8 @@ impl Preview {
             )
             .child(
                 div()
+                    .id("artifact-header-title")
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx))
                     .flex_1()
                     .min_w_0()
                     .truncate()
@@ -34,10 +37,10 @@ impl Preview {
     }
     fn header_actions(&self, cx: &Context<Self>) -> Div {
         let path = self.item.path.clone();
-        h_flex()
-            .flex_shrink_0()
-            .gap_1()
-            .child(
+        let controls = h_flex().flex_shrink_0().gap_1();
+        #[cfg(windows)]
+        let controls = controls.children(self.reader_button(cx));
+        controls.child(
                 self.header_button(
                     ("artifact-open", "使用默认应用打开", IconName::ExternalLink),
                     cx,
@@ -73,6 +76,7 @@ impl Preview {
             .border_color(Colors::get(cx).border)
             .child(
                 self.header_button(("artifact-fullscreen", label, icon), cx)
+                    .aria_toggled(self.fullscreen.into())
                     .on_click(cx.listener(|s, _, _, cx| s.toggle_fullscreen(cx))),
             )
     }
@@ -84,13 +88,17 @@ impl Preview {
         let c = Colors::get(cx);
         Button::new(key)
             .accessibility_label(label)
-            .size(px(28.))
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
+            .size_8()
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
             .text_color(c.muted_fg)
-            .hover(move |v| v.bg(c.muted))
+            .hover(move |v| v.bg(c.muted).text_color(c.foreground))
+            .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
+            .active(move |v| v.bg(c.primary.opacity(0.12)))
+            .styles(|s| s.disabled(|v| v.opacity(0.45)))
             .child(Icon::from(icon).size(px(16.)))
     }
     fn toggle_fullscreen(&mut self, cx: &mut Context<Self>) {
@@ -113,5 +121,18 @@ impl Preview {
             });
         }
         cx.notify();
+    }
+}
+
+#[cfg(windows)]
+impl Preview {
+    fn reader_button(&self, cx: &Context<Self>) -> Option<Button> {
+        let FileContent::Html(html) = self.body.as_ref()? else { return None };
+        if !html.read(cx).can_read_native() { return None; }
+        let document = html.downgrade();
+        Some(self.header_button(("artifact-reader", "原生阅读", IconName::BookOpenText), cx)
+            .on_click(move |_, w, cx| {
+                let _ = document.update(cx, |s,cx|s.read_native(w,cx));
+            }))
     }
 }

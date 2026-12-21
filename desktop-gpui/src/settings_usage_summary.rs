@@ -28,7 +28,7 @@ impl Usage {
             ),
             (
                 label(&["cards", "sessions"]),
-                count(sessions),
+                requests(sessions),
                 if daily {
                     value["date"].as_str().unwrap_or_default().into()
                 } else {
@@ -135,7 +135,7 @@ impl Usage {
                         .child(format!("{} Token", count(&r["total"])))
                         .child(format!(
                             "{} {}",
-                            count(&r["sessions"]),
+                            requests(&r["sessions"]),
                             label(&["table", "sessions"])
                         )),
                 )

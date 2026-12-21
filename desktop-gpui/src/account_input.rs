@@ -56,7 +56,7 @@ impl Login {
     }
 
     pub(super) fn verification_code(&self, w: &Window, cx: &App) -> Div {
-        let m = Metrics(self.scale.get());
+        let m = Metrics::new(self.scale.get(), cx);
         let value = self.code.read(cx).value();
         let focused = self.code.read(cx).focus_handle(cx).is_focused(w);
         let mut cells = h_flex().size_full().gap(m.dp(8.));
@@ -110,23 +110,23 @@ impl Login {
             .child(div().absolute().inset_0().opacity(0.).child(editor))
     }
     pub(super) fn inline_error(&self) -> Div {
-        let m = Metrics(self.scale.get());
+        let dp = |value| px(value * self.scale.get());
         h_flex()
             .items_start()
-            .gap(m.dp(8.))
-            .px(m.dp(12.))
-            .py(m.dp(10.))
+            .gap(dp(8.))
+            .px(dp(12.))
+            .py(dp(10.))
             .border_1()
             .border_color(self.colors.danger().opacity(0.2))
             .bg(self.colors.danger().opacity(0.05))
-            .rounded(m.dp(14.))
-            .text_size(m.dp(12.))
+            .rounded(dp(14.))
+            .text_size(dp(12.))
             .line_height(relative(1.625))
             .text_color(self.colors.danger())
             .child(
                 gpui_kit::component::Icon::default()
                     .data(include_bytes!("../assets/account/AlertCircle.svg"))
-                    .size(m.dp(14.)),
+                    .size(dp(14.)),
             )
             .child(div().min_w_0().flex_1().child(text(self.error.clone())))
     }

@@ -55,6 +55,15 @@ pub(crate) fn catalog() -> &'static Value {
             .expect("English messages")
     })
 }
+pub(crate) fn active_catalog() -> &'static Value {
+    static CHINESE: OnceLock<Value> = OnceLock::new();
+    if english() { return catalog(); }
+    CHINESE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../src/i18n/messages/zh-CN.json"))
+            .expect("Chinese messages")
+    })
+}
+
 pub(crate) fn label(scope: &str, path: &[&str]) -> Option<&'static str> {
     if !english() {
         return None;
@@ -124,4 +133,22 @@ fn language(name: &str) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// 处理内置中英文资源中的单层数量格式，保留普通占位符与复数前后的文案。
+pub(crate) fn count_label(message: &str, count: usize) -> String {
+    let number = count.to_string();
+    let Some((prefix, forms)) = message.split_once("{count, plural,") else {
+        return message.replace("{count}", &number);
+    };
+    let Some((forms, suffix)) = forms.split_once("}}") else {
+        return message.replace("{count}", &number);
+    };
+    let select = |key: &str| {
+        let (_, value) = forms.split_once(key)?;
+        Some(value.split('}').next().unwrap_or_default())
+    };
+    let branch = if count == 1 { select("one {") } else { None };
+    let value = branch.or_else(|| select("other {")).unwrap_or("#");
+    format!("{prefix}{}{suffix}", value.replace('#', &number))
 }

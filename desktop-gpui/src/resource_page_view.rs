@@ -2,6 +2,7 @@ use super::*;
 
 impl Render for Resources {
     fn render(&mut self,w:&mut Window,cx:&mut Context<Self>)->impl IntoElement{
+        if let Some(side)=&self.sidebar{return self.sidebar_view(side,cx);}
         let c=Colors::get(cx);
         let side:f32=if w.viewport_size().width>=px(1024.){32.}else if w.viewport_size().width>=px(640.){24.}else{16.};
         let owner=cx.weak_entity();
@@ -41,20 +42,32 @@ impl Resources {
             .child(stat(sessions,"个会话")).child(stat(count,"项本页今日交付")))
             .child(h_flex().gap_1p5().text_xs().text_color(c.muted_fg).child(Icon::from(IconName::PackageCheck).size(px(14.))).child(if filtered{"筛选结果"}else{"全部会话"}))
     }
-    fn toolbar(&self,_w:&Window,cx:&Context<Self>)->Div{
+    fn toolbar(&self,w:&Window,cx:&Context<Self>)->Div{
         let c=Colors::get(cx);
         let wide=self.width>=640.;
-        let choose=Select::new(&self.sessions).flex_shrink_0().search_placeholder("搜索会话名称").accessibility_label("按会话筛选")
-            .menu_width(px(352.)).rounded_md().when(wide,|v|v.w(px(224.))).when(!wide,|v|v.w_full());
+        let menu_width = (w.rem_size() * 22.).min(w.viewport_size().width - px(32.));
+        let menu_height = (w.rem_size() * 18.).min(w.viewport_size().height * 0.4);
+        let choose = Select::new(&self.sessions)
+            .search_placeholder("搜索会话名称")
+            .accessibility_label("按会话筛选")
+            .icon(crate::sidebar_controls::icon(include_bytes!("../assets/sidebar/ChevronsUpDown.svg"), 16.))
+            .highlight_matches(true)
+            .menu_width(menu_width).menu_max_h(menu_height)
+            .empty(move |_, _| div().p_3().text_sm().text_color(c.muted_fg).child("没有匹配的会话"))
+            .h_9().rounded_md().min_w_0().bg(c.muted.opacity(0.25))
+            .when(wide, |v| v.w(px(224.))).when(!wide, |v| v.w_full());
         let search=Input::new(&self.query).prefix(Icon::from(IconName::Search).size_4().text_color(c.muted_fg))
             .aria_label("搜索文件名、路径或会话").h_9().rounded_md().bg(c.muted.opacity(0.25)).cleanable(true);
-        let switches=h_flex().p(px(2.)).gap(px(2.)).rounded_md().bg(c.muted)
+        let switches=h_flex().id("resource-views").role(Role::Group).aria_label("视图模式")
+            .flex_shrink_0().p(px(2.)).gap(px(2.)).rounded_md().bg(c.muted)
             .children([(true,"卡片视图",IconName::LayoutGrid),(false,"列表视图",IconName::List)].map(|(grid,title,icon)|
                 Button::new(title).ghost().size_8().p_0().rounded_sm().accessibility_label(title).tooltip(title).icon(icon)
-                    .when(self.grid==grid,|b|b.bg(c.background).shadow_sm())
+                    .toggled(self.grid == grid).text_color(c.muted_fg)
+                    .when(self.grid==grid,|b|b.bg(c.background).text_color(c.foreground).shadow_sm())
                     .on_click(cx.listener(move|s,_,_,cx|{s.grid=grid;cx.notify();}))));
         let refresh=Button::new("refresh-resources").ghost().size_8().icon(IconName::RefreshCw)
-            .accessibility_label("刷新").tooltip("刷新").disabled(self.loading||self.refreshing).on_click(cx.listener(|s,_,_,cx|s.load(true,cx)));
+            .accessibility_label("刷新").tooltip("刷新").loading(self.loading || self.refreshing)
+            .disabled(self.loading||self.refreshing).on_click(cx.listener(|s,_,_,cx|s.load(true,cx)));
         let controls=h_flex().flex_shrink_0().gap_3().when(!wide,|v|v.w_full())
             .child(div().when(!wide,|v|v.flex_1().min_w_0()).child(choose)).child(switches).child(refresh);
         div().w_full().flex().flex_shrink_0().when(!wide,|v|v.flex_col()).items_center().gap_3().pb_4().border_b_1().border_color(c.border)
@@ -86,14 +99,16 @@ impl Resources {
         div().id(("resource-results",self.page)).flex_1().min_h_0().overflow_y_scroll()
             .child(div().py_5().when(self.grid,|v|v.grid().grid_cols(columns).gap_4()).when(!self.grid,|v|v.flex().flex_col()).children(rows)).into_any_element()
     }
-    fn pagination(&self,cx:&Context<Self>)->Div {
+    fn pagination(&self, cx: &Context<Self>) -> impl IntoElement {
         let c=Colors::get(cx);let pages=self.items.total.div_ceil(PAGE_SIZE).max(1);
         let control=|prev:bool|{let (name,icon)=if prev{("上一页",IconName::ChevronLeft)}else{("下一页",IconName::ChevronRight)};
-            Button::new(name).ghost().size_8().icon(icon).accessibility_label(name).disabled(self.refreshing || if prev{self.page<=1}else{self.page>=pages})
+            Button::new(name).ghost().size_8().icon(icon).accessibility_label(name).tooltip(name).disabled(self.refreshing || if prev{self.page<=1}else{self.page>=pages})
             .on_click(cx.listener(move|s,_,_,cx|{s.page=if prev{s.page.saturating_sub(1).max(1)}else{(s.page+1).min(pages)};s.load(false,cx);}))};
-        h_flex().justify_between().border_t_1().border_color(c.border).py_3().text_xs().text_color(c.muted_fg)
+        h_flex().id("resource-pages").role(Role::Navigation).aria_label("资源分页")
+            .justify_between().flex_wrap().gap_2().flex_shrink_0().border_t_1().border_color(c.border).py_3().text_xs().text_color(c.muted_fg)
             .child(format!("显示第 {}–{} 项，共 {} 项",(self.page-1)*PAGE_SIZE+1,(self.page*PAGE_SIZE).min(self.items.total),self.items.total))
-            .child(h_flex().gap_2().child(control(true)).child(format!("第 {} / {pages} 页",self.page)).child(control(false)))
+            .child(h_flex().gap_2().flex_shrink_0().child(control(true))
+                .child(div().min_w_16().text_center().child(format!("第 {} / {pages} 页",self.page))).child(control(false)))
     }
 }
 fn local_today()->String{

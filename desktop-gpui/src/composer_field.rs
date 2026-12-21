@@ -40,6 +40,8 @@ impl Workspace {
             "原助理正在工作..."
         } else if self.busy {
             "正在提交消息..."
+        } else if welcome && self.controls.compact {
+            "今天帮你做些什么？"
         } else if welcome {
             WELCOME_HINT
         } else {
@@ -245,7 +247,7 @@ impl Render for ComposerField {
                         crate::scenario_variable::render(token, &draft, w, cx)
                     })
                     .when(variables, |field| field.line_height(rems(3.5)))
-                    .aria_label(hint)
+                    .aria_label(if self.welcome && !self.active { WELCOME_HINT } else { hint })
                     .appearance(false)
                     .bordered(false)
                     .min_h(rems(minimum))
@@ -264,11 +266,11 @@ impl Render for ComposerField {
                 .text_sm()
                 .line_height(rems(1.25))
                 .text_color(muted);
-            let label = if window.is_visible() && !cx.reduce_motion() {
+            let label = if crate::control_motion::decorative_motion(window, cx) {
                 label
                     .with_animation(
                         "placeholder-shimmer",
-                        Animation::new(SHIMMER_PERIOD).repeat(),
+                        Animation::new(SHIMMER_PERIOD).repeat_synced().with_max_fps(crate::control_motion::text_rate(window, cx)),
                         move |label, phase| {
                             label.child(painted_hint(hint, phase, muted, foreground))
                         },

@@ -6,6 +6,7 @@ const FULL_CONTENT: u32 = 2;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const BLUR_RADIUS: f32 = 4.;
 const SAMPLE_STEP: u32 = 2;
+const MAX_BLUR_PIXELS: usize = 640 * 480;
 #[repr(C)]
 #[derive(Default)]
 struct Rect {
@@ -89,11 +90,11 @@ pub(super) fn blur((window, scale): (isize, f32), (clean_frame, pixels_ready): (
     if !clean_frame.load(Ordering::Acquire) { return None; }
     let _dpi = DpiScope(unsafe { SetThreadDpiAwarenessContext((-4isize) as Handle) });
     let hwnd = window as Handle;
-    let source = unsafe { pixels(hwnd, clean_frame, pixels_ready) }?;
-    let blurred = image::imageops::fast_blur(&source, BLUR_RADIUS * scale / SAMPLE_STEP as f32);
+    let (source, step) = unsafe { pixels(hwnd, clean_frame, pixels_ready) }?;
+    let blurred = image::imageops::fast_blur(&source, BLUR_RADIUS * scale / step as f32);
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(blurred)])))
 }
-unsafe fn pixels(hwnd: Handle, clean_frame: &AtomicBool, pixels_ready: &AtomicBool) -> Option<image::RgbaImage> {
+unsafe fn pixels(hwnd: Handle, clean_frame: &AtomicBool, pixels_ready: &AtomicBool) -> Option<(image::RgbaImage,u32)> {
     let mut rect = Rect::default();
     if IsWindow(hwnd) == 0 || GetClientRect(hwnd, &mut rect) == 0 {
         return None;
@@ -136,11 +137,12 @@ unsafe fn pixels(hwnd: Handle, clean_frame: &AtomicBool, pixels_ready: &AtomicBo
     let data = std::slice::from_raw_parts(bits.cast::<u8>(), length * 4);
     let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, data)?;
     // 保留快照时只需要模糊背景，直接从 DIB 缩采样，省去原尺寸的图像副本和纹理。
-    let mut small = image::imageops::thumbnail(&frame, width.div_ceil(SAMPLE_STEP), height.div_ceil(SAMPLE_STEP));
+    let step = ((length as f64 / MAX_BLUR_PIXELS as f64).sqrt().ceil() as u32).max(SAMPLE_STEP);
+    let mut small = image::imageops::thumbnail(&frame, width.div_ceil(step), height.div_ceil(step));
     for pixel in small.pixels_mut() {
         pixel[3] = 255;
     }
-    Some(small)
+    Some((small,step))
 }
 
 impl BitmapInfo {

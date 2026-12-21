@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "windows")]
 #[path = "dialog_capture.rs"]
 mod capture;
-const CAPTURE_LIMIT: Duration = Duration::from_millis(120);
+// 截图最多等待一个 60 Hz 帧，超时直接用遮罩，避免阻塞首帧和焦点。
+const CAPTURE_LIMIT: Duration = Duration::from_millis(16);
 
 #[derive(Default)]
 pub(super) struct Backdrop {
@@ -19,6 +20,7 @@ impl Backdrop {
     pub(super) fn start(view: &Entity<super::NativeDialog>, w: &Window, cx: &mut App) {
         #[cfg(target_os = "windows")]
         {
+            if !w.is_visible() || cx.reduce_motion() { return; }
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             let Ok(handle) = HasWindowHandle::window_handle(w) else {
                 return;

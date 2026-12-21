@@ -21,9 +21,9 @@ impl BrowserRuntime {
         if let Some(dependencies) = self.verified.lock().await.clone() {
             return Ok(dependencies);
         }
-        let sidecar = sidecar::verify_sidecar().await?;
+        let (sidecar, sidecar_version) = sidecar::verify_sidecar().await?;
         let engine = detect_engine(&self.data_root).await?;
-        let dependencies = VerifiedDependencies { sidecar, engine };
+        let dependencies = VerifiedDependencies { sidecar, sidecar_version, engine };
         *self.verified.lock().await = Some(dependencies.clone());
         Ok(dependencies)
     }

@@ -41,7 +41,7 @@ impl Usage {
                         result.push(match loaded {
                             Ok(mut value) => (
                                 value["summary"].take(),
-                                Some(crate::session_details::format::history_stats(&mut value)),
+                                Some(crate::session_details::format::history_stats(&value)),
                                 None,
                             ),
                             Err(error) => (summary, None, Some(error)),

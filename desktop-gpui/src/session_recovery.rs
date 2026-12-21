@@ -46,7 +46,7 @@ impl Workspace {
         self.controls.saving = Some(scope.clone());
         self.run(cx, move |api| {
             let binding = api.resume_binding((&project, &chat), &previous, &apply.0)?;
-            let snapshot = api.set_selector(&binding, (&apply.1, &apply.2))?;
+            let snapshot = api.set_selector((&binding, &chat.agent_type), (&apply.1, &apply.2))?;
             Ok((binding, snapshot))
         }, move |s, result, cx| {
             if s.epoch != epoch || s.selector_scope() != scope { return; }

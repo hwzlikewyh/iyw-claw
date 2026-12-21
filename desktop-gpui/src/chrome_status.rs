@@ -7,7 +7,7 @@ use gpui_kit::{
     *,
 };
 impl Workspace {
-    pub(crate) fn chrome_status(&self, cx: &Context<Self>) -> Div {
+    pub(crate) fn chrome_status(&self, compact: bool, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let anchor = self.title_popover.network.clone();
         let latency = match &self.network.latency {
@@ -21,11 +21,13 @@ impl Workspace {
             .as_ref()
             .and_then(|r| r.as_ref().ok())
             .copied();
+        let hint = format!("网络状态 · {latency}，查看测速结果");
+        let glyph = if ms.is_some_and(|v| v >= 200) { IconName::TriangleAlert } else { IconName::Wifi };
         let button = Button::new("network-status")
             .occlude()
             .accessibility_label("网络状态")
             .on_prepaint(move |bounds, _, _| anchor.set(bounds))
-            .tooltip(|w, cx| Tooltip::new("查看网络延迟和测速结果").build(w, cx))
+            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
             .flex()
             .h(px(24.))
             .items_center()
@@ -35,7 +37,9 @@ impl Workspace {
             .text_size(px(11.))
             .text_color(c.primary_text())
             .hover(move |s| s.bg(c.primary.opacity(0.10)))
-            .when(ms.is_some_and(|v| v >= 200), |b| {
+            .focus_visible(move |v| v.bg(c.primary.opacity(0.13)))
+            .when(compact, |b| b.w(px(26.)).justify_center().child(Icon::from(glyph).size(px(14.))))
+            .when(!compact && ms.is_some_and(|v| v >= 200), |b| {
                 b.child(
                     Icon::from(IconName::TriangleAlert)
                         .size(px(12.))
@@ -51,12 +55,13 @@ impl Workspace {
             .when(matches!(self.network.latency, Some(Err(_))), |b| {
                 b.text_color(c.danger())
             })
-            .child(latency)
+            .when(!compact, |b| b.child(latency))
             .on_click(cx.listener(|s, _, w, cx| s.toggle_title_popover(Panel::Network, w, cx)));
         h_flex()
-            .gap_2()
+            .flex_shrink_0()
+            .gap(px(if compact { 4. } else { 8. }))
             .when(self.home.account.profile.logged_in, |r| {
-                r.child(self.workspace_switch(cx))
+                r.child(self.workspace_switch(compact, cx))
             })
             .child(button)
     }

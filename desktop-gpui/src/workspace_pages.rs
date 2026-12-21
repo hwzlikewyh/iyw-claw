@@ -3,25 +3,29 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use gpui_webview::WebView;
+#[path="artwork_preview.rs"] pub(crate) mod artwork;
 
 #[path = "market_catalog.rs"]
 mod market;
 
 pub(crate) enum Page {
+    Bot(Option<i32>),
     Native(AnyView),
+    MarketChild { catalog: AnyView, content: Box<Page> },
     Opening(String),
     Failed { path: String, error: String },
     Web(String, Entity<WebView>),
 }
 impl Page {
     pub(crate) fn web(&self) -> Option<&Entity<WebView>> {
-        match self { Self::Web(_, web) => Some(web), _ => None }
+        match self { Self::Web(_, web) => Some(web), Self::MarketChild { content, .. } => content.web(), _ => None }
     }
     fn is_current(&self, path: &str, title: &str) -> bool {
         match self {
+            Self::MarketChild { content, .. } => content.is_current(path, title),
             Self::Opening(route) | Self::Web(route, _) => route == path,
             Self::Native(_) => TOOLS.contains(&(title, path)),
-            Self::Failed { .. } => false,
+            Self::Failed { .. } | Self::Bot(_) => false,
         }
     }
 }
@@ -35,7 +39,7 @@ const TOOLS: &[(&str, &str)] = &[
 ];
 
 impl Workspace {
-    pub fn navigation(&self, rail: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn navigation(&self, rail: bool, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = crate::appearance::Colors::get(cx);
         use crate::{dialog_controls::text, sidebar_controls as controls};
         let mut menu = v_flex()
@@ -48,14 +52,13 @@ impl Workspace {
             menu.px(px(8.)).pb(px(12.))
         };
         if !rail {
-            let glyph =
-                controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 12.).transform(
-                    Transformation::rotate(percentage(if self.home.folded { 0. } else { 0.25 })),
-                );
+            let glyph = controls::fold_arrow(("workbench-arrow".into(), self.home.folded), w, cx);
             menu = menu.child(
                 gpui_kit::base::Button::new("workbench-group")
                     .accessibility_label("工作台")
-                    .tab_stop(!self.home.collapsed)
+                    .aria_expanded(!self.home.folded)
+                    .tab_stop(self.home.drawer.is_some() || !self.home.collapsed)
+                    .focus_visible(move |v| v.bg(colors.muted).text_color(colors.foreground))
                     .flex()
                     .items_center()
                     .justify_start()
@@ -84,15 +87,16 @@ impl Workspace {
                     .page_view
                     .as_ref()
                     .is_some_and(|(name, _)| name == label);
+                let unseen=label=="定时任务" && self.home.automation_badge>0;
                 let glyph = controls::icon(data, 14.).text_color(if active {
                     colors.primary
                 } else {
                     colors.muted_fg
                 });
-                entries = entries.child(
-                    colors
+                let action = colors
                         .nav(("tool", index), label, (glyph, rail, false))
-                        .tab_stop(rail == self.home.collapsed)
+                        .selected(active)
+                        .tab_stop(self.home.drawer.is_some() || rail == self.home.collapsed)
                         .when(active, |s| {
                             s.bg(colors.primary.opacity(0.08)).when(!rail, |s| {
                                 s.child(
@@ -106,9 +110,23 @@ impl Workspace {
                                 )
                             })
                         })
-                        .on_click(cx.listener(move |s, _, w, cx| s.open_page(label, path, w, cx))),
-                );
+                        .when(unseen,|v|{
+                            let count=self.home.automation_badge;
+                            let color=colors.danger();
+                            let badge=if rail {div().absolute().top_1().right_1().size(px(6.)).rounded_full().bg(color)}
+                                else{div().ml_auto().rounded(px(4.)).px_1p5().text_size(px(10.))
+                                    .bg(color.opacity(0.1)).text_color(color).child(count.to_string())};
+                            v.accessibility_label(format!("{label}，{count} 个未读失败")).child(badge)
+                        })
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.close_sidebar_drawer(w, cx);
+                            s.open_page(label, path, w, cx);
+                        }));
+                let tint = |amount| colors.sidebar.blend(colors.primary.opacity(amount));
+                let (idle, over) = if active { (tint(0.08), tint(0.12)) } else { (colors.sidebar, colors.muted) };
+                entries = entries.child(crate::control_motion::tint(action, idle, over));
             }
+            if rail { entries = entries.child(self.bot_rail(cx)); }
             menu = menu.child(entries);
         }
         menu
@@ -121,11 +139,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(section) = market::index_section(path) {
-            self.open_market(section, window, cx);
+        if self.page_view.as_ref().is_some_and(|(name, page)| name == title && page.is_current(path, title)) {
             return;
         }
-        if self.page_view.as_ref().is_some_and(|(name, page)| name == title && page.is_current(path, title)) {
+        if path == "/native-market" && self.return_market(cx) { return; }
+        if let Some(section) = market::index_section(path) {
+            self.open_market(section, window, cx);
             return;
         }
         if path == "/workspace/panel?section=resources" {
@@ -148,7 +167,7 @@ impl Workspace {
         let builder = match api.panel_builder(&url, cx) {
             Ok(builder) => builder,
             Err(error) => {
-                self.page_view = Some((title.into(), Page::Failed { path: path.into(), error }));
+                self.page_view = Some((title.into(), self.market_child(path, Page::Failed { path: path.into(), error })));
                 cx.notify();
                 return;
             }
@@ -157,7 +176,7 @@ impl Workspace {
         let pending = marker.downgrade();
         self.page_request = Some(marker);
         let owner = cx.weak_entity();
-        self.page_view = Some((title.into(), Page::Opening(path.into())));
+        self.page_view = Some((title.into(), self.market_child(path, Page::Opening(path.into()))));
         let path = path.to_owned();
         let title = title.to_owned();
         let ready = move |result: Result<WebView, String>, _: &mut Window, cx: &mut App| {
@@ -171,10 +190,14 @@ impl Workspace {
                         if this.dialog_count > 0 {
                             view.hide();
                         }
-                        this.page_view = Some((title, Page::Web(path, cx.new(|_| view))));
+                        let panel = Page::Web(path.clone(), cx.new(|_| view));
+                        this.page_view = Some((title, this.market_child(&path, panel)));
                         this.status.clear();
                     }
-                    Err(error) => this.page_view = Some((title, Page::Failed { path, error })),
+                    Err(error) => {
+                        let panel = Page::Failed { path: path.clone(), error };
+                        this.page_view = Some((title, this.market_child(&path, panel)));
+                    }
                 }
                 cx.notify();
             });
@@ -187,6 +210,7 @@ impl Workspace {
         &self,
         title: &str,
         panel: &Page,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         div()
@@ -195,7 +219,10 @@ impl Workspace {
             .min_w_0()
             .min_h_0()
             .child(match panel {
+                Page::Bot(Some(topic)) => self.bot_topic(*topic, window, cx),
+                Page::Bot(None) => self.bot_empty(cx),
                 Page::Native(view) => view.clone().into_any_element(),
+                Page::MarketChild { content, .. } => self.market_child_view(content, window, cx).into_any_element(),
                 Page::Web(_, view) => view.clone().into_any_element(),
                 Page::Opening(_) => v_flex().size_full().items_center().justify_center()
                     .child(format!("正在打开{title}…")).into_any_element(),

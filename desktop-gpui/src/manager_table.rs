@@ -139,6 +139,11 @@ impl Manager {
         let item = row.clone();
         let name = Button::new(("manager-title", id as usize))
             .accessibility_label(title.clone())
+            .tooltip({
+                let hint = title.clone();
+                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+            })
+            .focus_visible(move |v| v.text_color(c.primary_text()).underline())
             .disabled(self.pending)
             .w_full()
             .overflow_hidden()
@@ -216,6 +221,10 @@ impl Manager {
         let label = if pinned { "取消置顶" } else { "置顶" };
         let pin = Button::new(("manager-pin", id as usize))
             .accessibility_label(label)
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
+            .aria_toggled(pinned.into())
+            .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
+            .active(move |v| v.bg(c.primary.opacity(0.12)))
             .disabled(self.locked())
             .size(px(28.))
             .flex()

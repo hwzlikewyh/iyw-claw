@@ -1,8 +1,8 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use crate::dialog_controls::Metrics;
 use gpui_kit::component::{
     button::Button as SelectButton,
-    menu::{DropdownMenu, PopupMenuItem},
     Disableable,
 };
 
@@ -84,25 +84,8 @@ impl FileDialog {
             })
     }
     fn close_button(&self, cx: &Context<Self>) -> Button {
-        Button::new("library-dialog-close")
-            .accessibility_label("关闭弹窗")
-            .absolute()
-            .right(px(16.))
-            .top(px(16.))
-            .size(px(32.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
+        close_control("library-dialog-close", "关闭弹窗", cx)
             .disabled(self.busy)
-            .child(crate::sidebar_controls::icon(
-                include_bytes!("../assets/dialog/X.svg"),
-                16.,
-            ))
-            .hover({
-                let muted = Colors::get(cx).muted;
-                move |s| s.bg(muted)
-            })
             .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx)))
     }
     fn details(&self, cx: &App) -> Div {
@@ -166,23 +149,17 @@ impl FileDialog {
             .rounded(px(6.))
             .justify_between()
             .disabled(self.busy)
-            .dropdown_menu(move |mut menu, _, _| {
-                menu = menu.scrollable(true).max_h(px(360.));
+            .choices("目标文件夹", move |menu| {
                 for (id, name) in &folders {
                     let id = id.clone();
                     let owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .checked(id == selected)
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    s.destination = id.clone();
-                                    cx.notify();
-                                });
-                            }),
-                    );
+                    menu.option(name.clone(), id == selected, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.destination = id.clone();
+                            cx.notify();
+                        });
+                    });
                 }
-                menu
             })
             .into_any_element()
     }
@@ -196,7 +173,7 @@ impl FileDialog {
         } else {
             "保存"
         };
-        Metrics(1.)
+        Metrics::new(1., cx)
             .footer(w)
             .child(
                 action_button("library-cancel", cancel, 0, cx)
@@ -240,7 +217,7 @@ pub(in crate::library_page) fn action_button(
         2 => (c.danger().opacity(0.08), c.danger()),
         _ => (c.muted, c.foreground),
     };
-    Metrics(1.)
+    Metrics::new(1., cx)
         .button(id, label.to_owned(), kind == 1)
         .bg(bg)
         .text_color(fg)

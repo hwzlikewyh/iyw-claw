@@ -30,7 +30,7 @@ pub(crate) struct SpacePicker {
     sync_notice: Option<String>,
 }
 impl Workspace {
-    pub(crate) fn workspace_switch(&self, cx: &Context<Self>) -> Button {
+    pub(crate) fn workspace_switch(&self, compact: bool, cx: &Context<Self>) -> Button {
         let c = Colors::get(cx);
         let anchor = self.title_popover.spaces.clone();
         let profile = &self.home.account.profile;
@@ -39,6 +39,7 @@ impl Workspace {
         } else {
             profile.org_name.as_deref().unwrap_or("个人空间")
         };
+        let hint = format!("切换工作空间 · {label}");
         Button::new("workspace-switch")
             .occlude()
             .flex()
@@ -50,12 +51,17 @@ impl Workspace {
             .text_size(rems(0.6875))
             .on_prepaint(move |b, _, _| anchor.set(b))
             .accessibility_label("切换工作空间")
-            .tooltip(|w, cx| Tooltip::new("切换工作空间").build(w, cx))
+            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+            .hover(move |v| v.bg(c.primary.opacity(0.14)))
+            .focus_visible(move |v| v.bg(c.primary.opacity(0.14)))
             .bg(c.primary.opacity(0.08))
             .text_color(c.primary_text())
-            .child(Icon::from(IconName::Building2).size(rems(0.875)))
-            .child(div().max_w(rems(8.25)).truncate().child(label.to_owned()))
-            .child(Icon::from(IconName::ChevronDown).size(rems(0.75)))
+            .when(compact, |b| b.size(px(26.)).px_0().justify_center()
+                .child(Icon::from(IconName::Building2).size(px(14.))))
+            .when(!compact, |b| b
+                .child(Icon::from(IconName::Building2).size(rems(0.875)))
+                .child(div().max_w(rems(8.25)).truncate().child(label.to_owned()))
+                .child(Icon::from(IconName::ChevronDown).size(rems(0.75))))
             .on_click(cx.listener(|s, _, w, cx| {
                 s.toggle_title_popover(crate::title_popover::Panel::Space, w, cx);
             }))

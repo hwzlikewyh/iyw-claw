@@ -5,7 +5,7 @@ impl Channels {
         let connected = self.channels.iter().filter(|row| !draft(row)).count();
         let drafts = self.channels.len() - connected;
         let narrow = f32::from(w.viewport_size().width) < 848.;
-        let mut buttons = div()
+        let mut buttons = div().id("channel-view-tabs").role(Role::TabList).aria_label("渠道视图")
             .grid()
             .grid_cols(3)
             .rounded_md()
@@ -26,8 +26,12 @@ impl Channels {
             );
             buttons = buttons.child(
                 gpui_kit::base::Button::new(view)
+                    .role(Role::Tab)
                     .accessibility_label(title.clone())
                     .selected(active)
+                    .hover(move |v| v.text_color(c.foreground).bg(c.background.opacity(0.65)))
+                    .focus_visible(move |v| v.text_color(c.primary_text()).bg(c.background))
+                    .active(move |v| v.bg(c.primary.opacity(0.1)))
                     .min_w_0()
                     .px_3()
                     .py_1p5()
@@ -41,7 +45,7 @@ impl Channels {
                             .font_weight(FontWeight::MEDIUM)
                             .shadow_sm()
                     })
-                    .child(title)
+                    .child(div().min_w_0().truncate().child(title))
                     .on_click(cx.listener(move |s, _, w, cx| s.select(view, None, w, cx))),
             );
         }
@@ -64,29 +68,13 @@ impl Channels {
                         .on_click(cx.listener(|s, _, w, cx| s.select("market", None, w, cx))),
                 )
             });
-        v_flex()
-            .gap_3()
-            .child(
-                v_flex()
-                    .child(
-                        div()
-                            .text_sm()
-                            .line_height(rems(1.25))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(label(&["market", "title"])),
-                    )
-                    .child(
-                        form::status(&label(&["market", "description"]), false, cx)
-                            .text_xs()
-                            .line_height(rems(1.)),
-                    ),
-            )
-            .child(navigation)
+        navigation
     }
 }
 impl Render for Channels {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = v_flex().gap_4();
+        let alpha = self.motion.sample(self.selected, !cx.reduce_motion(), w);
         if self.loading {
             body = body.child(
                 h_flex()
@@ -96,11 +84,12 @@ impl Render for Channels {
             );
         } else {
             body = body.child(self.header(w, cx));
-            body = match self.selected {
-                "market" => body.child(self.market(w, cx)),
-                "runtime" => body.children(self.runtime.clone()),
-                _ => body.child(self.connected(w, cx)),
+            let panel = match self.selected {
+                "market" => div().child(self.market(w, cx)),
+                "runtime" => div().children(self.runtime.clone()),
+                _ => div().child(self.connected(w, cx)),
             };
+            body = body.child(crate::page_motion::present(panel.min_w_0().w_full(), alpha));
         }
         body = body.children(self.error.as_ref().map(|e| form::status(e, true, cx)));
         form::page(

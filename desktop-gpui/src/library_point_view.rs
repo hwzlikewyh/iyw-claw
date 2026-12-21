@@ -76,20 +76,14 @@ impl FileDialog {
     }
     fn point_icon(&self, (i, label, icon): (usize, &'static str, IconName), cx: &App) -> Button {
         let c = Colors::get(cx);
-        Button::new((label, i))
-            .accessibility_label(label)
-            .size(px(32.))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
+        c.button((label, i), label, Icon::from(icon).size_3p5())
+            .size_8().rounded_full()
+            .styles(|s| s.disabled(|b| b.opacity(0.45)))
             .disabled(self.busy)
-            .hover(move |s| s.bg(c.muted))
-            .child(Icon::from(icon).size(px(14.)))
     }
     fn point_form(&self, w: &Window, cx: &Context<Self>) -> Div {
         let fields = self.point_inputs(cx);
-        let footer = Metrics(1.)
+        let footer = Metrics::new(1., cx)
             .footer(w)
             .child(
                 action_button("cancel-point-edit", "取消", 0, cx)

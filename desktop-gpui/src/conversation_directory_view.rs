@@ -8,6 +8,30 @@ pub(super) enum Row {
     File(Rc<PathBuf>, usize, usize),
     Notice(String, usize),
 }
+fn file_icons(directory: bool, expanded: bool, c: Colors) -> (AnyElement, AnyElement) {
+    let glyph = match (directory, expanded) {
+        (true, true) => IconName::FolderOpen,
+        (true, false) => IconName::Folder,
+        _ => IconName::File,
+    };
+    let arrow = if directory {
+        let rotation = if expanded { 0.25 } else { 0. };
+        Icon::from(IconName::ChevronRight)
+            .size(rems(TREE_ICON))
+            .flex_shrink_0()
+            .text_color(c.muted_fg)
+            .transform(Transformation::rotate(percentage(rotation)))
+            .into_any_element()
+    } else {
+        div().size(rems(TREE_ICON)).flex_shrink_0().into_any_element()
+    };
+    let icon = Icon::from(glyph)
+        .size(rems(TREE_ICON))
+        .flex_shrink_0()
+        .text_color(if directory { rgb(0x3b82f6).into() } else { c.muted_fg });
+    (arrow, icon.into_any_element())
+}
+
 impl Directory {
     fn rows(&self, path: &Path, depth: usize, rows: &mut Vec<Row>) {
         let notice = match self.directories.get(path) {
@@ -71,15 +95,8 @@ impl Directory {
         let c = Colors::get(cx);
         let selected = self.selected.as_ref() == Some(&item.path);
         let expanded = self.expanded.contains(&item.path);
-        let glyph = if item.directory {
-            if expanded {
-                IconName::FolderOpen
-            } else {
-                IconName::Folder
-            }
-        } else {
-            IconName::File
-        };
+        let (arrow, icon) = file_icons(item.directory, expanded, c);
+        let tooltip = item.label.clone();
         let path = item.path.clone();
         Button::new(("workspace-file", index))
             .accessibility_label(item.label.clone())
@@ -105,30 +122,9 @@ impl Directory {
                     .border_l_1()
                     .border_color(c.border)
             }))
-            .child(if item.directory {
-                Icon::from(IconName::ChevronRight)
-                    .size(rems(TREE_ICON))
-                    .flex_shrink_0()
-                    .text_color(c.muted_fg)
-                    .transform(Transformation::rotate(percentage(if expanded {
-                        0.25
-                    } else {
-                        0.
-                    })))
-                    .into_any_element()
-            } else {
-                div().size(rems(TREE_ICON)).flex_shrink_0().into_any_element()
-            })
-            .child(
-                Icon::from(glyph)
-                    .size(rems(TREE_ICON))
-                    .flex_shrink_0()
-                    .text_color(if item.directory {
-                        rgb(0x3b82f6).into()
-                    } else {
-                        c.muted_fg
-                    }),
-            )
+            .child(arrow)
+            .child(icon)
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(w, cx))
             .child(div().min_w_0().line_height(rems(1.25)).truncate().child(item.label.clone()))
             .on_click(cx.listener(move |d, _, w, cx| d.select(&item, w, cx)))
             .context_menu(move |menu, _, _| {
@@ -141,20 +137,19 @@ impl Directory {
     }
     fn preview_body(&self, cx: &App) -> Div {
         match &self.preview {
-            Preview::Notice(_) | Preview::Loading => v_flex()
+            Preview::Loading => crate::native_text_preview::loading("正在加载预览", cx),
+            Preview::Notice(message) => v_flex()
                 .size_full()
                 .items_center()
                 .justify_center()
                 .text_sm()
                 .text_color(Colors::get(cx).muted_fg)
-                .child(if let Preview::Notice(message) = &self.preview {
-                    SharedString::from(message.clone())
-                } else {
-                    "正在加载预览…".into()
-                }),
+                .child(message.clone()),
             Preview::Text(view) => div().size_full().child(view.clone()),
             Preview::Rich(web) => div().size_full().child(web.clone()),
             #[cfg(target_os = "windows")]
+            Preview::Gif(gif) => div().size_full().child(gif.clone()),
+            #[cfg(windows)]
             Preview::Pdf(pdf) => div().size_full().child(pdf.clone()),
             #[cfg(target_os = "windows")]
             Preview::Html(html) => div().size_full().child(html.clone()),
@@ -162,16 +157,65 @@ impl Directory {
     }
 }
 
+impl Directory {
+    fn file_header(&self, cx: &App) -> Div {
+        let c = Colors::get(cx);
+        let filename = self.selected.as_ref().and_then(|p| p.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "文件预览".into());
+        let (title, reader) = self.file_heading(filename, cx);
+        let tooltip = title.clone();
+        h_flex()
+            .h(px(44.))
+            .flex_shrink_0()
+            .px_3()
+            .pr_12()
+            .gap_2()
+            .border_b_1()
+            .border_color(c.border)
+            .bg(c.muted.opacity(0.15))
+            .child(Icon::from(IconName::FileCode).size(px(16.)).text_color(c.muted_fg).flex_shrink_0())
+            .child(
+                div().id("directory-file-title")
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(w, cx))
+                    .flex_1().min_w_0().text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.foreground.opacity(0.9))
+                    .truncate()
+                    .child(title),
+            )
+            .children(reader)
+    }
+
+    fn file_heading(&self, title: String, _cx: &App) -> (String, Option<Button>) {
+        #[cfg(windows)]
+        if let Preview::Html(document) = &self.preview {
+            let html = document.read(_cx);
+            let title = html.title.clone().unwrap_or(title);
+            if !html.can_read_native() {
+                return (title, None);
+            }
+            let c = Colors::get(_cx);
+            let target = document.downgrade();
+            let reader = Button::new("workspace-reader")
+                .accessibility_label("原生阅读")
+                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("原生阅读").build(w, cx))
+                .size_7().flex_shrink_0().flex().items_center().justify_center().rounded_full()
+                .text_color(c.muted_fg).hover(move |v| v.bg(c.muted).text_color(c.foreground))
+                .child(Icon::from(IconName::BookOpenText).size(px(16.)))
+                .on_click(move |_, w, cx| {
+                    let _ = target.update(cx, |s, cx| s.read_native(w, cx));
+                });
+            return (title, Some(reader));
+        }
+        (title, None)
+    }
+}
+
 impl Render for Directory {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let narrow = w.viewport_size().width < px(768.);
-        let title = self
-            .selected
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "文件预览".into());
         let tree = v_flex()
             .p_2()
             .min_h_0()
@@ -185,32 +229,7 @@ impl Render for Directory {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(
-                h_flex()
-                    .h(px(44.))
-                    .flex_shrink_0()
-                    .px_3()
-                    .pr_12()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(c.border)
-                    .bg(c.muted.opacity(0.15))
-                    .child(
-                        Icon::from(IconName::FileCode)
-                            .size(px(16.))
-                            .text_color(c.muted_fg)
-                            .flex_shrink_0(),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(c.foreground.opacity(0.9))
-                            .truncate()
-                            .child(title),
-                    ),
-            )
+            .child(self.file_header(cx))
             .child(div().flex_1().min_h_0().child(self.preview_body(cx)));
         let frame = if narrow {
             v_flex()
@@ -226,6 +245,6 @@ impl Render for Directory {
             .overflow_hidden()
             .child(tree)
             .child(pane)
-            .child(Metrics(1.).close().top(px(8.)).right(px(8.)))
+            .child(Metrics::new(1., cx).close().top(px(8.)).right(px(8.)))
     }
 }

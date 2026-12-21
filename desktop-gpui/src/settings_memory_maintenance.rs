@@ -12,6 +12,7 @@ impl Panel {
                     .rounded(px(26.))
                     .icon(IconName::ScanEye)
                     .accessibility_label(label(&["maintenance", "preview"]))
+                    .tooltip(label(&["maintenance", "preview"]))
                     .disabled(self.busy)
                     .on_click(cx.listener(|s, _, w, cx| {
                         migration::Migration::open(s.api.clone(), s.owner.clone(), w, cx)
@@ -24,6 +25,7 @@ impl Panel {
                     .rounded(px(26.))
                     .icon(IconName::RefreshCw)
                     .accessibility_label(label(&["maintenance", "run"]))
+                    .tooltip(label(&["maintenance", "run"]))
                     .disabled(self.busy || self.data["busy"] == true)
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.operate(("run_user_memory_maintenance", json!({})), false, cx)
@@ -119,8 +121,10 @@ impl Panel {
             .child(h_flex().justify_between().gap_3().text_xs().child(label(&["maintenance",status]))
                 .when(pending,|v|v.child(h_flex().gap_1()
                     .child(Button::new(("apply-memory-review",index)).ghost().size_9().rounded(px(26.)).icon(IconName::Check).accessibility_label(label(&["maintenance","apply"]))
+                    .tooltip(label(&["maintenance","apply"]))
                         .disabled(self.busy || stale).on_click(cx.listener(move|s,_,_,cx|s.operate(("resolve_user_memory_review",json!({"request":{"id":id,"expectedRevision":s.data["revision"],"apply":true}})),true,cx))))
                     .child(Button::new(("dismiss-memory-review",index)).ghost().size_9().rounded(px(26.)).icon(IconName::X).accessibility_label(label(&["maintenance","dismiss"]))
+                    .tooltip(label(&["maintenance","dismiss"]))
                         .disabled(self.busy).on_click(cx.listener(move|s,_,_,cx|s.operate(("resolve_user_memory_review",json!({"request":{"id":dismiss,"expectedRevision":s.data["revision"],"apply":false}})),true,cx)))))))
     }
 }

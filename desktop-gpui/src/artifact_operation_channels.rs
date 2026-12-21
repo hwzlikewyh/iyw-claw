@@ -1,6 +1,5 @@
 use super::*;
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 type RequestKey = (i32, i64, Option<i32>);
 #[derive(Default)]
@@ -193,16 +192,7 @@ fn settle_request(key: RequestKey, id: &str, result: &Result<Value, String>, cx:
 }
 
 fn catalog() -> &'static Value {
-    static ZH: OnceLock<Value> = OnceLock::new();
-    let catalog = if crate::native_language::english() {
-        crate::native_language::catalog()
-    } else {
-        ZH.get_or_init(|| {
-            serde_json::from_str(include_str!("../../src/i18n/messages/zh-CN.json"))
-                .expect("Chinese messages")
-        })
-    };
-    &catalog["Folder"]["taskArtifacts"]["channelSend"]
+    &crate::native_language::active_catalog()["Folder"]["taskArtifacts"]["channelSend"]
 }
 fn label(key: &str) -> String {
     catalog()[key]

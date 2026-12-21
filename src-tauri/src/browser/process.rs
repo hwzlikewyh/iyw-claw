@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use sysinfo::{Pid, System};
+use sysinfo::{Pid, ProcessRefreshKind, System, UpdateKind};
 use tokio::process::Command;
 
 use super::error::{BrowserError, BrowserErrorCode};
@@ -24,8 +24,28 @@ pub(super) fn configure_hidden_process(command: &mut Command) {
     }
 }
 
+// 运行时和每个标签都要检查存活。已知 PID 时不刷新其它进程、CPU 或内存。
+fn process_info(pid: u32) -> System {
+    let mut system = System::new();
+    system.refresh_process_specifics(
+        Pid::from_u32(pid),
+        ProcessRefreshKind::new().with_exe(UpdateKind::Always),
+    );
+    system
+}
+
+fn process_list(include_arguments: bool) -> System {
+    let mut system = System::new();
+    let mut fields = ProcessRefreshKind::new().with_exe(UpdateKind::Always);
+    if include_arguments {
+        fields = fields.with_cmd(UpdateKind::Always);
+    }
+    system.refresh_processes_specifics(fields);
+    system
+}
+
 pub(super) fn capture_process(pid: u32, label: impl Into<String>) -> Option<ProcessRecord> {
-    let system = System::new_all();
+    let system = process_info(pid);
     let process = system.process(Pid::from_u32(pid))?;
     Some(ProcessRecord {
         pid,
@@ -36,7 +56,7 @@ pub(super) fn capture_process(pid: u32, label: impl Into<String>) -> Option<Proc
 }
 
 pub(super) fn executable_is_running(executable: &Path) -> bool {
-    let system = System::new_all();
+    let system = process_list(false);
     system.processes().values().any(|process| {
         process
             .exe()
@@ -45,7 +65,7 @@ pub(super) fn executable_is_running(executable: &Path) -> bool {
 }
 
 pub(super) fn process_matches(record: &ProcessRecord) -> bool {
-    let system = System::new_all();
+    let system = process_info(record.pid);
     system
         .process(Pid::from_u32(record.pid))
         .is_some_and(|process| {
@@ -59,7 +79,7 @@ pub(super) fn process_matches(record: &ProcessRecord) -> bool {
 }
 
 pub(super) fn process_matches_executable(record: &ProcessRecord, executable: &Path) -> bool {
-    let system = System::new_all();
+    let system = process_info(record.pid);
     system
         .process(Pid::from_u32(record.pid))
         .filter(|process| process.start_time() == record.started_at)
@@ -72,7 +92,7 @@ pub(super) fn find_processes_by_executable_arg(
     argument_fragment: &str,
     label: &str,
 ) -> Vec<ProcessRecord> {
-    let system = System::new_all();
+    let system = process_list(true);
     system
         .processes()
         .values()
@@ -99,7 +119,7 @@ pub(super) fn find_processes_by_exact_session(
     session: &str,
     label: &str,
 ) -> Vec<ProcessRecord> {
-    let system = System::new_all();
+    let system = process_list(true);
     system
         .processes()
         .values()
@@ -183,6 +203,9 @@ pub(super) async fn wait_for_pid_file(
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
     let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
     let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
     if cfg!(target_os = "windows") {

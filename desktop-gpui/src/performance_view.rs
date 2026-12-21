@@ -60,8 +60,8 @@ impl Performance {
                 bytes(stats.and_then(|s| s.private_memory_used_bytes)),
             ),
             (
-                "系统可用内存",
-                bytes(stats.and_then(|s| s.system_memory.as_ref().map(|m| m.available_bytes))),
+                "工作集",
+                bytes(stats.map(|s| s.processes.iter().map(|p| p.memory_bytes).sum())),
             ),
             (
                 "CPU 使用率",
@@ -72,74 +72,37 @@ impl Performance {
                 stats.map_or_else(|| "不可用".into(), |s| s.processes.len().to_string()),
             ),
         ];
-        let mut row = h_flex()
-            .flex_wrap()
-            .gap_3()
-            .border_y_1()
-            .border_color(c.border)
-            .py_3();
+        let mut row = h_flex().flex_wrap().gap_3().pb_3();
         for (label, value) in fields {
             row = row.child(
                 v_flex()
                     .flex_1()
-                    .min_w(px(92.))
+                    .min_w(rems(6.5))
                     .gap_1()
                     .child(div().text_xs().text_color(c.muted_fg).child(text(label)))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_base()
+                            .text_lg().line_height(rems(1.5))
                             .child(value),
                     ),
             );
         }
-        row
+        v_flex().border_y_1().border_color(c.border).py_3()
+            .child(row)
+            .when_some(stats.and_then(|s| s.system_memory.as_ref()), |v, m| {
+                v.child(buffers::pressure(m, c).border_t_1().border_color(c.border.opacity(0.6)).pt_3())
+            })
     }
     fn idle(&self, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let disabled = self.saving || !self.limit_loaded;
-        let body=v_flex().flex_1().min_w(px(180.)).gap_1().child(div().font_weight(FontWeight::MEDIUM).child(text("空闲 Agent 常驻数量")))
-            .child(div().text_xs().line_height(px(20.)).text_color(c.muted_fg).child(text("保留已完成对话的 Agent 以加快恢复。不限时不按数量回收，系统内存压力仍会强制收缩；正在生成和待发送消息的会话始终受保护。")));
-        let controls = h_flex()
-            .gap_2()
-            .child(text("不限"))
-            .child(
-                Switch::new("idle-unlimited")
-                    .accessibility_label("不限空闲 Agent 数量")
-                    .checked(self.unlimited)
-                    .disabled(disabled)
-                    .on_change(cx.listener(|s, v, w, cx| {
-                        s.unlimited = *v;
-                        s.feedback = None;
-                        s.limit
-                            .update(cx, |f, cx| f.set_value(if *v { "" } else { "4" }, w, cx));
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div().w(px(96.)).child(Styled::h(
-                    Input::new(&self.limit)
-                        .aria_label("空闲 Agent 常驻数量")
-                        .rounded_full()
-                        .disabled(disabled || self.unlimited),
-                    px(36.),
-                )),
-            )
-            .child(
-                Button::new("idle-save")
-                    .outline()
-                    .small()
-                    .label("保存")
-                    .accessibility_label("保存")
-                    .rounded_full()
-                    .disabled(disabled)
-                    .on_click(cx.listener(|s, _, w, cx| s.save_limit(w, cx))),
-            );
-        v_flex()
-            .border_y_1()
-            .border_color(c.border)
-            .py_4()
-            .gap_2()
+        let body = v_flex().flex_1().min_w(rems(12.)).gap_1()
+            .child(div().font_weight(FontWeight::MEDIUM).child("空闲智能体常驻数量"))
+            .child(div().text_xs().line_height(rems(1.25)).text_color(c.muted_fg)
+                .child("限制空闲会话可减少内存使用。正在生成、有待发消息或无法可靠恢复的会话会保留。"));
+        let controls = self.idle_controls(disabled, cx);
+        v_flex().gap_2()
             .child(
                 h_flex()
                     .flex_wrap()
@@ -152,7 +115,7 @@ impl Performance {
                 v.child(
                     h_flex()
                         .gap_2()
-                        .child(text(msg))
+                        .child(div().text_xs().text_color(c.danger()).child(text(msg)))
                         .when(!self.limit_loaded, |r| {
                             r.child(
                                 Button::new("idle-retry")
@@ -165,9 +128,39 @@ impl Performance {
                 )
             })
     }
+
+    fn idle_controls(&self, disabled: bool, cx: &Context<Self>) -> Div {
+        let c = Colors::get(cx);
+        let toggle = Switch::new("idle-unlimited")
+            .accessibility_label("不限空闲 Agent 数量")
+            .checked(self.unlimited).disabled(disabled)
+            .on_change(cx.listener(|s, value, w, cx| {
+                s.unlimited = *value;
+                s.feedback = None;
+                s.limit_error = None;
+                if !*value && s.limit.read(cx).value().trim().is_empty() {
+                    s.limit.update(cx, |field, cx| field.set_value("4", w, cx));
+                }
+                cx.notify();
+            }));
+        let save = Button::new("idle-save").outline().small()
+            .h_8().px_3().rounded_full().label("保存")
+            .accessibility_label("保存").loading(self.saving)
+            .disabled(disabled || !self.limit_changed(cx))
+            .on_click(cx.listener(|s, _, w, cx| s.save_limit(w, cx)));
+        h_flex().gap_2()
+            .child(div().text_sm().text_color(c.muted_fg).child("不限"))
+            .child(toggle)
+            .when(!self.unlimited, |v| v.child(div().w_20().child(
+                Styled::h(Input::new(&self.limit)
+                    .aria_label("空闲 Agent 常驻数量")
+                    .rounded_full().px_3().disabled(disabled), rems(2.)),
+            )))
+            .child(save)
+    }
 }
 impl Render for Performance {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let page = v_flex()
             .w_full()
@@ -183,7 +176,7 @@ impl Render for Performance {
             .when_some(self.feedback.clone(), |v, msg| {
                 v.child(div().text_xs().child(text(msg)))
             })
-            .child(self.processes(cx));
+            .child(self.processes(w, cx));
         div()
             .id("performance-scroll")
             .size_full()

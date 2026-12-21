@@ -90,6 +90,7 @@ struct Field {
 struct Question {
     owner: WeakEntity<Workspace>,
     connection: String,
+    target:Option<crate::bot_groups::pending::Target>,
     id: String,
     fields: Vec<Field>,
     active: usize,
@@ -98,11 +99,11 @@ struct Question {
     review: bool,
 }
 impl Workspace {
-    pub(super) fn question_card(&self, v: &Value, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn question_card(&self, (v,cards):(&Value,&Cards), w: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(id) = v["question_id"].as_str() else {
             return div();
         };
-        let Some(conn) = self.connection.clone() else {
+        let Some(conn) = cards.target.as_ref().map(|t|t.connection.clone()).or_else(||self.connection.clone()) else {
             return div();
         };
         let owner = cx.weak_entity();
@@ -125,6 +126,7 @@ impl Workspace {
             Question {
                 owner,
                 connection: conn,
+                target:cards.target.clone(),
                 id: id.to_owned(),
                 fields,
                 active: 0,
@@ -178,9 +180,13 @@ impl Question {
             .upgrade()
             .map(|o| {
                 let s = o.read(cx);
-                let state = &s.cards.question;
+                let cards=match &self.target{
+                    Some(t)=>s.bots.cards.get(t),
+                    None=>Some(&s.cards),
+                };
+                let Some(state)=cards.map(|c|&c.question) else{return (true,false)};
                 (
-                    s.connection.as_deref() != Some(&self.connection)
+                    self.target.is_none() && s.connection.as_deref() != Some(&self.connection)
                         || state.id(Kind::Question) != Some(&self.id)
                         || state.sending.is_some(),
                     state.failed,
@@ -263,9 +269,9 @@ impl Question {
                 .collect()
         };
         let _ = self.owner.update(cx, |s, cx| {
-            if s.connection.as_deref() == Some(&self.connection) {
+            if self.target.is_some() || s.connection.as_deref() == Some(&self.connection) {
                 s.send_reply(
-                    &self.id,
+                    (self.target.clone(),&self.id),
                     Reply::Question(json!({"answers":answers,"declined":declined})),
                     cx,
                 );

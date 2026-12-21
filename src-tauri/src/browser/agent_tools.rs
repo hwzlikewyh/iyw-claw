@@ -98,6 +98,8 @@ impl BrowserSessionManager {
             self.agent_navigate(context, tab_id, url).await?;
             return self.agent_state(context, Some(tab_id), None).await;
         }
+        #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+        self.prepare_gpui_host(context.cancellation.clone()).await?;
         let epoch = self.current_shutdown_epoch();
         let _guard = tokio::select! {
             _ = context.cancellation.cancelled() => return Err(cancelled_error()),
@@ -203,6 +205,7 @@ impl BrowserSessionManager {
         target_tab_id: Option<&str>,
         output: Option<Value>,
     ) -> Result<Value, BrowserError> {
+        #[cfg(feature = "tauri-runtime")]
         self.refresh_native_tabs().await;
         Ok(project_agent_state(
             self.agent_snapshot_for(context.identity).await,

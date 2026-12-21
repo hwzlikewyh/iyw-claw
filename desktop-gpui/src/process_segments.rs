@@ -132,6 +132,7 @@ impl ProcessSurface {
             .filter(|r| matches!(r.data.status.as_str(), "pending" | "in_progress"))
             .count();
         fold_button(SharedString::from(format!("group:{key}")), &label, cx)
+            .aria_expanded(fold.open)
             .w_full()
             .gap(px(7.))
             .text_size(px(13.))

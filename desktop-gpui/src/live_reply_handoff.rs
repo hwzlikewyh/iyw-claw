@@ -1,18 +1,50 @@
 use super::*;
 
 impl LiveReply {
+    pub(super) fn reset_artwork(&mut self) {
+        self.artwork = Default::default();
+        self.seen_artwork = Default::default();
+        self.fresh_artwork = None;
+        self.was_live = false;
+        self.artwork_key = None;
+    }
+
+    pub(super) fn sync_artwork(&mut self, snapshot: &Value, live: bool) {
+        let can_open = live || self.was_live;
+        self.was_live = live;
+        let calls = &snapshot["active_tool_calls"];
+        let Some(key) = crate::reply_artifacts::Batch::fingerprint(calls) else { return };
+        if self.artwork_key == Some(key) { return; }
+        self.artwork_key = Some(key);
+        let results = crate::reply_artifacts::Batch::live(calls);
+        if can_open {
+            if let Some(index) = results.0.iter().rposition(|item| !self.seen_artwork.contains_source(item)) {
+                self.fresh_artwork = Some(index);
+            }
+        }
+        if !results.0.is_empty() {
+            self.seen_artwork.extend(&results);
+            self.artwork = results;
+        }
+    }
+
+    fn final_text<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
+        for (_, part) in self.parts.iter().rev() {
+            match part {
+                Part::Process(p) if p.read(cx).reasoning_only() => continue,
+                Part::Text(text) => return Some(text.read(cx).body.source().trim()).filter(|s| !s.is_empty()),
+                _ => return None,
+            }
+        }
+        None
+    }
+
     pub(crate) fn has_final_text(&self, cx: &App) -> bool {
-        matches!(self.parts.last(), Some((_, Part::Text(text))) if !text.read(cx).body.source().trim().is_empty())
+        self.final_text(cx).is_some()
     }
 
     pub(crate) fn waiting_for_archive(&self, page: &Value, cx: &App) -> bool {
-        let Some((_, Part::Text(final_text))) = self.parts.last() else {
-            return false;
-        };
-        let displayed = final_text.read(cx).body.source().trim();
-        if displayed.is_empty() {
-            return false;
-        }
+        let Some(displayed) = self.final_text(cx) else { return false };
         let Some(turns) = page["turns"].as_array() else {
             return true;
         };

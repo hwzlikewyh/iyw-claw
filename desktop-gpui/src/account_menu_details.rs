@@ -30,7 +30,11 @@ impl Workspace {
             group = group.child(
                 Button::new(label)
                     .accessibility_label(label)
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
                     .selected(selected == mode)
+                    .aria_toggled((selected == mode).into())
+                    .hover(move |v| v.bg(colors.background.opacity(0.75)))
+                    .focus_visible(move |v| v.bg(colors.background).text_color(colors.primary_text()))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -68,11 +72,14 @@ impl Workspace {
             user = user.child(
                 Button::new("copy-account-id")
                     .accessibility_label("复制用户 ID")
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new("复制用户 ID").build(w, cx))
                     .size(px(24.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(6.))
+                    .hover(move |v| v.bg(c.muted).text_color(c.foreground))
+                    .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
                     .child(controls::icon(
                         include_bytes!("../assets/account/Copy.svg"),
                         12.,

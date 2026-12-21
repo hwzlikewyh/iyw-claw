@@ -13,7 +13,7 @@ impl Editor {
         {
             return Err("请输入有效时间，格式为 HH:mm".into());
         }
-        if self
+        if self.target.is_none() && self
             .folder
             .is_some_and(|id| !self.folders.iter().any(|f| super::id(f) == id))
         {
@@ -40,6 +40,11 @@ impl Editor {
                 config["label_snapshot"]["config_labels"][&option.id] = json!(label.name);
             }
         }
+        if let Some(target)=&self.target {
+            return Ok(json!({"prompt_blocks":config["prompt_blocks"],"display_text":prompt,
+                "notification_channel_id":self.channel,"bot_target":target,"config_values":{},"mode_id":null}));
+        }
+        if let Some(object)=config.as_object_mut(){object.remove("bot_target");}
         let model = s(&config["config_values"], "model");
         if (self.original["id"].is_null()
             || config["config_values"]["model"]
@@ -101,7 +106,11 @@ impl Editor {
         ] {
             draft[key] = value;
         }
-        if draft["isolation"].is_null() {
+        if self.target.is_some(){
+            draft["agent_type"]=json!(self.bot_agent().ok_or("请重新选择可用的话题和 Bot")?);
+            draft["root_folder_id"]=Value::Null;
+        }
+        if self.target.is_some() || draft["isolation"].is_null() {
             draft["isolation"] = json!("shared_in_root");
             draft["branch"] = Value::Null;
             draft["is_remote_branch"] = json!(false);

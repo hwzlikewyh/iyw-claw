@@ -17,6 +17,7 @@ impl Document {
                     .small()
                     .h(px(28.))
                     .label(format!("{}x", self.playback_rate))
+                    .tooltip(format!("播放速度 · {}×", self.playback_rate))
                     .accessibility_label("播放速度")
                     .dropdown_caret(true),
             )

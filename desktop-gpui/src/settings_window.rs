@@ -75,7 +75,7 @@ impl Workspace {
                     .update(cx, |_, w, cx| {
                         let ok = page
                             .update(cx, |s, cx| {
-                                if s.section.key != section.key {
+                                if s.section.key != section.key || s.drawer {
                                     s.activate(section, w, cx);
                                 }
                             })

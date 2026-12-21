@@ -1024,6 +1024,9 @@ impl SessionState {
                     meta.as_ref(),
                     images.as_deref(),
                 );
+                if let Some(tool) = self.active_tool_calls.get_mut(tool_call_id) {
+                    output::compact_finished(tool);
+                }
                 // Anchor the tool call in `live_message.content` so snapshot
                 // reload preserves position relative to surrounding text /
                 // thinking blocks. Idempotent by id: a second ToolCall (or a
@@ -1084,6 +1087,9 @@ impl SessionState {
                             );
                         }
                     }
+                }
+                if let Some(tool) = self.active_tool_calls.get_mut(tool_call_id) {
+                    output::compact_finished(tool);
                 }
                 // Defensive: if a ToolCallUpdate arrives before its initial
                 // ToolCall (unusual ordering / replay), ensure the ref block
@@ -1827,16 +1833,7 @@ impl SessionState {
             entry.content = Some(c.to_string());
         }
         if let Some(chunk) = raw_input {
-            entry.raw_input_chunks.push(chunk.to_string());
-            // 后端目前发送的是已序列化的 JSON 文本（完整或正在累积）。
-            // 对最新片段做尽力解析；解析失败则尝试拼接历史片段。
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(chunk) {
-                entry.input = Some(value);
-            } else if let Ok(value) =
-                serde_json::from_str::<serde_json::Value>(&entry.raw_input_chunks.join(""))
-            {
-                entry.input = Some(value);
-            }
+            output::update_input(entry, chunk);
         }
         if let Some(text) = raw_output {
             entry.output = Some(parse_tool_call_output_text(text));
@@ -1866,7 +1863,7 @@ impl SessionState {
             status: self.status.clone(),
             external_id: self.external_id.clone(),
             live_message: self.live_message.clone(),
-            active_tool_calls: self.active_tool_calls.values().cloned().collect(),
+            active_tool_calls: self.active_tool_calls.values().map(output::snapshot_call).collect(),
             pending_permission: self.pending_permission.clone(),
             pending_question: self.pending_question.clone(),
             interactive_html: self.interactive_html.clone(),

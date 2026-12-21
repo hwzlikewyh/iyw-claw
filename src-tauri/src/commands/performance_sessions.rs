@@ -67,6 +67,7 @@ pub(super) fn collect_agent_sessions(
                 .filter(|process| process.group_id.as_deref() == Some(&group_id))
                 .collect::<Vec<_>>();
             AppAgentSessionInfo {
+                buffers: session.buffers,
                 connection_id: session.connection_id,
                 conversation_id: session.conversation_id,
                 conversation_title: None,

@@ -55,6 +55,7 @@ fn retry(activity: &Value) -> (String, String, String) {
         .map(|(a, m)| format!("正在重试（第 {a}/{m} 次）"))
         .unwrap_or_else(|| "遇到问题，正在重试".into());
     let detail = match activity["retry_reason"].as_str() {
+        Some("emptyStreamTimeout") => crate::request_retry::empty_stream_message(),
         Some("streamDisconnected") => "模型服务中途断开",
         Some("rateLimited") => "模型服务繁忙（限流）",
         Some("serverError") => "模型服务暂时不可用",

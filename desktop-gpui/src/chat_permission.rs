@@ -37,7 +37,7 @@ fn option_label(o: &Value) -> String {
 impl Workspace {
     pub(super) fn permission_card(
         &self,
-        v: &Value,
+        (v,cards): (&Value,&Cards),
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -118,9 +118,9 @@ impl Workspace {
                     .overflow_y_scroll()
                     .child(body),
             )
-            .child(self.permission_buttons(v, w, cx))
+            .child(self.permission_buttons((v,cards), w, cx))
     }
-    fn permission_buttons(&self, v: &Value, w: &Window, cx: &Context<Self>) -> Div {
+    fn permission_buttons(&self, (v,cards):(&Value,&Cards), w: &Window, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let mut left = h_flex().min_w_0().max_w_full().flex_wrap().gap_2();
         let mut right = h_flex().min_w_0().max_w_full().flex_wrap().justify_end().gap_2();
@@ -139,7 +139,7 @@ impl Workspace {
             };
             let reject = opt["kind"].as_str().unwrap_or("").starts_with("reject");
             let accent = Some(id) == primary;
-            let pending = self.cards.permission.sending.as_deref() == Some(id);
+            let pending = cards.permission.sending.as_deref() == Some(id);
             let mut b = Button::new(("permission-option", i))
                 .accessibility_label(option_label(opt))
                 .flex()
@@ -153,7 +153,7 @@ impl Workspace {
                 .rounded(px(8.))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
-                .disabled(self.cards.permission.sending.is_some())
+                .disabled(cards.permission.sending.is_some())
                 .styles(|s| s.disabled(|b| b.opacity(0.5)));
             if accent {
                 b = b.bg(c.primary).text_color(white());
@@ -174,11 +174,12 @@ impl Workspace {
                     14.,
                 ))
             };
+            let target=cards.target.clone();
             let (req, id) = (req.to_owned(), id.to_owned());
             b = b
                 .child(text(option_label(opt)))
                 .on_click(cx.listener(move |s, _, _, cx| {
-                    s.send_reply(&req, Reply::Permission(id.clone()), cx)
+                    s.send_reply((target.clone(),&req), Reply::Permission(id.clone()), cx)
                 }));
             if reject {
                 left = left.child(b);
@@ -193,7 +194,7 @@ impl Workspace {
             .border_t_1()
             .border_color(c.border.opacity(0.6))
             .gap_3()
-            .when(self.cards.permission.failed, |v| {
+            .when(cards.permission.failed, |v| {
                 v.child(
                     div()
                         .text_xs()

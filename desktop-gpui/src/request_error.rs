@@ -5,6 +5,8 @@ pub(crate) struct RequestError {
     pub diagnose: bool,
 }
 
+#[path = "request_content_error.rs"]
+mod content;
 #[path = "request_error_rules.rs"]
 mod rules;
 use rules::RULES;
@@ -17,21 +19,51 @@ impl RequestError {
                 diagnose: false,
             };
         }
+        if raw.contains("远山尚未确认模型") || raw.contains("远山未确认所选模型")
+            || raw.contains("was not confirmed by the Agent")
+        {
+            return Self {
+                title: "未能确认所选模型，消息未发送。",
+                detail: "请重新选择可用模型后重试，草稿已保留。".into(),
+                diagnose: false,
+            };
+        }
+        if raw.contains("Claude native binary not found")
+            || raw.contains("Claude Code native binary not found")
+            || raw.contains("远山 is not installed")
+        {
+            return Self {
+                title: "远山的本地运行组件缺失。",
+                detail: "请到「设置 → 智能体 → 远山」刷新检测，安装或修复后再重试。".into(),
+                diagnose: false,
+            };
+        }
         if let Some(title) = connection_error(raw) {
             return Self { title, detail: "重新连接后可以在当前会话继续。".into(), diagnose: false };
         }
+        Self::classify(raw)
+    }
+
+    fn classify(raw: &str) -> Self {
         let lower = raw
             .to_lowercase()
             .replace(['\"', '\''], "")
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let precise=crate::fusion_error::text(raw);
-        let (title, diagnose) = precise.map(|code|(crate::fusion_error::title(code),false)).unwrap_or_else(||RULES
-            .iter()
-            .find(|(patterns, _, _)| patterns.iter().any(|p| lower.contains(p)))
-            .map(|(_, title, diagnose)| (*title, *diagnose))
-            .unwrap_or_else(|| http_error(&lower)));
+        let (title, diagnose) = if let Some(code) = crate::fusion_error::text(raw) {
+            (crate::fusion_error::title(code), false)
+        } else if let Some(title) = content::classify(&lower) {
+            (title, false)
+        } else if lower.contains("cloud_gateway_bad_response")
+            || (lower.contains("502") && lower.contains("bad gateway")) {
+            gateway_bad_response()
+        } else {
+            RULES.iter()
+                .find(|(patterns, _, _)| patterns.iter().any(|p| lower.contains(p)))
+                .map(|(_, title, diagnose)| (*title, *diagnose))
+                .unwrap_or_else(|| http_error(&lower))
+        };
         let upstream_billing = title == "服务暂时不可用，请稍后重试。" && !diagnose;
         Self {
             title,
@@ -62,6 +94,13 @@ pub(crate) fn setting_error(raw: &str) -> String {
         let message = raw.splitn(3, " · ").last().unwrap_or(raw);
         format!("设置未应用：{}", sanitize(message))
     })
+}
+
+fn gateway_bad_response() -> (&'static str, bool) {
+    let message = crate::native_language::label(
+        "Folder", &["chat","acpConnections","modelNetwork","gateway","badResponse"],
+    ).unwrap_or("云端模型网关返回 HTTP 502。可用请求 ID 查询服务端的具体失败原因。");
+    (message, true)
 }
 
 fn http_error(raw: &str) -> (&'static str, bool) {
@@ -100,6 +139,7 @@ fn http_error(raw: &str) -> (&'static str, bool) {
         Some(400 | 422) => ("模型无法处理本次请求，请调整输入后重试。", false),
         Some(429) => ("请求过于频繁或并发过多，请稍后重试。", false),
         Some(408 | 504) => ("请求超时，请稍后重试。", true),
+        Some(502) => gateway_bad_response(),
         Some(529) => ("模型当前繁忙，请稍后重试或更换模型。", true),
         Some(500..=599) => ("服务暂时不可用，请稍后重试。", true),
         _ => ("请求失败，请稍后重试。", false),

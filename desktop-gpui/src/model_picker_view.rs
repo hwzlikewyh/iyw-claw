@@ -3,8 +3,9 @@ use gpui_kit::base::ElementExt;
 use gpui_kit::component::{switch::Switch, Icon, IconName, scroll::ScrollableElement};
 
 impl ModelPicker {
-    fn list(&self, rows: Vec<groups::Row>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn list(&self, rows: Vec<groups::Row>, (compact, height): (bool, Pixels), cx: &mut Context<Self>) -> impl IntoElement {
         let count = rows.len();
+        let row_height = row_height(compact);
         let active = self.active_row(&rows);
         let owner = cx.weak_entity();
         uniform_list("model-options", count, move |range, _, cx| {
@@ -14,9 +15,8 @@ impl ModelPicker {
                         .map(|i| match &rows[i] {
                             groups::Row::Header(label) => div()
                                 .when(i > 0, |row| row.border_t_1().border_color(Colors::get(cx).border))
-                                .h(rems(2.))
-                                .px_2()
-                                .pt_2()
+                                .h(rems(row_height))
+                                .px_2().flex().items_center()
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(Colors::get(cx).muted_fg)
@@ -25,7 +25,7 @@ impl ModelPicker {
                             groups::Row::Model(model) => {
                                 let boundary = i > 0 && matches!(&rows[i - 1], groups::Row::Model(prev)
                                     if prev.display_group != model.display_group);
-                                div().relative().child(s.row(model, (i, active == Some(i)), cx))
+                                div().relative().child(s.row(model, (i, active == Some(i), compact), cx))
                                     .when(boundary, |row| row.child(div().absolute().left_0().right_0().top_0()
                                         .h(px(1.)).bg(Colors::get(cx).border)))
                                     .into_any_element()
@@ -36,12 +36,12 @@ impl ModelPicker {
                 .unwrap_or_default()
         })
         .track_scroll(&self.scroll)
-        .h(rems((count.max(1) as f32 * 2.).min(20.)))
+        .h(height)
     }
     fn fast_toggle(&self, cx: &mut Context<Self>) -> Option<Div> {
         let owner = self.owner.upgrade()?;
         let workspace = owner.read(cx);
-        let choice = workspace.selector_selection();
+        let choice = self.selection(workspace);
         let model = workspace
             .controls
             .catalogs
@@ -106,13 +106,22 @@ impl Render for ModelPicker {
         let rows = self.rows(cx);
         let width = f32::from((w.viewport_size().width - w.rem_size()).min(w.rem_size() * 21.));
         let viewport = f32::from(w.viewport_size().width);
-        let compact = viewport < 640.;
+        let compact = viewport < 640. || self.owner.upgrade().is_some_and(|o| o.read(cx).controls.compact);
         let empty = rows.is_empty();
-        let list = self.list(rows, cx);
+        let fast = self.fast_toggle(cx);
+        let reserved = w.rem_size() * if fast.is_some() { 7. } else { 4. };
+        let maximum = if compact {
+            (w.viewport_size().height * 0.6).min(px(384.)) - reserved
+        } else {
+            w.viewport_size().height - reserved - px(36.)
+        };
+        let height = (w.rem_size() * (rows.len() as f32 * row_height(compact)).min(20.))
+            .min(maximum).max(w.rem_size() * row_height(compact));
+        let list = self.list(rows, (compact, height), cx);
         let main = behavior::surface(colors)
             .w(px(width))
             .overflow_hidden()
-            .children(self.fast_toggle(cx))
+            .children(fast)
             .child(
                 h_flex()
                     .px_3()
@@ -144,7 +153,8 @@ impl Render for ModelPicker {
                         .child(self.status(cx)),
                 )
             })
-            .when(!empty, |s| s.child(div().relative().p_1().child(list).vertical_scrollbar(&self.scroll)));
+            .when(!empty, |s| s.child(div().id("model-list").role(Role::ListBox).aria_label("可选模型")
+                .relative().p_1().child(list).vertical_scrollbar(&self.scroll)));
         self.panes(main, compact, w, cx)
     }
 }
@@ -157,11 +167,6 @@ impl ModelPicker {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let compact = compact
-            || self
-                .owner
-                .upgrade()
-                .is_some_and(|o| o.read(cx).controls.compact);
         let max_height = (f32::from(w.viewport_size().height) * 0.6).min(460.);
         let columns = h_flex()
             .id("native-model-picker")

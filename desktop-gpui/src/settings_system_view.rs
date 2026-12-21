@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use gpui_kit::component::{checkbox::Checkbox, Icon};
 
@@ -103,18 +104,17 @@ impl System {
             "simplifiedChinese"
         };
         let owner = cx.weak_entity();
-        let choice=Button::new("system-language").outline().h_9().w(rems(14.)).px_3().rounded(px(26.)).text_sm().line_height(rems(1.25)).label(label(&["Language",selected]))
-            .disabled(self.loading || self.saving || self.language.is_null()).dropdown_menu(move|mut menu,_,_|{
+        let choice=Button::new("system-language").outline().h_9().w(rems(14.)).px_3().rounded(px(26.)).text_sm().line_height(rems(1.25)).label(label(&["Language",selected])).dropdown_caret(true)
+            .disabled(self.loading || self.saving || self.language.is_null()).choices(label(&["SystemSettings", "appLanguage"]), move |menu| {
                 for (key,caption) in [("system","followSystem"),("en","english"),("zh_cn","simplifiedChinese")] {
                     let owner=owner.clone();
-                    menu=menu.item(PopupMenuItem::new(label(&["Language",caption])).on_click(move|_,_,cx|{
+                    menu.option(label(&["Language",caption]), caption == selected, move |_,cx|{
                         let _=owner.update(cx,|s,cx|{
                             let language=if key=="system" {s.language["language"].clone()} else {json!(key)};
                             s.save(("update_system_language_settings",json!({"mode":if key=="system"{"system"}else{"manual"},"language":language})),cx);
                         });
-                    }));
+                    });
                 }
-                menu
             });
         let body = v_flex()
             .gap_2()

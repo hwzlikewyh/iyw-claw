@@ -6,77 +6,57 @@ use gpui_kit::{
 };
 
 impl Search {
-    fn tabs(&self, cx: &Context<Self>) -> Div {
+    fn tabs(&self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::base::motion::{transition, Easing, Transition};
+        const TAB_WIDTH: f32 = 3.25;
+        const INSET: f32 = 0.75;
+        const SLIDE: Duration = Duration::from_millis(150);
         let c = Colors::get(cx);
-        let mut row = h_flex().px(px(12.)).border_b_1().border_color(c.border);
+        let duration = if w.is_visible() { SLIDE } else { Duration::ZERO };
+        let curve = Transition::new(duration).ease(|t| Easing::EaseOut.sample(t));
+        let position = transition("search-underline", if self.files { TAB_WIDTH } else { 0. }, curve, w, cx);
+        let mut row = h_flex().id("search-tabs").role(Role::TabList).aria_label("搜索类型")
+            .relative().px_3().border_b_1().border_color(c.border).flex_shrink_0();
         for (files, label) in [(false, "会话"), (true, "文件")] {
-            row = row.child(
-                Button::new(label)
-                    .accessibility_label(label)
-                    .selected(files == self.files)
-                    .h(px(36.))
-                    .px(px(12.))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if self.files == files {
-                        c.foreground
-                    } else {
-                        c.muted_fg
-                    })
-                    .child(text(label))
-                    .when(self.files == files, |b| {
-                        b.child(
-                            div()
-                                .absolute()
-                                .left(px(12.))
-                                .right(px(12.))
-                                .bottom_0()
-                                .h(px(2.))
-                                .rounded_full()
-                                .bg(c.foreground),
-                        )
-                    })
-                    .on_click(cx.listener(move |s, _, w, cx| s.set_tab(files, w, cx))),
-            );
+            let active = self.files == files;
+            let tab = Button::new(label).role(Role::Tab).accessibility_label(label)
+                .selected(active).h_9().w(rems(TAB_WIDTH)).rounded_md()
+                .text_sm().font_weight(FontWeight::MEDIUM)
+                .text_color(if active { c.foreground } else { c.muted_fg })
+                .focus_visible(move |s| s.text_color(c.primary_text()).bg(c.muted))
+                .active(move |s| s.bg(c.primary.opacity(0.1)))
+                .child(text(label))
+                .on_click(cx.listener(move |s, _, w, cx| s.set_tab(files, w, cx)));
+            row = row.child(crate::control_motion::tint(tab, c.panel, c.muted));
         }
-        row
+        row.child(div().absolute().left(rems(INSET * 2. + position)).bottom_0()
+            .h(px(2.)).w(rems(TAB_WIDTH - INSET * 2.)).rounded_full().bg(c.foreground))
     }
-    fn agents(&self, cx: &Context<Self>) -> Div {
+
+    fn agents(&self, cx: &Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
-        let mut row = h_flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .px(px(12.))
-            .py(px(8.))
-            .border_b_1()
-            .border_color(c.border);
-        for (i, (key, label)) in std::iter::once((None, "全部"))
-            .chain(
-                self.agents
-                    .iter()
-                    .map(|(id, name)| (Some(id.clone()), name.as_str())),
-            )
-            .enumerate()
-        {
-            row = row.child(
-                Button::new(("search-agent", i))
-                    .accessibility_label(label.to_owned())
-                    .h(px(24.))
-                    .px(px(8.))
-                    .rounded(px(8.))
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .when(self.agent == key, |b| b.bg(c.muted))
-                    .child(text(label.to_owned()))
-                    .on_click(cx.listener(move |s, _, _, cx| {
+        let mut row = h_flex().id("search-agents").role(Role::Group).aria_label("按智能体筛选")
+            .flex_wrap().gap_1().px_3().py_2().border_b_1().border_color(c.border);
+        let agents = self.agents.iter().map(|(id, name)| (Some(id.clone()), name.as_str()));
+        for (i, (key, label)) in std::iter::once((None, "全部")).chain(agents).enumerate() {
+            let active = self.agent == key;
+            let image = key.as_deref().and_then(crate::agent_glyph::image);
+            let option = Button::new(("search-agent", i))
+                .accessibility_label(label.to_owned()).aria_toggled(active.into())
+                .h_6().px_2().rounded_md().gap_1p5().text_xs().flex_shrink_0()
+                .text_color(if active { c.primary_text() } else { c.muted_fg })
+                .focus_visible(move |v| v.text_color(c.primary_text()).bg(c.muted))
+                .active(move |v| v.bg(c.primary.opacity(0.14)))
+                .children(image.map(|pic| img(pic).size_3p5().flex_shrink_0()))
+                .child(text(label.to_owned()))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if s.agent != key {
                         s.agent = key.clone();
                         s.reset(cx);
-                    })),
-            );
+                    }
+                }));
+            let rest = if active { c.panel.blend(c.primary.opacity(0.09)) } else { c.panel };
+            row = row.child(crate::control_motion::tint(option, rest, c.muted));
         }
         row
     }
@@ -133,11 +113,8 @@ impl Search {
                     .child(text(note))
                     .when(self.error.is_some() || self.rows.incomplete, |b| {
                         b.child(
-                            Button::new("search-retry")
-                                .accessibility_label("重试")
-                                .child(
-                                    Icon::from(gpui_kit::assets::IconName::RefreshCw).size(px(16.)),
-                                )
+                            c.button("search-retry", "重试", Icon::from(gpui_kit::assets::IconName::RefreshCw).size_4())
+                                .size_8().rounded_full()
                                 .on_click(cx.listener(|s, _, _, cx| s.refresh(cx))),
                         )
                     })
@@ -153,7 +130,7 @@ impl Search {
         );
         children.push(self.pages(cx).into_any_element());
         v_flex()
-            .id("search-list")
+            .id("search-list").role(Role::ListBox).aria_label("搜索结果")
             .h(px(384f32.min(f32::from(w.viewport_size().height) * 0.5)))
             .px(px(8.))
             .overflow_y_scroll()
@@ -174,8 +151,8 @@ impl Render for Search {
             "搜索会话或历史消息..."
         };
         let header = h_flex()
-            .h(px(41.))
-            .px(px(16.))
+            .min_h(px(44.)).flex_shrink_0()
+            .pl_4().pr_12()
             .gap_2()
             .border_b_1()
             .border_color(c.border)
@@ -202,7 +179,7 @@ impl Render for Search {
                 }
             }))
             .child(header)
-            .child(self.tabs(cx))
+            .child(self.tabs(w, cx))
             .child(
                 h_flex()
                     .px(px(12.))
@@ -245,6 +222,7 @@ impl Render for Search {
                             }))
                             .child(Styled::h(
                                 Input::new(&self.input)
+                                    .cleanable(true)
                                     .aria_label(placeholder)
                                     .pl_0()
                                     .appearance(false)
@@ -258,7 +236,7 @@ impl Render for Search {
             })
             .child(self.list(w, cx))
             .child(
-                crate::dialog_controls::Metrics(1.)
+                crate::dialog_controls::Metrics::new(1., cx)
                     .close()
                     .top(px(6.))
                     .right(px(16.)),

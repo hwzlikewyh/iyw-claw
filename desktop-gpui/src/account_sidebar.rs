@@ -67,7 +67,13 @@ impl Workspace {
             || prior.org_code != profile.org_code
             || prior.logged_in != profile.logged_in
         {
+            self.forget_recent_history();
+            self.session_usage = Default::default();
             self.controls.reset_account();
+            if self.selected.is_some() && !self.history.fetching {
+                self.load_history(false, cx);
+            }
+            self.reset_bots();
             if self.page_view.as_ref().is_some_and(|(title, _)| matches!(title.as_str(), "能力市场" | "市场详情与管理")) {
                 self.page_request.take();
                 self.page_view.take();
@@ -141,6 +147,8 @@ impl Workspace {
             };
         let account = Button::new("account")
             .accessibility_label("iyw 账号")
+            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("账号与设置").build(w, cx))
+            .focus_visible(move |s| s.bg(colors.muted))
             .flex()
             .items_center()
             .min_w_0()
@@ -176,7 +184,10 @@ impl Workspace {
                 "设置",
                 controls::icon(include_bytes!("../assets/sidebar/Settings.svg"), 14.),
             )
-            .on_click(cx.listener(|s, _, w, cx| s.settings(w, cx)));
+            .on_click(cx.listener(|s, _, w, cx| {
+                s.close_sidebar_drawer(w, cx);
+                s.settings(w, cx);
+            }));
         let contents = if rail {
             v_flex().items_center().gap(px(4.)).py(px(2.))
         } else {

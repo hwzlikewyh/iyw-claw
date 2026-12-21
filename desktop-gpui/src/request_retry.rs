@@ -16,6 +16,11 @@ pub(crate) struct Retry {
     pub timer: Option<Task<()>>,
 }
 
+pub(crate) fn empty_stream_message() -> &'static str {
+    crate::native_language::active_catalog()["Folder"]["chat"]["acpConnections"]["modelNetwork"]
+        ["emptyStreamTimeout"].as_str().unwrap_or("等待模型回复超时，已完成的步骤会保留。")
+}
+
 impl Retry {
     pub fn sync(&mut self, data: &Value) {
         let activity = &data["activity"];
@@ -29,16 +34,17 @@ impl Retry {
         let reason = activity["retry_reason"].as_str().unwrap_or("");
         let error = crate::request_error::RequestError::read(reason);
         self.reason = match crate::fusion_error::text(reason) {
+            _ if reason == "emptyStreamTimeout" => empty_stream_message().into(),
             Some("points_balance_unavailable") => {
                 "正在自动重新查询点数余额，无需重复发送消息。".to_owned()
             }
             Some(_) => error.title.to_owned(),
             None => error.detail,
         };
-        self.diagnose = matches!(
+        self.diagnose = reason != "emptyStreamTimeout" && (matches!(
             reason,
             "" | "networkError" | "serverError" | "streamDisconnected"
-        ) || error.diagnose;
+        ) || error.diagnose);
         let sample = format!("{}:{}", activity["sampled_at"], activity["retry_at"]);
         if sample != self.sample {
             self.sample = sample;

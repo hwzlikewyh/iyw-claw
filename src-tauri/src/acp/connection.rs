@@ -2928,11 +2928,8 @@ async fn resolve_companion_features(
         memory_access.confirmed_append,
         memory_access.management,
     );
-    let browser_enabled = cfg!(all(
-        feature = "tauri-runtime",
-        target_os = "windows",
-        target_arch = "x86_64"
-    )) && crate::browser::BROWSER_AGENT_TOOL_NAMES
+    let browser_enabled = crate::browser::agent_runtime_available()
+        && crate::browser::BROWSER_AGENT_TOOL_NAMES
         .iter()
         .all(|tool| has_tool(tool));
     append_optional_companion_features(&mut features_arg, memory_access, browser_enabled);

@@ -12,7 +12,7 @@ impl Computer {
         let caption = if count == 0 {
             label(&["share"])
         } else {
-            label(&["manageShared"]).replace("{count}", &count.to_string())
+            crate::native_language::count_label(&label(&["manageShared"]), count)
         };
         let buttons = h_flex()
             .flex_wrap()

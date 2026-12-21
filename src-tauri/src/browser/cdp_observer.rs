@@ -26,7 +26,7 @@ const MAX_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
 struct CdpRequest {
     method: String,
     params: Value,
-    session_id: Option<String>,
+    destination: commands::Destination,
     response: oneshot::Sender<Result<Value, BrowserError>>,
 }
 #[derive(Debug, Clone)]
@@ -103,10 +103,14 @@ impl CdpObserverHandle {
             None,
         )
         .await?;
+        #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+        let behavior = if super::gpui_host::available() { "allow" } else { "allowAndName" };
+        #[cfg(feature = "tauri-runtime")]
+        let behavior = "allowAndName";
         self.call(
             "Browser.setDownloadBehavior",
             json!({
-                "behavior": "allowAndName",
+                "behavior": behavior,
                 "downloadPath": download_path.to_string_lossy(),
                 "eventsEnabled": true
             }),
@@ -148,7 +152,10 @@ async fn run_observer<S>(
                 }
                 let id = next_id;
                 next_id = next_id.saturating_add(1);
-                let message = command_message(id, &request);
+                let Some(message) = commands::command_message(id, &request, &sessions) else {
+                    let _ = request.response.send(Err(unavailable()));
+                    continue;
+                };
                 if send_with_timeout(
                     &mut sink,
                     Message::Text(message.to_string().into()),
@@ -191,18 +198,6 @@ async fn run_observer<S>(
     if let Some(reason) = disconnect_reason.filter(|_| !cancellation.is_cancelled()) {
         manager.handle_cdp_disconnect(generation, reason).await;
     }
-}
-
-fn command_message(id: u64, request: &CdpRequest) -> Value {
-    let mut message = json!({
-        "id": id,
-        "method": request.method,
-        "params": request.params,
-    });
-    if let Some(session_id) = &request.session_id {
-        message["sessionId"] = Value::String(session_id.clone());
-    }
-    message
 }
 
 async fn handle_message<S>(

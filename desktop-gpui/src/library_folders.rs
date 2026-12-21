@@ -78,7 +78,9 @@ impl Library {
         } else {
             include_bytes!("../assets/dialog/Folder.svg").as_slice()
         };
+        let hint=f.folder_name.clone();
         let select = Button::new(SharedString::from(format!("dir-{id}")))
+            .tooltip(move |w,cx|gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w,cx))
             .accessibility_label(f.folder_name.clone())
             .h(px(ROW_HEIGHT))
             .flex_1()
@@ -122,6 +124,7 @@ impl Library {
         let id = f.folder_id.clone();
         let expanded = !self.collapsed.contains(&id);
         let c = Colors::get(cx);
+        let label = format!("{} {}", if expanded { "收起" } else { "展开" }, f.folder_name);
         Button::new(SharedString::from(format!("toggle-{id}")))
             .size(px(TOGGLE_WIDTH))
             .flex()
@@ -130,11 +133,9 @@ impl Library {
             .flex_shrink_0()
             .rounded(px(4.))
             .aria_expanded(expanded)
-            .accessibility_label(format!(
-                "{} {}",
-                if expanded { "收起" } else { "展开" },
-                f.folder_name
-            ))
+            .accessibility_label(label.clone())
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx))
+            .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
             .hover(move |s| s.bg(c.muted))
             .child(
                 icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 12.)

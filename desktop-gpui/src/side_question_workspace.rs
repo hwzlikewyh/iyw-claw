@@ -125,7 +125,7 @@ impl Workspace {
                 if question.is_empty() { Ok(()) } else { panel.update(cx, |s, cx| s.ask(question, cx)) };
             match result {
                 Ok(()) => {
-                    self.draft.update(cx, |q, cx| q.set_value("", w, cx));
+                    self.set_draft_content("", w, cx);
                     self.status.clear();
                 }
                 Err(reason) => self.status = reason,

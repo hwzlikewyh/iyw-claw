@@ -73,6 +73,17 @@ where
     T::try_from(SystemTime::try_from(time).ok()?).ok()
 }
 
+pub(crate) fn local_midnight() -> Option<i64> {
+    let gpui_kit::base::Date::Single(Some(day)) =
+        gpui_kit::base::Date::Single(Some("1970-01-01".parse().ok()?))
+    else { return None };
+    let origin = day.to_datetime("00:00:00".parse().ok()?).in_tz("UTC").ok()?;
+    fn now<T: TryFrom<SystemTime>>(_: T) -> Option<T> {
+        T::try_from(SystemTime::now()).ok()
+    }
+    Some(now(origin)?.start_of_day().ok()?.timestamp().as_millisecond())
+}
+
 fn offset_seconds(offset: &str) -> Option<i64> {
     if offset == "Z" {
         return Some(0);

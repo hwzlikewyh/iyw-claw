@@ -82,6 +82,7 @@ impl Workspace {
                     .justify_center()
                     .rounded(rems(0.375))
                     .accessibility_label(format!("移除本条消息的知识库引用：{detail}"))
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new("移除知识库引用").build(w, cx))
                     .hover(move |b| b.bg(c.muted))
                     .child(Icon::from(IconName::X).size(rems(0.875)))
                     .on_click(cx.listener(move |s, _, w, cx| s.remove_composer_source(&id, w, cx))),

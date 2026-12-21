@@ -9,12 +9,14 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Section {
     Pinned,
+    Bots,
     Projects,
     Chats,
 }
 impl Section {
     pub(super) fn name(self) -> &'static str {
         match self {
+            Self::Bots => "Bot 群聊",
             Self::Pinned => "已置顶",
             Self::Projects => "项目",
             Self::Chats => "独立对话",
@@ -24,6 +26,9 @@ impl Section {
 #[derive(Clone, Copy)]
 pub(super) enum Row {
     Section(Section),
+    BotActions,
+    BotGroup(usize),
+    BotTopic(usize, usize),
     Project(usize, usize),
     Conversation(usize),
     Empty(&'static str),
@@ -38,6 +43,7 @@ pub(crate) struct ViewOptions {
 #[derive(Default)]
 pub(crate) struct SidebarTree {
     pub options: ViewOptions,
+    pub(crate) filters: crate::sidebar_filter::Filters,
     pub(super) rows: Vec<Row>,
     pub(super) folded: HashSet<Section>,
     pub(super) closed_projects: HashSet<i32>,
@@ -51,18 +57,16 @@ impl Workspace {
         let mut pinned = Vec::new();
         let mut chats = Vec::new();
         let mut projects: HashMap<i32, Vec<usize>> = HashMap::new();
+        let cutoff = self.tree.filters.cutoff();
         for (index, chat) in self.sessions.iter().enumerate() {
-            if self
-                .home
-                .status_filter
-                .as_ref()
-                .is_some_and(|filter| chat.status != *filter)
-            {
+            if !self.tree.filters.includes(chat, cutoff) {
                 continue;
             }
             if chat.pinned_at.is_some() {
                 pinned.push(index);
-            } else if !self.tree.options.show_completed && chat.status == "completed" {
+            } else if !self.tree.options.show_completed && !self.tree.filters.has_status()
+                && chat.status == "completed"
+            {
                 continue;
             } else if chat.kind == "chat" {
                 chats.push(index);
@@ -99,6 +103,8 @@ impl Workspace {
             self.tree
                 .append_section(&mut rows, Section::Pinned, &pinned);
         }
+        rows.push(Row::Section(Section::Bots));
+        if !self.tree.folded.contains(&Section::Bots) { self.bots.sidebar_rows(&mut rows); }
         if self.tree.options.chats_first {
             self.tree.append_section(&mut rows, Section::Chats, &chats);
         }
@@ -116,7 +122,7 @@ impl Workspace {
                     }
                     rows.extend(entries.iter().copied().map(Row::Conversation));
                     if entries.is_empty() {
-                        rows.push(Row::Empty("暂无会话"));
+                        rows.push(Row::Empty(self.tree.filters.empty_text("暂无会话")));
                     }
                 }
             }
@@ -184,6 +190,7 @@ impl Workspace {
         if !self.register_tab(Some(session.id), cx) {
             return;
         }
+        self.close_sidebar_drawer(w, cx);
         self.page_request.take();
         self.page_view.take();
         if self.active(session.id) {
@@ -200,7 +207,15 @@ impl Workspace {
         self.reveal_tab(cx);
         self.rebuild_tree();
     }
-    pub(super) fn locate_session(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn locate_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reset_sidebar_filters(cx);
+        if self.selected.as_ref().is_some_and(|s| s.status == "completed") && !self.tree.options.show_completed {
+            self.set_show_completed(true, w, cx);
+        }
+        if let Some(topic) = self.displayed_topic() {
+            self.locate_bot_topic(topic, cx);
+            return;
+        }
         let Some(selected) = &self.selected else {
             return;
         };
@@ -241,7 +256,7 @@ impl SidebarTree {
         }
         rows.extend(items.iter().copied().map(Row::Conversation));
         if items.is_empty() {
-            rows.push(Row::Empty("暂无独立对话"));
+            rows.push(Row::Empty(self.filters.empty_text("暂无独立对话")));
         }
     }
 }

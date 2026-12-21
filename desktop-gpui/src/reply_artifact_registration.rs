@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Receipt {
+    artwork: Batch,
     ids: Vec<i64>,
     paths: Vec<String>,
     messages: Vec<String>,
@@ -20,6 +21,7 @@ pub(crate) enum Evidence {
 
 #[derive(Default)]
 pub(crate) struct Registration {
+    pub(crate) artwork: Batch,
     ids: Vec<i64>,
     messages: Vec<String>,
     paths: Vec<String>,
@@ -28,10 +30,7 @@ pub(crate) struct Registration {
 
 impl Registration {
     pub(crate) fn message(id: &str) -> Self {
-        Self {
-            messages: vec![id.to_owned()],
-            ..Default::default()
-        }
+        Self { messages: vec![id.to_owned()], ..Default::default() }
     }
 
     pub(crate) fn from_records<'a>(
@@ -54,6 +53,9 @@ impl Registration {
         }
         for (id, receipt) in receipts {
             let call = calls.remove(id);
+            if matches!(call, Some(Evidence::Image(_))) && !receipt.rejected {
+                result.artwork.extend(&receipt.artwork);
+            }
             let input_paths = match call {
                 Some(Evidence::Present(_, paths)) => paths.as_slice(),
                 Some(Evidence::Other(_)) => continue,
@@ -112,7 +114,7 @@ impl Registration {
     }
 }
 
-fn parsed(value: &Value) -> std::borrow::Cow<'_, Value> {
+pub(super) fn parsed(value: &Value) -> std::borrow::Cow<'_, Value> {
     let Some(encoded) = value.as_str() else {
         return std::borrow::Cow::Borrowed(value);
     };
@@ -219,6 +221,7 @@ fn call(block: &Value, id: String) -> Option<Evidence> {
 fn receipt(block: &Value) -> Receipt {
     let output = &block["output_preview"];
     let mut result = Receipt {
+        artwork: Batch::read(output),
         rejected: block["is_error"] == true,
         ..Default::default()
     };

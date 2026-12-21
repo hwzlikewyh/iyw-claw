@@ -30,10 +30,12 @@ mod usage;
 pub(crate) mod shortcuts;
 #[path="settings_system.rs"] mod system;
 #[path="settings_skill_pack.rs"] mod skill_pack;
-#[path="settings_event_feed.rs"] mod event_feed;
+#[path="settings_event_feed.rs"] pub(crate) mod event_feed;
 #[path="settings_computer.rs"] mod computer;
+pub(crate) use computer::picker::Picker as WindowPicker;
 #[path="settings_skills.rs"] mod skills;
 #[path="settings_memory.rs"] mod memory;
+pub(crate) const MEMORY_RESTORE_REQUIRED: &str = "reconcile.restore_required";
 #[path="settings_channels.rs"] mod channels;
 
 #[path = "appearance_controls.rs"]
@@ -68,6 +70,7 @@ struct Settings {
     section: Section,
     page_motion: crate::page_motion::PageMotion<&'static str>,
     drawer: bool,
+    drawer_restore: Option<FocusHandle>,
     intelligent_ui: Option<bool>,
     intelligent_pending: bool,
     intelligent_error: Option<String>,
@@ -107,7 +110,7 @@ impl Settings {
             cx.notify();
         }).detach();
         cx.subscribe(&search, |_, _, e, cx| {
-            if matches!(e, InputEvent::Change) {
+            if matches!(e, InputEvent::Change | InputEvent::Focus | InputEvent::Blur) {
                 cx.notify();
             }
         })
@@ -120,6 +123,7 @@ impl Settings {
             section,
             page_motion: Default::default(),
             drawer: false,
+            drawer_restore: None,
             intelligent_ui: None,
             intelligent_pending: false,
             intelligent_error: None,
@@ -140,6 +144,7 @@ impl Settings {
         w.remove_window();
     }
     fn activate(&mut self, section: Section, w: &mut Window, cx: &mut Context<Self>) {
+        if self.drawer {self.toggle_drawer(w,cx);}
         if self.section.key == section.key && self.error.is_none()
             && (self.web_loading || self.web.is_some() || self.pane.is_some()
                 || (section.key == "appearance" && (self.intelligent_pending || self.intelligent_ui.is_some()))) {
@@ -201,8 +206,14 @@ impl Settings {
         self.sync_web_visibility(cx);
         cx.notify();
     }
-    fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
+    fn toggle_drawer(&mut self, w:&mut Window, cx: &mut Context<Self>) {
         self.drawer = !self.drawer;
+        if self.drawer {
+            self.drawer_restore=w.focused(cx);
+            self.search.update(cx,|input,cx|input.focus(w,cx));
+        } else if let Some(previous)=self.drawer_restore.take(){
+            previous.focus(w,cx);
+        }
         self.sync_web_visibility(cx);
         cx.notify();
     }
@@ -224,7 +235,7 @@ impl Settings {
             .text_sm();
         if let Some(error) = &self.error {
             status = status.child(text(error.clone())).child(
-                Metrics(1.)
+                Metrics::new(1., cx)
                     .button("settings-retry", "重试", false)
                     .on_click(cx.listener(|s, _, w, cx| s.activate(s.section, w, cx))),
             );
@@ -234,95 +245,5 @@ impl Settings {
         status.into_any_element()
     }
 }
-impl Render for Settings {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::appearance::Preferences::selected(cx).apply_zoom(w);
-        let c = Colors::get(cx);
-        let narrow = f32::from(w.viewport_size().width) < 768.;
-        if !narrow && self.drawer {
-            self.toggle_drawer(cx);
-        }
-        let head = h_flex()
-            .relative()
-            .h(px(if narrow { 44. } else { 32. }))
-            .w_full()
-            .flex_shrink_0()
-            .justify_center()
-            .bg(c.background.blend(c.muted.opacity(0.7)))
-            .border_b_1()
-            .border_color(c.border)
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_sm()
-                    .child(text(crate::native_language::label("SettingsShell",&["title"]).unwrap_or("设置"))),
-            )
-            .when(narrow, |h| {
-                h.child(
-                    gpui_kit::base::Button::new("settings-menu")
-                        .accessibility_label("设置菜单")
-                        .absolute()
-                        .left(px(12.))
-                        .size(px(32.))
-                        .flex()
-                        .justify_center()
-                        .items_center()
-                        .child(navigation::glyph("Menu", 16.))
-                        .on_click(cx.listener(|s, _, _, cx| s.toggle_drawer(cx))),
-                )
-            });
-        let animate = !self.web_section_active() && !cx.reduce_motion();
-        let opacity = self.page_motion.sample(self.section.key, animate, w);
-        let drawer = crate::page_motion::drawer(self.drawer, narrow, w, cx);
-        let content = crate::page_motion::present(div().size_full().child(self.body(w, cx)), opacity);
-        let main = h_flex()
-            .flex_1()
-            .w_full()
-            .min_h_0()
-            .when(!narrow, |v| v.child(self.nav(false, cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_hidden()
-                    .child(content),
-            );
-        v_flex()
-            .relative()
-            .size_full()
-            .bg(c.background)
-            .text_color(c.foreground)
-            .overflow_hidden()
-            .font(crate::dialog_controls::font())
-            .child(
-                gpui_kit::component::TitleBar::new()
-                    .h(px(if narrow { 44. } else { 32. }))
-                    .child(head),
-            )
-            .child(main)
-            .when(narrow && drawer.should_render(), |v| {
-                v.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .bg(black().opacity(0.75 * drawer.progress))
-                        .when(self.drawer, |backdrop| backdrop.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|s, _, _, cx| s.toggle_drawer(cx)),
-                        )),
-                )
-                .child(
-                    self.nav(true, cx)
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(-40. * (1. - drawer.progress)))
-                        .opacity(drawer.progress)
-                        .occlude(),
-                )
-            })
-    }
-}
+#[path = "settings_shell.rs"]
+mod shell;

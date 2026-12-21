@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 #[path = "settings_computer_blocklist.rs"]
 mod blocklist;
 #[path = "settings_computer_picker.rs"]
-mod picker;
+pub(crate) mod picker;
 #[path = "settings_computer_sharing.rs"]
 mod sharing;
 #[path = "settings_computer_view.rs"]
@@ -231,12 +231,7 @@ impl Computer {
     }
 }
 fn label(path: &[&str]) -> String {
-    if let Some(value)=crate::native_language::label("ComputerUse",path){return value.to_owned();}
-    static TEXT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    let mut value = TEXT.get_or_init(|| {
-        serde_json::from_str(include_str!("../assets/settings-computer-text.json"))
-            .expect("computer settings messages")
-    });
+    let mut value = &crate::native_language::active_catalog()["ComputerUse"];
     for key in path {
         value = &value[*key];
     }

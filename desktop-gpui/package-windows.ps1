@@ -11,6 +11,7 @@ $version = (Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | Con
 $desktop = (Get-Item -LiteralPath $DesktopPath).FullName
 $server = (Get-Item -LiteralPath $ServerPath).FullName
 $helper = (Get-Item -LiteralPath (Join-Path (Split-Path -Parent $server) 'iyw-computer-helper.exe')).FullName
+$environment = (Get-Item -LiteralPath (Join-Path (Split-Path -Parent $server) 'iyw-environment.exe')).FullName
 if ((& $server --version) -ne $version -or $LASTEXITCODE -ne 0) { throw 'Server version does not match package.json' }
 $web = Join-Path $repo 'out'
 foreach ($page in 'workspace.html','workspace/panel.html','native-market.html') {
@@ -28,7 +29,7 @@ try {
     $fragment = Join-Path $stage 'web.wxs'
     & (Join-Path $WixDirectory 'heat.exe') dir $web -nologo -srd -sreg -scom -sfrag -ag -cg StaticWeb -dr WebRoot -var var.Web -out $fragment
     if ($LASTEXITCODE) { throw 'WiX could not collect exported pages' }
-    & (Join-Path $WixDirectory 'candle.exe') -nologo -arch x64 "-dRepo=$repo" "-dVersion=$version" "-dHost=$desktop" "-dService=$server" "-dHelper=$helper" "-dScriptDir=$stage" "-dIcon=$repo/src-tauri/icons/icon.ico" "-dWeb=$web" -out "$stage\" $wxs $fragment
+    & (Join-Path $WixDirectory 'candle.exe') -nologo -arch x64 "-dRepo=$repo" "-dVersion=$version" "-dHost=$desktop" "-dService=$server" "-dHelper=$helper" "-dEnvironment=$environment" "-dScriptDir=$stage" "-dIcon=$repo/src-tauri/icons/icon.ico" "-dWeb=$web" -out "$stage\" $wxs $fragment
     if ($LASTEXITCODE) { throw 'WiX compilation failed' }
     $msi = Join-Path $stage $filename
     $linkLog = @(& (Join-Path $WixDirectory 'light.exe') -nologo -spdb -out $msi (Join-Path $stage 'package-windows.wixobj') (Join-Path $stage 'web.wixobj') 2>&1)

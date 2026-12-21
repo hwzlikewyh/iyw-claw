@@ -2,7 +2,6 @@ use gpui_kit::*;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
-    ops::Range,
     rc::Rc,
 };
 
@@ -10,6 +9,11 @@ use std::{
 mod source;
 #[path = "transcript_view.rs"]
 mod view;
+#[path = "transcript_retention.rs"]
+mod retention;
+#[path = "transcript_recent.rs"]
+mod recent;
+pub(crate) use recent::Recent;
 use source::{Projection, Record};
 use view::Turn;
 
@@ -20,8 +24,13 @@ pub struct History {
     pub(super) confirmed_empty: bool,
     rows: Vec<(String, Turn)>,
     first: usize,
+    retention: retention::Retention,
+    receipt: Option<recent::Receipt>,
+    pub(crate) fetching: bool,
+    pub(crate) queued_read: Option<usize>,
     in_flight_user: Option<String>,
     showing_live: bool,
+    cancelled: bool,
     pending: Option<(String, Turn)>,
     pub(crate) completions: Vec<crate::turn_completion::Completion>,
 }
@@ -37,8 +46,13 @@ impl Default for History {
             confirmed_empty: false,
             rows: Vec::new(),
             first: 0,
+            retention: Default::default(),
+            receipt: None,
+            fetching: false,
+            queued_read: None,
             in_flight_user: None,
             showing_live: false,
+            cancelled: false,
             pending: None,
             completions: Vec::new(),
             layout,
@@ -97,6 +111,10 @@ impl History {
             .find(|(id, _)| id == key)
             .map(|(_, row)| row)
     }
+    pub(crate) fn matches_edit(&self, target: &crate::footer_fork::EditTarget, text: &str) -> bool {
+        self.records.iter().any(|r| r.edit.as_ref() == Some(target)
+            && self.find_row(&r.key).is_some_and(|row| row.copied_text() == text))
+    }
     pub(crate) fn preceding_user(&self, index: usize) -> Option<usize> {
         self.rows[..index]
             .iter()
@@ -135,8 +153,16 @@ impl History {
             .flatten()
             .cloned();
         let had_header = self.first > 0;
-        self.merge_page(data, older);
+        let previous_first = self.first;
+        let unchanged = self.merge_page(data, older) && self.first == previous_first;
+        self.plan_retention(data, older);
+        if unchanged && (older || (self.cancelled == (data["summary"]["status"] == "cancelled")
+            && self.in_flight_user.as_deref() == data["in_flight_user_turn_id"].as_str()))
+        {
+            return;
+        }
         if !older {
+            self.cancelled = data["summary"]["status"]=="cancelled";
             self.in_flight_user = data["in_flight_user_turn_id"].as_str().map(str::to_owned);
         }
         let dirty = self.regroup(cx);
@@ -161,12 +187,26 @@ impl History {
         }
     }
 
-    fn merge_page(&mut self, data: &Value, older: bool) {
+    fn merge_page(&mut self, data: &Value, older: bool) -> bool {
         let start = data["history_start"].as_u64().unwrap_or_default() as usize;
         let incoming = data["turns"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
+        if older && start + incoming.len() == self.first && !self.records.is_empty() {
+            let earlier: Vec<_> = incoming.iter().enumerate()
+                .map(|(index, raw)| Rc::new(Record::read(raw, start + index, data)))
+                .collect();
+            let keys: HashSet<_> = earlier.iter().map(|r| r.key.as_str()).collect();
+            // 连续向前翻页时只需索引新页，已加载的上万条记录无需再复制 ID 或引用计数。
+            if keys.len() == earlier.len()
+                && !self.records.iter().any(|r| keys.contains(r.key.as_str()))
+            {
+                self.records.splice(..0, earlier);
+                self.first = start;
+                return incoming.is_empty();
+            }
+        }
         let previous = std::mem::take(&mut self.records);
         let by_key: HashMap<_, _> = previous.iter().map(|r| (r.key.as_str(), r)).collect();
         let page = incoming.iter().enumerate().map(|(index, raw)| {
@@ -195,8 +235,9 @@ impl History {
             start
         };
         let mut seen = HashSet::new();
-        self.records
-            .retain(|record| seen.insert(record.key.clone()));
+        self.records.retain(|record| seen.insert(record.key.clone()));
+        previous.len() == self.records.len()
+            && previous.iter().zip(&self.records).all(|(a, b)| Rc::ptr_eq(a, b))
     }
 
     pub(crate) fn set_live_visible(&mut self, visible: bool, cx: &mut App) {
@@ -213,54 +254,6 @@ impl History {
             }
         }
     }
-    fn regroup(&mut self, cx: &mut App) -> Vec<usize> {
-        let mut old: HashMap<_, _> = self.rows.drain(..).collect();
-        let mut dirty = Vec::new();
-        let boundary = self
-            .in_flight_user
-            .as_ref()
-            .filter(|_| self.showing_live)
-            .and_then(|id| {
-                self.records
-                    .iter()
-                    .position(|r| r.role == "user" && r.key == *id)
-            });
-        for range in group_ranges(&self.records) {
-            if boundary.is_some_and(|index| range.start > index)
-                && self.records[range.start].role == "assistant"
-            {
-                continue;
-            }
-            let members = &self.records[range];
-            // 向前分页会改变首条 ID。用组内旧 ID 取回已展开的过程和正文。
-            let mut turn = members
-                .iter()
-                .find_map(|r| old.remove(&r.key))
-                .unwrap_or_default();
-            let content_changed = !turn.same_records(members);
-            if content_changed {
-                turn.update(members, cx);
-            }
-            let completion = self.completions.iter().rev().find(|completion| {
-                members.iter().any(|r| r.matches_completion(completion))
-            });
-            let outcome = completion.map_or(Default::default(), |record| record.outcome);
-            let timing=completion.and_then(|record| record.first_response_ms);
-            let timing_changed=timing!=turn.first_response_ms;
-            turn.first_response_ms=timing;
-            if turn.set_outcome(outcome) || content_changed || timing_changed {
-                dirty.push(self.rows.len());
-            }
-            self.rows.push((members[0].key.clone(), turn));
-        }
-        self.navigation.rebuild(
-            self.rows
-                .iter()
-                .map(|(_, row)| (row.role(), row.content.as_str())),
-        );
-        dirty
-    }
-
     fn sync_layout(&self, old: &[String]) {
         let keys = self.rows.iter().map(|(key, _)| key);
         let prefix = old
@@ -282,23 +275,8 @@ impl History {
     }
 }
 
-fn group_ranges(records: &[Rc<Record>]) -> Vec<Range<usize>> {
-    let mut groups: Vec<Range<usize>> = Vec::new();
-    for (index, record) in records.iter().enumerate() {
-        if let Some(previous) = groups.last_mut() {
-            if previous.end == index && records[previous.start].role == "assistant"
-                && (record.role == "assistant" || (record.role == "system" && record.blocks.is_empty()))
-            {
-                previous.end = index + 1;
-                continue;
-            }
-        }
-        if record.role == "assistant" || !record.blocks.is_empty() {
-            groups.push(index..index + 1);
-        }
-    }
-    groups
-}
+#[path = "transcript_groups.rs"]
+mod groups;
 
 #[path = "pending_turn.rs"]
 mod pending_turn;

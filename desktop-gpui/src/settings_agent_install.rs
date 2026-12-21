@@ -1,3 +1,4 @@
+use super::actions::agent_status;
 use super::*;
 
 impl Agents {
@@ -6,6 +7,7 @@ impl Agents {
             return;
         }
         let agent = self.selected.clone();
+        let generation = self.generation;
         let task = self.api.read_async::<Value>(
             cx.background_executor(),
             "acp_preflight",
@@ -16,7 +18,7 @@ impl Agents {
                 return;
             };
             let _ = view.update(cx, |s, cx| {
-                if s.selected == agent && !s.busy {
+                if s.selected == agent && s.generation == generation && !s.busy {
                     s.checks = checks;
                     cx.notify();
                 }
@@ -51,6 +53,9 @@ impl Agents {
             .unwrap_or_default()
             .is_empty()
         {
+            if distribution == "npx" && self.repair_version().is_some() {
+                return Some(("修复", IconName::Wrench));
+            }
             return Some(("安装", IconName::Download));
         }
         let (state, _) = version_state(agent, cx);
@@ -61,8 +66,25 @@ impl Agents {
                     .is_some_and(|s| !s.is_empty())))
         .then_some(("升级", IconName::Wrench))
     }
+    pub(super) fn install_label(&self, agent: &Value, enabled: bool) -> &'static str {
+        if enabled {
+            return "已启用";
+        }
+        if agent["installed_version"].as_str().is_some_and(|v| !v.is_empty()) {
+            return "已停用";
+        }
+        if key(agent) == self.selected && agent["distribution_type"] == "npx" && self.repair_version().is_some() {
+            return "待修复";
+        }
+        "未安装"
+    }
+    fn repair_version(&self) -> Option<&str> {
+        self.inventory()["activeVersion"]
+            .as_str()
+            .filter(|version| !version.is_empty() && self.installed(version))
+    }
     pub(super) fn install_selected(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.loading {
+        if self.busy || self.loading || self.loading_version {
             return;
         }
         let Some(agent) = self.agent().cloned() else {
@@ -71,39 +93,31 @@ impl Agents {
         let Some((action, _)) = self.install_action(&agent, cx) else {
             return;
         };
-        let needs_uv = agent["distribution_type"] == "uvx" && self.needs_uv();
-        let task = uuid::Uuid::new_v4().to_string();
+        let request = InstallRequest {
+            task: uuid::Uuid::new_v4().to_string(),
+            action,
+            needs_uv: agent["distribution_type"] == "uvx" && self.needs_uv(),
+            repair: self.repair_version()
+                .filter(|_| action == "修复")
+                .map(str::to_owned),
+        };
         let api = self.api.clone();
         let feed = self.install_feed.clone();
         self.busy = true;
         self.error = None;
         self.message.clear();
         cx.spawn_in(w, async move |view, cx| {
-            event_feed::Feed::connect(&feed, &api, ("app://agent-install", Some(task.clone())), cx)
-                .await;
+            let event = ("app://agent-install", Some(request.task.clone()));
+            event_feed::Feed::connect(&feed, &api, event, cx).await;
             let result = cx
                 .background_executor()
-                .spawn(async move { install(&api, &agent, &task, action == "升级", needs_uv) })
+                .spawn(async move { install(&api, &agent, request) })
                 .await;
             let _ = feed.update(cx, |s, cx| {
                 s.stop(cx);
                 s.percent = 0;
             });
-            let _ = view.update_in(cx, |s, w, cx| {
-                s.busy = false;
-                match result {
-                    Ok(()) => {
-                        s.message = format!("{action}已完成");
-                        let _ = s.owner.update(cx, |owner, cx| owner.reload(cx));
-                        s.load(w, cx);
-                    }
-                    Err(error) => {
-                        eprintln!("智能体{action}失败：{error}");
-                        s.error = Some(error);
-                    }
-                }
-                cx.notify();
-            });
+            let _ = view.update_in(cx, |s, _, cx| s.check_selected(result, cx));
         })
         .detach();
         cx.notify();
@@ -142,29 +156,38 @@ impl Agents {
         )
     }
 }
-fn install(
-    api: &Service,
-    agent: &Value,
-    task: &str,
-    upgrade: bool,
+struct InstallRequest {
+    task: String,
+    action: &'static str,
     needs_uv: bool,
-) -> Result<(), String> {
+    repair: Option<String>,
+}
+
+fn install(api: &Service, agent: &Value, request: InstallRequest) -> Result<String, String> {
     let id = key(agent);
-    let common = json!({"agentType":id,"taskId":task});
+    let task = request.task;
+    let upgrade = request.action == "升级";
     if agent["distribution_type"] == "binary" {
         if upgrade {
             api.call::<Value>("acp_clear_binary_cache", json!({"agentType":id}))?;
         }
-        api.call::<Value>("acp_download_agent_binary", common)?;
+        api.call::<Value>("acp_download_agent_binary", json!({"agentType":id,"taskId":task}))?;
     } else {
-        if needs_uv {
+        if agent["distribution_type"] == "npx" {
+            let live = agent_status(api, id)?;
+            // 其他窗口可能已完成安装。旧的修复按钮也不能覆盖刚切换的版本。
+            if live["installed_version"] != agent["installed_version"] {
+                return Ok("本地版本已变化，已重新检测。".into());
+            }
+        }
+        if request.needs_uv {
             api.call::<Value>("acp_install_uv_tool", json!({"taskId":task}))?;
         }
         api.call::<Value>(
             "acp_prepare_npx_agent",
             json!({"agentType":id,"taskId":task,
-            "registryVersion":agent["registry_version"],"cleanFirst":upgrade,"version":null}),
+            "registryVersion":agent["registry_version"],"cleanFirst":upgrade,"version":request.repair}),
         )?;
     }
-    Ok(())
+    Ok(format!("{}已完成", request.action))
 }

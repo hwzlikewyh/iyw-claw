@@ -12,26 +12,26 @@ pub(crate) fn fold_button(id: impl Into<ElementId>, name: &str, cx: &App) -> But
         .gap(px(5.))
         .min_h(px(28.))
         .py(px(4.))
-        .rounded(px(4.))
+        .rounded(px(7.))
         .text_xs()
         .text_color(colors.muted_fg)
         .cursor_pointer()
+        .active(move |s| s.bg(colors.primary.opacity(0.10)).text_color(colors.primary_text()))
         .hover(move |s| s.bg(colors.muted).text_color(colors.foreground))
         .focus_visible(move |s| s.bg(colors.muted).text_color(colors.foreground))
 }
 
-fn step_title(title: String, animate: bool, cx: &App) -> AnyElement {
+fn step_title(title: String, window: &Window, cx: &App) -> AnyElement {
     let label = div().min_w_0().line_height(relative(1.55));
-    if !animate {
+    if !crate::control_motion::decorative_motion(window, cx) {
         return label.child(title).into_any_element();
     }
-    const TITLE_FPS: f32 = 24.;
     const BAND_RADIUS: f32 = 0.25;
     let colors = crate::appearance::Colors::get(cx);
     let title = SharedString::from(title);
     let sweep = Animation::new(crate::running_badge::ACTIVITY_PERIOD)
         .repeat_synced()
-        .with_max_fps(TITLE_FPS);
+        .with_max_fps(crate::control_motion::text_rate(window, cx));
     label
         .text_color(colors.muted_fg)
         .with_animation("running-step-title", sweep, move |label, phase| {
@@ -82,8 +82,13 @@ pub(super) fn row_button(row: &Row, index: usize, live: bool, window: &Window, c
         .py(px(2.))
         .text_sm()
         .disabled(!details)
+        .when(details, |b| b.aria_expanded(row.fold.open))
         .child(Icon::from(row.data.icon()).size(px(14.)))
-        .child(step_title(title, running && window.is_visible() && !cx.reduce_motion(), cx))
+        .child(if running {
+            step_title(title, window, cx)
+        } else {
+            div().min_w_0().line_height(relative(1.55)).child(title).into_any_element()
+        })
         .when(details, |button| button.child(row.fold.arrow(13.)));
     // 用户要求过程列表不显示失败标记；保留内部状态供诊断与收纳规则使用。
     if let Some((label, name, color)) = state.filter(|(label, _, _)| *label != "失败") {

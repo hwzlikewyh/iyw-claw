@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[patch.crates-io]
+wry = { path = "vendor/wry" }
+
 [features]
 gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
 
@@ -13,8 +16,8 @@ gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
 async-channel = "2"
 ignore = "=0.4.34"
 qrcode = { version = "=0.14.1", default-features = false }
-gpui-kit = "=0.13.0"
-gpui-webview = "=0.13.0"
+gpui-kit = "=1.1.0"
+gpui-webview = "=1.1.0"
 markdown = "=1.0.0"
 wry = "0.57.3"
 serde = { version = "1", features = ["derive"] }
@@ -23,12 +26,15 @@ url = "2"
 tungstenite = { version = "=0.28.0", default-features = false, features = ["handshake"] }
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 uuid = { version = "1", features = ["v4"] }
+dirs = "=6.0.0"
 base64 = "0.22"
 minisign-verify = "0.2"
 semver = "1"
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+html5ever = "=0.27.0"
+markup5ever_rcdom = "=0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 raw-window-handle = "0.6"
 tray-icon = "=0.21.3"

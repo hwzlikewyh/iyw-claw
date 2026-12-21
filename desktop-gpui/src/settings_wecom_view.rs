@@ -197,6 +197,7 @@ impl Wizard {
                                 .rounded(px(26.))
                                 .icon(IconName::Copy)
                                 .accessibility_label(label(&["market", "copy"]))
+                                .tooltip(label(&["market", "copy"]))
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                                 }),

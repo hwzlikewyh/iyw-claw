@@ -113,35 +113,107 @@ impl Agents {
         .detach();
     }
     pub(super) fn detect(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.selected.is_empty() {
+        if self.busy || self.loading || self.selected.is_empty() {
             return;
         }
+        self.check_selected(Ok("检测完成".into()), cx);
+    }
+
+    pub(super) fn check_selected(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
         self.busy = true;
+        self.error = None;
+        self.message = "正在检测…".into();
         let api = self.api.clone();
         let agent = self.selected.clone();
         cx.spawn(async move |view, cx| {
-            let result = cx
+            let (status, checks) = cx
                 .background_executor()
                 .spawn(async move {
-                    api.call::<Value>(
+                    let status = agent_status(&api, &agent);
+                    let checks = api.call::<Value>(
                         "acp_preflight",
                         json!({"agentType":agent,"forceRefresh":true}),
-                    )
+                    );
+                    (status, checks)
                 })
                 .await;
             let _ = view.update(cx, |s, cx| {
                 s.busy = false;
-                match result {
-                    Ok(value) => {
-                        s.checks = value;
-                        s.error = None;
-                    }
-                    Err(error) => s.error = Some(error),
-                };
+                s.message.clear();
+                s.checks = checks.unwrap_or_else(|_| {
+                    eprintln!("智能体基础环境检测失败");
+                    Value::Null
+                });
+                if let Ok(status) = status {
+                    s.sync_status(&status, cx);
+                    s.show_check_result(result);
+                } else {
+                    eprintln!("智能体安装状态回读失败");
+                    s.error = Some("暂时无法确认本地安装状态，请重新检测。".into());
+                }
+                s.load_versions(false, cx);
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
     }
+
+    fn sync_status(&mut self, status: &Value, cx: &mut Context<Self>) {
+        let Some(agent) = self.agents.iter_mut().find(|a| key(a) == self.selected) else {
+            return;
+        };
+        let mut changed = false;
+        for field in ["available", "enabled", "installed_version"] {
+            if agent[field] != status[field] {
+                agent[field] = status[field].clone();
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.owner.update(cx, |owner, cx| owner.reload(cx));
+        }
+    }
+
+    fn show_check_result(&mut self, result: Result<String, String>) {
+        let Some(agent) = self.agent() else { return };
+        let installed = agent["installed_version"].as_str().is_some_and(|v| !v.is_empty());
+        let ready = agent["available"] == true && self.checks["passed"] == true;
+        let current = installed && agent["installed_version"] == agent["registry_version"];
+        match result {
+            Err(error) if error.contains("AGENT_NO_UPDATE_AVAILABLE") => {
+                eprintln!("智能体没有可用更新，推荐版本相符={current}，基础环境正常={ready}");
+                if current && ready {
+                    self.message = "没有可用更新，已刷新本地版本。".into();
+                } else {
+                    self.error = Some("没有可用更新，请检查本地版本和运行环境。".into());
+                }
+            }
+            Err(error) => {
+                let message = if error.contains("private npm install did not produce command") {
+                    "安装包缺少运行组件，请重新安装。"
+                } else {
+                    crate::request_error::RequestError::read(&error).title
+                };
+                eprintln!("智能体安装操作失败，{message}");
+                self.error = Some(format!("安装操作失败，{message}"));
+            }
+            Ok(_) if self.checks.is_null() => self.error = Some("运行环境检测失败，请重试。".into()),
+            Ok(_) if !ready => {
+                self.error = Some("运行环境未就绪，请检查「设置 → 运行环境」。".into());
+            }
+            Ok(_) if !installed => {
+                self.error = Some("未检测到完整的本地安装，请安装或修复此智能体。".into());
+            }
+            Ok(message) => self.message = message,
+        }
+    }
+}
+
+pub(super) fn agent_status(api: &Service, id: &str) -> Result<Value, String> {
+    let status: Value = api.call("acp_get_agent_status", json!({"agentType":id}))?;
+    if key(&status) != id || !status["enabled"].is_boolean() || !status["available"].is_boolean() {
+        return Err("无法确认本地安装状态。".into());
+    }
+    Ok(status)
 }

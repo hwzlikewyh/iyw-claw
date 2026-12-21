@@ -54,6 +54,9 @@ impl Picker {
                     .text_sm()
                     .disabled(self.saving)
                     .accessibility_label(label)
+                    .aria_toggled((self.category == category).into())
+                    .hover(move |v| v.bg(c.background.opacity(0.7)))
+                    .focus_visible(move |v| v.bg(c.background).text_color(c.primary_text()))
                     .child(label)
                     .when(self.category == category, |b| b.bg(c.background))
                     .on_click(cx.listener(move |s, _, w, cx| s.change_category(category, w, cx))),
@@ -63,7 +66,8 @@ impl Picker {
             .gap(m.dp(12.))
             .flex_shrink_0()
             .child(categories)
-            .child(Input::new(&self.query).aria_label("按名称筛选文件夹"))
+            .child(Input::new(&self.query).aria_label("按名称筛选文件夹").cleanable(true)
+                .h_9().rounded_full().px_3().prefix(Icon::from(IconName::Search).size_4().text_color(c.muted_fg)))
     }
 
     pub(super) fn notice(&self, label: &str, retry: bool, cx: &Context<Self>) -> AnyElement {
@@ -80,6 +84,8 @@ impl Picker {
                         .px_3()
                         .py_2()
                         .accessibility_label("重新加载")
+                        .h_8().rounded_full().border_1().border_color(c.border)
+                        .hover(move |v| v.bg(c.muted)).focus_visible(move |v| v.border_color(c.primary))
                         .child("重新加载")
                         .on_click(cx.listener(|s, _, _, cx| {
                             if s.selection.is_none() {
@@ -175,6 +181,7 @@ impl Picker {
                     .rounded(px(6.))
                     .hover(move |b| b.bg(c.muted))
                     .accessibility_label(format!("移除 {}", item.name))
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new("移除选择").build(w, cx))
                     .child(Icon::from(IconName::X).size(px(14.)))
                     .on_click(cx.listener(move |s, _, _, cx| s.toggle(&choice, cx))),
             )
@@ -195,6 +202,7 @@ impl Picker {
                     .h(px(32.))
                     .rounded(px(26.))
                     .disabled(self.saving || empty)
+                    .styles(|s| s.disabled(|v| v.opacity(0.45)))
                     .accessibility_label("清空")
                     .child("清空")
                     .hover(move |b| b.bg(c.muted))
@@ -209,6 +217,8 @@ impl Picker {
                     .text_color(cx.theme().primary_foreground)
                     .disabled(self.saving || self.selection.is_none())
                     .accessibility_label("保存选择")
+                    .hover(move |v| v.bg(c.primary.opacity(0.86)))
+                    .styles(|s| s.disabled(|v| v.opacity(0.5)))
                     .child(if self.saving {
                         "正在保存…"
                     } else {
@@ -234,7 +244,7 @@ impl Picker {
 
 impl Render for Picker {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = Metrics(self.scale.get());
+        let m = Metrics::new(self.scale.get(), cx);
         let c = Colors::get(cx);
         let narrow = w.viewport_size().width < px(640.);
         let mut body = v_flex()

@@ -76,7 +76,7 @@ impl Login {
             .child(choices)
             .when(!self.error.is_empty(), |v| v.child(self.inline_error()))
             .child(
-                Metrics(self.scale.get())
+                Metrics::new(self.scale.get(), cx)
                     .button(
                         "continue-account",
                         if empty {

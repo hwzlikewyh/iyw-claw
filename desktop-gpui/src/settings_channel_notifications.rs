@@ -106,6 +106,7 @@ impl Render for Notifications {
                                 .rounded(px(26.))
                                 .icon(IconName::RefreshCw)
                                 .accessibility_label(label(&["artifactNotifications", "retry"]))
+                                .tooltip(label(&["artifactNotifications", "retry"]))
                                 .on_click(cx.listener(|s, _, _, cx| s.request(None, cx))),
                         ),
                 )

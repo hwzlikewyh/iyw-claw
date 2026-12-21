@@ -106,7 +106,7 @@ impl Workspace {
         }
         let width = 336f32.min((f32::from(w.viewport_size().width) - 16.).max(0.));
         let max_h = (trigger.top() - px(18.)).max(px(64.));
-        let panel = self.account_menu_contents(width * (0.95 + 0.05 * alpha), cx);
+        let panel = self.account_menu_contents(width, cx);
         let point = point(
             trigger.left(),
             trigger.top() - px(10.) + px(8. * (1. - alpha)),

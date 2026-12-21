@@ -206,6 +206,7 @@ impl BrowserSessionManager {
     }
 
     pub(crate) async fn finish_agent_turn(&self, connection_id: &str, turn_generation: i64) {
+        #[cfg(feature = "tauri-runtime")]
         self.obscura.finish(connection_id, Some(turn_generation)).await;
         let tabs = self
             .agent_turn_leases
@@ -215,6 +216,7 @@ impl BrowserSessionManager {
     }
 
     pub(crate) async fn finish_agent_connection(&self, connection_id: &str) {
+        #[cfg(feature = "tauri-runtime")]
         self.obscura.finish(connection_id, None).await;
         let tabs = self
             .agent_turn_leases

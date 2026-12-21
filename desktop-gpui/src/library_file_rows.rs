@@ -37,7 +37,9 @@ impl Library {
             .map(format_size)
             .unwrap_or_else(|| "—".into());
         let name = field(file, "fileName");
+        let hint=name.to_owned();
         let title = Button::new(("library-file", i))
+            .tooltip(move|w,cx|gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w,cx))
             .accessibility_label(name.to_owned())
             .flex()
             .flex_1()
@@ -49,14 +51,11 @@ impl Library {
             .when(self.width >= px(1280.), |b| {
                 b.child(Icon::from(IconName::FileText).size(px(16.)))
             })
-            .child(div().min_w_0().child(text(name.to_owned())))
+            .child(div().min_w_0().truncate().child(text(name.to_owned())))
             .on_click(cx.listener(move |s, _, w, cx| s.choose("查看文档", details.clone(), w, cx)));
         let more = self.file_menu(file, cx);
-        let date = field(file, "updatedAt")
-            .replace('T', " ")
-            .chars()
-            .take(16)
-            .collect::<String>();
+        let date = crate::relative_time::local_date_text(field(file, "updatedAt"), "%Y-%m-%d %H:%M")
+            .unwrap_or_else(|| "—".into());
         let meta = [
             (field(file, "fileExt").to_uppercase(), 52.),
             (status.to_owned(), 88.),
@@ -72,6 +71,7 @@ impl Library {
             .text_color(c.muted_fg);
         if self.width >= px(1280.) {
             let mut row = base
+                .hover(move|v|v.bg(c.muted.opacity(0.4)))
                 .h(px(56.))
                 .border_t_1()
                 .border_color(c.border)
@@ -97,6 +97,7 @@ impl Library {
         }
         v_flex()
             .w_full()
+            .hover(move|v|v.bg(c.muted.opacity(0.4)))
             .py_3()
             .gap_1()
             .border_t_1()

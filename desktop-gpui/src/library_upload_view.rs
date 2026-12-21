@@ -62,17 +62,7 @@ impl Render for UploadDialog {
                 )),
         );
         body = body.child(self.footer(w, cx)).child(
-            Button::new("close-library-upload")
-                .accessibility_label("关闭上传弹窗")
-                .absolute()
-                .right_4()
-                .top_4()
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .child(Icon::from(IconName::X).size(px(16.)))
+            close_control("close-library-upload", "关闭上传弹窗", cx)
                 .on_click(cx.listener(|s, _, w, cx| s.dismiss(w, cx))),
         );
         v_flex().min_h_0().child(
@@ -163,7 +153,7 @@ impl UploadDialog {
                     })),
             )
             .child(
-                Metrics(1.)
+                Metrics::new(1., cx)
                     .footer(w)
                     .child(
                         action_button(

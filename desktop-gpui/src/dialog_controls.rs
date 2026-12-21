@@ -2,7 +2,7 @@ use gpui_kit::base::{Button, DialogClose, DialogTitle};
 use gpui_kit::component::{
     h_flex,
     input::{Input, InputState},
-    v_flex, Icon, Theme,
+    v_flex, ActiveTheme, Theme,
 };
 use gpui_kit::*;
 use std::borrow::Cow;
@@ -53,11 +53,17 @@ pub fn text(value: impl Into<SharedString>) -> StyledText {
     let family: SharedString = "Microsoft YaHei UI".into();
     #[cfg(not(windows))]
     let family: SharedString = "Noto Sans SC".into();
-    let ranges: Vec<_> = value
-        .char_indices()
-        .filter(|(_, ch)| matches!(*ch as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef))
-        .map(|(start, ch)| start..start + ch.len_utf8())
-        .collect();
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for (start,ch) in value.char_indices() {
+        if !matches!(ch as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef) {continue}
+        let end=start+ch.len_utf8();
+        if let Some(run)=ranges.last_mut().filter(|run|run.end==start) {
+            run.end=end;
+        } else {
+            ranges.push(start..end);
+        }
+    }
+    if ranges.is_empty() {return StyledText::new(value)}
     StyledText::new(value)
         .with_highlights(
             ranges
@@ -68,11 +74,26 @@ pub fn text(value: impl Into<SharedString>) -> StyledText {
         .with_font_family_overrides(ranges.into_iter().map(|r| (r, family.clone())))
 }
 
-pub struct Metrics(pub f32);
+pub struct Metrics {
+    scale: f32,
+    colors: crate::appearance::Colors,
+    primary_fg: Hsla,
+    input: Hsla,
+    ring: Hsla,
+}
 
 impl Metrics {
+    pub fn new(scale: f32, cx: &App) -> Self {
+        Self {
+            scale,
+            colors: crate::appearance::Colors::get(cx),
+            primary_fg: cx.theme().primary_foreground,
+            input: cx.theme().input,
+            ring: cx.theme().ring,
+        }
+    }
     pub fn dp(&self, value: f32) -> Pixels {
-        px(value * self.0)
+        px(value * self.scale)
     }
     pub fn surface(&self, title: &'static str, hint: Option<&'static str>, _cx: &App) -> Div {
         let title = DialogTitle::new()
@@ -86,7 +107,7 @@ impl Metrics {
                 div()
                     .text_size(self.dp(FONT_SIZE))
                     .line_height(self.dp(20.))
-                    .text_color(rgb(0x737373))
+                    .text_color(self.colors.muted_fg)
                     .child(text(hint)),
             ),
             None => header,
@@ -98,12 +119,15 @@ impl Metrics {
             .font(font())
             .text_size(self.dp(FONT_SIZE))
             .line_height(self.dp(20.))
-            .text_color(rgb(0x0a0a0a))
+            .text_color(self.colors.foreground)
             .child(header)
             .child(self.close())
     }
 
     pub fn close(&self) -> DialogClose {
+        let c = self.colors;
+        let muted = c.muted.opacity(if c.dark { 0.5 } else { 1. });
+        let label = if crate::native_language::english() { "Close" } else { "关闭" };
         DialogClose::new()
             .absolute()
             .top(self.dp(16.))
@@ -115,8 +139,12 @@ impl Metrics {
                     .justify_center()
                     .size(self.dp(32.))
                     .rounded(self.dp(CONTROL_RADIUS))
-                    .hover(|s| s.bg(rgb(0xf5f5f5)).text_color(rgb(0xdc2626)))
-                    .child(Icon::new(gpui_kit::component::IconName::Close).size(self.dp(16.)))
+                    .accessibility_label(label)
+                    .text_color(c.foreground)
+                    .hover(move |s| s.bg(muted).text_color(c.danger()))
+                    .focus_visible(move |s| s.bg(muted).text_color(c.danger()))
+                    .tooltip(move |w,cx|gpui_kit::component::tooltip::Tooltip::new(label).build(w,cx))
+                    .child(crate::sidebar_controls::icon(include_bytes!("../assets/dialog/X.svg"),16.*self.scale))
             })
     }
 
@@ -127,11 +155,12 @@ impl Metrics {
         primary: bool,
     ) -> Button {
         let label = label.into();
-        let (background, foreground, border) = if primary {
-            (rgb(0x171717), rgb(0xfafafa), rgba(0x00000000))
+        let (background, foreground, border, hover) = if primary {
+            (self.colors.primary, self.primary_fg, transparent_black(), self.colors.primary.opacity(0.8))
         } else {
-            (rgb(0xf7f7f7), rgb(0x0a0a0a), rgb(0xe5e5e5))
+            (self.input.opacity(0.3), self.colors.foreground, self.colors.border, self.input.opacity(0.5))
         };
+        let ring = self.ring;
         Button::new(id)
             .accessibility_label(label.clone())
             .flex()
@@ -148,13 +177,10 @@ impl Metrics {
             .text_size(self.dp(FONT_SIZE))
             .line_height(self.dp(20.))
             .font_weight(FontWeight::MEDIUM)
-            .hover(move |s| {
-                s.bg(if primary {
-                    rgb(0x454545)
-                } else {
-                    rgb(0xf2f2f2)
-                })
-            })
+            .hover(move |s| s.bg(hover))
+            .focus_visible(move |s| s.border_color(ring).shadow(vec![
+                BoxShadow::new(px(0.),px(0.),ring.opacity(0.5)).spread_radius(px(3.))
+            ]))
             .styles(|styles| styles.disabled(|s| s.opacity(0.5)))
             .child(text(label))
     }
@@ -164,8 +190,8 @@ impl Metrics {
             .aria_label(name)
             .disabled(disabled)
             .rounded(self.dp(CONTROL_RADIUS))
-            .bg(rgb(0xf7f7f7))
-            .border_color(rgb(0xe5e5e5))
+            .bg(self.input.opacity(0.3))
+            .border_color(self.input)
             .text_size(self.dp(FONT_SIZE))
             .line_height(self.dp(20.))
     }

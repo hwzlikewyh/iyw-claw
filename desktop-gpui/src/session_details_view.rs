@@ -78,7 +78,7 @@ impl Details {
                 Some("disconnected") => ("未连接", fallback),
                 Some("connecting") => ("连接中...", fallback),
                 Some("error") => ("连接异常", fallback),
-                Some("unavailable") => ("加载用量与点数失败", fallback),
+                Some("unavailable") => ("连接状态未知", fallback),
                 _ => ("进行中", 0xfacc15),
             },
             "pending_review" => ("待复查", 0x2b7fff),
@@ -110,7 +110,13 @@ impl Details {
                     .min_w_0()
                     .gap_2()
                     .child(
-                        label("会话累计消费", IconName::Coins).text_color(Colors::get(cx).muted_fg),
+                        label(if self.stats["confirmed_consumption"]["amount"].is_null()
+                        && self.stats["total_usage"]["estimated_points"].is_number()
+                    {
+                        "会话累计消费（估算）"
+                    } else {
+                        "会话累计消费"
+                    }, IconName::Coins).text_color(Colors::get(cx).muted_fg),
                     )
                     .child(
                         div()
@@ -248,7 +254,11 @@ impl Render for Details {
                         .gap_2()
                         .pt_4()
                         .child(Spinner::new().with_size(px(14.)))
-                        .child(caption(cx).child("正在加载用量与点数…")),
+                        .child(caption(cx).child(if format::total(&self.stats).is_some() {
+                                "正在核对点数…"
+                            } else {
+                                "正在加载用量与点数…"
+                            })),
                 )
             })
             .when(self.error, |v| {
@@ -268,7 +278,7 @@ impl Render for Details {
                                 .accessibility_label("刷新")
                                 .tooltip("刷新")
                                 .child(small_icon(IconName::RefreshCw, 14.))
-                                .on_click(cx.listener(|s, _, _, cx| s.load(cx))),
+                                .on_click(cx.listener(|s, _, _, cx| s.load(true, cx))),
                         ),
                 )
             })

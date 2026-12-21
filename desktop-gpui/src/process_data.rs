@@ -8,7 +8,7 @@ use serde_json::Value;
 pub struct Step {
     pub key: String,
     pub title: String,
-    pub detail: String,
+    pub detail: gpui_kit::SharedString,
     pub status: String,
     pub sources: Sources,
     pub compaction: bool,
@@ -22,7 +22,7 @@ impl Step {
         Self {
             key,
             title: title.into(),
-            detail: detail.into(),
+            detail: detail.to_owned().into(),
             status: status.into(),
             sources: Sources::default(),
             compaction: false,

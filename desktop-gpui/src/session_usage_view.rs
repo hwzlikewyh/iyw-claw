@@ -65,7 +65,6 @@ impl Workspace {
         let c = Colors::get(cx);
         let agent = self.usage_agent();
         let usage = &self.session_usage;
-        let points = usage.usage(agent);
         let mut panel = v_flex()
             .w_full()
             .p_4()
@@ -80,9 +79,8 @@ impl Workspace {
             .child(context_summary(usage, agent, c))
             .child(row(
                 "会话点数",
-                points
+                usage.cost
                     .as_ref()
-                    .and_then(|p| p.points())
                     .map_or("未上报".into(), |v| format!("{v} 点")),
                 c,
             ));
@@ -92,10 +90,8 @@ impl Workspace {
         if usage.loading {
             panel = panel.child(div().text_color(c.muted_fg).child("正在刷新…"));
         }
-        if let Some(points) = &points {
-            for (label, amount) in points.breakdown() {
-                panel = panel.child(row(&label, format!("{amount} 点"), c));
-            }
+        for (label, amount) in &usage.breakdown {
+            panel = panel.child(row(label, format!("{amount} 点"), c));
         }
         panel
     }

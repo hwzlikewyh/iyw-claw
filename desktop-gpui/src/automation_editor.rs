@@ -1,5 +1,7 @@
 use super::*;
 use gpui_kit::component::input::{Textarea, TextareaState};
+#[path = "automation_bot_target.rs"]
+mod bot;
 #[path = "automation_editor_draft.rs"]
 mod draft;
 #[path = "automation_editor_options.rs"]
@@ -20,6 +22,8 @@ pub(super) struct Editor {
     agent: String,
     folder: Option<i32>,
     channel: Option<i32>,
+    groups: Vec<Value>,
+    target: Option<Value>,
     folders: Vec<Value>,
     channels: Vec<Value>,
     agents: Vec<crate::service::Agent>,
@@ -80,6 +84,8 @@ impl Editor {
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(schedule::local_zone),
+            groups: Vec::new(),
+            target:original["config"]["bot_target"].is_object().then(||original["config"]["bot_target"].clone()),
             config: original["config"].clone(),
             original,
             name,
@@ -141,6 +147,7 @@ impl Editor {
             }
         })
         .detach();
+        state.load_targets(cx);
         state.load_options(cx);
         state.preview_schedule(cx);
         state

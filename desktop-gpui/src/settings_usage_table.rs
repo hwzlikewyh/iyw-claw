@@ -79,6 +79,7 @@ impl Usage {
                             .rounded(px(26.))
                             .icon(IconName::ChevronLeft)
                             .accessibility_label("上一页")
+                            .tooltip("上一页")
                             .disabled(self.page == 0 || self.page_loading)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.page -= 1;
@@ -92,6 +93,7 @@ impl Usage {
                             .rounded(px(26.))
                             .icon(IconName::ChevronRight)
                             .accessibility_label("下一页")
+                            .tooltip("下一页")
                             .disabled(self.page + 1 >= pages || self.page_loading)
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.page += 1;
@@ -163,6 +165,11 @@ impl Usage {
         );
         let title_button = gpui_kit::base::Button::new(("usage-session", index))
             .accessibility_label(title.clone())
+            .tooltip({
+                let hint = title.clone();
+                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+            })
+            .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
             .w_full()
             .flex()
             .justify_start()

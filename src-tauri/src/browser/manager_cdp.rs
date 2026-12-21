@@ -102,12 +102,12 @@ impl BrowserSessionManager {
             .dialog_command(dialog_id)
             .ok_or_else(dialog_gone)?;
         ensure_frame_generations(&actual, &expected)?;
-        self.cdp_call(
-            "Page.handleJavaScriptDialog",
-            json!({ "accept": accept, "promptText": prompt_text }),
-            Some(session_id),
-        )
-        .await?;
+        let mut params = json!({ "accept": accept });
+        if let Some(text) = prompt_text.filter(|_| accept) {
+            params["promptText"] = Value::String(text);
+        }
+        self.cdp_call("Page.handleJavaScriptDialog", params, Some(session_id))
+            .await?;
         self.state.write().await.finish_dialog(dialog_id);
         Ok(self.snapshot().await)
     }
@@ -141,6 +141,7 @@ impl BrowserSessionManager {
         &self,
         download_id: &str,
     ) -> Result<BrowserStateSnapshot, BrowserError> {
+        #[cfg(feature = "tauri-runtime")]
         if self.is_native_browser().await {
             self.native
                 .command("", "cancel_download", json!({"downloadId":download_id}))
@@ -167,11 +168,13 @@ impl BrowserSessionManager {
         Ok(self.snapshot().await)
     }
 
+    #[cfg(feature = "tauri-runtime")]
     pub async fn open_browser_download(&self, download_id: &str) -> Result<(), BrowserError> {
         let path = self.valid_download_path(download_id).await?;
         tauri_plugin_opener::open_path(path, None::<&str>).map_err(|_| download_unavailable())
     }
 
+    #[cfg(feature = "tauri-runtime")]
     pub async fn reveal_browser_download(&self, download_id: &str) -> Result<(), BrowserError> {
         let path = self.valid_download_path(download_id).await?;
         tauri_plugin_opener::reveal_item_in_dir(path).map_err(|_| download_unavailable())

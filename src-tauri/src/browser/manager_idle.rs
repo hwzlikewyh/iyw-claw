@@ -21,6 +21,7 @@ impl BrowserSessionManager {
         log_idle_shutdown_result(shutdown_epoch, reason, &result);
         if result.is_ok() {
             self.apply_selected_capability().await;
+            #[cfg(feature = "tauri-runtime")]
             if let Some(app) = self.native.app.get() {
                 use tauri::Emitter;
                 let _ = app.emit(

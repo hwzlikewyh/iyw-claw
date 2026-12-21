@@ -4,7 +4,7 @@ use tungstenite::{Error, Message};
 
 pub(super) type Socket = tungstenite::WebSocket<std::net::TcpStream>;
 #[derive(Default)]
-pub(super) struct Feed {
+pub(crate) struct Feed {
     pub value: Value,
     pub logs: Vec<String>,
     pub percent: u32,
@@ -12,6 +12,11 @@ pub(super) struct Feed {
     closed: bool,
 }
 impl Feed {
+    pub(crate) async fn connect_progress(feed:&Entity<Self>, api:&Service,channel:String,cx:&mut AsyncApp) {
+        let client=api.clone();
+        let socket=cx.background_executor().spawn(async move {client.notification_socket().ok()}).await;
+        let _=feed.update(cx,|s,cx|s.start_channel(socket,(channel,None),cx));
+    }
     pub(super) async fn connect(
         feed: &Entity<Self>,
         api: &Service,
@@ -31,6 +36,9 @@ impl Feed {
         filter: (&'static str, Option<String>),
         cx: &mut Context<Self>,
     ) {
+        self.start_channel(socket,(filter.0.to_owned(),filter.1),cx)
+    }
+    fn start_channel(&mut self,socket:Option<Socket>,filter:(String,Option<String>),cx:&mut Context<Self>){
         if self.closed {
             return;
         }
@@ -44,9 +52,10 @@ impl Feed {
             .set_read_timeout(Some(Duration::from_secs(1)));
         let (channel, task) = filter;
         self.watch = Some(cx.spawn(async move |view, cx| loop {
+            let name=channel.clone();
             let (next, event, alive) = cx
                 .background_executor()
-                .spawn(async move { read(socket, channel) })
+                .spawn(async move { read(socket, &name) })
                 .await;
             socket = next;
             if !alive {
@@ -75,7 +84,7 @@ impl Feed {
         }));
         cx.notify();
     }
-    pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
         cx.notify();
     }

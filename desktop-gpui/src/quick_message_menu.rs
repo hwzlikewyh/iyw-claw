@@ -80,6 +80,7 @@ impl Workspace {
             .items_center()
             .justify_center()
             .accessibility_label("添加")
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new("添加附件或引用").build(w, cx))
             .text_color(cx.theme().muted_foreground)
             .hover(move |b| b.bg(muted))
             .child(crate::sidebar_controls::icon(include_bytes!("../assets/settings/Plus.svg"), 16.));

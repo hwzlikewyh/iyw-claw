@@ -19,7 +19,7 @@ impl Login {
             .child(input)
     }
     pub(super) fn fields(&self, w: &Window, cx: &mut Context<Self>) -> Div {
-        let m = Metrics(self.scale.get());
+        let m = Metrics::new(self.scale.get(), cx);
         let is_password = self.mode == Mode::Password;
         let mut form = v_flex().w_full().max_w(px(384.)).gap(px(20.));
         if self.mode == Mode::Binding {

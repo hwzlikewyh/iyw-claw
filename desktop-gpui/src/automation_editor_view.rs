@@ -18,6 +18,11 @@ impl Editor {
             .text_xs()
             .text_color(c.foreground)
             .hover(move |s| s.bg(c.muted))
+            .focus_visible(move |v| v.shadow(vec![
+                BoxShadow::new(px(0.), px(0.), c.primary.opacity(0.4)).spread_radius(px(2.)),
+            ]))
+            .active(move |v| v.bg(c.primary.opacity(0.14)))
+            .styles(|style| style.disabled(|v| v.opacity(0.5)))
             .disabled(self.busy)
             .child(text(label.to_owned()))
     }
@@ -36,8 +41,7 @@ impl Editor {
             })
             .collect();
         v_flex()
-            .flex_1()
-            .min_w_0()
+            .min_w_0().w_full()
             .gap_4()
             .child(
                 Input::new(&self.name)
@@ -45,7 +49,8 @@ impl Editor {
                     .disabled(self.busy)
                     .text_lg(),
             )
-            .child(self.selector(("agent", "智能体"), (&self.agent, agents), cx))
+            .children(self.target_picker(cx))
+            .when(self.target.is_none(),|v|v.child(self.selector(("agent", "智能体"), (&self.agent, agents), cx)))
             .child(
                 div().min_h(px(160.)).child(
                     Textarea::new(&self.prompt)
@@ -53,7 +58,7 @@ impl Editor {
                         .disabled(self.busy),
                 ),
             )
-            .child(self.config_view(cx))
+            .when(self.target.is_none(),|v|v.child(self.config_view(cx)))
             .child(self.target_view(cx))
     }
     fn target_choices(&self) -> (Vec<(String, String)>, Vec<(String, String)>) {
@@ -90,7 +95,7 @@ impl Editor {
         let (folders, channels) = self.target_choices();
         v_flex()
             .gap_3()
-            .child(text("执行位置"))
+            .when(self.target.is_none(),|v|v.child(text("执行位置"))
             .child(self.selector(
                 ("folder", "目标文件夹"),
                 (
@@ -104,6 +109,7 @@ impl Editor {
             } else {
                 "为这项任务使用独立的受管工作目录。"
             })))
+            )
             .child(text("任务完成通知"))
             .child(self.selector(
                 ("channel", "通知渠道"),
@@ -115,7 +121,7 @@ impl Editor {
             ))
             .child(
                 self.button("refresh-editor-options", "刷新选项", cx)
-                    .on_click(cx.listener(|s, _, _, cx| s.load_options(cx))),
+                    .on_click(cx.listener(|s, _, _, cx| {s.load_targets(cx);s.load_options(cx);})),
             )
     }
 }
@@ -123,12 +129,9 @@ impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = Colors::get(cx);
         let left = self.editor_body(cx);
-        let right = self.schedule_view(cx).flex_1().min_w_0();
-        let columns = if w.viewport_size().width < px(1000.) {
-            v_flex()
-        } else {
-            h_flex()
-        };
+        let right = self.schedule_view(cx);
+        let width = self.page.upgrade().map_or(w.viewport_size().width, |p| p.read(cx).width);
+        let columns = div().grid().grid_cols(if width < w.rem_size() * 55. { 1 } else { 2 });
         div()
             .id("automation-editor-scroll")
             .size_full()
@@ -140,15 +143,18 @@ impl Render for Editor {
                     .gap_6()
                     .p_5()
                     .child(
-                        self.button("cancel-edit", "← 返回定时任务", cx)
+                        self.button("cancel-edit", "返回定时任务", cx)
+                            .flex_row_reverse().gap_1p5()
+                            .child(gpui_kit::component::Icon::from(gpui_kit::assets::IconName::ArrowLeft).size_4())
                             .on_click(cx.listener(|s, _, _, cx| s.close(cx))),
                     )
-                    .child(columns.gap_6().items_start().child(left).child(right))
+                    .child(columns.w_full().gap_6().items_start().child(left).child(right))
                     .when_some(self.error.clone(), |v, e| {
                         v.child(div().text_color(c.danger()).child(text(e)))
                     })
                     .child(
                         h_flex()
+                            .border_t_1().border_color(c.border).pt_5()
                             .justify_end()
                             .gap_2()
                             .child(
@@ -162,8 +168,10 @@ impl Render for Editor {
                                     cx,
                                 )
                                 .bg(c.primary)
+                                .hover(move |v| v.bg(c.primary.opacity(0.86)))
+                                .active(move |v| v.bg(c.primary.opacity(0.75)))
                                 .text_color(white())
-                                .disabled(self.busy || self.loading)
+                                .disabled(self.busy || self.loading || (self.target.is_some() && self.bot_agent().is_none()))
                                 .on_click(cx.listener(|s, _, _, cx| s.save(cx))),
                             ),
                     ),

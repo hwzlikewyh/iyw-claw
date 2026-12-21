@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 mod defaults;
 #[path = "settings_delegation_view.rs"]
 mod delegation_view;
+#[path = "settings_browser.rs"]
+mod browser;
 #[path = "settings_general_view.rs"]
 mod view;
 #[path = "settings_question_preference.rs"]
@@ -20,6 +22,7 @@ pub(super) struct General {
     tab_limit: Entity<InputState>,
     depth: Entity<InputState>,
     cache: Entity<InputState>,
+    engine: browser::Engine,
     auto_update: bool,
     delegation: Value,
     agents: Vec<crate::service::Agent>,
@@ -58,6 +61,7 @@ impl General {
             tab_limit,
             depth: cx.new(|cx| InputState::new(w, cx)),
             cache: cx.new(|cx| InputState::new(w, cx)),
+            engine: Default::default(),
             auto_update: true,
             delegation: Value::Null,
             agents: vec![],
@@ -70,6 +74,7 @@ impl General {
             failed: false,
         };
         page.load(w, cx);
+        page.check_engine(cx);
         page
     }
     fn load(&mut self, w: &mut Window, cx: &mut Context<Self>) {

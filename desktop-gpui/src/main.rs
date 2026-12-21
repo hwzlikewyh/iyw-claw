@@ -15,7 +15,9 @@ mod fusion_error;
 mod attachment_badge;
 mod auxiliary_resize;
 mod automation_page;
+mod bot_groups;
 mod browser_panel;
+mod browser_downloads;
 mod builtin_tool;
 mod chat_failure;
 mod request_error;
@@ -23,6 +25,7 @@ mod request_retry;
 mod request_diagnostics;
 mod reply_artifacts;
 mod resource_page;
+mod choice_menu;
 mod chrome;
 mod brand_icon;
 mod conversation_share;
@@ -31,6 +34,8 @@ mod title_popover;
 mod network_panel;
 mod chrome_workspace_switch;
 mod compact_selectors;
+mod composer_dropdown;
+mod control_motion;
 mod composer_content;
 mod composer_activity;
 mod composer_field;
@@ -77,6 +82,9 @@ mod native_text_preview;
 mod native_pdf;
 mod native_dialog;
 mod preview;
+#[cfg(windows)]
+mod gif_player;
+mod preview_zoom;
 mod process_data;
 mod process_fold;
 mod process_surface;
@@ -86,6 +94,7 @@ mod project_reference;
 mod quick_message_menu;
 mod relative_time;
 mod running_badge;
+mod runtime_tools;
 mod scenario_card;
 mod scenario_content;
 mod scenario_images;
@@ -124,7 +133,6 @@ mod user_message_copy;
 mod history_references;
 mod plugin_presentation;
 mod library_page;
-mod user_memory_dialog;
 #[cfg(target_os = "windows")]
 mod preview_worker;
 #[cfg(target_os = "windows")]
@@ -256,19 +264,7 @@ fn main() {
                 |result, cx| window_started(result.map(|(w, view)| (w, Some(view.downgrade()))), cx),
             );
         } else {
-            window_geometry::open(WindowOptions::default(), cx, move |window, cx| {
-                window.set_window_title("原助理 · GPUI");
-                cx.new(|cx| {
-                    let mut shell = shell::Shell::open(window, cx);
-                    if replay {
-                        shell.replay(cx);
-                    }
-                    if let Some(path) = initial {
-                        shell.load(path, window, cx);
-                    }
-                    shell
-                })
-            }, |result, cx| window_started(result.map(|(w, _)| (w, None)), cx));
+            shell::open_window(initial, replay, cx);
         }
     });
 }

@@ -79,6 +79,7 @@ impl PictureTile {
         let colors = Colors::get(cx);
         Button::new("save-image")
             .accessibility_label("下载图片")
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new("下载图片").build(w, cx))
             .absolute()
             .top_1()
             .right_1()
@@ -90,7 +91,8 @@ impl PictureTile {
             .bg(colors.background.opacity(0.85))
             .opacity(0.)
             .group_hover("message-picture", |s| s.opacity(1.))
-            .focus_visible(|s| s.opacity(1.))
+            .focus_visible(move |s| s.opacity(1.).text_color(colors.primary_text()))
+            .hover(move |v| v.bg(colors.background).text_color(colors.primary_text()))
             .child(Icon::from(IconName::Download).size(px(14.)))
             .on_click(cx.listener(|tile, _, _, cx| tile.save(cx)))
     }

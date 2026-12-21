@@ -70,12 +70,41 @@ fn toggle_favorite(c: &Conversation, cx: &mut App) -> Result<(), String> {
 pub(crate) fn row(button: Button, chat: &Conversation, cx: &Context<Workspace>) -> AnyElement {
     let chat = chat.clone();
     let owner = cx.weak_entity();
-    let title = chat.title.clone().unwrap_or_else(|| "未命名会话".into());
+    let title = chat.title.clone().filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "未命名会话".into());
     div()
         .id(("session-context", chat.id as usize))
+        .group("conversation-row")
+        .relative()
         .child(button.tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx)))
+        .child(hover_actions(&chat,cx))
         .context_menu(move |menu, w, cx| menu_for(menu, (&owner, &chat), (w, cx)))
         .into_any_element()
+}
+fn hover_actions(chat:&Conversation,cx:&Context<Workspace>)->impl IntoElement{
+    let c=crate::appearance::Colors::get(cx);
+    let pin=if chat.pinned_at.is_some(){("取消置顶",IconName::PinOff,"pin")}else{("置顶",IconName::Pin,"pin")};
+    let status=if chat.status=="completed"{("重新打开",IconName::CircleCheck,"in_progress")}
+        else{("标记完成",IconName::CircleCheck,"completed")};
+    let mut actions=gpui_kit::component::h_flex().id(("chat-hover",chat.id as usize))
+        .absolute().top(px(4.)).right(px(6.)).gap(px(1.)).rounded_md()
+        .bg(c.muted)
+        .invisible().group_hover("conversation-row",|v|v.visible());
+    for (label,icon,op) in [pin,status]{
+        let entry=chat.clone();
+        actions=actions.child(Button::new((op,chat.id as usize)).tab_stop(false)
+            .accessibility_label(format!("{label}：{}",chat.title.as_deref().unwrap_or("未命名会话")))
+            .tooltip(move |w,cx|Tooltip::new(label).build(w,cx))
+            .flex().items_center().justify_end().size_6().rounded_md().text_color(c.muted_fg)
+            .hover(move |v| v.text_color(c.foreground))
+            .active(move |v| v.text_color(c.primary_text()))
+            .child(Icon::from(icon).size(px(crate::sidebar_controls::TREE_ICON)))
+            .on_click(cx.listener(move|s,_,w,cx|{
+                cx.stop_propagation();
+                s.session_menu_action(&entry,op,w,cx);
+            })));
+    }
+    actions
 }
 fn menu_for(
     menu: PopupMenu,

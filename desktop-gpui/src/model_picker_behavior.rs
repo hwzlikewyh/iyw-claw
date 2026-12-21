@@ -11,7 +11,7 @@ impl ModelPicker {
         let choice =
             workspace
                 .controls
-                .model_choice(&self.scope, &model.id, workspace.selector_selection());
+                .model_choice(&self.scope, &model.id, self.selection(workspace));
         workspace.controls.behavior(&self.scope, model, &choice)
     }
 
@@ -206,15 +206,7 @@ impl ModelPicker {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (owner, scope, popup) = (self.owner.clone(), self.scope.clone(), self.popup.clone());
-        w.defer(cx, move |w, cx| {
-            let _ = popup.update(cx, |p, cx| p.dismiss(w, cx));
-            let _ = owner.update(cx, |s, cx| {
-                if s.selector_scope() == scope {
-                    s.set_model_behavior(model, option, cx);
-                }
-            });
-        });
+        self.commit((model,Some(option)),w,cx);
     }
 }
 pub(super) fn surface(colors: Colors) -> Div {

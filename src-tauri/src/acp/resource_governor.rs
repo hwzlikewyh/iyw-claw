@@ -1,6 +1,8 @@
 //! Resource policy for idle ACP connections.
 
 mod pressure;
+mod session_buffers;
+pub use session_buffers::SessionBuffers;
 
 pub use pressure::{
     classify_pressure, is_hard_emergency, memory_reserve_thresholds, MemoryPressureTracker,
@@ -65,6 +67,7 @@ pub struct ConnectionMemorySnapshot {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeSessionSnapshot {
+    pub buffers: Option<SessionBuffers>,
     pub connection_id: String,
     pub conversation_id: Option<i32>,
     pub agent_type: AgentType,

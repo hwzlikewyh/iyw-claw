@@ -24,6 +24,8 @@ enum Preview {
     Rich(Entity<WebView>),
     #[cfg(target_os="windows")]
     Pdf(Entity<crate::native_pdf::Pdf>),
+    #[cfg(windows)]
+    Gif(Entity<crate::gif_player::Player>),
     #[cfg(target_os="windows")]
     Html(Entity<crate::html_document::HtmlDocument>),
 }
@@ -111,64 +113,40 @@ impl Directory {
             self.selected = Some(item.path.clone());
             self.preview = Preview::Loading;
             self.request += 1;
-            let root = Path::new(&self.project.path);
-            if let Ok(path) = item.path.strip_prefix(root) {
-                let ext = path
-                    .extension()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_ascii_lowercase();
-                #[cfg(target_os="windows")]
-                if ext=="pdf"{
-                    self.preview=Preview::Pdf(crate::native_pdf::Pdf::open(item.path.clone(),w,cx));
-                    cx.notify();return;
-                }
-                #[cfg(target_os="windows")]
-                if matches!(ext.as_str(), "html" | "htm" | "zip") {
-                    self.preview = Preview::Html(crate::html_document::HtmlDocument::open(
-                        (item.path.clone(), Some(root.to_path_buf())), w, cx));
-                    cx.notify();
-                    return;
-                }
-                if matches!(
-                    ext.as_str(),
-                    "pdf"
-                        | "glb"
-                        | "gltf"
-                        | "mp4"
-                        | "webm"
-                        | "mov"
-                        | "m4v"
-                        | "ogv"
-                        | "mkv"
-                        | "mp3"
-                        | "wav"
-                        | "ogg"
-                        | "m4a"
-                        | "aac"
-                        | "flac"
-                        | "opus"
-                        | "docx"
-                        | "xlsx"
-                        | "pptx"
-                        | "png"
-                        | "jpg"
-                        | "jpeg"
-                        | "gif"
-                        | "svg"
-                        | "webp"
-                        | "bmp"
-                        | "ico"
-                ) {
-                    self.load_rich(path, w, cx);
-                } else {
-                    self.preview = Preview::Text(crate::native_text_preview::TextPreview::open(
-                        (self.api.clone(), root.to_owned(), path.to_owned()), w, cx));
-                }
-            }
+            self.show_file(&item.path, w, cx);
         }
         cx.notify();
     }
+
+    fn show_file(&mut self, file: &Path, w: &mut Window, cx: &mut Context<Self>) {
+        let root = Path::new(&self.project.path);
+        let Ok(path) = file.strip_prefix(root) else {
+            self.preview = Preview::Notice("文件不在项目内".into());
+            return;
+        };
+        let ext = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        self.preview = match ext.as_str() {
+            #[cfg(windows)]
+            "gif" => Preview::Gif(crate::gif_player::Player::workspace(
+                (root.to_owned(), file.to_owned()), w, cx,
+            )),
+            #[cfg(windows)]
+            "pdf" => Preview::Pdf(crate::native_pdf::Pdf::open(file.to_owned(), w, cx)),
+            #[cfg(windows)]
+            "html" | "htm" | "zip" => {
+                let doc = crate::html_document::HtmlDocument::open(
+                    (file.to_owned(), Some(root.to_owned())), w, cx,
+                );
+                cx.observe(&doc, |_, _, cx| cx.notify()).detach();
+                Preview::Html(doc)
+            }
+            kind if rich_format(kind) => return self.load_rich(path, w, cx),
+            _ => Preview::Text(crate::native_text_preview::TextPreview::open(
+                (self.api.clone(), root.to_owned(), path.to_owned()), w, cx,
+            )),
+        };
+    }
+
     fn load_rich(&mut self, path: &Path, w: &mut Window, cx: &mut Context<Self>) {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("section", "file")
@@ -196,6 +174,16 @@ impl Directory {
         }
     }
 
+}
+
+fn rich_format(ext: &str) -> bool {
+    matches!(ext,
+        "pdf" | "glb" | "gltf" | "mp4" | "webm" | "mov" | "m4v"
+        | "ogv" | "mkv" | "mp3" | "wav" | "ogg" | "m4a" | "aac"
+        | "flac" | "opus" | "docx" | "xlsx" | "pptx" | "png" | "jpg"
+        | "jpeg" | "gif" | "svg" | "psd" | "ai" | "webp" | "bmp"
+        | "ico"
+    )
 }
 
 #[path = "conversation_directory_view.rs"]

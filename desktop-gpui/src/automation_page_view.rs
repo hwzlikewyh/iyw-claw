@@ -15,6 +15,9 @@ impl Automations {
             .text_xs()
             .text_color(c.foreground)
             .hover(move |b| b.bg(c.muted))
+            .focus_visible(move |b| b.shadow(vec![
+                BoxShadow::new(px(0.), px(0.), c.primary.opacity(0.48)).spread_radius(px(2.)),
+            ]))
             .disabled(self.busy)
             .styles(|styles| styles.disabled(|s| s.opacity(0.5)))
             .child(text(label.to_owned()))
@@ -57,6 +60,7 @@ impl Automations {
     fn heading(&self, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let tabs = h_flex()
+            .id("automation-sections").role(Role::TabList).aria_label("定时任务视图")
             .gap(px(28.))
             .flex_1()
             .child(self.page_tab(("automation-tasks", "定时任务", Screen::Tasks), cx))
@@ -72,6 +76,7 @@ impl Automations {
             .child(
                 self.button("new-automation", "新建自动化", cx)
                     .bg(c.primary)
+                    .hover(move |v| v.bg(c.primary.opacity(0.9)))
                     .text_color(white())
                     .flex_row_reverse()
                     .gap_1()
@@ -91,7 +96,11 @@ impl Automations {
         let c = Colors::get(cx);
         let active = self.screen == screen;
         Button::new(key)
+            .role(Role::Tab)
+            .selected(active)
             .accessibility_label(label)
+            .hover(move |v| v.text_color(c.foreground))
+            .focus_visible(move |v| v.text_color(c.primary_text()).border_color(c.primary))
             .flex()
             .items_center()
             .gap_2()

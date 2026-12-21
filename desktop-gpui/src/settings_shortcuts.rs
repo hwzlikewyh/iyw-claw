@@ -186,7 +186,7 @@ impl Workspace {
         }
         match action.id.as_str() {
             "toggle_search" => self.search_dialog(w, cx),
-            "toggle_sidebar" => self.toggle_sidebar(cx),
+            "toggle_sidebar" => self.toggle_sidebar(w, cx),
             "toggle_aux_panel" => self.toggle_aux(w, cx),
             "new_conversation" => self.begin_chat(w, cx),
             "open_folder" => self.choose_folder(w, cx),

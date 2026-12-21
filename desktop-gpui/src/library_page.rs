@@ -221,6 +221,16 @@ impl Library {
 fn field<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or("")
 }
+fn close_control(id: &'static str, label: &'static str, cx: &App) -> Button {
+    let c = Colors::get(cx);
+    let glyph = crate::sidebar_controls::icon(include_bytes!("../assets/dialog/X.svg"), 16.);
+    c.button(id, label, glyph)
+        .absolute().right_4().top_4().size_8().rounded_full()
+        .text_color(c.foreground)
+        .hover(move |v| v.bg(c.muted).text_color(c.danger()))
+        .focus_visible(move |v| v.bg(c.muted).text_color(c.danger()))
+}
+
 fn button(id: impl Into<ElementId>, name: &str, cx: &App) -> Button {
     let c = Colors::get(cx);
     Button::new(id)

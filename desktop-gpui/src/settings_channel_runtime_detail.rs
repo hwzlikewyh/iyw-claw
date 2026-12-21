@@ -202,6 +202,7 @@ impl Detail {
                     .rounded(px(26.))
                     .icon(IconName::RefreshCw)
                     .accessibility_label(label(&["runtime", "refresh"]))
+                    .tooltip(label(&["runtime", "refresh"]))
                     .on_click(cx.listener(|s, _, _, cx| s.load(false, cx))),
             )
             .child(

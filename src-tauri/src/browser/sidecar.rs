@@ -33,7 +33,7 @@ pub fn sidecar_candidates() -> Vec<PathBuf> {
     candidates
 }
 
-pub async fn verify_sidecar() -> Result<PathBuf, BrowserError> {
+pub async fn verify_sidecar() -> Result<(PathBuf, String), BrowserError> {
     let path = sidecar_candidates()
         .into_iter()
         .find(|candidate| candidate.is_file())
@@ -43,11 +43,11 @@ pub async fn verify_sidecar() -> Result<PathBuf, BrowserError> {
                 "The bundled browser controller is missing",
             )
         })?;
-    verify_version(&path).await?;
-    Ok(path)
+    let version = verify_version(&path).await?;
+    Ok((path, version))
 }
 
-async fn verify_version(path: &Path) -> Result<(), BrowserError> {
+async fn verify_version(path: &Path) -> Result<String, BrowserError> {
     let mut command = Command::new(path);
     command.arg("--version");
     configure_hidden_process(&mut command);
@@ -56,15 +56,52 @@ async fn verify_version(path: &Path) -> Result<(), BrowserError> {
         .map_err(|_| integrity_error())?
         .map_err(|_| integrity_error())?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() || !stdout.trim().ends_with(AGENT_BROWSER_VERSION) {
+    if !output.status.success() {
         return Err(integrity_error());
     }
-    Ok(())
+    let version = stdout
+        .split_whitespace()
+        .last()
+        .ok_or_else(integrity_error)?;
+    if version == AGENT_BROWSER_VERSION {
+        return Ok(version.into());
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    if compatible_distribution(path, version) {
+        return Ok(version.into());
+    }
+    tracing::warn!(
+        target: "iyw_claw_browser",
+        expected_version = AGENT_BROWSER_VERSION,
+        managed_version = ?crate::managed_environment::component_version("agent-browser"),
+        "browser controller version does not match the supported distribution"
+    );
+    Err(BrowserError::new(
+        BrowserErrorCode::BrowserSidecarIntegrityFailed,
+        "浏览器控制器与当前应用版本不匹配，请检查受管组件或更新应用。",
+    ))
+}
+
+// 0.1.440、0.1.441 的 Windows 稳定通道仍分发 0.38.1。入口会核对应用、平台、文件长度和摘要。
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+fn compatible_distribution(path: &Path, version: &str) -> bool {
+    const PREVIOUS: &str = "0.38.1";
+    #[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+    if !super::gpui_host::available() {
+        return false;
+    }
+    matches!(env!("CARGO_PKG_VERSION"), "0.1.440" | "0.1.441")
+        && version == PREVIOUS
+        && std::env::var_os("IYW_CLAW_AGENT_BROWSER_PATH").is_none()
+        && crate::managed_environment::component_version("agent-browser").as_deref()
+            == Some(PREVIOUS)
+        && crate::managed_environment::entrypoint("agent-browser", "agent-browser").as_deref()
+            == Some(path)
 }
 
 fn integrity_error() -> BrowserError {
     BrowserError::new(
         BrowserErrorCode::BrowserSidecarIntegrityFailed,
-        "The bundled browser controller failed its integrity check",
+        "浏览器控制器校验失败，请检查并修复完整内核。",
     )
 }

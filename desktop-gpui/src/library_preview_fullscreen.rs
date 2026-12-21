@@ -17,34 +17,20 @@ impl Document {
         cx.notify();
     }
     pub(super) fn fullscreen_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let supported = (matches!(&self.body, Body::Browser(_)) && self.media()) || self.is_pdf();
+        let supported = (matches!(&self.body, Body::Browser(_)) && self.media()) || self.is_pdf() || matches!(&self.body, Body::Artwork(_));
         if supported {
             let c = Colors::get(cx);
+            let (label, svg) = if self.fullscreen {
+                ("退出全屏", include_bytes!("../assets/dialog/Minimize2.svg").as_slice())
+            } else {
+                ("全屏预览", include_bytes!("../assets/dialog/Maximize2.svg").as_slice())
+            };
+            let glyph = crate::sidebar_controls::icon(svg, 16.);
             return Some(
-                Button::new("library-pdf-fullscreen")
-                    .accessibility_label(if self.fullscreen {
-                        "退出全屏"
-                    } else {
-                        "全屏预览"
-                    })
-                    .absolute()
-                    .right_2()
-                    .top_1()
-                    .size(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
+                c.button("library-pdf-fullscreen", label, glyph)
+                    .aria_toggled(self.fullscreen.into())
+                    .absolute().right_2().top_1().size_8().rounded_full()
                     .bg(c.background)
-                    .text_color(c.muted_fg)
-                    .child(crate::sidebar_controls::icon(
-                        if self.fullscreen {
-                            include_bytes!("../assets/dialog/Minimize2.svg").as_slice()
-                        } else {
-                            include_bytes!("../assets/dialog/Maximize2.svg").as_slice()
-                        },
-                        16.,
-                    ))
                     .on_click(cx.listener(|s, _, _, cx| s.toggle_fullscreen(cx)))
                     .into_any_element(),
             );

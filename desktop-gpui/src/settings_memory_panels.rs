@@ -128,7 +128,7 @@ impl Panel {
         }
         s
     }
-    fn load(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -223,6 +223,7 @@ impl Panel {
             .rounded(px(26.))
             .icon(IconName::RefreshCw)
             .accessibility_label(label(&[namespace, "refresh"]))
+            .tooltip(label(&[namespace, "refresh"]))
             .disabled(self.busy)
             .on_click(cx.listener(|s, _, _, cx| s.load(cx)))
     }

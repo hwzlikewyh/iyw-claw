@@ -1,4 +1,7 @@
 use super::*;
+use gpui_kit::{assets::IconName, base::Button, component::{ActiveTheme, Icon}};
+const WEEK_LENGTH: u16 = 7;
+const LAST_DAY: u8 = 31;
 
 pub(super) fn local_zone() -> String {
     system_zone().unwrap_or_else(|| "UTC".into())
@@ -89,112 +92,125 @@ impl Editor {
             self.cron.update(cx, |s, cx| s.set_value(cron, w, cx));
             self.preview_schedule(cx);
         } else {
+            self.preview = None;
             self.next = None;
+            if self.cadence == Schedule::Custom {
+                self.preview_schedule(cx);
+            }
         }
         cx.notify();
     }
-    fn calendar_days(&self, cx: &Context<Self>) -> Div {
-        let mut body = v_flex();
-        if let Schedule::Weekly(day) = self.cadence {
-            let mut days = h_flex().gap_1();
-            for (n, label) in [
-                (1, "一"),
-                (2, "二"),
-                (3, "三"),
-                (4, "四"),
-                (5, "五"),
-                (6, "六"),
-                (0, "日"),
-            ] {
-                days = days.child(
-                    self.button(label, label, cx)
-                        .when(day & (1 << n) != 0, |b| b.bg(Colors::get(cx).muted))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            let next = day ^ (1 << n);
-                            if next == 0 {
-                                return;
-                            }
-                            s.cadence = Schedule::Weekly(next);
-                            s.schedule_changed(w, cx);
-                        })),
-                );
-            }
-            body = body.child(days);
+    fn weekday_buttons(&self, mask: u8, cx: &Context<Self>) -> impl IntoElement {
+        let mut days = div().id("weekly-days").role(Role::Group).aria_label("星期")
+            .grid().grid_cols(WEEK_LENGTH).gap_1();
+        for (n, label) in [(1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"), (6, "六"), (0, "日")] {
+            let selected = mask & (1 << n) != 0;
+            let button = self.frequency_button((label, selected), cx)
+                .w_full().px_0().accessibility_label(format!("星期{label}"))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    let next = mask ^ (1 << n);
+                    if next != 0 {
+                        s.cadence = Schedule::Weekly(next);
+                        s.schedule_changed(w, cx);
+                    }
+                }));
+            days = days.child(button);
         }
-        if let Schedule::Monthly(day) = self.cadence {
-            let mut days = h_flex().flex_wrap().gap_1();
-            for n in 1..=31 {
-                days = days.child(
-                    gpui_kit::base::Button::new(("day", n as usize))
-                        .child(n.to_string())
-                        .size(px(28.))
-                        .when(n == day, |b| b.bg(Colors::get(cx).muted))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            s.cadence = Schedule::Monthly(n);
-                            s.schedule_changed(w, cx);
-                        })),
-                );
-            }
-            body = body.child(days);
-        }
-        body
+        v_flex().gap_1p5().child(caption("星期", cx)).child(days)
     }
-    fn cadence_choices(&self, cx: &Context<Self>) -> Div {
-        let mut kinds = h_flex().flex_wrap().gap_2();
+
+    fn month_buttons(&self, day: u8, cx: &Context<Self>) -> impl IntoElement {
+        let mut days = div().id("monthly-days").role(Role::Group).aria_label("日期")
+            .grid().grid_cols(WEEK_LENGTH).gap_1();
+        let c = Colors::get(cx);
+        for n in 1..=LAST_DAY {
+            let selected = n == day;
+            let button = Button::new(("day", n as usize))
+                .accessibility_label(format!("每月 {n} 日")).aria_toggled(selected.into())
+                .w_full().h_8().rounded_full().text_xs().border_1().border_color(c.border)
+                .disabled(self.busy)
+                .when(selected, |v| v.bg(c.primary).border_color(c.primary)
+                    .text_color(cx.theme().primary_foreground))
+                .hover(move |v| v.bg(if selected { c.primary.opacity(0.86) } else { c.muted }))
+                .focus_visible(move |v| v.border_color(c.primary))
+                .child(n.to_string())
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if n != day {
+                        s.cadence = Schedule::Monthly(n);
+                        s.schedule_changed(w, cx);
+                    }
+                }));
+            days = days.child(button);
+        }
+        v_flex().gap_1p5().child(caption("日期", cx)).child(days)
+    }
+
+    fn frequency_button(&self, (label, active): (&'static str, bool), cx: &Context<Self>) -> Button {
+        let c = Colors::get(cx);
+        self.button(label, label, cx).h_8().min_w_0().px_3()
+            .aria_toggled(active.into()).border_1().border_color(c.border)
+            .when(active, |v| v.bg(c.primary).border_color(c.primary)
+                .text_color(cx.theme().primary_foreground))
+            .hover(move |v| v.bg(if active { c.primary.opacity(0.85) } else { c.muted }))
+    }
+
+    fn cadence_choices(&self, cx: &Context<Self>) -> impl IntoElement {
+        let mut kinds = h_flex().id("automation-frequency").role(Role::Group)
+            .aria_label("频率").flex_wrap().gap_1p5();
         for (label, kind) in [
-            ("每天", Schedule::Daily),
-            ("工作日", Schedule::Weekdays),
-            ("周末", Schedule::Weekends),
-            ("每周", Schedule::Weekly(2)),
-            ("每月", Schedule::Monthly(1)),
-            ("自定义", Schedule::Custom),
+            ("每天", Schedule::Daily), ("工作日", Schedule::Weekdays),
+            ("周末", Schedule::Weekends), ("每周", Schedule::Weekly(2)),
+            ("每月", Schedule::Monthly(1)), ("自定义", Schedule::Custom),
         ] {
-            kinds = kinds.child(
-                self.button(label, label, cx)
-                    .when(
-                        std::mem::discriminant(&self.cadence) == std::mem::discriminant(&kind),
-                        |b| b.bg(Colors::get(cx).muted),
-                    )
-                    .on_click(cx.listener(move |s, _, w, cx| {
+            let active = std::mem::discriminant(&self.cadence) == std::mem::discriminant(&kind);
+            let button = self.frequency_button((label, active), cx)
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if !active {
                         s.cadence = kind;
                         s.schedule_changed(w, cx);
-                    })),
-            );
+                    }
+                }));
+            kinds = kinds.child(button);
         }
         kinds
     }
+
     pub(super) fn schedule_view(&self, cx: &Context<Self>) -> Div {
-        let kinds = self.cadence_choices(cx);
-        let mut body = v_flex().gap_3().child(text("运行计划")).child(kinds);
-        body = if self.cadence == Schedule::Custom {
-            body.child(
-                Input::new(&self.cron)
-                    .aria_label("Cron 运行计划")
-                    .disabled(self.busy),
-            )
+        let c = Colors::get(cx);
+        let field = if self.cadence == Schedule::Custom {
+            Input::new(&self.cron).aria_label("Cron 运行计划")
         } else {
-            body.child(
-                Input::new(&self.time)
-                    .aria_label("运行时间 HH:mm")
-                    .disabled(self.busy),
-            )
+            Input::new(&self.time).aria_label("运行时间 HH:mm")
+                .prefix(Icon::from(IconName::Clock3).size_4().text_color(c.muted_fg))
         };
-        body = body.child(self.calendar_days(cx));
-        body.child(
-            div()
-                .text_xs()
-                .text_color(Colors::get(cx).muted_fg)
-                .child(text(format!("时区：{}", self.timezone))),
-        )
-        .child(
-            div().text_xs().child(text(
-                self.next
-                    .as_ref()
-                    .map(|n| format!("下次运行：{}", records::date(&json!(n))))
-                    .unwrap_or_else(|| "请填写有效的运行计划".into()),
-            )),
-        )
+        let next = if self.preview.is_some() {
+            "正在计算下次运行时间…".to_owned()
+        } else if let Some(when) = &self.next {
+            format!("下次运行 · {}", records::date(&json!(when)))
+        } else {
+            "请填写有效的运行计划".into()
+        };
+        let mut body = v_flex().w_full().min_w_0().gap_3().p_3().rounded(rems(0.875))
+            .border_1().border_color(c.border).bg(c.panel.opacity(0.4))
+            .child(self.cadence_choices(cx));
+        body = match self.cadence {
+            Schedule::Weekly(mask) => body.child(self.weekday_buttons(mask, cx)),
+            Schedule::Monthly(day) => body.child(self.month_buttons(day, cx)),
+            _ => body,
+        };
+        let label = if self.cadence == Schedule::Custom { "Cron 表达式" } else { "时间" };
+        let schedule = body.child(v_flex().gap_1p5().child(caption(label, cx))
+            .child(field.h_9().rounded_full().px_3().disabled(self.busy)))
+            .child(div().id("next-run").role(Role::Status).text_xs().text_color(c.muted_fg).child(next))
+            .child(h_flex().gap_1().text_xs().text_color(c.muted_fg)
+                .child(Icon::from(IconName::Globe).size_3p5())
+                .child(div().min_w_0().truncate().child(self.timezone.clone())));
+        v_flex().w_full().min_w_0().gap_2().child(caption("运行计划", cx)).child(schedule)
     }
+}
+
+fn caption(label: &'static str, cx: &App) -> Div {
+    div().text_xs().font_weight(FontWeight::MEDIUM).text_color(Colors::get(cx).muted_fg).child(label)
 }
 
 fn weekly_days(days: &str) -> Option<u8> {

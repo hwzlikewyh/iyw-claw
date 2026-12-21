@@ -1,69 +1,7 @@
 use super::*;
+use gpui_kit::base::ElementExt;
+use gpui_kit::component::tooltip::Tooltip;
 impl Picker {
-    pub(super) fn levels(
-        &self,
-        (id, level, disabled): (String, String, bool),
-        change: impl Fn(&mut Self, &str, &mut Context<Self>) + 'static,
-        cx: &Context<Self>,
-    ) -> Div {
-        let c = Colors::get(cx);
-        let change = std::rc::Rc::new(change);
-        div()
-            .grid()
-            .grid_cols(3)
-            .gap_0p5()
-            .rounded_full()
-            .bg(c.muted)
-            .p_0p5()
-            .children(
-                [
-                    ("none", "levelNone"),
-                    ("read", "levelRead"),
-                    ("control", "levelControl"),
-                ]
-                .map(|(value, caption)| {
-                    let active = level == value;
-                    let change = change.clone();
-                    gpui_kit::base::Button::new(SharedString::from(format!("{id}-{value}")))
-                        .accessibility_label(label(&["picker", caption]))
-                        .selected(active)
-                        .disabled(disabled)
-                        .h_6()
-                        .min_w_0()
-                        .px_1p5()
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(rems(0.625))
-                        .line_height(rems(0.875))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.muted_fg)
-                        .when(active, |b| {
-                            b.bg(c.background).text_color(c.foreground).shadow_sm()
-                        })
-                        .when(active && value != "none", |b| {
-                            b.bg(if value == "read" {
-                                rgb(0x7c3aed)
-                            } else {
-                                rgb(0xdc2626)
-                            })
-                            .text_color(white())
-                        })
-                        .when(!active, |b| {
-                            b.hover(move |s| {
-                                s.bg(c.background.opacity(0.6)).text_color(c.foreground)
-                            })
-                        })
-                        .child(label(&["picker", caption]))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if !active {
-                                change(s, value, cx);
-                            }
-                        }))
-                }),
-            )
-    }
     pub(super) fn window_tile(&self, window: &Value, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         let id = window["targetId"].as_str().unwrap_or_default().to_owned();
@@ -76,67 +14,78 @@ impl Picker {
             (
                 id.clone(),
                 level.into(),
-                self.busy || self.screen_level() != "none" || via_app || via_screen,
+                self.changing()
+                    || self.loading
+                    || id.is_empty()
+                    || self.screen_level() != "none"
+                    || via_app
+                    || via_screen,
             ),
             move |s, level, cx| {
                 s.run(
-                    (
-                        "computer_share_window",
-                        json!({"targetId":target,"level":level}),
-                    ),
+                    ("computer_share_window", json!({"targetId":target,"level":level})),
                     cx,
                 );
             },
             cx,
         );
+        let hidden = window["minimized"] == true || window["hidden"] == true;
         let image = self.images.get(&id);
         let preview = div()
+            .id(SharedString::from(format!("thumbnail-{id}")))
             .relative()
-            .h(rems(7.3125))
+            .aspect_ratio(16. / 9.)
+            .when(!hidden && image.is_none() && !id.is_empty(), |v| {
+                let (owner, key, generation) = (cx.weak_entity(), id.clone(), self.generation);
+                v.on_prepaint(move |bounds, w, cx| {
+                    if w.is_visible() && w.content_mask().bounds.intersects(&bounds) {
+                        let _ = owner.update(cx, |s, cx| {
+                            if s.generation == generation {
+                                s.request_thumbnail(&key, cx);
+                            }
+                        });
+                    }
+                })
+            })
             .w_full()
             .bg(c.muted.opacity(0.6))
             .child(
-                h_flex()
-                    .size_full()
-                    .justify_center()
-                    .p_2()
-                    .child(match image {
-                        Some(Some(image)) => img(image.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .rounded(px(3.))
-                            .into_any_element(),
-                        _ => Icon::from(if image.is_none() {
-                            IconName::LoaderCircle
-                        } else {
-                            IconName::AppWindow
-                        })
+                h_flex().size_full().justify_center().p_2().child(match image {
+                    Some(Some(image)) => img(image.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain)
+                        .rounded(px(3.))
+                        .into_any_element(),
+                    None if !hidden => crate::running_badge::spinner(
+                        px(16.),
+                        c.muted_fg,
+                        crate::running_badge::SESSION_PERIOD,
+                    )
+                    .into_any_element(),
+                    _ => Icon::from(IconName::AppWindow)
                         .size_6()
                         .text_color(c.muted_fg.opacity(0.5))
                         .into_any_element(),
-                    }),
+                }),
             )
-            .when(
-                window["minimized"] == true || window["hidden"] == true,
-                |v| {
-                    v.child(
-                        badge(
-                            &label(&[
-                                "picker",
-                                if window["minimized"] == true {
-                                    "minimized"
-                                } else {
-                                    "hidden"
-                                },
-                            ]),
-                            cx,
-                        )
-                        .absolute()
-                        .top_2()
-                        .left_2(),
+            .when(hidden, |v| {
+                v.child(
+                    badge(
+                        &label(&[
+                            "picker",
+                            if window["minimized"] == true {
+                                "minimized"
+                            } else {
+                                "hidden"
+                            },
+                        ]),
+                        cx,
                     )
-                },
-            )
+                    .absolute()
+                    .top_2()
+                    .left_2(),
+                )
+            })
             .when(via_app || via_screen, |v| {
                 v.child(
                     badge(
@@ -148,11 +97,8 @@ impl Picker {
                     .right_2(),
                 )
             });
-        let app = window["appName"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| label(&["picker", "unnamedApp"]));
+        let app = app_name(window);
+        let group = label(&["picker", "levelLabel"]).replace("{app}", &app);
         let title = window["title"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -165,6 +111,9 @@ impl Picker {
             .border_color(level_color(level, c.border))
             .bg(c.panel)
             .overflow_hidden()
+            .when(level == "none", |v| {
+                v.hover(move |s| s.border_color(c.foreground.opacity(0.2)))
+            })
             .child(preview)
             .child(
                 v_flex()
@@ -185,6 +134,11 @@ impl Picker {
                                     .line_height(rems(1.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
+                                    .id(SharedString::from(format!("tile-app-{id}")))
+                                    .tooltip({
+                                        let hint = app.clone();
+                                        move |w, cx| Tooltip::new(hint.clone()).build(w, cx)
+                                    })
                                     .child(app),
                             )
                             .child(
@@ -193,10 +147,21 @@ impl Picker {
                                     .line_height(rems(0.875))
                                     .text_color(c.muted_fg)
                                     .truncate()
+                                    .id(SharedString::from(format!("tile-title-{id}")))
+                                    .tooltip({
+                                        let hint = title.clone();
+                                        move |w, cx| Tooltip::new(hint.clone()).build(w, cx)
+                                    })
                                     .child(title),
                             ),
                     )
-                    .child(levels),
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tile-level-{id}")))
+                            .role(Role::Group)
+                            .aria_label(group)
+                            .child(levels),
+                    ),
             )
     }
     pub(super) fn screen_card(&self, cx: &Context<Self>) -> Div {
@@ -212,11 +177,7 @@ impl Picker {
             .border_1()
             .border_color(level_color(level, c.border))
             .bg(c.panel)
-            .child(
-                Icon::from(IconName::ScreenShare)
-                    .size_4()
-                    .text_color(c.muted_fg),
-            )
+            .child(Icon::from(IconName::ScreenShare).size_4().text_color(c.muted_fg))
             .child(
                 v_flex()
                     .min_w_0()
@@ -234,11 +195,22 @@ impl Picker {
                             .line_height(rems(0.875)),
                     ),
             )
-            .child(div().w(rems(12.)).child(self.levels(
-                ("screen-share".into(), level.into(), self.busy),
-                |s, level, cx| s.run(("computer_share_screen", json!({"level":level})), cx),
-                cx,
-            )))
+            .child(
+                div()
+                    .id("screen-level")
+                    .role(Role::Group)
+                    .aria_label(label(&["picker", "screenLevelLabel"]))
+                    .w(rems(12.))
+                    .child(self.levels(
+                        (
+                            "screen-share".into(),
+                            level.into(),
+                            self.changing() || self.loading,
+                        ),
+                        |s, level, cx| s.run(("computer_share_screen", json!({"level":level})), cx),
+                        cx,
+                    )),
+            )
     }
 }
 fn level_color(level: &str, fallback: Hsla) -> Hsla {
@@ -255,6 +227,7 @@ fn badge(text: &str, cx: &App) -> Div {
         .py_0p5()
         .rounded_full()
         .bg(c.background.opacity(0.85))
+        .shadow_sm()
         .text_size(rems(0.625))
         .line_height(rems(0.875))
         .text_color(c.muted_fg)

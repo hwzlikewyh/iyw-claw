@@ -1,0 +1,177 @@
+use std::{env::current_dir, ptr::null_mut};
+
+use crate::{DownloadHandle, DownloadProgress};
+use objc2::{DeclaredClass, rc::Retained, runtime::ProtocolObject};
+use objc2_foundation::{NSData, NSError, NSProgressReporting, NSString, NSURL, NSURLResponse};
+use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationResponse};
+
+#[cfg(target_os = "ios")]
+use crate::wkwebview::ios::WKWebView::WKWebView;
+#[cfg(target_os = "macos")]
+use objc2_web_kit::WKWebView;
+
+use super::class::{
+  wry_download_delegate::WryDownloadDelegate, wry_navigation_delegate::WryNavigationDelegate,
+};
+
+// Download action handler
+pub(crate) fn navigation_download_action(
+  this: &WryNavigationDelegate,
+  _webview: &WKWebView,
+  _action: &WKNavigationAction,
+  download: &WKDownload,
+) {
+  unsafe {
+    if let Some(delegate) = &this.ivars().download_delegate {
+      let proto_delegate = ProtocolObject::from_ref(&**delegate);
+      download.setDelegate(Some(proto_delegate));
+    }
+  }
+}
+
+// Download response handler
+pub(crate) fn navigation_download_response(
+  this: &WryNavigationDelegate,
+  _webview: &WKWebView,
+  _response: &WKNavigationResponse,
+  download: &WKDownload,
+) {
+  unsafe {
+    if let Some(delegate) = &this.ivars().download_delegate {
+      let proto_delegate = ProtocolObject::from_ref(&**delegate);
+      download.setDelegate(Some(proto_delegate));
+    }
+  }
+}
+
+pub(crate) fn download_policy(
+  this: &WryDownloadDelegate,
+  download: &WKDownload,
+  _response: &NSURLResponse,
+  suggested_filename: &NSString,
+  completion_handler: &block2::Block<dyn Fn(*const NSURL)>,
+) {
+  unsafe {
+    let request = download.originalRequest().unwrap();
+    let url = request.URL().unwrap().absoluteString().unwrap();
+    let suggested_filename = suggested_filename.to_string();
+    let mut download_destination =
+      dirs::download_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
+
+    download_destination.push(&suggested_filename);
+
+    let (suggested_filename, ext) = suggested_filename
+      .split_once('.')
+      .map(|(base, ext)| (base, format!(".{ext}")))
+      .unwrap_or((&suggested_filename, "".to_string()));
+
+    // WebView2 does not overwrite files but appends numbers
+    let mut counter = 1;
+    while download_destination.exists() {
+      download_destination.set_file_name(format!("{suggested_filename} ({counter}){ext}"));
+      counter += 1;
+    }
+
+    let started_with_handle = &this.ivars().started_with_handle;
+    if let Some(started_fn) = started_with_handle {
+      let Some(cancel_download) =
+        Retained::retain(download as *const WKDownload as *mut WKDownload)
+      else {
+        (*completion_handler).call((null_mut(),));
+        return;
+      };
+      let progress = download.progress();
+      let handle = DownloadHandle::new(
+        move || cancel_download.cancel(None),
+        move || {
+          let total = progress.totalUnitCount();
+          DownloadProgress {
+            received_bytes: progress.completedUnitCount().max(0) as u64,
+            total_bytes: (total > 0).then_some(total as u64),
+          }
+        },
+      );
+      let id = handle.id();
+      let key = download as *const WKDownload as usize;
+      let mut started_fn = started_fn.borrow_mut();
+      match started_fn(url.to_string(), &mut download_destination, handle) {
+        true => {
+          this
+            .ivars()
+            .active_downloads
+            .borrow_mut()
+            .insert(key, (id, download_destination.clone()));
+          let path = NSString::from_str(&download_destination.display().to_string());
+          let ns_url = NSURL::fileURLWithPath_isDirectory(&path, false);
+          (*completion_handler).call((Retained::as_ptr(&ns_url),))
+        }
+        false => (*completion_handler).call((null_mut(),)),
+      };
+    } else if let Some(started_fn) = &this.ivars().started {
+      let mut started_fn = started_fn.borrow_mut();
+      match started_fn(url.to_string(), &mut download_destination) {
+        true => {
+          let path = NSString::from_str(&download_destination.display().to_string());
+          let ns_url = NSURL::fileURLWithPath_isDirectory(&path, false);
+          (*completion_handler).call((Retained::as_ptr(&ns_url),))
+        }
+        false => (*completion_handler).call((null_mut(),)),
+      };
+    } else {
+      #[cfg(feature = "tracing")]
+      tracing::warn!("WebView instance is dropped! This navigation handler shouldn't be called.");
+      (*completion_handler).call((null_mut(),));
+    }
+  }
+}
+
+pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
+  unsafe {
+    let original_request = download.originalRequest().unwrap();
+    let url = original_request.URL().unwrap().absoluteString().unwrap();
+    if let Some((id, path)) = this
+      .ivars()
+      .active_downloads
+      .borrow_mut()
+      .remove(&(download as *const WKDownload as usize))
+    {
+      if let Some(completed_fn) = &this.ivars().completed_with_id {
+        completed_fn(id, url.to_string(), Some(path), true);
+      }
+    }
+    if let Some(completed_fn) = this.ivars().completed.clone() {
+      completed_fn(url.to_string(), None, true);
+    }
+  }
+}
+
+pub(crate) fn download_did_fail(
+  this: &WryDownloadDelegate,
+  download: &WKDownload,
+  error: &NSError,
+  _resume_data: &NSData,
+) {
+  unsafe {
+    #[cfg(debug_assertions)]
+    {
+      let description = error.localizedDescription().to_string();
+      eprintln!("Download failed with error: {description}");
+    }
+
+    let original_request = download.originalRequest().unwrap();
+    let url = original_request.URL().unwrap().absoluteString().unwrap();
+    if let Some((id, _)) = this
+      .ivars()
+      .active_downloads
+      .borrow_mut()
+      .remove(&(download as *const WKDownload as usize))
+    {
+      if let Some(completed_fn) = &this.ivars().completed_with_id {
+        completed_fn(id, url.to_string(), None, false);
+      }
+    }
+    if let Some(completed_fn) = this.ivars().completed.clone() {
+      completed_fn(url.to_string(), None, false);
+    }
+  }
+}

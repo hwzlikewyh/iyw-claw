@@ -6,6 +6,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+#[path="session_config_stale.rs"] pub(crate) mod stale;
 impl Workspace {
     pub fn body(&self, opacity: f32, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.history.is_empty() && self.tail.is_empty();
@@ -32,6 +33,7 @@ impl Workspace {
             .min_w_0()
             .min_h_0()
             .child(self.conversation_heading(cx))
+            .children(self.stale_notice(cx))
             .when_some(self.controls.error.clone(), |view, error| {
                 view.child(
                     div()
@@ -101,7 +103,9 @@ impl Workspace {
 
     fn composer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex().w_full().flex_shrink_0().justify_center().pb_1()
-            .child(v_flex().w_full().max_w(rems(56.)).px_4()
+            .child(v_flex().w_full().max_w(rems(56.)).min_w_0().px_4()
+                .child(self.bot_pending(window, cx))
+                .child(self.conversation_bots(cx))
                 .child(self.composer_panel(false, window, cx))
                 .child(self.conversation_context(window, cx)))
     }
@@ -110,32 +114,49 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::appearance::Preferences::selected(cx).apply_zoom(window);
+        self.sync_bots(cx);
         self.prepare_side_panel(window, cx);
+        self.show_new_artwork(window, cx);
         self.sync_aux_scope(window, cx);
         if self.page_view.is_some() && self.conversation_share.take().is_some() {
             self.show_web_layers(self.dialog_count == 0, cx);
         }
-        let mut main = h_flex()
+        let narrow = crate::sidebar::narrow(window);
+        if !narrow && self.home.drawer.is_some() {
+            self.close_sidebar_drawer(window, cx);
+        }
+        let mut main = h_flex().relative()
             .flex_1()
             .min_h_0()
             .items_stretch()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .when(!self.panes.secondary, |m| m.child(self.sidebar(window, cx)));
+            .when(!self.panes.secondary && !narrow, |m| m.child(self.sidebar(window, cx)));
         use crate::page_motion::WorkspacePage;
         let route = match &self.page_view {
             Some((_, crate::workspace_pages::Page::Native(view))) => WorkspacePage::Native(view.entity_id()),
+            Some((_, crate::workspace_pages::Page::Bot(topic))) => WorkspacePage::Bot(*topic),
             Some(_) => WorkspacePage::Web,
             None => WorkspacePage::Chat(self.tab_id()),
         };
         let animate = route != WorkspacePage::Web && !cx.reduce_motion();
         let opacity = self.page_motion.sample(route, animate, window);
         main = if let Some((title, panel)) = &self.page_view {
-            main.child(crate::page_motion::present(self.web_panel(title, panel, cx), opacity))
+            main.child(crate::page_motion::present(self.web_panel(title, panel, window, cx), opacity))
         } else {
             main.child(self.body(opacity, window, cx))
         };
-        if let Some(preview) = &self.preview {
+        if let Some(panel) = self.preview.as_ref().and_then(|p| p.panel()) {
+            let expanded = panel.read(cx).expanded || window.viewport_size().width < px(768.);
+            let side = div().h_full().min_w_0().bg(cx.theme().background)
+                .border_l_1().border_color(cx.theme().border).child(panel.clone());
+            main = if expanded {
+                main.relative().child(side.absolute().inset_0().occlude())
+            } else {
+                main.child(div().relative().w(px(5.)).h_full().flex_shrink_0().child(self.aux_edge(cx)))
+                    .child(side.w(px(self.aux_width(window))).flex_shrink_0())
+            };
+        } else if let Some(preview) = &self.preview {
             main = main.child(
                 v_flex()
                     .flex_1()
@@ -145,9 +166,12 @@ impl Render for Workspace {
                     .border_color(cx.theme().border)
                     .child(
                         h_flex()
-                            .p_2()
-                            .child(div().flex_1().child(preview.title.clone()))
-                            .child(Button::new("close-preview").ghost().label("关闭").on_click(
+                            .h_11().pl_4().pr_2().gap_2().flex_shrink_0()
+                            .border_b_1().border_color(cx.theme().border)
+                            .child(preview.heading(cx))
+                            .child(crate::preview_zoom::action(
+                                ("close-preview", "关闭预览", gpui_kit::assets::IconName::X), cx,
+                            ).on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.file_task.take();
                                     this.preview.take();
@@ -201,7 +225,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::user_shortcut))
             .on_action(
                 cx.listener(|s, _: &crate::conversation_tools::ToggleAuxPanel, w, cx| {
-                    s.toggle_aux(w, cx)
+                    if s.dialog_count == 0 { s.toggle_aux(w, cx); }
                 }),
             )
             .on_action(
@@ -212,13 +236,13 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|s, _: &crate::workspace_tabs::NextTab, w, cx| {
-                if s.page_view.is_none() {
+                if s.dialog_count == 0 && s.page_view.is_none() {
                     s.cycle_tab(true, w, cx);
                 }
             }))
             .on_action(
                 cx.listener(|s, _: &crate::workspace_tabs::PreviousTab, w, cx| {
-                    if s.page_view.is_none() {
+                    if s.dialog_count == 0 && s.page_view.is_none() {
                         s.cycle_tab(false, w, cx);
                     }
                 }),
@@ -231,15 +255,15 @@ impl Render for Workspace {
                 }),
             )
             .on_action(
-                cx.listener(|this, _: &crate::sidebar::ToggleSidebar, _, cx| {
-                    this.toggle_sidebar(cx)
+                cx.listener(|this, _: &crate::sidebar::ToggleSidebar, w, cx| {
+                    this.toggle_sidebar(w, cx);
                 }),
             )
             .on_action(
                 cx.listener(|s, _: &crate::search::ToggleSearch, w, cx| s.search_dialog(w, cx)),
             )
             .when(!self.panes.secondary || self.panes.detached, |root| root.child(self.chrome(window, cx)))
-            .child(main)
+            .child(main.children(self.sidebar_drawer(window, cx)))
             .when(self.paint_account_menu(), |root| {
                 root.child(self.account_menu(window, cx))
             })

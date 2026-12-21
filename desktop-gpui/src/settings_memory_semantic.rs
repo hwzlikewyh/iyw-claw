@@ -53,6 +53,7 @@ impl Panel {
                         .rounded(px(26.))
                         .icon(IconName::Search)
                         .accessibility_label(label(&["semantic", "search"]))
+                        .tooltip(label(&["semantic", "search"]))
                         .disabled(self.busy || self.query.read(cx).value().trim().is_empty())
                         .on_click(cx.listener(|s, _, _, cx| s.search(cx))),
                 ),

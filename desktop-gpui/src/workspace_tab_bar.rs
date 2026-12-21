@@ -87,6 +87,7 @@ impl Workspace {
                 .unwrap_or("未命名会话")
         };
         let active = id == self.tab_id();
+        let hint = title.to_owned();
         let color = match row.map(|r| r.status.as_str()) {
             Some("completed") => rgb(0x22c55e).into(),
             Some("pending_review") => rgb(0x3b82f6).into(),
@@ -109,13 +110,19 @@ impl Workspace {
             .text_xs()
             .text_color(if active { c.foreground } else { c.muted_fg })
             .when(active, |b| b.bg(c.primary.opacity(0.1)))
-            .hover(move |s| s.bg(c.primary.opacity(0.08)))
+            .hover(move |s| s.bg(c.primary.opacity(0.08)).text_color(c.foreground))
+            .focus_visible(move |s| s.bg(c.primary.opacity(0.12)).text_color(c.primary_text()))
             .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(color))
-            .child(div().max_w(px(140.)).truncate().child(title.to_owned()))
+            .child(div().id(("tab-title",key)).max_w(px(140.)).truncate()
+                .tooltip(move|w,cx|gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w,cx))
+                .child(title.to_owned()))
             .child(
                 Button::new(("close-chat-tab", key))
                     .accessibility_label(format!("关闭标签：{title}"))
-                    .size(px(16.))
+                    .tooltip(|w,cx|gpui_kit::component::tooltip::Tooltip::new("关闭标签").build(w,cx))
+                    .hover(move |v| v.bg(c.muted).text_color(c.foreground))
+                    .focus_visible(move |v| v.bg(c.muted).text_color(c.primary_text()))
+                    .size(px(16.)).flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()

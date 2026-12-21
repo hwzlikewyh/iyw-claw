@@ -167,7 +167,7 @@ impl LiveMarkdown {
     }
     pub(crate) fn render_chat(&self, animate: bool, owner: Option<&WeakEntity<crate::workspace::Workspace>>, window: &mut Window, cx: &App) -> Div {
         let mut document = v_flex().min_w_0().gap(rems(0.75));
-        let enabled = animate && window.is_visible() && !cx.reduce_motion();
+        let enabled = animate && crate::control_motion::decorative_motion(window, cx);
         let now = Instant::now();
         let mut moving = false;
         for block in &self.blocks {

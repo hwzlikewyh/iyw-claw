@@ -57,7 +57,9 @@ impl Workspace {
             leaving: None,
             id,
         });
-        backdrop::Backdrop::start(&dialog,window,cx);
+        if !matches!(layout,DialogLayout::FileFullscreen) {
+            backdrop::Backdrop::start(&dialog,window,cx);
+        }
         dialog.update(cx,|_,cx|{cx.on_release(|s,cx|s.backdrop.release(cx)).detach();});
         self.native_dialogs.push(dialog.clone());
         self.dialog_count += 1;
@@ -196,18 +198,30 @@ impl Render for NativeDialog {
         if animating && !waiting && !cx.reduce_motion() && window.is_visible() {
             window.request_animation_frame();
         }
-        let scale = if matches!(self.layout, DialogLayout::Image) {
+        let scale = if matches!(self.layout, DialogLayout::Image | DialogLayout::FileFullscreen) {
             1.
         } else {
             0.95 + visibility * 0.05
         };
         self.scale.set(scale);
-        let width = self
-            .layout
-            .width(f32::from(window.viewport_size().width))
+        let rem = f32::from(window.rem_size());
+        let viewport = f32::from(window.viewport_size().width);
+        let desired = match self.layout {
+            DialogLayout::MarketDetail => 37.5 * rem,
+            DialogLayout::MarketInstall => 36. * rem,
+            DialogLayout::SkillInventory => 48. * rem,
+            DialogLayout::WindowPicker => 64. * rem,
+            DialogLayout::BotForm if viewport >= 640. => 32. * rem,
+            DialogLayout::BotForm | DialogLayout::Standard => 28. * rem,
+            _ => self.layout.width(viewport),
+        };
+        let width = desired
             .min((f32::from(window.viewport_size().width) - if matches!(self.layout,DialogLayout::FileFullscreen){0.}else{32.}).max(0.));
         let radius = match self.layout {
-            DialogLayout::Project
+            DialogLayout::MarketDetail
+            | DialogLayout::MarketInstall
+            | DialogLayout::SkillInventory
+            | DialogLayout::Project
             | DialogLayout::Knowledge
             | DialogLayout::Update
             | DialogLayout::Manager
@@ -240,7 +254,8 @@ impl Render for NativeDialog {
                 .blur_radius(px(50. * scale))
                 .spread_radius(px(-12. * scale)),
         ];
-        let body = if waiting { div().into_any_element() } else { (self.body)(window, cx) };
+        // 透明首帧也挂载内容，输入焦点和键盘导航不再等待后台截图。
+        let body = (self.body)(window, cx);
         let surface = DialogPopup::new()
             .relative()
             .w(px(width * scale))
@@ -254,7 +269,7 @@ impl Render for NativeDialog {
             .text_color(colors.foreground)
             .shadow(shadow)
             .opacity(visibility)
-            .when(matches!(self.layout,DialogLayout::ConversationTools|DialogLayout::Artifact|DialogLayout::FileFullscreen),|s|s.overflow_hidden())
+            .when(matches!(self.layout,DialogLayout::ConversationTools|DialogLayout::Artifact|DialogLayout::WindowPicker|DialogLayout::FileFullscreen),|s|s.overflow_hidden())
             .child(body);
         let weak = cx.weak_entity();
         let cancel = self.can_close.clone();
@@ -267,7 +282,7 @@ impl Render for NativeDialog {
             .on_ok(|_, _, _| false)
             .on_cancel(move |_, _, cx| !leaving && cancel(cx))
             .on_close(move |_, w, cx| Self::dismiss(&weak, w, cx))
-.backdrop(self.backdrop.render((if matches!(self.layout,DialogLayout::Image){0.55}
+            .backdrop(self.backdrop.render((if matches!(self.layout,DialogLayout::Image){0.55}
                 else if matches!(self.layout,DialogLayout::SpaceSwitch){if colors.dark{0.48}else{0.32}}
                 else{0.8},visibility),window,cx))
             .popup(surface);

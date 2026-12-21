@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use gpui_kit::{
     assets::IconName,
@@ -5,7 +6,6 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
         h_flex,
-        menu::{DropdownMenu, PopupMenuItem},
         v_flex, Disableable, Icon,
     },
     prelude::FluentBuilder,
@@ -25,22 +25,16 @@ impl Correction {
             .accessibility_label("文档")
             .dropdown_caret(true)
             .disabled(self.loading || self.saving || self.settings.is_null())
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices("记忆文档", move |menu| {
                 for (index, (id, label)) in DOCUMENTS.into_iter().enumerate() {
                     let owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(selected == id)
-                            .disabled(!writable[index])
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    s.document = id;
-                                    cx.notify();
-                                });
-                            }),
-                    );
+                    menu.option(label, selected == id, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.document = id;
+                            cx.notify();
+                        });
+                    }).disabled(!writable[index]);
                 }
-                menu
             })
     }
 

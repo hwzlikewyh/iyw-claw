@@ -16,6 +16,7 @@ impl BrowserSessionManager {
         self.ensure_managed_browser_enabled()?;
         let action = browser_action(input)?;
         let input = managed_input(&action, input)?;
+        #[cfg(feature = "tauri-runtime")]
         if let Some(result) = self.try_obscura(context, &action, &input).await? {
             return Ok(result);
         }

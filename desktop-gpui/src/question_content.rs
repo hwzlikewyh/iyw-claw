@@ -48,10 +48,12 @@ impl Question {
         let width = f32::from(w.viewport_size().width)
             - self.owner.upgrade().map_or(0., |owner| {
                 let s = owner.read(cx);
-                if s.home.collapsed {
-                    52.
+                if s.panes.secondary || crate::sidebar::narrow(w) {
+                    0.
+                } else if s.home.collapsed {
+                    crate::sidebar::RAIL_WIDTH
                 } else {
-                    s.home.sidebar_width
+                    s.home.shown_width(w)
                 }
             })
             - 32.;

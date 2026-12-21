@@ -1,7 +1,6 @@
 use super::*;
 use gpui_kit::{
     assets::IconName,
-    base::Button,
     component::{ActiveTheme, Icon},
 };
 
@@ -137,9 +136,9 @@ impl Pdf {
             .text_color(Colors::get(cx).danger())
             .child(text(error.to_owned()))
             .child(
-                Button::new(("retry-pdf-page", page))
-                    .accessibility_label("重新加载此页")
-                    .child(Icon::from(IconName::RotateCcw).size(px(16.)))
+                Colors::get(cx)
+                    .button(("retry-pdf-page", page), "重新加载此页", Icon::from(IconName::RotateCcw).size_4())
+                    .size_8().rounded_full()
                     .on_click(move |_, _, cx| {
                         let _ = owner.update(cx, |s, cx| {
                             s.images.remove(&page);

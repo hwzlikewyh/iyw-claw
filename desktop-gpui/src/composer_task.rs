@@ -66,6 +66,7 @@ struct Sent {
 
 #[derive(Default)]
 pub(crate) struct Tasks {
+    pub(crate) background: u64,
     skills: Option<(Scope, Vec<String>)>,
     sent: HashMap<i32, Sent>,
 }
@@ -97,6 +98,7 @@ impl Tasks {
         }
     }
     pub fn sync(&mut self, chat: i32, snapshot: &Value) {
+        self.background = snapshot["runtime_task_activity"]["outstanding"].as_u64().unwrap_or(0);
         let Some(sent) = self.sent.get_mut(&chat) else { return };
         let current = snapshot["turn_generation"].as_i64();
         if snapshot["status"] != "prompting"

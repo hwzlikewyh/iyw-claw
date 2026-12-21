@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use crate::appearance::{Appearance, Preferences, ZOOM_LEVELS};
 use crate::appearance_palette::{Palette, PRESETS};
@@ -5,7 +6,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Button;
 use gpui_kit::component::{
     button::Button as Trigger,
-    menu::{DropdownMenu, PopupMenuItem},
     Icon,
 };
 
@@ -234,27 +234,22 @@ impl Settings {
             .accessibility_label("窗口缩放")
             .label(zoom_label(current))
             .child(Icon::from(IconName::ChevronDown).size_4())
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices("窗口缩放", move |menu| {
                 for zoom in ZOOM_LEVELS {
                     let owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(zoom_label(zoom))
-                            .checked(zoom == current)
-                            .on_click(move |_, w, cx| {
-                                let _ = owner.update(cx, |s, cx| {
-                                    s.apply(
-                                        Preferences {
-                                            zoom,
-                                            ..Preferences::selected(cx)
-                                        },
-                                        w,
-                                        cx,
-                                    )
-                                });
-                            }),
-                    );
+                    menu.option(zoom_label(zoom), zoom == current, move |w, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.apply(
+                                Preferences {
+                                    zoom,
+                                    ..Preferences::selected(cx)
+                                },
+                                w,
+                                cx,
+                            )
+                        });
+                    });
                 }
-                menu
             });
         v_flex()
             .pt_4()

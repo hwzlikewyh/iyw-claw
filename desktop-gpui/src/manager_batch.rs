@@ -110,7 +110,7 @@ impl Manager {
             let cancel = manager.clone();
             let confirm = manager.clone();
             let title = format!("删除 {} 个会话？", ids.len());
-            let m = Metrics(1.);
+            let m = Metrics::new(1., cx);
             let colors = Colors::get(cx);
             let footer = h_flex()
                 .justify_end()
@@ -124,7 +124,7 @@ impl Manager {
                 ))
                 .child(
                     m.button("manager-confirm-delete", "确认", true)
-                        .bg(colors.danger())
+                        .bg(colors.danger()).text_color(white()).hover(move|v|v.bg(colors.danger().opacity(0.85)))
                         .on_click(move |_, w, cx| {
                             let _ = confirm.update(cx, |s, cx| {
                                 s.close_confirmation(w, cx);

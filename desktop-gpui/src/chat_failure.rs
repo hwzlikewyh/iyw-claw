@@ -45,25 +45,35 @@ impl Workspace {
         v_flex()
             .w_full()
             .min_w_0()
-            .children(self.delivery.failure(self.tab_id()).map(|(id, message)| {
-                let id = id.to_owned();
-                h_flex()
-                    .px_4()
-                    .py_1()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(Colors::get(cx).danger())
-                    .child(text(message.to_owned()))
-                    .child(
-                        Button::new("retry-followup")
-                            .accessibility_label("重试追加消息")
-                            .disabled(self.pending || self.uploading)
-                            .child("重试追加消息")
-                            .on_click(cx.listener(move |s, _, w, cx| s.retry_followup(&id, w, cx))),
-                    )
-            }))
+            .children(self.queue_view(cx))
+            .children(self.followup_status(cx))
             .child(self.failure_banner(cx))
             .child(self.retry_status_view(cx))
+    }
+    fn followup_status(&self, cx: &Context<Self>) -> Option<Div> {
+        use gpui_kit::{assets::IconName, component::{Icon,button::ButtonVariants,Disableable}};
+        let chat = self.tab_id();
+        let c = Colors::get(cx);
+        let row = h_flex().mx_4().my_1().gap_1().min_w_0().px_1p5().py_1()
+            .rounded(px(6.)).border_1().border_color(c.border.opacity(0.7)).bg(c.muted.opacity(0.4)).text_xs();
+        if self.delivery.submitting(chat) {
+            return Some(row.text_color(c.muted_fg)
+                .child(Icon::from(IconName::LoaderCircle).size_3())
+                .child("正在提交追加消息…"));
+        }
+        let (id, message) = self.delivery.failure(chat)?;
+        let id = id.to_owned();
+        let hint = message.to_owned();
+        Some(row.text_color(c.danger())
+            .child(div().id("followup-detail").flex_1().min_w_0().truncate()
+                .child(text(message.to_owned()))
+                .tooltip(move |w,cx|gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w,cx)))
+            .child(gpui_kit::component::button::Button::new("retry-followup")
+                .ghost().h_6().px_1().rounded(px(4.)).text_xs().text_color(c.primary)
+                .icon(Icon::from(IconName::RotateCcw).size_3())
+                .accessibility_label("重试追加消息").tooltip("重试追加消息").label("重试")
+                .disabled(self.followup_blocked())
+                .on_click(cx.listener(move |s,_,w,cx|s.retry_followup(&id,w,cx)))))
     }
     fn failure_banner(&self, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);

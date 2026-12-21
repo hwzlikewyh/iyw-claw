@@ -14,6 +14,7 @@ pub(crate) struct Actions {
     text: Option<String>,
     agent: String,
     host: PictureHost,
+    edit: Option<crate::footer_fork::EditTarget>,
     copied: bool,
     saving: bool,
 }
@@ -22,6 +23,7 @@ impl Actions {
     pub(crate) fn new(
         (source, images): (String, Vec<String>),
         (agent, host): (String, PictureHost),
+        edit: Option<crate::footer_fork::EditTarget>,
     ) -> Self {
         Self {
             source,
@@ -29,6 +31,7 @@ impl Actions {
             text: None,
             agent,
             host,
+            edit,
             copied: false,
             saving: false,
         }
@@ -75,7 +78,7 @@ impl Actions {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        if value.is_empty() {
+        if value.trim().is_empty() {
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(value));
@@ -137,15 +140,30 @@ impl Actions {
         .detach();
     }
 
-    fn correct(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let content = self.text();
-        if content.trim().is_empty() {
-            return;
+    fn edit_button(&self, cx: &Context<Self>) -> Option<Button> {
+        let target = self.edit.as_ref()?;
+        let owner = self.host.workspace.upgrade()?;
+        let workspace = owner.read(cx);
+        if !workspace.side_eligible() {
+            return None;
         }
-        let _ = self
-            .host
-            .workspace
-            .update(cx, |s, cx| s.correct_user_memory(content, w, cx));
+        let reason = workspace.edit_blocked(target);
+        let button = self
+            .button(
+                (
+                    "edit-user-message",
+                    reason.unwrap_or("编辑重发"),
+                    IconName::Pencil,
+                ),
+                cx,
+            )
+            .accessibility_label("编辑重发");
+        Some(button.on_click(cx.listener(|s, _, w, cx| {
+            let Some(target) = s.edit.clone() else { return };
+            let _ = s.host.workspace.update(cx, |work, cx| {
+                work.edit_sent_message((target, s.source.clone()), w, cx);
+            });
+        })))
     }
 }
 
@@ -161,6 +179,7 @@ impl Render for Actions {
             .gap_1()
             .child(
                 self.button(("copy-user-message", copy.0, copy.1), cx)
+                    .disabled(self.source.trim().is_empty() && self.images.is_empty())
                     .on_click(cx.listener(|s, _, w, cx| s.copy(w, cx))),
             )
             .child(
@@ -179,13 +198,6 @@ impl Render for Actions {
                 .disabled(self.saving || self.source.trim().is_empty() || self.host.api.is_none())
                 .on_click(cx.listener(|s, _, w, cx| s.remember(w, cx))),
             )
-            .child(
-                self.button(
-                    ("correct-user-memory", "更正用户记忆", IconName::PencilLine),
-                    cx,
-                )
-                .disabled(self.source.trim().is_empty() || self.host.api.is_none())
-                .on_click(cx.listener(|s, _, w, cx| s.correct(w, cx))),
-            )
+            .children(self.edit_button(cx))
     }
 }

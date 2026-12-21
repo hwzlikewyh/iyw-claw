@@ -1,8 +1,10 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 impl Agents {
     pub(super) fn version_actions(&self, disabled: bool, cx: &Context<Self>) -> Div {
         let owner = cx.weak_entity();
         let versions = self.history.clone();
+        let selected = self.version.clone();
         let choose = Button::new("choose-agent-version")
             .h_8()
             .px_3()
@@ -24,13 +26,13 @@ impl Agents {
                     if recommended { " · 推荐" } else { "" }
                 )
             })
-            .disabled(disabled)
-            .dropdown_menu(move |mut menu, _, _| {
+            .dropdown_caret(true)
+            .disabled(disabled || versions.is_empty())
+            .choices("选择版本", move |menu| {
                 for version in &versions {
                     let value = version["version"].as_str().unwrap_or_default().to_owned();
                     let owner = owner.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(format!(
+                    menu.option(format!(
                             "{}{}",
                             value,
                             if version["recommended"] == true {
@@ -38,16 +40,13 @@ impl Agents {
                             } else {
                                 ""
                             }
-                        ))
-                        .on_click(move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.version = value.clone();
-                                cx.notify();
-                            });
-                        }),
-                    );
+                        ), value == selected, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.version = value.clone();
+                            cx.notify();
+                        });
+                    });
                 }
-                menu.max_h(px(300.)).scrollable(true)
             });
         let installed = self.installed(&self.version);
         let active = self.inventory()["activeVersion"] == self.version;

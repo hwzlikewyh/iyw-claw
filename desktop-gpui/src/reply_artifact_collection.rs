@@ -63,6 +63,10 @@ impl Render for Collection {
             rows = rows.child(
                 Button::new(("reply-artifact-collection", index))
                     .accessibility_label(format!("预览成果：{}", item.display_name))
+                     .tooltip({
+                        let name = item.display_name.clone();
+                        move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(w, cx)
+                    })
                     .flex()
                     .items_center()
                     .justify_start()

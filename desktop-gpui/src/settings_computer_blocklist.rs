@@ -117,6 +117,7 @@ impl Computer {
                         .rounded(px(26.))
                         .icon(IconName::X)
                         .accessibility_label("移除默认排除应用")
+                        .tooltip("移除默认排除应用")
                         .disabled(disabled)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             let mut removed = s.draft["blocklistRemoved"]
@@ -146,6 +147,7 @@ impl Computer {
                         .rounded(px(26.))
                         .icon(IconName::X)
                         .accessibility_label("移除自定义排除应用")
+                        .tooltip("移除自定义排除应用")
                         .disabled(disabled)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.draft["blocklist"] = json!(s.draft["blocklist"]
@@ -208,8 +210,7 @@ impl Computer {
             .when(count > 0, |v| {
                 v.child(
                     form::status(
-                        &label(&["settings", "blocklist", "removedCount"])
-                            .replace("{count}", &count.to_string()),
+                        &crate::native_language::count_label(&label(&["settings", "blocklist", "removedCount"]), count),
                         false,
                         cx,
                     )
@@ -259,10 +260,8 @@ impl Computer {
             .map_or(0, Vec::len);
         let message = format!(
             "{}\n{}\n{}",
-            label(&["settings", "blocklist", "restoreConfirmAdded"])
-                .replace("{count}", &custom.to_string()),
-            label(&["settings", "blocklist", "restoreConfirmRemoved"])
-                .replace("{count}", &removed.to_string()),
+            crate::native_language::count_label(&label(&["settings", "blocklist", "restoreConfirmAdded"]), custom),
+            crate::native_language::count_label(&label(&["settings", "blocklist", "restoreConfirmRemoved"]), removed),
             label(&["settings", "blocklist", "restoreConfirmSave"])
         );
         let prompt = w.prompt(

@@ -148,6 +148,7 @@ impl Agents {
                     .rounded(px(26.))
                     .icon(IconName::RefreshCw)
                     .accessibility_label(label(&["versionCenter", "refresh"]))
+                    .tooltip(label(&["versionCenter", "refresh"]))
                     .disabled(self.busy || self.loading_version)
                     .on_click(cx.listener(|s, _, _, cx| s.load_versions(true, cx))),
             );

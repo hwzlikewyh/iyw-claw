@@ -172,10 +172,12 @@ impl Panel {
             let id = candidate["id"].clone();
             let reject = id.clone();
             body=body.child(h_flex().mt_2().gap_1().child(Button::new(("confirm-memory-candidate",index)).ghost().size_9().rounded(px(26.)).icon(IconName::Check)
-                .accessibility_label(label(&["entries","confirmCandidate"])).disabled(self.busy).on_click(cx.listener(move|s,_,_,cx|{
+                .accessibility_label(label(&["entries","confirmCandidate"]))
+                .tooltip(label(&["entries","confirmCandidate"])).disabled(self.busy).on_click(cx.listener(move|s,_,_,cx|{
                     s.operate(("resolve_user_memory_candidate",json!({"request":{"candidateId":id,"expectedRevision":s.data["revision"],"resolution":{"type":"confirm","editedContent":null}}})),true,cx);
                 })))
-                .child(Button::new(("reject-memory-candidate",index)).ghost().size_9().rounded(px(26.)).icon(IconName::X).accessibility_label(label(&["entries","rejectCandidate"])).disabled(self.busy)
+                .child(Button::new(("reject-memory-candidate",index)).ghost().size_9().rounded(px(26.)).icon(IconName::X).accessibility_label(label(&["entries","rejectCandidate"]))
+                .tooltip(label(&["entries","rejectCandidate"])).disabled(self.busy)
                     .on_click(cx.listener(move|s,_,_,cx|s.operate(("resolve_user_memory_candidate",json!({"request":{"candidateId":reject,"expectedRevision":s.data["revision"],"resolution":{"type":"reject"}}})),true,cx)))));
         }
         body

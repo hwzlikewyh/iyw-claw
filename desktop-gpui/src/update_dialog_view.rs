@@ -242,7 +242,7 @@ impl UpdateCheck {
 
 impl Render for UpdateCheck {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let m = Metrics(self.scale.get());
+        let m = Metrics::new(self.scale.get(), cx);
         let c = Colors::get(cx);
         let mut section = v_flex()
             .gap(m.dp(16.))

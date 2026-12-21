@@ -29,6 +29,7 @@ impl Workspace {
         self.run(
             cx,
             {
+                let agent = scope.0.clone();
                 let (conn, model, key, value) = (
                     connection.clone(),
                     model.clone(),
@@ -37,9 +38,9 @@ impl Workspace {
                 );
                 move |api| {
                     if changed {
-                        api.set_selector(&conn, ("model", &model))?;
+                        api.set_selector((&conn, &agent), ("model", &model))?;
                     }
-                    Ok(api.set_selector(&conn, (&key, &value)))
+                    Ok(api.set_selector((&conn, &agent), (&key, &value)))
                 }
             },
             move |s, result, cx| {

@@ -64,7 +64,8 @@ impl Workspace {
                 .iter()
                 .find(|a| a.agent_type == c.agent_type)
                 .map(|a| a.name.clone())
-                .unwrap_or_else(|| c.agent_type.clone());
+                .unwrap_or_else(|| crate::session_manager::builtin_name(&c.agent_type)
+                    .unwrap_or("其他智能体").to_owned());
             agents.push((c.agent_type.clone(), name));
         }
         const ORDER: [&str; 13] = [

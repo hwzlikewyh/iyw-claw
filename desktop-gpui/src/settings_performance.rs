@@ -11,8 +11,15 @@ use std::collections::HashSet;
 mod data;
 #[path = "performance_view.rs"]
 mod presentation;
+#[path = "performance_buffers.rs"]
+mod buffers;
+#[cfg(windows)]
+#[path = "performance_desktop.rs"]
+mod desktop;
 #[path = "performance_groups.rs"]
 mod process_groups;
+#[path = "performance_children.rs"]
+mod children;
 use data::{Group, Stats};
 
 #[derive(Deserialize)]
@@ -33,6 +40,7 @@ pub(super) struct Performance {
     limit: Entity<InputState>,
     unlimited: bool,
     limit_loaded: bool,
+    saved_limit: Option<u32>,
     saving: bool,
     limit_error: Option<String>,
     feedback: Option<String>,
@@ -40,6 +48,13 @@ pub(super) struct Performance {
 impl Performance {
     pub fn new(api: Service, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let limit = cx.new(|cx| InputState::new(w, cx));
+        cx.subscribe(&limit, |s: &mut Self, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                s.feedback = None;
+                s.limit_error = None;
+                cx.notify();
+            }
+        }).detach();
         let mut s = Self {
             api,
             stats: None,
@@ -54,6 +69,7 @@ impl Performance {
             limit,
             unlimited: false,
             limit_loaded: false,
+            saved_limit: None,
             saving: false,
             limit_error: None,
             feedback: None,
@@ -81,7 +97,15 @@ impl Performance {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    #[cfg(windows)]
+                    let sample = desktop::Sample::start();
                     let stats: Stats = api.call("get_performance_stats", json!({}))?;
+                    #[cfg(windows)]
+                    let stats = {
+                        let mut stats = stats;
+                        if let Some(start) = sample { start.merge(&mut stats); }
+                        stats
+                    };
                     let groups = stats.groups();
                     Ok::<_, String>((stats, groups))
                 })
@@ -90,7 +114,8 @@ impl Performance {
                 s.loading = false;
                 match result {
                     Ok((stats, groups)) => {
-                        s.expanded.retain(|id| groups.iter().any(|g| g.id == *id));
+                        s.expanded.retain(|id| groups.iter().any(|g| g.id == *id)
+                            || stats.processes.iter().any(|p| *id == format!("child-{}", p.pid)));
                         s.groups = groups;
                         s.stats = Some(stats);
                         s.updated = local_time();
@@ -147,6 +172,7 @@ impl Performance {
         match result {
             Ok(limit) => {
                 self.limit_loaded = true;
+                self.saved_limit = limit.max_idle_connections;
                 self.limit_error = None;
                 self.unlimited = limit.max_idle_connections.is_none();
                 self.limit.update(cx, |f, cx| {
@@ -164,8 +190,16 @@ impl Performance {
         }
         cx.notify();
     }
+    fn limit_changed(&self, cx: &App) -> bool {
+        if self.unlimited {
+            return self.saved_limit.is_some();
+        }
+        let current = self.limit.read(cx).value();
+        current.trim().parse::<u32>().map_or(true, |n| Some(n) != self.saved_limit)
+    }
+
     fn save_limit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || !self.limit_loaded {
+        if self.saving || !self.limit_loaded || !self.limit_changed(cx) {
             return;
         }
         let value = if self.unlimited {

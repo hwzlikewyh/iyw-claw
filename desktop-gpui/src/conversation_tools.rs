@@ -164,6 +164,11 @@ impl Workspace {
         if self.dialog_count > 0 {
             return;
         }
+        if self.preview.as_ref().is_some_and(|p| p.panel().is_some()) {
+            self.preview.take();
+            cx.notify();
+            return;
+        }
         self.auxiliary_open = !self.auxiliary_open;
         if let Some(surface) = &self.auxiliary {
             surface.update(cx, |s, cx| s.set_open(self.auxiliary_open, cx));

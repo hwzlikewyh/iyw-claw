@@ -19,6 +19,7 @@ struct Preferences {
 }
 #[derive(Default)]
 pub(crate) struct Controls {
+    pub drift: crate::workspace_ui::stale::Drift,
     pub compact: bool,
     pub compact_tab: Option<String>,
     pub catalogs: HashMap<String, Catalog>,
@@ -47,6 +48,7 @@ impl Controls {
     pub fn reset_account(&mut self) {
         self.epoch += 1;
         self.catalogs.clear();
+        self.drift=Default::default();
         self.icons.clear();
         self.awaiting.clear();
         self.selections.clear();

@@ -90,7 +90,7 @@ impl Login {
                         .child(text(self.error.clone())),
                 )
                 .child(
-                    crate::dialog_controls::Metrics(1.)
+                    crate::dialog_controls::Metrics::new(1., cx)
                         .button("retry-profile", "重试", true)
                         .on_click(cx.listener(|s, _, w, cx| s.check_session(w, cx))),
                 );
@@ -112,6 +112,7 @@ pub(crate) fn window_controls() -> Div {
         controls = controls.child(
             gpui_kit::base::Button::new(("login-window", i))
                 .accessibility_label(label)
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
                 .flex()
                 .items_center()
                 .justify_center()

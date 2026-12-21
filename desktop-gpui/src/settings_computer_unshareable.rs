@@ -24,8 +24,7 @@ impl Picker {
                         IconName::ChevronRight
                     })
                     .label(
-                        label(&["picker", "unshareable"])
-                            .replace("{count}", &windows.len().to_string()),
+                        crate::native_language::count_label(&label(&["picker", "unshareable"]), windows.len()),
                     )
                     .on_click(cx.listener(|s, _, _, cx| {
                         s.show_unshareable = !s.show_unshareable;

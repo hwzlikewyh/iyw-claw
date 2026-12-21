@@ -1,7 +1,7 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 use gpui_kit::component::{
     button::Button,
-    menu::{DropdownMenu, PopupMenuItem},
     Disableable, Sizable,
 };
 
@@ -82,6 +82,7 @@ impl Editor {
                 self.config = json!({"config_values":{}});
                 self.load_options(cx);
             }
+            "groupId" | "topicId" | "botId" => self.pick_target(key,value),
             "folder" => self.folder = value.parse().ok(),
             "channel" => self.channel = value.parse().ok(),
             _ => {
@@ -112,25 +113,21 @@ impl Editor {
         let value = value.to_owned();
         Button::new(SharedString::from(key.clone()))
             .small()
-            .outline()
+            .outline().h_8().rounded_full().px_3().max_w_full()
+            .tooltip(format!("{label} · {selected}"))
             .label(selected)
             .accessibility_label(label.to_owned())
             .dropdown_caret(true)
             .disabled(self.busy || self.loading)
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices(label.to_owned(), move |menu| {
                 for (id, name) in &choices {
                     let owner = owner.clone();
                     let id = id.clone();
                     let key = key.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .checked(id == value)
-                            .on_click(move |_, _, cx| {
-                                let _ = owner.update(cx, |s, cx| s.choose(&key, &id, cx));
-                            }),
-                    );
+                    menu.option(name.clone(), id == value, move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| s.choose(&key, &id, cx));
+                    });
                 }
-                menu.scrollable(true)
             })
             .into_any_element()
     }

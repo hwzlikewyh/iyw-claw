@@ -5,7 +5,10 @@ impl Resources {
         let item=item.clone();
         let images=self.items.items.iter().filter(|i|super::cards::kind(i).0=="图片" && i.artifact.status=="available")
             .map(|i|i.artifact.clone().into()).collect();
-        let _=self.owner.update(cx,|workspace,cx|workspace.open_resource_artifact((item.artifact,item.folder_id,images),w,cx));
+        let _=self.owner.update(cx,|workspace,cx|{
+            if self.sidebar.is_some() && workspace.preview_design_item(&item.artifact,w,cx){return;}
+            workspace.open_resource_artifact((item.artifact,item.folder_id,images,false),w,cx)
+        });
     }
     pub(super) fn menu(mut menu:PopupMenu,(owner,item):(WeakEntity<Self>,Item),cx:&mut App)->PopupMenu{
         let target=item.clone();
@@ -16,6 +19,21 @@ impl Resources {
             let _=view.update(cx,|s,cx|s.preview(&target,w,cx));
         }));
         let Some(page)=owner.upgrade() else{return menu;};
+        #[cfg(windows)]
+        if item.artifact.kind == "file" && item.artifact.status == "available"
+            && PathBuf::from(&item.artifact.path).extension().is_some_and(|e|
+                e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+        {
+            let view = page.read(cx).owner.clone();
+            let target = item.clone();
+            menu = menu.item(PopupMenuItem::new("原生阅读")
+                .icon(Icon::from(IconName::BookOpenText).size_4())
+                .on_click(move |_, w, cx| {
+                    let _ = view.update(cx, |s, cx| {
+                        s.open_resource_artifact((target.artifact.clone(),target.folder_id,vec![],true),w,cx);
+                    });
+                }));
+        }
         let operations=page.read(cx).operations.clone();
         menu=operations.update(cx,|s,cx|s.menu(menu,item.artifact.clone().into(),cx));
         let delete_item=item.clone();

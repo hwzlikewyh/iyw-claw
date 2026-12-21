@@ -187,7 +187,7 @@ fn create_project(
 impl Render for ProjectForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::dialog_controls as controls;
-        let metrics = controls::Metrics(self.scale.get());
+        let metrics = controls::Metrics::new(self.scale.get(), cx);
         let parent = self
             .parent
             .as_deref()

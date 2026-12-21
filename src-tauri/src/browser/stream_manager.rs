@@ -1,4 +1,4 @@
-use tauri::ipc::{Channel, InvokeResponseBody};
+
 
 use super::error::BrowserError;
 use super::frame_protocol::ensure_frame_generations;
@@ -11,7 +11,7 @@ impl BrowserSessionManager {
         &self,
         tab_id: &str,
         expected: BrowserGenerations,
-        channel: Channel<InvokeResponseBody>,
+        channel: super::stream::FrameChannel,
     ) -> Result<BrowserFrameSubscriptionSnapshot, BrowserError> {
         let snapshot = self.snapshot().await;
         let tab = snapshot

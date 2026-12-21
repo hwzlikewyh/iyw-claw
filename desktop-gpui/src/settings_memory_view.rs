@@ -12,7 +12,7 @@ impl Memory {
         .into_iter()
         .enumerate()
         {
-            let disabled = self.saving || (key != "enabled" && self.flags["enabled"] != true);
+            let disabled = self.saving || self.editing_entry(cx) || (key != "enabled" && self.flags["enabled"] != true);
             let toggle = Switch::new(key)
                 .checked(self.flags[key] == true)
                 .accessibility_label(label(&["policy", key]))
@@ -39,7 +39,7 @@ impl Memory {
                 &label(&["policy", "description"]),
                 Some(IconName::Settings2),
             ),
-            rows,
+            rows.child(self.access_view(cx)),
             cx,
         )
     }
@@ -70,7 +70,7 @@ impl Memory {
                     .text_sm()
                     .icon(IconName::RefreshCw)
                     .label(label(&["reload"]))
-                    .disabled(self.saving)
+                    .disabled(self.saving || self.editing_entry(cx))
                     .on_click(cx.listener(|s, _, w, cx| s.reload(w, cx))),
             )
             .child(
@@ -132,10 +132,14 @@ impl Render for Memory {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(w.viewport_size().width);
         self.content_width = width - if width >= 768. { 248. } else { 40. };
-        if self.refresh && !self.loading {
+        if self.refresh && !self.loading && !self.editing_entry(cx) {
             self.load(w, cx);
         }
-        if self.loading {
+        if self.account.status["locked"] == true {
+            return v_flex().size_full().p_5().items_center().justify_center()
+                .child(self.cloud_summary(cx).max_w(rems(32.))).into_any_element();
+        }
+        if self.loading || !self.account.ready {
             return h_flex()
                 .size_full()
                 .items_center()
@@ -145,11 +149,12 @@ impl Render for Memory {
         }
         if self.snapshot.is_null() {
             return v_flex()
-                .size_full()
+                .id("memory-reconciliation-fallback")
+                .size_full().overflow_y_scroll()
                 .p_4()
                 .gap_3()
                 .items_center()
-                .justify_center()
+                .when(self.error.is_some(), |v| v.child(self.cloud_summary(cx)))
                 .children(self.error.as_ref().map(|e| form::status(e, true, cx)))
                 .child(
                     Button::new("reload-unavailable-memory")
@@ -160,35 +165,38 @@ impl Render for Memory {
                         .label(label(&["reload"]))
                         .on_click(cx.listener(|s, _, w, cx| s.load(w, cx))),
                 )
-                .children(self.panels.get(&Kind::Reconciliation).cloned())
+                .children(self.panels.get(&Kind::Reconciliation).cloned()
+                    .map(|panel| div().w_full().max_w(rems(48.)).child(panel)))
                 .into_any_element();
         }
-        let mut body = v_flex()
-            .gap_5()
-            .children(self.health_detail().map(|e| form::status(&e, true, cx)))
-            .children(self.error.as_ref().map(|e| form::status(e, true, cx)))
-            .child(self.policy_view(cx));
-        body = body.child(
-            v_flex().gap_3().children(
-                [Kind::Candidates, Kind::Diagnostics]
-                    .into_iter()
-                    .filter_map(|kind| self.panels.get(&kind).cloned()),
-            ),
-        );
-        for kind in [
-            Kind::Semantic,
-            Kind::Authority,
-            Kind::Learning,
-            Kind::Reconciliation,
-            Kind::Governance,
-            Kind::Effectiveness,
-            Kind::Maintenance,
-        ] {
-            if let Some(panel) = self.panels.get(&kind) {
-                body = body.child(panel.clone());
+        let mut body = v_flex().gap_5()
+            .child(self.cloud_summary(cx))
+            .children(self.health_detail().map(|e| form::status(&e,true,cx)))
+            .when_some(self.snapshot["staleRunningSessions"].as_u64().filter(|n|*n>0),|v,n|{
+                v.child(form::status(&format!("{n} 个运行中的会话仍使用原记忆设置，新对话将应用最新设置。"),false,cx))
+            })
+            .children(self.error.as_ref().map(|e| form::status(e,true,cx)));
+        {
+            if !self.account.status.is_null(){body=body.child(self.recent_work(cx));}
+            body=body
+                .children(self.panels.get(&Kind::Effectiveness).cloned())
+                .child(self.documents_view(cx))
+                .child(self.policy_view(cx))
+                .child(cloud_view::disclosure(
+                    ("advanced-memory", IconName::Stethoscope.into(), label(&["overview", "advanced"])),
+                    self.account.advanced,
+                    cx,
+                )
+                    .on_click(cx.listener(|s,_,w,cx|{
+                        s.account.advanced=!s.account.advanced;
+                        if s.account.advanced {s.create_panels(w,cx);}
+                        cx.notify()
+                    })));
+            if self.account.advanced {
+                body=body.children(Kind::ALL.into_iter().filter(|k| *k!=Kind::Effectiveness)
+                    .filter_map(|k|self.panels.get(&k).cloned()));
             }
         }
-        body = body.child(self.documents_view(cx));
         form::page_with_action(
             "native-user-memory",
             (

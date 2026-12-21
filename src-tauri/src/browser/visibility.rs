@@ -1,6 +1,7 @@
 use std::sync::atomic::Ordering;
 
 use serde::Deserialize;
+#[cfg(feature = "tauri-runtime")]
 use tauri::Emitter;
 
 use super::{BrowserError, BrowserErrorCode, BrowserSessionManager};
@@ -14,6 +15,7 @@ pub struct BrowserVisibilityUpdate {
 }
 
 impl BrowserSessionManager {
+    #[cfg(feature = "tauri-runtime")]
     pub async fn update_browser_visibility(
         &self,
         app: &tauri::AppHandle,
@@ -62,6 +64,7 @@ impl BrowserSessionManager {
     }
 }
 
+#[cfg(feature = "tauri-runtime")]
 fn persist_visibility(visible: bool) -> Result<(), BrowserError> {
     crate::preferences::update(|prefs| prefs.builtin_browser_enabled = Some(visible)).map_err(
         |error| {

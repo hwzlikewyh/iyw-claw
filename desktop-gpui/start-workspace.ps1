@@ -86,6 +86,7 @@ function Get-RunningServerPath {
 $serverExe = Resolve-WorkspacePath $ServerPath @(
     (Join-Path $PSScriptRoot 'iyw-claw-server.exe'),
     (Get-RunningServerPath),
+    $(if (!$Installed) { Join-Path $PSScriptRoot 'target/workspace/release/iyw-claw-server.exe' }),
     $FallbackServerPath,
     (Join-Path $repo 'src-tauri/target/release/iyw-claw-server.exe')
 ) 'ServerPath'
@@ -133,7 +134,18 @@ function Get-WorkspaceConnection($previous) {
         if ($previous.Port -lt 1 -or $previous.Port -gt 65535 -or $previous.Token -isnot [Security.SecureString]) {
             throw 'The saved workspace connection record is invalid'
         }
-        return $previous
+        if ($Installed) { return $previous }
+        # 本地开发端口也可能被其他程序用作出站端口，此时查询 Listen 会漏报。
+        $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $previous.Port)
+        try {
+            $probe.Start()
+            return $previous
+        } catch [Net.Sockets.SocketException] {
+            if ($_.Exception.SocketErrorCode -notin @('AccessDenied', 'AddressAlreadyInUse')) { throw }
+            if (Get-NetTCPConnection -State Listen -LocalPort $previous.Port -ErrorAction SilentlyContinue) {
+                throw 'The saved workspace port is already in use'
+            }
+        } finally { $probe.Stop() }
     }
     $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
     $probe.Start()
@@ -158,6 +170,12 @@ function New-Service($previous) {
     $paths = $productPaths
     $env:IYW_CLAW_DATA_DIR = $paths.Data
     $env:IYW_CLAW_HOME = $paths.Assets
+    if (!$Installed) {
+        $managedRoot = Join-Path $paths.Data 'managed-environment'
+        if (Test-Path -LiteralPath (Join-Path $managedRoot 'inventory/environment-current.json') -PathType Leaf) {
+            $env:IYW_CLAW_BRAND_HOME = $managedRoot
+        }
+    }
     if (!$env:IYW_CLAW_LOG_DIR) { $env:IYW_CLAW_LOG_DIR = $paths.Logs }
     if (!$env:IYW_CLAW_AGENT_STORAGE_DIR) { $env:IYW_CLAW_AGENT_STORAGE_DIR = $paths.Agents }
     $env:IYW_CLAW_STATIC_DIR = $web
@@ -202,6 +220,9 @@ try {
         Start-Sleep -Milliseconds 350
     }
     if (!$BackendOnly) {
+        if (!$Installed) {
+            $env:IYW_GPUI_BROWSER_PROFILE = Join-Path $productPaths.Data 'browser/profiles/webview'
+        }
         if ($Installed -and !$env:WEBVIEW2_USER_DATA_FOLDER) {
             $browserProfile = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.iyw-claw\browser\profiles\webview'
             $env:WEBVIEW2_USER_DATA_FOLDER = [IO.Directory]::CreateDirectory($browserProfile).FullName

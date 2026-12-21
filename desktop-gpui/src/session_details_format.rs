@@ -8,19 +8,30 @@ pub(super) const TOKEN_FIELDS: [(&str, &str, u32); 4] = [
     ("cache_creation_input_tokens", "缓存写入", 0xff2056),
 ];
 /// 与原前端 applyBackendConsumption 一致，仅信任此次查询返回的会话账单。
-pub(crate) fn history_stats(page: &mut Value) -> Value {
-    let mut stats = page["session_stats"].take();
+pub(crate) fn history_stats(page: &Value) -> Value {
+    let mut stats = page["session_stats"].clone();
     if !stats.is_object() {
         stats = serde_json::json!({"total_usage":null, "total_duration_ms":0});
     }
-    let ledger = page
-        .pointer_mut("/backend_consumption/session")
-        .map(Value::take)
-        .filter(Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({"amount":null,"state":"unavailable"}));
-    stats["confirmed_consumption"] = ledger;
+    // 详情和用量列表只显示金额与确认状态，不为每个标签保留逐请求账单。
+    let cost = &page["backend_consumption"]["session"];
+    stats["confirmed_consumption"] = serde_json::json!({
+        "amount": cost["amount"],
+        "state": cost["state"].as_str().unwrap_or("unavailable"),
+    });
     stats
 }
+
+pub(crate) fn needs_points(summary: &Value, stats: &Value) -> bool {
+    if stats["confirmed_consumption"]["state"] == "confirmed"
+        && !stats["confirmed_consumption"]["amount"].is_null()
+    {
+        return false;
+    }
+    matches!(summary["agent_type"].as_str(), Some("codex" | "claude_code"))
+        || stats["total_usage"]["estimated_points"].is_null()
+}
+
 pub(crate) fn total(stats: &Value) -> Option<u64> {
     stats["total_tokens"].as_u64().or_else(|| {
         let usage = stats["total_usage"].as_object()?;

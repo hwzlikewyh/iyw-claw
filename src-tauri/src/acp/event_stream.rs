@@ -109,6 +109,11 @@ impl Default for RecentEventsBuffer {
 }
 
 impl RecentEventsBuffer {
+    /// 复用入队时累计的事件体积估值，不在性能采样时复制重放记录。
+    pub(super) fn usage(&self) -> (usize, usize) {
+        (self.events.len(), self.byte_total)
+    }
+
     pub fn new() -> Self {
         Self {
             events: VecDeque::with_capacity(32),

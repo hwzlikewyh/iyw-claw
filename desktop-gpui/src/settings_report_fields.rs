@@ -73,6 +73,7 @@ impl Report {
                             .rounded(px(26.))
                             .icon(IconName::X)
                             .accessibility_label(label(&["LogReport", "removeScreenshot"]))
+                            .tooltip(label(&["LogReport", "removeScreenshot"]))
                             .disabled(self.busy)
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 if i < s.images.len() {
@@ -91,6 +92,7 @@ impl Report {
                 .rounded(px(26.))
                 .icon(IconName::ImagePlus)
                 .accessibility_label(label(&["LogReport", "addScreenshot"]))
+                .tooltip(label(&["LogReport", "addScreenshot"]))
                 .disabled(self.busy || self.images.len() >= MAX_IMAGES)
                 .on_click(cx.listener(|s, _, _, cx| s.pick(cx))),
         );
@@ -164,6 +166,7 @@ impl Report {
                             .rounded(px(26.))
                             .icon(IconName::Copy)
                             .accessibility_label(label(&["LogReport", "copyReport"]))
+                            .tooltip(label(&["LogReport", "copyReport"]))
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                             }),

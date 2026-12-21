@@ -13,10 +13,13 @@ pub(crate) use tile::{picture_tile, PictureHost};
 
 #[path = "message_image_live.rs"]
 mod live;
+pub(crate) use live::output as tool_output;
 #[path = "message_image_metadata.rs"]
 mod metadata;
 #[path = "message_image_save.rs"]
 mod save;
+#[cfg(windows)]
+pub(crate) use save::write_image;
 
 #[path = "message_image_viewer.rs"]
 mod viewer;
@@ -54,6 +57,13 @@ impl Picture {
     pub(crate) fn attachment(path: std::path::PathBuf, name: String, mime: String) -> Arc<Self> {
         Arc::new(Self { source: Source::Attachment(path), name, mime,
             caption: String::new(), generated: false, pending: false })
+    }
+
+    pub(crate) fn inline_bytes(&self) -> usize {
+        match &self.source {
+            Source::Inline(data) => data.len(),
+            _ => 0,
+        }
     }
 
     pub(crate) fn has_content(&self) -> bool {
@@ -189,4 +199,21 @@ pub(crate) fn preview_attachment(
             }
         });
     }).detach();
+}
+
+pub(crate) fn annotate_browser(
+    host: &PictureHost,
+    picture: (Arc<Image>, Arc<RenderImage>),
+    (w,cx): (&mut gpui_kit::Window,&mut gpui_kit::App),
+) {
+    let (original, render) = picture;
+    let source = Arc::new(Picture {
+        source: Source::Inline(String::new()),
+        name: "browser-screenshot.png".into(),
+        caption: String::new(),
+        generated: false,
+        pending: false,
+        mime: "image/png".into(),
+    });
+    viewer::open_mode(host, (source, LoadedPicture {original,render}), (true,w,cx));
 }

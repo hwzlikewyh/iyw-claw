@@ -22,18 +22,19 @@ impl Workspace {
         )
     }
     pub(crate) fn load_models(&mut self, retry: bool, cx: &mut Context<Self>) {
-        let scope = self.selector_scope();
-        if scope.0.is_empty() || !self.home.account.profile.logged_in {
+        self.load_agent_models((self.selector_scope().0, retry), cx);
+    }
+    pub(crate) fn load_agent_models(&mut self, (agent,retry):(String,bool), cx:&mut Context<Self>) {
+        if agent.is_empty() || !self.home.account.profile.logged_in {
             return;
         }
-        let catalog = self.controls.catalogs.entry(scope.0.clone()).or_default();
+        let catalog = self.controls.catalogs.entry(agent.clone()).or_default();
         if catalog.loading || (!retry && (!catalog.models.is_empty() || catalog.error.is_some())) {
             return;
         }
         catalog.loading = true;
         catalog.error = None;
         let epoch = self.controls.epoch;
-        let agent = scope.0;
         self.run(
             cx,
             {
@@ -47,7 +48,7 @@ impl Workspace {
                 if s.controls.epoch != epoch {
                     return;
                 }
-                let catalog = s.controls.catalogs.entry(agent).or_default();
+                let catalog = s.controls.catalogs.entry(agent.clone()).or_default();
                 catalog.loading = false;
                 catalog.revision += 1;
                 match result {
@@ -61,7 +62,7 @@ impl Workspace {
                     .filter_map(|m| m.icon.clone())
                     .collect();
                 s.load_selector_icons(urls, cx);
-                s.prepare_session(cx);
+                if s.selector_scope().0 == agent { s.prepare_session(cx); }
             },
         );
     }
@@ -103,7 +104,8 @@ impl Workspace {
             cx,
             {
                 let (key, value, conn) = (key.clone(), value.clone(), connection.clone());
-                move |api| api.set_selector(&conn, (&key, &value))
+                let agent = scope.0.clone();
+                move |api| api.set_selector((&conn, &agent), (&key, &value))
             },
             move |s, result, cx| {
                 if s.controls.epoch != epoch || s.epoch != workspace_epoch {
@@ -211,7 +213,7 @@ impl Workspace {
 impl crate::service::Service {
     pub(crate) fn set_selector(
         &self,
-        conn: &str,
+        (conn, agent): (&str, &str),
         (id, value): (&str, &str),
     ) -> Result<Value, String> {
         if id == "mode" {
@@ -219,19 +221,23 @@ impl crate::service::Service {
         }
         let data = self.selector_snapshot(conn)?;
         let options = &data["config_options"];
-        let (key, value) = crate::selector_compat::resolve(options, id, value)
+        let (key, value) = crate::selector_compat::resolve_session(&data, agent, (id, value))
             .ok_or("当前会话不支持该设置值，请重新选择当前可用选项")?;
         if crate::selector_compat::current(options, (&key, &value)) {
             return Ok(data);
         }
         self.write_selector(conn, (&key, &value))?;
-        self.selector_snapshot(conn)
+        let updated = self.selector_snapshot(conn)?;
+        if id == "model" && !crate::selector_compat::current(&updated["config_options"], (id, &value)) {
+            return Err("运行时尚未确认所选模型，请重新选择后发送".into());
+        }
+        Ok(updated)
     }
-    fn selector_snapshot(&self, conn: &str) -> Result<Value, String> {
+    pub(super) fn selector_snapshot(&self, conn: &str) -> Result<Value, String> {
         self.call::<Option<Value>>("acp_get_session_snapshot", json!({"connectionId":conn}))?
             .ok_or_else(|| "会话已断开，请重新连接后设置".into())
     }
-    fn write_selector(&self, conn: &str, (id, value): (&str, &str)) -> Result<Value, String> {
+    pub(super) fn write_selector(&self, conn: &str, (id, value): (&str, &str)) -> Result<Value, String> {
         if id == "mode" {
             self.call("acp_set_mode", json!({"connectionId":conn,"modeId":value}))
         } else {
@@ -241,7 +247,7 @@ impl crate::service::Service {
             )
         }
     }
-    pub(crate) fn apply_selection(&self, conn: &str, selection: &Selection) -> Result<(), String> {
+    pub(crate) fn apply_selection(&self, (conn, agent): (&str, &str), selection: &Selection) -> Result<(), String> {
         if !selection.dirty {
             return Ok(());
         }
@@ -252,26 +258,29 @@ impl crate::service::Service {
             }
         }
         if let Some(model) = selection.values.get("model") {
-            if self.apply_config(conn, ("model", model), &data)? {
+            if self.apply_config((conn, agent), ("model", model), &data)? {
                 // 仅模型实际切换后重新读取选项；其它配置复用同一份快照。
                 data = self.selector_snapshot(conn)?;
+                if !crate::selector_compat::current(&data["config_options"], ("model", model)) {
+                    return Err("运行时尚未确认所选模型，草稿已保留".into());
+                }
             }
         }
         for (id, value) in &selection.values {
             if id != "model" {
-                self.apply_config(conn, (id, value), &data)?;
+                self.apply_config((conn, agent), (id, value), &data)?;
             }
         }
         Ok(())
     }
     fn apply_config(
         &self,
-        conn: &str,
+        (conn, agent): (&str, &str),
         (id, value): (&str, &str),
         snapshot: &Value,
     ) -> Result<bool, String> {
         let options = &snapshot["config_options"];
-        let Some((key, value)) = crate::selector_compat::resolve(options, id, value) else {
+        let Some((key, value)) = crate::selector_compat::resolve_session(snapshot, agent, (id, value)) else {
             if id == "model" {
                 return Err("当前会话不支持所选模型，请重新选择".into());
             }

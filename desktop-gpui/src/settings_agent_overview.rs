@@ -33,7 +33,7 @@ impl Agents {
         let toggle = h_flex()
             .gap_2()
             .child(
-                form::status(if enabled { "已启用" } else { "已停用" }, false, cx)
+                form::status(self.install_label(agent, enabled), false, cx)
                     .text_xs()
                     .line_height(rems(1.)),
             )
@@ -144,12 +144,13 @@ impl Agents {
                 .rounded(px(26.))
                 .icon(IconName::RefreshCw)
                 .accessibility_label(format!("刷新检测 {}", name(agent)))
+                .tooltip(format!("刷新检测 {}", name(agent)))
                 .disabled(self.busy)
                 .on_click(cx.listener(|s, _, _, cx| s.detect(cx))),
         );
         if let Some((action,icon))=self.install_action(agent,cx) {
             actions=actions.child(Button::new("repair-agent-version").outline().h_8().px_3()
-                .rounded(px(26.)).icon(icon).label(action).disabled(self.busy || self.loading)
+                .rounded(px(26.)).icon(icon).label(action).disabled(self.busy || self.loading || self.loading_version)
                 .on_click(cx.listener(|s,_,w,cx|s.install_selected(w,cx))));
         }
         if installed {

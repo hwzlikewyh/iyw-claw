@@ -1,3 +1,4 @@
+use crate::choice_menu::ChoiceMenu;
 use super::*;
 impl Computer {
     fn toggle_row(
@@ -35,6 +36,7 @@ impl Computer {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let owner = cx.weak_entity();
+        let selected = options.iter().find(|(_, name)| name == &caption).map(|(value, _)| value.clone());
         Button::new(key)
             .outline()
             .h_8()
@@ -43,26 +45,24 @@ impl Computer {
             .text_sm()
             .line_height(rems(1.25))
             .rounded(px(26.))
-            .icon(IconName::ChevronDown)
-            .label(caption)
+            .dropdown_caret(true)
+            .label(caption.clone())
             .disabled(
                 self.settings.is_null()
                     || self.busy
                     || (key == "defaultDelivery" && self.draft["allowForeground"] != true),
             )
-            .dropdown_menu(move |mut menu, _, _| {
+            .choices(caption, move |menu| {
                 for (value, label) in &options {
                     let owner = owner.clone();
                     let value = value.clone();
-                    menu =
-                        menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
-                            let _ = owner.update(cx, |s, cx| {
-                                s.draft[key] = value.clone();
-                                cx.notify();
-                            });
-                        }));
+                    menu.option(label.clone(), Some(&value) == selected.as_ref(), move |_, cx| {
+                        let _ = owner.update(cx, |s, cx| {
+                            s.draft[key] = value.clone();
+                            cx.notify();
+                        });
+                    });
                 }
-                menu
             })
     }
     fn settings_view(&self, cx: &Context<Self>) -> Div {

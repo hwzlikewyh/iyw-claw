@@ -126,6 +126,7 @@ fn card_content(
     let header = h_flex().gap(px(size.vh(2., 8., 16.))).child(icon).child(
         div()
             .min_w_0()
+            .line_height(relative(1.2))
             .font_weight(FontWeight::BOLD)
             .text_size(px(size.vh(2.3, 12., 15.)))
             .child(item["displayName"].as_str().unwrap_or_default().to_owned()),
@@ -146,6 +147,7 @@ fn card_content(
                 .text_size(px(size.vh(1.8, 10., 12.)))
                 .line_height(relative(1.2))
                 .line_clamp(2)
+                .overflow_hidden()
                 .child(item["summary"].as_str().unwrap_or_default().to_owned()),
         )
         .child(
@@ -206,13 +208,13 @@ pub fn loading(window: &Window, cx: &App) -> AnyElement {
         .h(px(112.))
         .rounded_lg()
         .bg(cx.theme().muted.opacity(0.3));
-    if cx.reduce_motion() || !window.is_visible() {
+    if !crate::control_motion::decorative_motion(window, cx) {
         return placeholder.into_any_element();
     }
     placeholder
         .with_animation(
             "scenario-loading",
-            Animation::new(PULSE).repeat(),
+            Animation::new(PULSE).repeat_synced().with_max_fps(crate::control_motion::text_rate(window, cx)),
             |view, phase| {
                 let half = if phase < 0.5 {
                     phase * 2.

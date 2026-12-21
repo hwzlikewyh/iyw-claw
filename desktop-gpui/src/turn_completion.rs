@@ -126,3 +126,12 @@ pub(crate) fn notice(
             }),
     )
 }
+
+pub(crate) fn unfinished_badge(id: i32, color: gpui_kit::Hsla)->impl gpui_kit::IntoElement {
+    use gpui_kit::{component::{Icon,tooltip::Tooltip},*};
+    let hint=crate::native_language::label("Folder",&["sidebar","statusCancelledBadge"])
+        .unwrap_or("本轮未完成");
+    div().id(("turn-unfinished",id as usize)).aria_label(hint)
+        .tooltip(move |w,cx|Tooltip::new(hint).build(w,cx))
+        .child(Icon::from(gpui_kit::assets::IconName::CircleX).size(px(14.)).text_color(color))
+}

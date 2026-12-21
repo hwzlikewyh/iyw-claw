@@ -3,15 +3,24 @@ impl Search {
     pub(super) fn result_row(&self, i: usize, hit: &Hit, cx: &Context<Self>) -> Button {
         let c = Colors::get(cx);
         let row = Button::new(("search-result", i))
+            .role(Role::ListBoxOption)
+            .selected(i == self.selected)
             .accessibility_label(hit.label().to_owned())
+            .tooltip({
+                let title = hit.label().to_owned();
+                move |w, cx| gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
+            })
             .w_full()
             .flex()
             .items_center()
             .gap(px(8.))
             .px(px(8.))
             .py(px(12.))
-            .rounded(px(6.))
-            .when(i == self.selected, |b| b.bg(c.muted))
+            .rounded(px(10.))
+            .when(i == self.selected, |b| b.bg(c.primary.opacity(0.09)))
+            .hover(move |b| b.bg(c.muted))
+            .active(move |b| b.bg(c.primary.opacity(0.12)))
+            .focus_visible(move |b| b.bg(c.muted).text_color(c.primary_text()))
             .on_click(cx.listener(move |s, _, w, cx| s.choose(i, w, cx)));
         match hit {
             Hit::Chat(chat) => {
@@ -27,7 +36,8 @@ impl Search {
                     .iter()
                     .find(|(k, _)| k == &chat.agent_type)
                     .map(|(_, name)| name.clone())
-                    .unwrap_or_else(|| chat.agent_type.clone());
+                    .unwrap_or_else(|| crate::session_manager::builtin_name(&chat.agent_type)
+                        .unwrap_or("其他智能体").to_owned());
                 row.child(div().size(px(8.)).rounded_full().bg(rgb(dot)))
                     .child(
                         div()

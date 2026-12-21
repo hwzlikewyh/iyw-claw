@@ -12,6 +12,14 @@ mod actions;
 mod operations;
 #[path = "reply_artifact_registration.rs"]
 mod registration;
+#[path = "generated_artwork.rs"]
+mod generated;
+pub(crate) use generated::{Batch, ResultView};
+#[path = "artwork_results.rs"]
+mod results;
+pub(crate) use results::DesignPanel;
+#[cfg(windows)]
+pub(crate) use results::layers::psd::load as load_psd;
 #[path = "reply_artifact_view.rs"]
 mod view;
 pub(crate) use operations::ArtifactOperations;
