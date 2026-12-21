@@ -29,6 +29,9 @@ use http::StatusCode;
 use tokio::time::Instant;
 use tracing::warn;
 
+mod empty_stream;
+pub(crate) use empty_stream::EmptyStream;
+
 const LONG_RETRY_WAIT: Duration = Duration::from_secs(10);
 const MAX_REMOTE_COMPACTION_V2_STREAM_RETRIES: u64 = 2;
 const INITIAL_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(10);
@@ -37,6 +40,7 @@ const MANAGED_GATEWAY_PROVIDER: &str = "iyw-claw";
 pub(crate) const MANAGED_GATEWAY_MAX_RETRIES: u64 = 3;
 const SILENT_TIMEOUT_RETRIES: u64 = 5;
 const VISIBLE_TIMEOUT_RETRIES: u64 = 10;
+const EMPTY_STREAM_RETRIES: u64 = 1;
 
 pub(crate) fn is_request_too_large(err: &CodexErr) -> bool {
     matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response)
@@ -65,7 +69,6 @@ pub(crate) fn is_retryable_response_error(provider_name: &str, err: &CodexErr) -
     err.retry_delay(1).is_some()
 }
 
-// Fusion 在已建立的流中明确报告等待内容超时，重新采样会从头再等一个完整超时周期。
 fn gateway_stream_timeout(error: &CodexErr) -> bool {
     matches!(
         error.details(),
@@ -150,6 +153,7 @@ pub(crate) struct ResponsesStreamRetryState {
     retries: u64,
     connection_retries: u64,
     pc_timeout_retries: u64,
+    pub(crate) empty_stream: EmptyStream,
 }
 
 fn connection_backoff(attempt: u64) -> Duration {
@@ -213,11 +217,16 @@ pub(crate) async fn handle_response_stream_error(
         return Err(err);
     }
     let managed_gateway_timeout = is_managed_gateway_timeout(provider_name, &err);
+    let empty_timeout = managed_gateway
+        && matches!(request, ResponsesStreamRequest::Sampling)
+        && gateway_stream_timeout(&err)
+        && retry_state.empty_stream.take_retry();
     let pc_timeout = matches!(request, ResponsesStreamRequest::Sampling)
         && managed_gateway_timeout
         && matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response) if response.url.is_some());
     let max_retries = turn_context.provider.info().stream_max_retries();
     let max_retries = match request {
+        ResponsesStreamRequest::Sampling if empty_timeout => max_retries.min(EMPTY_STREAM_RETRIES),
         ResponsesStreamRequest::Sampling if pc_timeout => {
             max_retries.min(SILENT_TIMEOUT_RETRIES + VISIBLE_TIMEOUT_RETRIES)
         }
@@ -271,7 +280,10 @@ pub(crate) async fn handle_response_stream_error(
         .await;
     }
     // 余额、认证及参数错误不会因重连或切换传输而恢复。
-    if !managed_gateway_timeout && !is_retryable_response_error(provider_name, &err) {
+    if !managed_gateway_timeout
+        && !empty_timeout
+        && !is_retryable_response_error(provider_name, &err)
+    {
         return Err(err);
     }
     let (operation, phase) = match request {
@@ -368,7 +380,13 @@ pub(crate) async fn handle_response_stream_error(
             retry_count == 1 && sess.services.model_client.responses_websocket_enabled();
         let long_first_wait =
             first_websocket_retry && should_report_first_websocket_retry(&err, delay);
-        if pc_timeout {
+        if empty_timeout {
+            let visible_deadline = (Utc::now() + delay).to_rfc3339();
+            let message = format!(
+                "Reconnecting... {retry_number}/{max_retries} (empty stream, retry at {visible_deadline})"
+            );
+            sess.notify_stream_error(turn_context, message, err).await;
+        } else if pc_timeout {
             if retry_number > SILENT_TIMEOUT_RETRIES {
                 let attempt = retry_number - SILENT_TIMEOUT_RETRIES;
                 let max = max_retries - SILENT_TIMEOUT_RETRIES;
@@ -469,6 +487,12 @@ fn gateway_finished_retries(error: &CodexErr) -> bool {
         return false;
     }
     let body = serde_json::from_str::<serde_json::Value>(&response.body);
+    if body.as_ref().is_ok_and(|value| {
+        value["error"]["type"] == "local_gateway_error"
+            && value["error"]["code"] == "image_recovery_unconfirmed"
+    }) {
+        return true;
+    }
     if response.status == StatusCode::GATEWAY_TIMEOUT {
         return body.is_ok_and(|value| {
             value["error"]["code"] == "upstream_timeout"
