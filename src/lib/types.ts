@@ -3602,3 +3602,22 @@ export function serializeClaudeProviderModel(
     cleaned.customOptionDescription = obj.customOptionDescription.trim()
   return Object.keys(cleaned).length === 0 ? null : JSON.stringify(cleaned)
 }
+
+// --- Announcements ---
+
+export interface AnnouncementItem {
+  id: string
+  title: string
+  summary?: string
+  content: string
+  contentFormat: "plain" | "html" | string
+  level: "info" | "success" | "warning" | "error" | string
+  sortOrder?: number
+  publishAt: string
+  expireAt?: string | null
+}
+
+export interface AnnouncementState {
+  read: Record<string, number>
+  dismissed: Record<string, string>
+}

@@ -192,6 +192,8 @@ import type {
   SkillSyncReport,
   RuntimeBootstrapReport,
   BootstrapInitStatusReport,
+  AnnouncementItem,
+  AnnouncementState,
 } from "./types"
 
 export async function listConversations(params?: {
@@ -3964,6 +3966,24 @@ export async function iywAccountLoginWithPassword(params: {
 
 export async function iywAccountLogout(): Promise<void> {
   return getTransport().call("iyw_account_logout")
+}
+
+// ── Announcements ──
+
+export async function listAnnouncements(): Promise<AnnouncementItem[]> {
+  return getTransport().call("iyw_announcements_list")
+}
+
+export async function getAnnouncementState(): Promise<AnnouncementState> {
+  return getTransport().call("iyw_announcements_state_get")
+}
+
+export async function markAnnouncementsRead(ids: string[]): Promise<void> {
+  await getTransport().call("iyw_announcements_mark_read", { ids })
+}
+
+export async function dismissAnnouncementToday(id: string): Promise<void> {
+  await getTransport().call("iyw_announcements_dismiss_today", { id })
 }
 
 // ─── Chat Channels ───
