@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import { getUserMemorySettings, updateUserMemorySettings } from "@/lib/api"
 import { extractAppCommandError, toErrorMessage } from "@/lib/app-error"
+import { requiresMemoryRestore } from "@/lib/user-memory-reconcile"
 import {
   buildUserMemoryUpdateRequest,
   createUserMemoryDraft,
@@ -58,6 +59,7 @@ function useMemorySnapshot() {
   })
   const [staleRunningSessions, setStaleRunningSessions] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [restoreRequired, setRestoreRequired] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const applySettings = useCallback((next: UserMemorySettingsSnapshot) => {
@@ -70,10 +72,15 @@ function useMemorySnapshot() {
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setRestoreRequired(false)
     try {
       applySettings(await getUserMemorySettings())
     } catch (loadError) {
-      setError(toErrorMessage(loadError))
+      if (requiresMemoryRestore(loadError)) {
+        setRestoreRequired(true)
+      } else {
+        setError(toErrorMessage(loadError))
+      }
     } finally {
       setLoading(false)
     }
@@ -86,6 +93,7 @@ function useMemorySnapshot() {
     markerProtected,
     staleRunningSessions,
     loading,
+    restoreRequired,
     error,
     setDraft,
     setError,

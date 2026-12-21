@@ -18,6 +18,7 @@ import {
   type CloudRequest,
 } from "@/lib/account-memory"
 import { toErrorMessage } from "@/lib/app-error"
+import { requiresMemoryRestore } from "@/lib/user-memory-reconcile"
 import type { UserMemoryEntry } from "@/lib/user-memory-entries"
 import { useOptionalIywAccount } from "@/contexts/iyw-account-context"
 
@@ -47,10 +48,18 @@ function useCloudMemory() {
     const action = request.operation !== "status"
     if (action) setBusy(true)
     try {
-      const next = await accountMemory(request)
+      let restoreRequired = false
+      const next = await accountMemory(request).catch((cause) => {
+        if (request.operation === "sync" && requiresMemoryRestore(cause)) {
+          restoreRequired = true
+          return accountMemory({ operation: "status" })
+        }
+        throw cause
+      })
       if (seq.current !== id || !next) return
       setStatus(next)
       setError("")
+      return restoreRequired && !next.locked
     } catch (cause) {
       if (seq.current === id) setError(toErrorMessage(cause))
     } finally {
@@ -97,9 +106,10 @@ export function CloudMemoryProvider({ children }: { children: ReactNode }) {
 }
 function AccountSession({ children }: { children: ReactNode }) {
   const state = useCloudMemory()
+  if (state.switching || (!state.status && !state.error)) return null
   return (
     <CloudContext.Provider value={state}>
-      {state.switching ? null : state.status?.locked ? (
+      {state.status?.locked ? (
         <div className="mx-auto flex h-full max-w-lg flex-col justify-center p-6">
           <CloudSummary />
         </div>
@@ -114,11 +124,18 @@ export function useCloudVersion() {
   return cloud?.status?.version ?? ""
 }
 
-export function CloudSummary() {
+export function CloudSummary({
+  onRestoreRequired,
+}: {
+  onRestoreRequired?: () => void
+}) {
   const t = useTranslations("UserMemorySettings.cloud")
   const cloud = useContext(CloudContext)
   if (!cloud) return null
   const { status, busy, error, load } = cloud
+  const sync = async () => {
+    if (await load({ operation: "sync" })) onRestoreRequired?.()
+  }
   const state = error ? "offline" : (status?.state ?? "connecting")
   const Icon = state === "offline" || state === "signed_out" ? CloudOff : Cloud
   return (
@@ -169,7 +186,7 @@ export function CloudSummary() {
           size="sm"
           variant="outline"
           disabled={busy || state === "disabled"}
-          onClick={() => void load({ operation: "sync" })}
+          onClick={() => void sync()}
         >
           {busy ? (
             <Loader2 className="size-3 animate-spin" />
