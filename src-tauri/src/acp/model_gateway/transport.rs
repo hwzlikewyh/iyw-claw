@@ -1,34 +1,43 @@
 use super::assets::Asset;
 
 pub(super) fn valid_asset(asset: &Asset) -> bool {
-    let Some(identity) = asset.image_id.strip_prefix("iyw-image-v1-") else {
+    let Some((hash, mime)) = image_identity(&asset.image_id) else {
         return false;
     };
-    let parts: Vec<_> = identity.split('.').collect();
-    if parts.len() != 3 || !digest(parts[0]) || !digest(parts[1]) {
-        return false;
-    }
-    let extension = match asset.mime_type.as_str() {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        _ => return false,
-    };
-    let url = reqwest::Url::parse(&asset.image_url).ok();
     asset.supported
         && asset.found
-        && parts[2] == extension
-        && parts[1] == asset.sha256
+        && mime == asset.mime_type
+        && hash == asset.sha256
         && asset.size_bytes > 0
         && asset.size_bytes <= super::limits::MAX_IMAGE_BYTES
-        && url.is_some_and(|url| {
-            url.scheme() == "https"
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.fragment().is_none()
-        })
+        && resource_url(&asset.image_url).is_some()
+}
+
+pub(super) fn resource_url(raw: &str) -> Option<reqwest::Url> {
+    let mut url = reqwest::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    url.set_query(None);
+    Some(url)
+}
+
+pub(super) fn image_identity(id: &str) -> Option<(&str, &'static str)> {
+    let (scope, file) = id.strip_prefix("iyw-image-v1-")?.split_once('.')?;
+    let (hash, extension) = file.split_once('.')?;
+    let mime = match extension {
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => return None,
+    };
+    (digest(scope) && digest(hash)).then_some((hash, mime))
 }
 
 fn digest(value: &str) -> bool {

@@ -25,7 +25,7 @@ pub struct ChatImageResourceContext {
 #[cfg(feature = "tauri-runtime")]
 pub(crate) use prepare::effective_app_data_dir;
 pub(crate) use prepare::{prepare_chat_image_core, PrepareChatImageRequest};
-pub(crate) use storage::{stage_chat_image_bytes_core, StageChatImageBytes};
+pub(crate) use storage::{read_candidate, stage_chat_image_bytes_core, StageChatImageBytes};
 
 pub const CHAT_IMAGE_SOURCE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 pub const CHAT_IMAGE_INPUT_MAX_BYTES: usize = 32 * 1024 * 1024;

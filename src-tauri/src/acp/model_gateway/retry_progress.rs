@@ -5,6 +5,7 @@ use tokio::sync::RwLock;
 use super::{binding::SessionKey, error::GatewayError, routing::ModelRoute};
 use crate::{
     acp::{
+        agent_image_input::CodexImageScope,
         manager::ConnectionManager,
         runtime_observation::{RetryProgress, RuntimeObservation},
         types::AcpEvent,
@@ -85,6 +86,18 @@ impl RetryTurn {
 
     pub(super) async fn active(&self) -> bool {
         self.matches(&*self.state.read().await)
+    }
+
+    pub(super) async fn image_scope(&self) -> Option<CodexImageScope> {
+        let state = self.state.read().await;
+        if !self.matches(&state) || state.agent_type != crate::models::AgentType::Codex {
+            return None;
+        }
+        Some(CodexImageScope {
+            connection_id: state.connection_id.clone(),
+            conversation_id: state.conversation_id,
+            working_dir: state.working_dir.clone(),
+        })
     }
 
     pub(super) async fn working_dir(&self) -> Option<std::path::PathBuf> {
