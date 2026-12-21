@@ -122,7 +122,7 @@ export function ModelNetworkStatus({
   const networkIssue =
     !pointsUnavailable &&
     (networkError ||
-      Boolean(gatewayRetry) ||
+      Boolean(gatewayRetry && retryReason !== "emptyStreamTimeout") ||
       (!recordedFailure &&
         retrying &&
         (!retryReason || NETWORK_RETRY_REASONS.has(retryReason))))
@@ -183,11 +183,13 @@ export function ModelNetworkStatus({
       networkError={networkError && !gatewayRetry}
       severe={severe}
       attempts={
-        gatewayRetry
-          ? (retryReason?.replace(" · points_balance_unavailable", "") ?? null)
-          : retrying && !networkError && attempt != null && attempt > 0
-            ? t("modelNetwork.attempts", { count: attempt })
-            : null
+        gatewayRetry && retryReason === "emptyStreamTimeout"
+          ? t("modelNetwork.emptyStreamTimeout")
+          : gatewayRetry && retryReason
+            ? retryReason.replace(" · points_balance_unavailable", "")
+            : retrying && !networkError && attempt != null && attempt > 0
+              ? t("modelNetwork.attempts", { count: attempt })
+              : null
       }
       diagnosis={
         networkIssue && diagnosisState.scope === diagnosisScope

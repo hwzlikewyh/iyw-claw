@@ -2722,7 +2722,7 @@ async fn run_sampling_request(
         let mut draining_for_mailbox = false;
         let tool_cancellation = cancellation_token.child_token();
         let result = try_run_sampling_request(
-            &mut sampling_request,
+            (&mut sampling_request, &mut retry_state.empty_stream),
             tool_runtime.clone(),
             Arc::clone(&sess),
             sampling_step_context,
@@ -2774,6 +2774,13 @@ async fn run_sampling_request(
             return Err(err);
         }
         let can_retry = !preempt.is_cancelled() && !draining_for_mailbox;
+        if !first_attempt
+            || !can_retry
+            || cancellation_token.is_cancelled()
+            || tool_cancellation.is_cancelled()
+        {
+            retry_state.empty_stream.stop();
+        }
         if audio_recovery
             .handle_rejection(
                 err.details(),
@@ -3654,7 +3661,10 @@ async fn drain_in_flight(
     )
 )]
 async fn try_run_sampling_request(
-    sampling_request: &mut SamplingRequest,
+    (sampling_request, empty_stream): (
+        &mut SamplingRequest,
+        &mut crate::responses_retry::EmptyStream,
+    ),
     tool_runtime: ToolCallRuntime,
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
@@ -3783,6 +3793,9 @@ async fn try_run_sampling_request(
     }
     let streaming = turn_context.config.response_process_mode
         == codex_config::config_toml::ResponseProcessMode::Streaming;
+    if streaming && !wait_for_output {
+        empty_stream.opened(&turn_context, &stream);
+    }
     let mut wait_for_bill_only = false;
     let mut in_flight = FuturesOrdered::new();
     let mut response_work = ResponseWork::default();
@@ -3953,6 +3966,7 @@ async fn try_run_sampling_request(
             }
         };
 
+        empty_stream.observe(&event);
         audio_recovery.observe(&event);
         // A steer can cut off unread items on an HTTP stream while the owner posts its bill.
         // Consume the terminal accounting decision before opening the follow-up request.

@@ -4440,6 +4440,7 @@
           "reconnectWait": "第 {attempt}/{max} 次重连",
           "retryIn": "{seconds} 秒后重试",
           "reconnectNow": "正在第 {attempt}/{max} 次重连…",
+          "emptyStreamTimeout": "等待模型回复超时，已完成的步骤会保留。",
           "retrying": "已收到你的消息，正在自动重试模型请求。",
           "windowsLoopbackConnectTimeout": "原助理连接本机服务超时，正在重试。Windows 防火墙可能拦截了这次连接。请在防火墙设置中允许原助理访问本机（127.0.0.1），然后重试。",
           "attempts": "第 {count} 次重试",
