@@ -20,14 +20,18 @@ import { remoteArtifactFrameSrc } from "@/components/layout/task-artifact-previe
 import { artworkFormat, binaryPreviewKind } from "@/lib/binary-preview"
 import { isImageFile } from "@/lib/language-detect"
 import type { LibraryFile } from "@/lib/knowledge-library"
-import { LibraryError } from "./library-states"
 
 interface LibraryFilePreviewProps {
   file: LibraryFile
   onClose: () => void
+  onRefreshFolder: () => void
 }
 
-export function LibraryFilePreview({ file, onClose }: LibraryFilePreviewProps) {
+export function LibraryFilePreview({
+  file,
+  onClose,
+  onRefreshFolder,
+}: LibraryFilePreviewProps) {
   const t = useTranslations("Library")
   const [attempt, setAttempt] = useState(0)
   const retry = () => setAttempt((value) => value + 1)
@@ -49,12 +53,14 @@ export function LibraryFilePreview({ file, onClose }: LibraryFilePreviewProps) {
               fileName={file.fileName}
             />
           ) : (
-            <LibraryError error={t("fileUrlUnavailable")} retry={retry} />
+            <p role="alert" className="p-4 text-sm">
+              {t("fileUrlUnavailable")}
+            </p>
           )}
         </div>
         <DialogFooter className="border-t px-4 py-3">
-          <Button variant="outline" onClick={retry}>
-            {t("retry")}
+          <Button variant="outline" onClick={state ? retry : onRefreshFolder}>
+            {t(state ? "retry" : "refresh")}
           </Button>
           <Button onClick={onClose}>{t("close")}</Button>
         </DialogFooter>

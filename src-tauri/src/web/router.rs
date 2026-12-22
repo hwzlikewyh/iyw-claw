@@ -58,6 +58,10 @@ pub fn build_router(
             post(handlers::knowledge_library::files),
         )
         .route(
+            "/knowledge_library_download",
+            post(handlers::knowledge_library::file_download),
+        )
+        .route(
             "/knowledge_library_refresh",
             post(handlers::knowledge_library::refresh),
         )

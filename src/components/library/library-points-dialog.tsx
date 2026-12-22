@@ -8,12 +8,10 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { PointForm, type PointFormData } from "./library-point-form"
 import {
   createLibraryPoint,
   deleteLibraryPoint,
@@ -62,7 +60,7 @@ export function LibraryPointsDialog({
   useEffect(() => {
     void load()
   }, [load])
-  const save = async (form: PointForm) => {
+  const save = async (form: PointFormData) => {
     setBusy(true)
     setError("")
     try {
@@ -74,7 +72,7 @@ export function LibraryPointsDialog({
         content: form.content.trim(),
         question: form.question.trim(),
       }
-      if (editing)
+      if (editing?.pointId)
         await updateLibraryPoint(transport, {
           ...input,
           pointId: editing.pointId,
@@ -105,6 +103,10 @@ export function LibraryPointsDialog({
       setBusy(false)
     }
   }
+  const edit = (point: LibraryPoint | null) => {
+    setError("")
+    setEditing(point)
+  }
   return (
     <Dialog
       open
@@ -127,7 +129,7 @@ export function LibraryPointsDialog({
               question: editing.question,
             }}
             busy={busy}
-            onCancel={() => setEditing(null)}
+            onCancel={() => edit(null)}
             onSave={save}
           />
         ) : (
@@ -138,8 +140,9 @@ export function LibraryPointsDialog({
               </p>
               <Button
                 size="sm"
+                disabled={busy || loading}
                 onClick={() =>
-                  setEditing({
+                  edit({
                     pointId: "",
                     chunkTitle: "",
                     content: "",
@@ -163,96 +166,35 @@ export function LibraryPointsDialog({
                   <PointCard
                     key={point.pointId}
                     point={point}
-                    busy={busy}
-                    onEdit={() => setEditing(point)}
+                    busy={busy || !point.pointId}
+                    onEdit={() => edit(point)}
                     onDelete={() => void remove(point)}
                   />
                 ))
-              ) : (
+              ) : error ? null : (
                 <p className="p-8 text-center text-sm text-muted-foreground">
                   {t("noSlices")}
                 </p>
               )}
             </div>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
           </>
+        )}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {error && !editing && (
+          <Button
+            variant="outline"
+            disabled={busy || loading}
+            onClick={() => void load()}
+          >
+            {t("refresh")}
+          </Button>
         )}
       </DialogContent>
     </Dialog>
-  )
-}
-
-interface PointForm {
-  title: string
-  content: string
-  question: string
-}
-function PointForm({
-  initial,
-  busy,
-  onCancel,
-  onSave,
-}: {
-  initial: PointForm
-  busy: boolean
-  onCancel: () => void
-  onSave: (form: PointForm) => Promise<void>
-}) {
-  const t = useTranslations("Library")
-  const [form, setForm] = useState(initial)
-  return (
-    <form
-      className="flex min-h-0 flex-1 flex-col gap-3"
-      onSubmit={(event) => {
-        event.preventDefault()
-        void onSave(form)
-      }}
-    >
-      <label className="space-y-1 text-sm">
-        <span>{t("sliceTitle")}</span>
-        <Input
-          value={form.title}
-          onChange={(e) => setForm({ ...form, title: e.target.value })}
-          maxLength={200}
-        />
-      </label>
-      <label className="space-y-1 text-sm">
-        <span>{t("sliceContent")}</span>
-        <Textarea
-          className="min-h-40 flex-1"
-          value={form.content}
-          onChange={(e) => setForm({ ...form, content: e.target.value })}
-          maxLength={5000}
-          required
-        />
-      </label>
-      <label className="space-y-1 text-sm">
-        <span>{t("sliceQuestion")}</span>
-        <Input
-          value={form.question}
-          onChange={(e) => setForm({ ...form, question: e.target.value })}
-          maxLength={1000}
-        />
-      </label>
-      <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onCancel}
-          disabled={busy}
-        >
-          {t("cancel")}
-        </Button>
-        <Button type="submit" disabled={busy || !form.content.trim()}>
-          {busy && <Loader2 className="size-4 animate-spin" />}
-          {t("save")}
-        </Button>
-      </DialogFooter>
-    </form>
   )
 }
 

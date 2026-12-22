@@ -35,7 +35,12 @@ export function LibraryFiles(props: LibraryFilesProps) {
     }, 250)
     return () => window.clearTimeout(timer)
   }, [search])
-  const files = useLibraryFiles({ ...props, page, searchText: query })
+  const files = useLibraryFiles({
+    ...props,
+    page,
+    onPage: setPage,
+    searchText: query,
+  })
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -53,11 +58,12 @@ export function LibraryFiles(props: LibraryFilesProps) {
       >
         {files.error ? (
           <LibraryError error={files.error} retry={props.reload} />
-        ) : files.busy && !files.data.list.length ? (
+        ) : files.busy ? (
           <LibraryLoading />
         ) : (
           <LibraryFileList
             files={files.data.list}
+            category={props.target.category}
             searching={Boolean(query)}
             onAction={props.onAction}
           />

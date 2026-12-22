@@ -1,4 +1,5 @@
 pub mod api;
+pub mod download;
 pub mod library;
 #[cfg(feature = "tauri-runtime")]
 pub mod library_commands;
