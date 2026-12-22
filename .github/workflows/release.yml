@@ -29,6 +29,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.source.outputs.release_tag }}
       source_ref: ${{ steps.release.outputs.source_ref }}
+      release_tree: ${{ steps.source.outputs.tree }}
       frontend_digest: ${{ steps.preview.outputs.frontend_digest }}
       frontend_id: ${{ steps.preview.outputs.frontend_id }}
       rust_checked: ${{ steps.preview.outputs.rust_checked }}
@@ -121,9 +122,10 @@ jobs:
   check-desktop:
     needs: prepare-release
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 65
     permissions:
       contents: read
+      actions: read
     steps:
       - if: needs.prepare-release.outputs.rust_checked == 'true'
         run: echo "Rust validation already passed for this exact preview tree."
@@ -133,8 +135,14 @@ jobs:
           ref: ${{ needs.prepare-release.outputs.source_ref }}
           persist-credentials: false
       - if: needs.prepare-release.outputs.rust_checked != 'true'
+        id: preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TREE: ${{ needs.prepare-release.outputs.release_tree }}
+        run: node .github/scripts/release/find-preview.mjs check
+      - if: needs.prepare-release.outputs.rust_checked != 'true' && steps.preview.outputs.rust_checked != 'true'
         uses: dtolnay/rust-toolchain@1.99.1
-      - if: needs.prepare-release.outputs.rust_checked != 'true'
+      - if: needs.prepare-release.outputs.rust_checked != 'true' && steps.preview.outputs.rust_checked != 'true'
         uses: ./.github/actions/check-desktop
 
   create-draft-release:
@@ -221,10 +229,16 @@ jobs:
         with:
           ref: ${{ needs.prepare-release.outputs.source_ref }}
           fetch-depth: 1
+      - id: preview
+        if: needs.prepare-release.outputs.frontend_id == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TREE: ${{ needs.prepare-release.outputs.release_tree }}
+        run: node .github/scripts/release/find-preview.mjs frontend
       - uses: ./.github/actions/release-frontend
         with:
-          artifact-digest: ${{ needs.prepare-release.outputs.frontend_digest }}
-          artifact-id: ${{ needs.prepare-release.outputs.frontend_id }}
+          artifact-digest: ${{ needs.prepare-release.outputs.frontend_digest || steps.preview.outputs.frontend_digest }}
+          artifact-id: ${{ needs.prepare-release.outputs.frontend_id || steps.preview.outputs.frontend_id }}
 
   build-tauri:
     needs:

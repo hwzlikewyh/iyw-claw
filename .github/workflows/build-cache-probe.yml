@@ -10,37 +10,26 @@ on:
   push:
     branches: [main, ci/cache-probe]
     paths:
-      - harness/codex/**
-      - src-tauri/Cargo.toml
-      - src-tauri/Cargo.lock
-      - src-tauri/src/**
-      - src-tauri/build*.rs
-      - src-tauri/tauri*.json
-      - src/**
-      - public/**
-      - package.json
-      - pnpm-lock.yaml
-      - next.config.ts
-      - src-tauri/vendor/**
-      - src-tauri/environment-core/**
-      - .cargo/**
-      - .github/actions/setup-sccache/**
-      - .github/actions/save-sccache/**
-      - .github/actions/compiled-desktop/**
-      - .github/actions/save-compiled-desktop/**
-      - .github/actions/check-desktop/**
-      - .github/scripts/release/preview-version.mjs
-      - .github/scripts/release/setup-linux-native.sh
-      - scripts/set-version.mjs
-      - .github/scripts/release/compile*
-      - .github/scripts/release/release-jobs.mjs
-      - .github/scripts/release/wait-release-input.mjs
-      - .github/scripts/release/pin-path-dep-mtimes.mjs
-      - .github/workflows/build-cache-probe.yml
+      - 'harness/codex/**'
+      - 'src-tauri/**'
+      - 'src/**'
+      - 'public/**'
+      - '*.json'
+      - '*.yaml'
+      - '*.ts'
+      - '*.mjs'
+      - 'scripts/prepare-preview-assets.mjs'
+      - 'scripts/set-version.mjs'
+      - '.cargo/**'
+      - '.github/actions/**'
+      - '.github/scripts/release/**'
+      - '.github/workflows/build-cache-probe.yml'
+      - '.github/workflows/release-tauri.yml'
+      - '.github/workflows/release-windows-staged.yml'
 
 concurrency:
-  group: desktop-cache-warmup-${{ github.ref }}-${{ inputs.source_ref || 'latest' }}
-  cancel-in-progress: true
+  group: desktop-cache-warmup-${{ github.ref }}-${{ inputs.source_ref || github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -100,7 +89,7 @@ jobs:
   unix:
     name: Compile ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 225
+    timeout-minutes: 270
     strategy:
       fail-fast: true
       matrix:
@@ -119,8 +108,8 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           fetch-depth: 1
-      - name: Checkout current verification tools
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: inputs.source_ref != ''
         with:
           ref: ${{ github.sha }}
           path: .build-tools
@@ -142,19 +131,26 @@ jobs:
           cache-target: ${{ matrix.target }}
       - id: pathdeps
         name: Pin path dependency mtimes
-        run: node .github/scripts/release/pin-path-dep-mtimes.mjs harness/codex src-tauri/vendor src-tauri/environment-core
+        run: node ${{ inputs.source_ref && '.build-tools/' || '' }}.github/scripts/release/pin-path-dep-mtimes.mjs
       - id: preview
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: node .github/scripts/release/preview-version.mjs
       - if: runner.os == 'Linux'
-        run: bash .build-tools/.github/scripts/release/setup-linux-native.sh "${{ matrix.target }}"
+        run: bash ${{ inputs.source_ref && '.build-tools/' || '' }}.github/scripts/release/setup-linux-native.sh "${{ matrix.target }}"
       - name: Stage desktop sidecars
+        if: hashFiles('.github/actions/stage-sidecars/action.yml') != ''
+        uses: ./.github/actions/stage-sidecars
+        with:
+          target: ${{ matrix.target }}
+      - if: hashFiles('.github/actions/stage-sidecars/action.yml') == ''
         run: pnpm tauri:prepare-sidecars --target ${{ matrix.target }}
       - name: Verify staged sidecars
         run: |
-          cp .build-tools/src-tauri/scripts/environment-helper-runtime.mjs src-tauri/scripts/environment-helper-runtime.mjs
+          if [[ -f .build-tools/src-tauri/scripts/environment-helper-runtime.mjs ]]; then
+            cp .build-tools/src-tauri/scripts/environment-helper-runtime.mjs src-tauri/scripts/environment-helper-runtime.mjs
+          fi
           node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
-      - run: node .build-tools/.github/scripts/release/wait-release-input.mjs frontend
+      - run: node ${{ inputs.source_ref && '.build-tools/' || '' }}.github/scripts/release/wait-release-input.mjs frontend
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v4
@@ -167,18 +163,10 @@ jobs:
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
+          dependencies: ${{ steps.pathdeps.outputs.source }}
       - if: runner.os == 'Linux' && steps.executable.outputs.hit != 'true'
         run: bash .github/scripts/release/prepare-linux-memory.sh
-      - uses: swatinem/rust-cache@v2
-        if: runner.os == 'macOS' && steps.executable.outputs.hit != 'true'
-        with:
-          prefix-key: v1-desktop-app
-          workspaces: ./src-tauri -> target
-          shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
-          cache-bin: "false"
-          cache-workspace-crates: "true"
-          cache-on-failure: "true"
-      - name: Compile application ${{ steps.preview.outputs.tree }}
+      - name: Compile application ${{ steps.preview.outputs.tree }} ${{ steps.executable.outputs.name }}
         id: compile
         if: steps.executable.outputs.hit != 'true'
         timeout-minutes: 200
@@ -187,13 +175,19 @@ jobs:
           IYW_CLAW_SKIP_SIDECAR: "1"
           TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
           GH_TOKEN: ${{ github.token }}
-        run: node .build-tools/.github/scripts/release/compile-with-check.mjs
+        run: node ${{ inputs.source_ref && '.build-tools/' || '' }}.github/scripts/release/compile-with-check.mjs
       - name: Preserve compiled desktop executable
         if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
         uses: ./.github/actions/save-compiled-desktop
         with:
           target: ${{ matrix.target }}
           name: ${{ steps.executable.outputs.name }}
+      - if: steps.compile.outcome == 'success' && steps.executable.outputs.dependencies-exact != 'true' && steps.executable.outputs.dependencies-name != ''
+        uses: ./.github/actions/save-desktop-dependencies
+        with:
+          target: ${{ matrix.target }}
+          source: ${{ steps.pathdeps.outputs.source }}
+          name: ${{ steps.executable.outputs.dependencies-name }}
       - if: always()
         uses: ./.github/actions/build-timings
         with:
@@ -211,7 +205,7 @@ jobs:
   windows:
     name: Compile x86_64-pc-windows-msvc
     runs-on: windows-2022
-    timeout-minutes: 150
+    timeout-minutes: 195
     env:
       TAURI_TARGET_TRIPLE: x86_64-pc-windows-msvc
       CARGO_HOME: 'C:\c'
@@ -241,12 +235,17 @@ jobs:
           cache-target: x86_64-pc-windows-msvc
       - id: pathdeps
         name: Pin path dependency mtimes
-        run: node .github/scripts/release/pin-path-dep-mtimes.mjs harness/codex
+        run: node .github/scripts/release/pin-path-dep-mtimes.mjs
       - id: preview
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: node .github/scripts/release/preview-version.mjs
       - run: pnpm install --frozen-lockfile
       - name: Stage sidecars
+        if: hashFiles('.github/actions/stage-sidecars/action.yml') != ''
+        uses: ./.github/actions/stage-sidecars
+        with:
+          target: x86_64-pc-windows-msvc
+      - if: hashFiles('.github/actions/stage-sidecars/action.yml') == ''
         run: pnpm tauri:prepare-sidecars --target $env:TAURI_TARGET_TRIPLE
       - if: inputs.source_ref != ''
         uses: actions/checkout@v4
@@ -264,15 +263,8 @@ jobs:
         uses: ./.github/actions/compiled-desktop
         with:
           target: x86_64-pc-windows-msvc
-      - uses: swatinem/rust-cache@v2
-        if: steps.executable.outputs.hit != 'true'
-        with:
-          prefix-key: v1-desktop-app
-          workspaces: src-tauri -> target
-          shared-key: desktop-x86_64-pc-windows-msvc-${{ steps.pathdeps.outputs.hash }}
-          cache-bin: "false"
-          cache-workspace-crates: "false"
-      - name: Compile application ${{ steps.preview.outputs.tree }}
+          dependencies: ${{ steps.pathdeps.outputs.source }}
+      - name: Compile application ${{ steps.preview.outputs.tree }} ${{ steps.executable.outputs.name }}
         id: compile
         if: steps.executable.outputs.hit != 'true'
         timeout-minutes: 130
@@ -292,6 +284,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Embedded runtime metadata preparation failed' }
           node src-tauri/scripts/verify-xinghe-worker-bundle.mjs --target $env:TAURI_TARGET_TRIPLE
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime compatibility verification failed' }
+      - if: steps.compile.outcome == 'success' && steps.executable.outputs.dependencies-exact != 'true' && steps.executable.outputs.dependencies-name != ''
+        uses: ./.github/actions/save-desktop-dependencies
+        with:
+          target: x86_64-pc-windows-msvc
+          source: ${{ steps.pathdeps.outputs.source }}
+          name: ${{ steps.executable.outputs.dependencies-name }}
       - if: always()
         uses: ./.github/actions/build-timings
         with:

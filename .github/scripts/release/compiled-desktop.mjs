@@ -1,35 +1,24 @@
-import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
-  appendFileSync, chmodSync, copyFileSync, createReadStream, existsSync,
+  chmodSync, copyFileSync, createReadStream, existsSync,
   lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
 import { github } from "./github-assets.mjs"
+import { command, output, targets, toolchain } from "./build-inputs.mjs"
+import { waitForExecutable } from "./preview-run.mjs"
 import { verifyHelperBinary } from "../../../src-tauri/scripts/xinghe-worker-binary.mjs"
 
 const API_TIMEOUT_MS = 30_000
 const MAX_SOURCE_RUNS = 5
-const BUILD_ENV_PREFIXES = ["CARGO_PROFILE_RELEASE_", "IYW_CLAW_COMPUTER_"]
-const BUILD_ENV_NAMES = new Set([
-  "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "MACOSX_DEPLOYMENT_TARGET", "TAURI_CONFIG",
-  "APPLE_SIGNING_IDENTITY", "APPLE_TEAM_ID",
-  "IYW_AGENT_RELEASE_PUBLIC_KEY", "IYW_TOOLCHAIN_RELEASE_PUBLIC_KEY",
-])
 const api = path => github(path, [], { timeout: API_TIMEOUT_MS })
 const env = process.env
 const target = env.BUILD_TARGET
-const allowed = new Set([
-  "x86_64-pc-windows-msvc", "x86_64-apple-darwin", "aarch64-apple-darwin",
-  "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
-])
-if (!allowed.has(target)) throw Error("Unsupported compiled desktop target")
+if (!targets.has(target)) throw Error("Unsupported compiled desktop target")
 const executable = target.includes("windows") ? "iyw-claw.exe" : "iyw-claw"
 const directory = join(env.RUNNER_TEMP, `compiled-desktop-${target}`)
 const identityFile = join(directory, "inputs.json")
 const binary = join("src-tauri/target", target, "release", executable)
-const command = (program, args) => execFileSync(program, args, { encoding: "utf8", windowsHide: true }).trim()
-const output = (key, value) => appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`)
 function source() {
   const tree = command("git", ["write-tree"])
   const expected = env.IYW_PREVIEW_TREE || command("git", ["rev-parse", "HEAD^{tree}"])
@@ -57,22 +46,12 @@ async function identity() {
   command("git", ["diff", "--quiet", "--", "src-tauri/src", "harness", ".cargo",
     "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs", "src-tauri/build_computer.rs"])
   const hash = createHash("sha256")
-  const settings = Object.fromEntries(Object.entries(env).filter(([name]) =>
-    BUILD_ENV_NAMES.has(name) || BUILD_ENV_PREFIXES.some(prefix => name.startsWith(prefix)))
-    .sort(([left], [right]) => left.localeCompare(right)))
   const inputs = {
-    source: source(), trigger: env.GITHUB_SHA, target, rust: command("rustc", ["-vV"]),
-    os: env.RUNNER_OS, arch: env.RUNNER_ARCH, image: env.ImageVersion,
+    ...toolchain(target), source: source(), trigger: env.GITHUB_SHA,
     workflow: env.GITHUB_WORKFLOW_SHA || env.GITHUB_SHA,
-    settings: createHash("sha256").update(JSON.stringify(settings)).digest("hex"),
     version: JSON.parse(readFileSync("package.json", "utf8")).version,
   }
-  if (env.RUNNER_OS === "macOS") inputs.sdk = command("xcrun", ["--show-sdk-build-version"])
-  if (env.RUNNER_OS === "Linux") {
-    inputs.compiler = command("gcc", ["-dumpfullversion"])
-    inputs.host = command("gcc", ["-dumpmachine"])
-    if (target.startsWith("aarch64")) inputs.linker = command("ld.lld", ["--version"])
-  }
+  if (!inputs.image) throw Error("Runner image identity is required")
   hash.update(JSON.stringify(inputs))
   for (const file of [
     "out", "src-tauri/resources",
@@ -104,14 +83,23 @@ async function prepare() {
   output("name", name)
   output("directory", directory.replaceAll("\\", "/"))
   const catalog = api(`repos/${env.GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100`)
-  for (const item of catalog.artifacts.filter(a => !a.expired && a.name === name).slice(0, MAX_SOURCE_RUNS)) {
+  for (const item of catalog.artifacts.filter(a => !a.expired && a.name === name &&
+    a.workflow_run && /^sha256:[a-f0-9]{64}$/.test(a.digest)).slice(0, MAX_SOURCE_RUNS)) {
     const run = api(`repos/${env.GITHUB_REPOSITORY}/actions/runs/${item.workflow_run.id}`)
     if (!trustedRun(run)) continue
     output("artifact", item.id)
     output("run", run.id)
     return
   }
-  console.log(`[compiled-desktop] no reusable executable for ${target}`)
+  const preview = await waitForExecutable(target, inputs.source, name)
+  if (preview?.failure) {
+    output("failed", preview.failure)
+  } else if (preview?.artifact) {
+    output("artifact", preview.artifact.id)
+    output("run", preview.artifact.workflow_run.id)
+  } else {
+    console.log(`[compiled-desktop] no reusable executable for ${target}`)
+  }
 }
 
 async function restore() {

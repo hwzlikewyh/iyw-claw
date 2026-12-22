@@ -1,35 +1,14 @@
 import { appendFileSync } from "node:fs"
-import { github } from "./github-assets.mjs"
+import { actionsApi, findPreview, followPreview } from "./preview-run.mjs"
 
 const env = process.env
-const repo = env.GITHUB_REPOSITORY
-const base = `repos/${repo}/actions`
-const api = (path) => github(`${base}/${path}`, [], { timeout: 15_000 })
+const waitMinutes = { frontend: 10, check: 20 }
 const output = (key, value) =>
   appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`)
 
-function findPreview() {
-  const runs = api(
-    `workflows/build-cache-probe.yml/runs?branch=main&event=push&head_sha=${env.GITHUB_SHA}&per_page=1`
-  )
-  const run = runs.workflow_runs[0]
-  if (
-    !run ||
-    run.event !== "push" ||
-    run.head_branch !== "main" ||
-    run.path !== ".github/workflows/build-cache-probe.yml" ||
-    run.repository.full_name !== repo ||
-    run.head_repository?.full_name !== repo ||
-    run.head_sha !== env.GITHUB_SHA
-  )
-    return
-  const { jobs } = api(`runs/${run.id}/jobs?filter=latest&per_page=100`)
-  return { run, jobs }
-}
-
 function findFrontend(run) {
   const name = `cache-probe-frontend-${env.RELEASE_TREE}`
-  const { artifacts } = api(`runs/${run.id}/artifacts?name=${name}`)
+  const { artifacts } = actionsApi(`runs/${run.id}/artifacts?name=${name}`)
   return artifacts.find(
     (item) =>
       item.name === name &&
@@ -46,7 +25,13 @@ function checkSteps(jobs) {
     )
   )
   for (const job of jobs) {
-    const step = job.steps?.find((item) => checks.has(item.name))
+    const step = job.steps?.find(
+      (item) =>
+        checks.has(item.name) ||
+        item.name.startsWith(
+          `Compile application ${env.RELEASE_TREE} compiled-desktop-`
+        )
+    )
     if (step?.conclusion === "failure")
       throw new Error(
         `${job.name} failed for this release source. Fix the error or rerun ${job.html_url}`
@@ -56,17 +41,40 @@ function checkSteps(jobs) {
   }
 }
 
-function selectPreview() {
+async function selectPreview() {
   let match
+  const mode = process.argv[2]
+  let result
   try {
     match = findPreview()
+    if (match && waitMinutes[mode]) {
+      const frontend = mode === "frontend"
+      const prefix = frontend ? "Compile frontend " : "Check desktop Rust "
+      result = await followPreview(match, {
+        jobName: frontend ? "frontend" : "Check desktop Rust",
+        prefix,
+        expected: prefix + env.RELEASE_TREE,
+        timeout: waitMinutes[mode] * 60_000,
+      })
+    }
   } catch {
     console.warn("::warning::Preview lookup unavailable. Building from source.")
+    return
   }
   if (!match) return
+  if (result?.failure) throw new Error(`Preview failed: ${result.failure}`)
   const { run, jobs } = match
-  checkSteps(jobs)
+  if (mode) {
+    if (
+      result?.step?.conclusion !== "success" ||
+      result.job.conclusion !== "success"
+    )
+      return
+    checkSteps([result.job])
+    if (mode === "check") return
+  } else checkSteps(jobs)
   if (
+    !mode &&
     !jobs.some((job) => job.name === "frontend" && job.conclusion === "success")
   )
     return
@@ -90,4 +98,4 @@ if (
   env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
   env.GITHUB_REF === "refs/heads/main"
 )
-  selectPreview()
+  await selectPreview()

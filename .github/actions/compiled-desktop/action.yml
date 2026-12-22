@@ -4,6 +4,9 @@ inputs:
   target:
     required: true
     description: Desktop target
+  dependencies:
+    required: false
+    description: Input digest of all pinned Rust components
 outputs:
   hit:
     description: True only after checking source, inputs, digest and architecture
@@ -14,6 +17,15 @@ outputs:
   directory:
     description: Temporary location of the expected input manifest
     value: ${{ steps.inputs.outputs.directory }}
+  dependencies-hit:
+    description: Whether matching compiled dependency outputs were restored
+    value: ${{ steps.components.outputs.hit }}
+  dependencies-name:
+    description: Archive identity for a later preview upload
+    value: ${{ steps.components.outputs.name }}
+  dependencies-exact:
+    description: All component inputs were restored
+    value: ${{ steps.components.outputs.exact }}
 runs:
   using: composite
   steps:
@@ -24,6 +36,13 @@ runs:
         GH_TOKEN: ${{ github.token }}
         BUILD_TARGET: ${{ inputs.target }}
       run: node .github/scripts/release/compiled-desktop.mjs prepare
+    - if: steps.inputs.outputs.failed != ''
+      shell: bash
+      env:
+        FAILED_PREVIEW: ${{ steps.inputs.outputs.failed }}
+      run: |
+        echo "::error::Matching desktop compilation failed: $FAILED_PREVIEW"
+        exit 1
     - id: download
       if: steps.inputs.outputs.artifact != ''
       continue-on-error: true
@@ -41,3 +60,14 @@ runs:
       env:
         BUILD_TARGET: ${{ inputs.target }}
       run: node .github/scripts/release/compiled-desktop.mjs restore
+    - id: components
+      if: steps.restore.outputs.hit != 'true' && inputs.dependencies != '' && runner.environment == 'github-hosted'
+      uses: ./.github/actions/desktop-dependencies
+      with:
+        source: ${{ inputs.dependencies }}
+        target: ${{ inputs.target }}
+    - shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        RESULT: ${{ steps.restore.outputs.hit == 'true' && '复用整包可执行文件' || steps.components.outputs.hit == 'true' && '恢复编译依赖并重新构建应用' || '执行常规编译' }}
+      run: echo "### $TARGET · $RESULT" >> "$GITHUB_STEP_SUMMARY"

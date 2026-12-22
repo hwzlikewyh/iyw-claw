@@ -12,7 +12,7 @@ runs:
         SCCACHE_ACTION_PATH: ${{ github.action_path }}
       run: node "$SCCACHE_ACTION_PATH/report.mjs"
     - name: Save compiler objects
-      if: ${{ !cancelled() && steps.stats.outputs.save == 'true' }}
+      if: ${{ !cancelled() && steps.stats.outputs.save == 'true' && (github.workflow != 'Release' || contains(env.TAURI_TARGET_TRIPLE, '-win7-')) }}
       continue-on-error: true
       uses: actions/cache/save@v4
       with:

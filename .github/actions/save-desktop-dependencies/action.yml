@@ -1,0 +1,41 @@
+name: Save compiled desktop dependencies
+description: Archive only dependency outputs for later release versions
+inputs:
+  target:
+    required: true
+    description: Native desktop target
+  source:
+    required: true
+    description: Digest of all local Rust dependencies
+  name:
+    required: true
+    description: Requested archive identity
+runs:
+  using: composite
+  steps:
+    - id: check
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+        PATH_DEPENDENCIES: ${{ inputs.source }}
+        EXPECTED_CACHE: ${{ inputs.name }}
+      run: node .github/scripts/release/dependency-cache.mjs check-save
+    - id: pack
+      if: steps.check.outputs.save == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+        EXPECTED_CACHE: ${{ inputs.name }}
+      run: bash .github/scripts/release/dependency-archive.sh save
+    - if: steps.pack.outcome == 'success'
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/desktop-deps
+        if-no-files-found: error
+        compression-level: 0
+        retention-days: 7
