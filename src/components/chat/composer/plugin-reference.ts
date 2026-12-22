@@ -41,7 +41,7 @@ export function insertPluginReferences(
       }
       return reference
     })
-  if (!references.length && hasPluginSource) return
+  if (!references.length && hasPluginSource) return true
   const { $from } = editor.state.selection
   const charBefore =
     $from.parentOffset > 0
@@ -74,5 +74,5 @@ export function insertPluginReferences(
       })
       .insertContent(" ")
   }
-  chain.run()
+  return chain.run()
 }

@@ -1,6 +1,33 @@
 import type { ReferenceAttrs } from "@/components/chat/composer/types"
 import type { ComposerPluginChoice } from "@/lib/composer-plugins"
 
+const readyDrafts = new Set<string>()
+const draftReadyEvents = new EventTarget()
+const DRAFT_READY_TIMEOUT_MS = 5_000
+
+export function registerReadySessionDraft(tabId: string) {
+  readyDrafts.add(tabId)
+  draftReadyEvents.dispatchEvent(new Event(tabId))
+  return () => {
+    readyDrafts.delete(tabId)
+  }
+}
+
+export function waitForSessionDraft(tabId: string): Promise<boolean> {
+  if (readyDrafts.has(tabId)) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const onReady = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    const timer = setTimeout(() => {
+      draftReadyEvents.removeEventListener(tabId, onReady)
+      resolve(false)
+    }, DRAFT_READY_TIMEOUT_MS)
+    draftReadyEvents.addEventListener(tabId, onReady, { once: true })
+  })
+}
+
 export const ATTACH_FILE_TO_SESSION_EVENT = "iyw-claw:attach-file-to-session"
 
 export interface AttachFileToSessionDetail {
