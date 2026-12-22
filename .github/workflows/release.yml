@@ -25,141 +25,117 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      actions: read
     outputs:
-      release_tag: ${{ steps.release.outputs.release_tag }}
+      release_tag: ${{ steps.source.outputs.release_tag }}
       source_ref: ${{ steps.release.outputs.source_ref }}
+      frontend_digest: ${{ steps.preview.outputs.frontend_digest }}
+      frontend_id: ${{ steps.preview.outputs.frontend_id }}
+      rust_checked: ${{ steps.preview.outputs.rust_checked }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.default_branch || github.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
+      - name: Require trusted release source
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error::Dispatch Release from $DEFAULT_BRANCH."
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH" ||
+            { echo "::error::Release source is outside $DEFAULT_BRANCH."; exit 1; }
 
-      - name: Install pinned desktop Rust
-        if: github.event_name == 'workflow_dispatch'
-        uses: dtolnay/rust-toolchain@1.99.1
-
-      - id: release
-        name: Prepare release version and tag
+      - name: Check signing settings and published installer
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+          FUSION_RELEASE_TOKEN: ${{ secrets.FUSION_RELEASE_TOKEN != '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+          IYW_CLAW_SAFENET_PIN: ${{ secrets.IYW_CLAW_SAFENET_PIN != '' }}
+          WINDOWS_SIGN_THUMBPRINT: ${{ vars.WINDOWS_SIGN_THUMBPRINT }}
+          WIN7_ENABLED: ${{ vars.IYW_WIN7_RELEASE_ENABLED }}
+          WIN7_CONFIGURED: ${{ secrets.WIN7_WEBVIEW2_X64_CAB_URL != '' && secrets.WIN7_WEBVIEW2_X86_CAB_URL != '' && secrets.WIN7_WEBVIEW2_X64_CAB_SHA256 != '' && secrets.WIN7_WEBVIEW2_X86_CAB_SHA256 != '' }}
+        run: bash .github/scripts/release/check-release-inputs.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@1.99.1
+
+      - id: source
+        name: Check version, tag and source before creating bindings
+        env:
           INPUT_VERSION: ${{ inputs.version }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RELEASE_TAG_FROM_PUSH: ${{ github.ref_name }}
-          REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          IYW_FUSION_ADMIN_TOKEN: ${{ secrets.FUSION_ADMIN_TOKEN }}
-          IYW_FUSION_GATEWAY_TOKEN: ${{ secrets.FUSION_ACCESS_TOKEN }}
-          IYW_CLAW_FUSION_API_BASE_URL: https://gateway.iyw.cn/iyw-fusion-api
+        run: bash .github/scripts/release/prepare-source.sh
+
+      - id: preview
+        name: Find trusted preview and report existing build errors
+        env:
+          RELEASE_TREE: ${{ steps.source.outputs.tree }}
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/release/find-preview.mjs
+
+      - name: Prepare and verify Fusion environment bindings
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          FUSION_RELEASE_TOKEN: ${{ secrets.FUSION_RELEASE_TOKEN }}
           IYW_WIN7_RELEASE_ENABLED: ${{ vars.IYW_WIN7_RELEASE_ENABLED }}
         run: |
           set -euo pipefail
-
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            version="$INPUT_VERSION"
-          else
-            version="${RELEASE_TAG_FROM_PUSH#v}"
-          fi
-          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
-            echo "::error::Version '$version' must be semantic version text without a leading v."
-            exit 1
-          fi
-          IFS='.' read -r release_major release_minor release_patch <<< "${version%%-*}"
-          if (( release_major == 0 && release_minor < 1 )) \
-             || (( release_major == 0 && release_minor == 1 && release_patch < 93 )); then
-            echo "::error::Version '$version' predates the HTTP-only built-in MCP contract (minimum 0.1.93)."
-            exit 1
-          fi
-
-          node src-tauri/scripts/prepare-environment-binding.mjs "$version"
-          node src-tauri/scripts/verify-environment-plan.mjs "$version"
+          node src-tauri/scripts/prepare-environment-binding.mjs "$VERSION"
+          node src-tauri/scripts/verify-environment-plan.mjs "$VERSION"
           if [[ "$IYW_WIN7_RELEASE_ENABLED" == "true" ]]; then
-            node src-tauri/scripts/prepare-environment-binding.mjs "$version" --win7
-            node src-tauri/scripts/verify-environment-plan.mjs "$version" --win7
+            node src-tauri/scripts/prepare-environment-binding.mjs "$VERSION" --win7
+            node src-tauri/scripts/verify-environment-plan.mjs "$VERSION" --win7
           fi
 
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-
-            tag="v$version"
-            tag_exists=false
-            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
-              tag_exists=true
-              draft="$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | .draft")"
-              if [[ -n "$draft" && "$draft" != "true" ]]; then
-                echo "::error::Release tag $tag has a published or ambiguous release."
-                exit 1
-              fi
-              if [[ -z "$draft" ]]; then
-                echo "Release for $tag is missing; the full workflow will create a new shared draft."
-              fi
-              git fetch origin "refs/tags/$tag:refs/tags/$tag"
-              tag_ref="$(git rev-parse "$tag^{commit}")"
-              if ! git merge-base --is-ancestor "$tag_ref" HEAD; then
-                echo "::error::Draft tag $tag is not an ancestor of $DEFAULT_BRANCH."
-                exit 1
-              fi
-              # 只允许发布工具变化时重试同一 draft，应用源码仍固定在原 tag。
-              if ! git diff --quiet "$tag_ref" HEAD -- . \
-                  ':(exclude).github/workflows' ':(exclude).github/scripts/release' \
-                  ':(exclude)scripts/release-desktop.mjs' ':(exclude)docs/release-desktop.md' \
-                  ':(exclude)src-tauri/scripts/finalize-staged-windows.mjs'; then
-                echo "::error::Application source changed since $tag; use a new release version."
-                exit 1
-              fi
-              git checkout --detach "$tag_ref"
-            fi
-
-            if [[ "$tag_exists" == false ]]; then
-              node scripts/set-version.mjs "$version"
-            fi
-            cargo_version="$(
-              cargo metadata \
-                --manifest-path src-tauri/Cargo.toml \
-                --no-deps \
-                --format-version 1 \
-                | node -e '
-                    const fs = require("node:fs");
-                    const metadata = JSON.parse(fs.readFileSync(0, "utf8"));
-                    const app = metadata.packages.find((item) => item.name === "iyw-claw");
-                    if (!app) process.exit(1);
-                    process.stdout.write(app.version);
-                  '
-            )"
-            if [[ "$cargo_version" != "$version" ]]; then
-              echo "::error::Cargo metadata version '$cargo_version' does not match requested version '$version'."
-              exit 1
-            fi
+      - id: release
+        name: Prepare release version and tag
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TAG: ${{ steps.source.outputs.release_tag }}
+          SOURCE_REF: ${{ steps.source.outputs.source_ref }}
+          RELEASE_TREE: ${{ steps.source.outputs.tree }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SOURCE_REF" ]]; then
+            [[ "$(git write-tree)" == "$RELEASE_TREE" ]]
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
-              src-tauri/tauri.conf.json src-tauri/tauri.windows.conf.json \
-              src-tauri/tauri.windows-x86.conf.json
             if ! git diff --cached --quiet; then
-              git commit -m "chore(release): v$version"
+              git commit -m "chore(release): $TAG"
             fi
-            source_ref="$(git rev-parse HEAD)"
-            if [[ "$tag_exists" == true ]]; then
-              if [[ "$tag_ref" != "$source_ref" ]]; then
-                echo "::error::Draft tag $tag points to $tag_ref, but this release source is $source_ref. Refusing to mix assets from different commits."
-                exit 1
-              fi
-              echo "Reusing existing draft tag $tag at source commit $source_ref."
-            else
-              git tag -a "$tag" -m "Release $tag"
-              git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
-              git push origin "refs/tags/$tag"
-            fi
-          else
-            tag="$RELEASE_TAG_FROM_PUSH"
+            SOURCE_REF="$(git rev-parse HEAD)"
+            git tag -a "$TAG" -m "Release $TAG"
+            git push --atomic origin "HEAD:refs/heads/$DEFAULT_BRANCH" "refs/tags/$TAG"
           fi
+          echo "source_ref=$SOURCE_REF" >> "$GITHUB_OUTPUT"
 
-          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "source_ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  check-desktop:
+    needs: prepare-release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - if: needs.prepare-release.outputs.rust_checked == 'true'
+        run: echo "Rust validation already passed for this exact preview tree."
+      - if: needs.prepare-release.outputs.rust_checked != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.source_ref }}
+          persist-credentials: false
+      - if: needs.prepare-release.outputs.rust_checked != 'true'
+        uses: dtolnay/rust-toolchain@1.99.1
+      - if: needs.prepare-release.outputs.rust_checked != 'true'
+        uses: ./.github/actions/check-desktop
 
   create-draft-release:
     needs: prepare-release
@@ -204,13 +180,6 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash .release-workflow/.github/scripts/release/resolve-release.sh
 
-      - name: Validate signing secrets
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bash .release-workflow/.github/scripts/release/validate-secrets.sh
-
       - id: release
         name: Create or reuse draft release
         uses: actions/github-script@v7
@@ -246,45 +215,21 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare-release.outputs.source_ref }}
           fetch-depth: 1
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: ./.github/actions/release-frontend
         with:
-          run_install: false
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: "pnpm"
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Restore frontend compiler cache
-        if: hashFiles('.github/actions/frontend-cache/action.yml') != ''
-        uses: ./.github/actions/frontend-cache
-
-      - name: Compile frontend
-        run: pnpm build
-
-      - name: Upload frontend build
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-frontend-out
-          path: out
-          if-no-files-found: error
-          retention-days: 1
+          artifact-digest: ${{ needs.prepare-release.outputs.frontend_digest }}
+          artifact-id: ${{ needs.prepare-release.outputs.frontend_id }}
 
   build-tauri:
     needs:
       - create-draft-release
-      - prepare-frontend
+      - prepare-workers
     permissions:
       contents: write
       actions: read
@@ -297,10 +242,12 @@ jobs:
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
       build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15-intel","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}'
-    secrets: inherit
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   build-macos-x64:
-    needs: [create-draft-release, prepare-frontend]
+    needs: [create-draft-release, prepare-workers]
     permissions:
       contents: write
       actions: read
@@ -313,18 +260,14 @@ jobs:
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
       build_matrix: '{"include":[{"name":"macOS x64","runner":"macos-15-intel","target":"x86_64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
-    secrets: inherit
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   build-windows:
-    needs: [create-draft-release, prepare-frontend]
+    needs: [create-draft-release, prepare-workers]
     strategy:
-      fail-fast: false
-      # Both Windows legs sign with the same hardware token on the single
-      # self-hosted signing runner. Running them concurrently made one leg's
-      # Sign call block on the token and hit the 180s spawn timeout, which the
-      # script then reported as "hardware signing or certificate verification
-      # failed (ETIMEDOUT)". Sign serially instead.
-      max-parallel: 1
+      fail-fast: true
       matrix:
         target: [x86_64-pc-windows-msvc]
     permissions:
@@ -337,13 +280,17 @@ jobs:
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
       release_id: ${{ needs.create-draft-release.outputs.release_id }}
       release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
-    secrets: inherit
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      IYW_CLAW_SAFENET_PIN: ${{ secrets.IYW_CLAW_SAFENET_PIN }}
+      INSTALLER_REPO_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
 
   build-windows7:
     if: ${{ vars.IYW_WIN7_RELEASE_ENABLED == 'true' }}
-    needs: [create-draft-release, prepare-frontend]
+    needs: [create-draft-release, prepare-workers]
     strategy:
-      fail-fast: false
+      fail-fast: true
       max-parallel: 2
       matrix:
         include:
@@ -359,7 +306,15 @@ jobs:
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
       release_id: ${{ needs.create-draft-release.outputs.release_id }}
       release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
-    secrets: inherit
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      IYW_CLAW_SAFENET_PIN: ${{ secrets.IYW_CLAW_SAFENET_PIN }}
+      INSTALLER_REPO_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+      WIN7_WEBVIEW2_X64_CAB_URL: ${{ secrets.WIN7_WEBVIEW2_X64_CAB_URL }}
+      WIN7_WEBVIEW2_X64_CAB_SHA256: ${{ secrets.WIN7_WEBVIEW2_X64_CAB_SHA256 }}
+      WIN7_WEBVIEW2_X86_CAB_URL: ${{ secrets.WIN7_WEBVIEW2_X86_CAB_URL }}
+      WIN7_WEBVIEW2_X86_CAB_SHA256: ${{ secrets.WIN7_WEBVIEW2_X86_CAB_SHA256 }}
 
   verify-windows-installers:
     needs:
@@ -389,13 +344,22 @@ jobs:
   publish-release:
     needs:
       - create-draft-release
+      - check-desktop
+      - prepare-frontend
+      - prepare-workers
       - build-tauri
       - build-macos-x64
       - build-windows
       - build-windows7
       - verify-windows-installers
       - verify-macos-x64-installer
-    if: ${{ !cancelled() && needs.build-tauri.result == 'success' && needs.build-macos-x64.result == 'success' && needs.build-windows.result == 'success' && needs.verify-windows-installers.result == 'success' && needs.verify-macos-x64-installer.result == 'success' && (vars.IYW_WIN7_RELEASE_ENABLED != 'true' || needs.build-windows7.result == 'success') }}
+    if: >-
+      ${{ !cancelled() && needs.check-desktop.result == 'success' &&
+          needs.prepare-frontend.result == 'success' && needs.prepare-workers.result == 'success' &&
+          needs.create-draft-release.result == 'success' && needs.build-tauri.result == 'success' &&
+          needs.build-macos-x64.result == 'success' && needs.build-windows.result == 'success' &&
+          needs.verify-windows-installers.result == 'success' && needs.verify-macos-x64-installer.result == 'success' &&
+          (vars.IYW_WIN7_RELEASE_ENABLED != 'true' || needs.build-windows7.result == 'success') }}
     runs-on: ubuntu-22.04
     env:
       IYW_WIN7_RELEASE_ENABLED: ${{ vars.IYW_WIN7_RELEASE_ENABLED }}

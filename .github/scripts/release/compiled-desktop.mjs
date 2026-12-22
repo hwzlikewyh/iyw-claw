@@ -19,7 +19,10 @@ const BUILD_ENV_NAMES = new Set([
 const api = path => github(path, [], { timeout: API_TIMEOUT_MS })
 const env = process.env
 const target = env.BUILD_TARGET
-const allowed = new Set(["x86_64-pc-windows-msvc", "x86_64-apple-darwin", "aarch64-apple-darwin"])
+const allowed = new Set([
+  "x86_64-pc-windows-msvc", "x86_64-apple-darwin", "aarch64-apple-darwin",
+  "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+])
 if (!allowed.has(target)) throw Error("Unsupported compiled desktop target")
 const executable = target.includes("windows") ? "iyw-claw.exe" : "iyw-claw"
 const directory = join(env.RUNNER_TEMP, `compiled-desktop-${target}`)
@@ -27,7 +30,12 @@ const identityFile = join(directory, "inputs.json")
 const binary = join("src-tauri/target", target, "release", executable)
 const command = (program, args) => execFileSync(program, args, { encoding: "utf8", windowsHide: true }).trim()
 const output = (key, value) => appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`)
-const source = () => command("git", ["rev-parse", "HEAD"])
+function source() {
+  const tree = command("git", ["write-tree"])
+  const expected = env.IYW_PREVIEW_TREE || command("git", ["rev-parse", "HEAD^{tree}"])
+  if (tree !== expected) throw Error("Unexpected staged desktop sources")
+  return tree
+}
 
 async function digest(path) {
   const hash = createHash("sha256")
@@ -46,25 +54,30 @@ async function hashFiles(hash, path) {
 }
 
 async function identity() {
-  command("git", ["diff", "--quiet", "HEAD", "--", "src-tauri/src", "harness", ".cargo",
+  command("git", ["diff", "--quiet", "--", "src-tauri/src", "harness", ".cargo",
     "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs", "src-tauri/build_computer.rs"])
   const hash = createHash("sha256")
   const settings = Object.fromEntries(Object.entries(env).filter(([name]) =>
     BUILD_ENV_NAMES.has(name) || BUILD_ENV_PREFIXES.some(prefix => name.startsWith(prefix)))
     .sort(([left], [right]) => left.localeCompare(right)))
   const inputs = {
-    source: source(), target, rust: command("rustc", ["-vV"]),
+    source: source(), trigger: env.GITHUB_SHA, target, rust: command("rustc", ["-vV"]),
     os: env.RUNNER_OS, arch: env.RUNNER_ARCH, image: env.ImageVersion,
     workflow: env.GITHUB_WORKFLOW_SHA || env.GITHUB_SHA,
     settings: createHash("sha256").update(JSON.stringify(settings)).digest("hex"),
     version: JSON.parse(readFileSync("package.json", "utf8")).version,
   }
   if (env.RUNNER_OS === "macOS") inputs.sdk = command("xcrun", ["--show-sdk-build-version"])
+  if (env.RUNNER_OS === "Linux") {
+    inputs.compiler = command("gcc", ["-dumpfullversion"])
+    inputs.host = command("gcc", ["-dumpmachine"])
+    if (target.startsWith("aarch64")) inputs.linker = command("ld.lld", ["--version"])
+  }
   hash.update(JSON.stringify(inputs))
-  // 当前编译脚本和生成资源都参与身份，来源提交相同仍需逐项匹配。
   for (const file of [
     "out", "src-tauri/resources",
-    ".github/scripts/release/compile-desktop.sh", ".github/workflows/build-cache-probe.yml",
+    ".github/scripts/release/compile-desktop.sh", ".github/scripts/release/compile-with-check.mjs",
+    ".github/workflows/build-cache-probe.yml", ".github/workflows/release-tauri.yml",
     ".github/workflows/release-windows-staged.yml", "src-tauri/tauri.compile-only.conf.json",
   ]) if (existsSync(file)) await hashFiles(hash, file)
   inputs.digest = hash.digest("hex")
@@ -72,11 +85,15 @@ async function identity() {
 }
 
 function trustedRun(run) {
-  const workflows = [".github/workflows/release.yml", ".github/workflows/build-cache-probe.yml"]
+  if (run.repository.full_name !== env.GITHUB_REPOSITORY ||
+      run.head_repository?.full_name !== env.GITHUB_REPOSITORY ||
+      run.head_sha !== env.GITHUB_SHA) return false
+  if (run.path === ".github/workflows/build-cache-probe.yml")
+    return run.head_branch === "main" && run.event === "push"
   const branch = run.head_branch === env.GITHUB_REF_NAME || run.head_branch === "main"
   const sameRun = String(run.id) === env.GITHUB_RUN_ID
-  return workflows.includes(run.path) && ["push", "workflow_dispatch"].includes(run.event) &&
-    (branch || sameRun) && run.repository.full_name === env.GITHUB_REPOSITORY
+  return run.path === ".github/workflows/release.yml" &&
+    ["push", "workflow_dispatch"].includes(run.event) && (branch || sameRun)
 }
 
 async function prepare() {

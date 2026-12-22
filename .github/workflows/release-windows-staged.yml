@@ -1,6 +1,23 @@
 name: Build and Sign Windows Release
 on:
   workflow_call:
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      IYW_CLAW_SAFENET_PIN:
+        required: false
+      INSTALLER_REPO_TOKEN:
+        required: false
+      WIN7_WEBVIEW2_X64_CAB_URL:
+        required: false
+      WIN7_WEBVIEW2_X64_CAB_SHA256:
+        required: false
+      WIN7_WEBVIEW2_X86_CAB_URL:
+        required: false
+      WIN7_WEBVIEW2_X86_CAB_SHA256:
+        required: false
     inputs:
       parallel_worker:
         default: false
@@ -145,12 +162,6 @@ jobs:
         run: |
           "RUSTUP_TOOLCHAIN=nightly-2026-04-15" >> $env:GITHUB_ENV
           "CARGO_UNSTABLE_BUILD_STD=std,panic_abort" >> $env:GITHUB_ENV
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.frontend_artifact }}
-          path: out
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.frontend_run_id || github.run_id }}
       - name: Stage sidecars
         run: pnpm tauri:prepare-sidecars --target $env:TAURI_TARGET_TRIPLE
       - name: Stage verified WebView2 Runtime
@@ -160,6 +171,15 @@ jobs:
           node src-tauri/scripts/prepare-win7-webview.mjs --config $config
           if ($LASTEXITCODE -ne 0) { throw 'Win7 WebView2 configuration failed' }
           "IYW_WIN7_BUILD_CONFIG=$config" >> $env:GITHUB_ENV
+      - name: Wait for the release frontend
+        if: github.workflow == 'Release' && inputs.frontend_run_id == ''
+        run: node .release-tools/.github/scripts/release/wait-release-input.mjs prepare-frontend
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.frontend_artifact }}
+          path: out
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.frontend_run_id || github.run_id }}
       - name: Reuse identical desktop executable
         id: executable
         if: inputs.parallel_worker && inputs.target == 'x86_64-pc-windows-msvc' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
@@ -173,6 +193,7 @@ jobs:
           prefix-key: v1-desktop-app
           workspaces: src-tauri -> target
           shared-key: desktop-${{ inputs.target }}-${{ steps.pathdeps.outputs.hash }}
+          save-if: ${{ github.workflow != 'Release' || inputs.target != 'x86_64-pc-windows-msvc' }}
           cache-bin: "false"
           cache-workspace-crates: "false"
       - name: Compile application alongside worker
@@ -180,9 +201,7 @@ jobs:
         if: inputs.parallel_worker && !contains(inputs.target, '-win7-') && steps.executable.outputs.hit != 'true'
         env:
           IYW_CLAW_SKIP_SIDECAR: "1"
-        run: |
-          pnpm exec tauri build --target $env:TAURI_TARGET_TRIPLE --features tauri-runtime --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.compile-only.conf.json --no-bundle --no-sign -- --timings --config profile.release.package.iyw-claw.opt-level=1 --config profile.release.package.iyw-claw.codegen-units=16
-          if ($LASTEXITCODE -ne 0) { throw 'Parallel Windows compilation failed' }
+        run: node .release-tools/.github/scripts/release/compile-with-check.mjs
       - name: Preserve compiled desktop executable
         if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
         uses: ./.github/actions/save-compiled-desktop
@@ -217,6 +236,9 @@ jobs:
             pnpm exec tauri build --target $env:TAURI_TARGET_TRIPLE --features tauri-runtime --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.compile-only.conf.json --no-bundle --no-sign -- --timings
           }
           if ($LASTEXITCODE -ne 0) { throw 'Windows compilation failed' }
+      - name: Require Rust validation before signing handoff
+        if: github.workflow == 'Release'
+        run: node .release-tools/.github/scripts/release/wait-release-input.mjs check-desktop
       - name: Package verified signing input
         run: |
           node .release-tools/.github/scripts/release/windows-release.mjs prepare
