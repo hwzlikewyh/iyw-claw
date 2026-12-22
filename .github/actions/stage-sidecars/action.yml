@@ -1,0 +1,49 @@
+name: Prepare native components
+description: Reuse verified helper and extension binaries before per-version packaging
+inputs:
+  target:
+    required: true
+    description: Desktop target triple
+runs:
+  using: composite
+  steps:
+    - id: identity
+      if: runner.environment == 'github-hosted' && !contains(inputs.target, '-win7-')
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+        NATIVE_INPUTS: >-
+          ${{ hashFiles('src-tauri/environment-core/**', 'src-tauri/vendor/windows-link/**',
+          'src-tauri/distribution-platform.rs', 'src-tauri/system-compatibility.rs', 'src-tauri/shared-python.rs',
+          'src-tauri/native-share/macos/*.swift', 'src-tauri/scripts/prepare-environment-helper.mjs',
+          'src-tauri/scripts/environment-helper-runtime.mjs', 'src-tauri/scripts/build-desktop-windows.mjs',
+          'src-tauri/scripts/prepare-native-share-macos.mjs', 'src-tauri/scripts/native-component.mjs', '.cargo/**') }}
+      run: |
+        node --input-type=module <<'NODE'
+        import {createHash} from "node:crypto"
+        import {output, toolchain} from "./.github/scripts/release/build-inputs.mjs"
+        const {BUILD_TARGET, NATIVE_INPUTS} = process.env
+        const tools = toolchain(BUILD_TARGET)
+        if (!tools.image || !NATIVE_INPUTS) throw Error("Native inputs unavailable")
+        const digest = createHash("sha256").update(JSON.stringify(tools)).update(NATIVE_INPUTS).digest("hex")
+        output("key", `desktop-native-v1-${BUILD_TARGET}-${digest}`)
+        NODE
+    - id: cache
+      if: steps.identity.outputs.key != ''
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      with:
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ runner.temp }}/desktop-native
+    - shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+        IYW_NATIVE_CACHE_KEY: ${{ steps.identity.outputs.key }}
+      run: pnpm tauri:prepare-sidecars --target "$BUILD_TARGET"
+    - if: steps.identity.outputs.key != '' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ runner.temp }}/desktop-native

@@ -5,11 +5,13 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { appendFileSync, readFileSync, utimesSync } from "node:fs"
+import { posix } from "node:path"
+import { componentSources } from "./component-sources.mjs"
 
-const roots = process.argv.slice(2)
-if (roots.length === 0) {
-  throw new Error("usage: pin-path-dep-mtimes.mjs <dir>...")
-}
+const roots =
+  process.argv.length > 2
+    ? process.argv.slice(2)
+    : ["harness/codex", "src-tauri/vendor", "src-tauri/share-core"]
 const files = execFileSync("git", ["ls-files", "-z", "--", ...roots], {
   encoding: "utf8",
 })
@@ -22,14 +24,28 @@ if (files.length === 0) {
 
 const pinned = new Date("2000-01-01T00:00:00Z")
 const hash = createHash("sha256")
+const components = componentSources()
+const directories = new Set()
 for (const file of files) {
-  hash.update(file).update("\0").update(readFileSync(file)).update("\0")
+  const content = readFileSync(file)
+  hash.update(file).update("\0").update(content).update("\0")
+  components.add(file, content)
   utimesSync(file, pinned, pinned)
+  let parent = posix.dirname(file)
+  while (parent !== "." && !directories.has(parent)) {
+    directories.add(parent)
+    if (roots.includes(parent)) break
+    parent = posix.dirname(parent)
+  }
 }
-const digest = hash.digest("hex").slice(0, 16)
+for (const directory of directories) utimesSync(directory, pinned, pinned)
+const digest = hash.digest("hex")
 console.log(
   `[path-deps] pinned ${files.length} files under ${roots.join(", ")}; content ${digest}`
 )
 if (process.env.GITHUB_OUTPUT) {
-  appendFileSync(process.env.GITHUB_OUTPUT, `hash=${digest}\n`)
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `hash=${digest.slice(0, 16)}\nsource=${components.save()}\n`
+  )
 }

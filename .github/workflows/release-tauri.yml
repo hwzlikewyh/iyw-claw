@@ -63,7 +63,7 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.name }}
-    timeout-minutes: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 360 || endsWith(matrix.target, '-apple-darwin') && 225 || 180 }}
+    timeout-minutes: ${{ (github.workflow == 'Release' || matrix.target == 'aarch64-unknown-linux-gnu') && 360 || endsWith(matrix.target, '-apple-darwin') && 225 || 180 }}
     continue-on-error: ${{ matrix.optional }}
     permissions:
       contents: write
@@ -150,10 +150,7 @@ jobs:
         id: pathdeps
         if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') }}
         shell: bash
-        run: |
-          roots=(harness/codex)
-          if [[ "$RUNNER_OS" == macOS ]]; then roots+=(src-tauri/vendor src-tauri/environment-core); fi
-          node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs "${roots[@]}"
+        run: node .release-workflow/.github/scripts/release/pin-path-dep-mtimes.mjs
 
       - name: Install Windows x86 assembler
         if: matrix.target == 'i686-pc-windows-msvc'
@@ -293,6 +290,12 @@ jobs:
           } finally { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue }
 
       - name: Stage desktop sidecars
+        if: inputs.parallel_worker && runner.environment == 'github-hosted' && hashFiles('.github/actions/stage-sidecars/action.yml') != ''
+        uses: ./.github/actions/stage-sidecars
+        with:
+          target: ${{ matrix.target }}
+      - name: Stage desktop sidecars for legacy sources
+        if: ${{ !inputs.parallel_worker || runner.environment != 'github-hosted' || hashFiles('.github/actions/stage-sidecars/action.yml') == '' }}
         shell: bash
         run: pnpm tauri:prepare-sidecars --target ${{ matrix.target }}
 
@@ -330,21 +333,21 @@ jobs:
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
+          dependencies: ${{ steps.pathdeps.outputs.source }}
       - name: Prepare memory for Linux application compilation
         if: runner.os == 'Linux' && runner.environment == 'github-hosted' && steps.executable.outputs.hit != 'true'
         shell: bash
         run: bash .release-workflow/.github/scripts/release/prepare-linux-memory.sh
       - name: Rust cache
-        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') && steps.executable.outputs.hit != 'true' }}
+        if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') && steps.executable.outputs.hit != 'true' && steps.executable.outputs.dependencies-hit != 'true' }}
         uses: swatinem/rust-cache@v2
         with:
-          # Worker binaries have their own cache and artifact backup.
           prefix-key: v1-desktop-app
           workspaces: ./src-tauri -> target
           shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
           cache-bin: "false"
-          cache-workspace-crates: ${{ runner.os == 'macOS' }}
-          save-if: ${{ github.workflow != 'Release' || runner.os != 'macOS' }}
+          cache-workspace-crates: "true"
+          save-if: ${{ github.workflow != 'Release' }}
           cache-on-failure: "true"
 
       - name: Restore missing Linux V8 archive after Cargo cache restore

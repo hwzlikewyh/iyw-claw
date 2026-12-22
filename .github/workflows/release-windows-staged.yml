@@ -59,7 +59,7 @@ jobs:
   build:
     if: inputs.staging_name == ''
     runs-on: windows-2022
-    timeout-minutes: 150
+    timeout-minutes: ${{ github.workflow == 'Release' && inputs.parallel_worker && 285 || 150 }}
     permissions:
       contents: write
       actions: read
@@ -129,7 +129,7 @@ jobs:
       # checkout 会刷新文件修改时间，Cargo 因此整体重编 codex 补丁；固定后按内容哈希区分缓存。
       - name: Pin path dependency mtimes
         id: pathdeps
-        run: node .release-tools/.github/scripts/release/pin-path-dep-mtimes.mjs harness/codex
+        run: node .release-tools/.github/scripts/release/pin-path-dep-mtimes.mjs
       - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b
         if: startsWith(inputs.target, 'i686-')
         with:
@@ -163,6 +163,12 @@ jobs:
           "RUSTUP_TOOLCHAIN=nightly-2026-04-15" >> $env:GITHUB_ENV
           "CARGO_UNSTABLE_BUILD_STD=std,panic_abort" >> $env:GITHUB_ENV
       - name: Stage sidecars
+        if: inputs.parallel_worker && inputs.target == 'x86_64-pc-windows-msvc' && hashFiles('.github/actions/stage-sidecars/action.yml') != ''
+        uses: ./.github/actions/stage-sidecars
+        with:
+          target: ${{ inputs.target }}
+      - name: Stage sidecars for legacy sources
+        if: ${{ !inputs.parallel_worker || inputs.target != 'x86_64-pc-windows-msvc' || hashFiles('.github/actions/stage-sidecars/action.yml') == '' }}
         run: pnpm tauri:prepare-sidecars --target $env:TAURI_TARGET_TRIPLE
       - name: Stage verified WebView2 Runtime
         if: contains(inputs.target, '-win7-')
@@ -186,16 +192,16 @@ jobs:
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ inputs.target }}
+          dependencies: ${{ steps.pathdeps.outputs.source }}
       - uses: swatinem/rust-cache@v2
-        if: steps.executable.outputs.hit != 'true'
+        if: steps.executable.outputs.hit != 'true' && steps.executable.outputs.dependencies-hit != 'true'
         with:
-          # Worker binaries have their own cache and artifact backup.
           prefix-key: v1-desktop-app
           workspaces: src-tauri -> target
           shared-key: desktop-${{ inputs.target }}-${{ steps.pathdeps.outputs.hash }}
           save-if: ${{ github.workflow != 'Release' || inputs.target != 'x86_64-pc-windows-msvc' }}
           cache-bin: "false"
-          cache-workspace-crates: "false"
+          cache-workspace-crates: "true"
       - name: Compile application alongside worker
         id: compile
         if: inputs.parallel_worker && !contains(inputs.target, '-win7-') && steps.executable.outputs.hit != 'true'

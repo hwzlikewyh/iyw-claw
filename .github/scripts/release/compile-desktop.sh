@@ -8,7 +8,8 @@ cargo_args=(--timings --config profile.release.package.iyw-claw.opt-level=1)
 readonly GIB_BYTES=$((1024 * 1024 * 1024))
 readonly PARALLEL_MEMORY_GIB=14
 readonly LINUX_SWAP_GIB=20
-readonly HOSTED_JOBS=4
+readonly HOSTED_JOBS=3
+readonly MACOS_JOBS=2
 readonly ARM_LINUX_JOBS=3
 
 hosted_jobs() {
@@ -17,18 +18,13 @@ hosted_jobs() {
     echo "$fallback"
     return
   fi
-  if [[ "$OSTYPE" == darwin* ]]; then
-    memory_bytes="$(sysctl -n hw.memsize)"
-    cpu_count="$(sysctl -n hw.logicalcpu)"
-  else
-    swap_kib="$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)"
-    if (( swap_kib * 1024 < LINUX_SWAP_GIB * GIB_BYTES )); then
-      echo "$fallback"
-      return
-    fi
-    memory_bytes=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) * 1024 ))
-    cpu_count="$(nproc)"
+  swap_kib="$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)"
+  if (( swap_kib * 1024 < LINUX_SWAP_GIB * GIB_BYTES )); then
+    echo "$fallback"
+    return
   fi
+  memory_bytes=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) * 1024 ))
+  cpu_count="$(nproc)"
   if (( memory_bytes < PARALLEL_MEMORY_GIB * GIB_BYTES )); then
     echo "$fallback"
   else
@@ -38,7 +34,7 @@ hosted_jobs() {
 
 case "$target" in
   x86_64-apple-darwin|aarch64-apple-darwin)
-    CARGO_BUILD_JOBS="$(hosted_jobs 2 "$HOSTED_JOBS")"
+    CARGO_BUILD_JOBS="$MACOS_JOBS"
     cargo_args+=(--config profile.release.package.iyw-claw.codegen-units=16)
     ;;
   x86_64-unknown-linux-gnu)

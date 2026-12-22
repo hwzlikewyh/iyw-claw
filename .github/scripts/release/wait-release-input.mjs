@@ -5,8 +5,8 @@ const required = process.argv[2]
 const runId = process.env.GITHUB_RUN_ID
 const limits = new Map([
   ["frontend", 20],
-  ["prepare-frontend", 20],
-  ["check-desktop", 45],
+  ["prepare-frontend", 30],
+  ["check-desktop", 65],
 ])
 if (!limits.has(required)) throw new Error("Invalid release input")
 const timeout = limits.get(required) * 60_000

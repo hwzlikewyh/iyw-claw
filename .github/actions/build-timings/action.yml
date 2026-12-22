@@ -7,11 +7,18 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Summarize Cargo compilation units
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+      run: node .github/scripts/release/component-report.mjs
     - uses: actions/upload-artifact@v4
       with:
         name: cargo-timings-${{ github.job }}-${{ inputs.target }}-${{ github.run_attempt }}
         path: |
           src-tauri/target/cargo-timings/*.html
+          src-tauri/target/cargo-timings/*.csv
           harness/xinghe-worker/target/cargo-timings/*.html
         if-no-files-found: ignore
         retention-days: 7
