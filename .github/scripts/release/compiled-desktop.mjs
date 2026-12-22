@@ -4,14 +4,11 @@ import {
   lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
-import { github } from "./github-assets.mjs"
 import { command, output, targets, toolchain } from "./build-inputs.mjs"
-import { waitForExecutable } from "./preview-run.mjs"
+import { actionsApi, waitForExecutable } from "./preview-run.mjs"
 import { verifyHelperBinary } from "../../../src-tauri/scripts/xinghe-worker-binary.mjs"
 
-const API_TIMEOUT_MS = 30_000
 const MAX_SOURCE_RUNS = 5
-const api = path => github(path, [], { timeout: API_TIMEOUT_MS })
 const env = process.env
 const target = env.BUILD_TARGET
 if (!targets.has(target)) throw Error("Unsupported compiled desktop target")
@@ -82,10 +79,10 @@ async function prepare() {
   const name = `compiled-desktop-${target}-${inputs.digest}`
   output("name", name)
   output("directory", directory.replaceAll("\\", "/"))
-  const catalog = api(`repos/${env.GITHUB_REPOSITORY}/actions/artifacts?name=${name}&per_page=100`)
+  const catalog = await actionsApi(`artifacts?name=${name}&per_page=100`)
   for (const item of catalog.artifacts.filter(a => !a.expired && a.name === name &&
     a.workflow_run && /^sha256:[a-f0-9]{64}$/.test(a.digest)).slice(0, MAX_SOURCE_RUNS)) {
-    const run = api(`repos/${env.GITHUB_REPOSITORY}/actions/runs/${item.workflow_run.id}`)
+    const run = await actionsApi(`runs/${item.workflow_run.id}`)
     if (!trustedRun(run)) continue
     output("artifact", item.id)
     output("run", run.id)

@@ -6,9 +6,11 @@ const waitMinutes = { frontend: 10, check: 20 }
 const output = (key, value) =>
   appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`)
 
-function findFrontend(run) {
+async function findFrontend(run) {
   const name = `cache-probe-frontend-${env.RELEASE_TREE}`
-  const { artifacts } = actionsApi(`runs/${run.id}/artifacts?name=${name}`)
+  const { artifacts } = await actionsApi(
+    `runs/${run.id}/artifacts?name=${name}`
+  )
   return artifacts.find(
     (item) =>
       item.name === name &&
@@ -46,7 +48,7 @@ async function selectPreview() {
   const mode = process.argv[2]
   let result
   try {
-    match = findPreview()
+    match = await findPreview()
     if (match && waitMinutes[mode]) {
       const frontend = mode === "frontend"
       const prefix = frontend ? "Compile frontend " : "Check desktop Rust "
@@ -80,7 +82,7 @@ async function selectPreview() {
     return
   let artifact
   try {
-    artifact = findFrontend(run)
+    artifact = await findFrontend(run)
   } catch {
     console.warn(
       "::warning::Frontend preview unavailable. Building from source."

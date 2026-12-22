@@ -5,16 +5,33 @@ import { failedInput, readJobs, rustPassed } from "./release-jobs.mjs"
 const env = process.env
 const repo = env.GITHUB_REPOSITORY
 const requestTimeout = 15_000
+const retryDelays = [5_000, 15_000, 30_000]
 const minute = 60_000
-const pollInterval = 60_000
+const pollInterval = minute
 const inputPollInterval = 15_000
 const startGrace = 10 * minute
 const compileLimits = { Windows: 125, Linux: 100, macOS: 185 }
 
+async function readWithRetry(read) {
+  for (const interval of retryDelays) {
+    try {
+      return read()
+    } catch (error) {
+      if (/HTTP (400|401|403|404|422)\b/.test(error.stderr || error.message))
+        throw error
+      console.warn(
+        `[release-preview] GitHub read failed, retrying in ${interval / 1000}s`
+      )
+      await delay(interval)
+    }
+  }
+  return read()
+}
+
 export function actionsApi(path) {
-  return github(`repos/${repo}/actions/${path}`, [], {
-    timeout: requestTimeout,
-  })
+  return readWithRetry(() =>
+    github(`repos/${repo}/actions/${path}`, [], { timeout: requestTimeout })
+  )
 }
 
 export function trustedPreview(run) {
@@ -27,23 +44,26 @@ export function trustedPreview(run) {
   )
 }
 
-export function findPreview() {
+export async function findPreview() {
   if (
     env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
     env.GITHUB_REF !== "refs/heads/main" ||
     env.GITHUB_WORKFLOW !== "Release"
   )
     return
-  const runs = actionsApi(
+  const runs = await actionsApi(
     `workflows/build-cache-probe.yml/runs?branch=main&event=push&head_sha=${env.GITHUB_SHA}&per_page=1`
   )
   const run = runs.workflow_runs[0]
   if (!trustedPreview(run) || run.head_sha !== env.GITHUB_SHA) return
-  return { run, jobs: previewJobs(run.id) }
+  return { run, jobs: await previewJobs(run.id) }
 }
 
-function previewJobs(runId) {
-  return actionsApi(`runs/${runId}/jobs?filter=latest&per_page=100`).jobs
+async function previewJobs(runId) {
+  const { jobs } = await actionsApi(
+    `runs/${runId}/jobs?filter=latest&per_page=100`
+  )
+  return jobs
 }
 
 export async function followPreview(match, options) {
@@ -61,7 +81,7 @@ export async function followPreview(match, options) {
     if (job.status === "completed") return { job, step }
     if (options.ready && step?.conclusion === "cancelled") return
     if (!checkPassed) {
-      const releaseJobs = readJobs()
+      const releaseJobs = await readWithRetry(readJobs)
       const failed = failedInput(releaseJobs)
       if (failed) return { failure: failed.html_url }
       checkPassed = rustPassed(releaseJobs)
@@ -76,7 +96,7 @@ export async function followPreview(match, options) {
       return
     if (!step && Date.now() - started >= startGrace) return
     if (options.ready && step?.conclusion === "success") {
-      const artifact = options.ready()
+      const artifact = await options.ready()
       if (artifact) return { artifact }
       const save = job.steps?.find(
         (item) => item.name === "Preserve compiled desktop executable"
@@ -88,7 +108,7 @@ export async function followPreview(match, options) {
       announced = true
     }
     await delay(options.ready ? pollInterval : inputPollInterval)
-    jobs = previewJobs(run.id)
+    jobs = await previewJobs(run.id)
   }
   console.warn(
     `::warning::Preview wait timed out for ${jobName}. Building locally.`
@@ -96,7 +116,7 @@ export async function followPreview(match, options) {
 }
 
 export async function waitForExecutable(target, tree, name) {
-  const match = findPreview()
+  const match = await findPreview()
   if (!match) return
   const jobName = `Compile ${target}`
   const expected = `Compile application ${tree} ${name}`
@@ -125,11 +145,13 @@ export async function waitForExecutable(target, tree, name) {
     timeout: compileLimits[env.RUNNER_OS] * minute,
   })
   if (result?.failure || result?.artifact) return result
-  return { artifact: ready() }
+  return { artifact: await ready() }
 }
 
-function previewArtifact(run, name) {
-  const { artifacts } = actionsApi(`runs/${run.id}/artifacts?name=${name}`)
+async function previewArtifact(run, name) {
+  const { artifacts } = await actionsApi(
+    `runs/${run.id}/artifacts?name=${name}`
+  )
   return artifacts.find(
     (item) =>
       item.name === name &&
@@ -146,7 +168,7 @@ async function followArchive(run, job, name) {
   console.log(`[desktop-deps] matching archive in progress: ${job.html_url}`)
   while (Date.now() < deadline) {
     await delay(inputPollInterval)
-    const current = actionsApi(`jobs/${job.id}`)
+    const current = await actionsApi(`jobs/${job.id}`)
     const step = current.steps?.find((item) => item.name === expected)
     if (step?.status !== "in_progress") break
   }
@@ -156,10 +178,10 @@ async function followArchive(run, job, name) {
 export async function waitForDependency(target, name) {
   const path =
     "workflows/build-cache-probe.yml/runs?branch=main&event=push&status=in_progress&per_page=5"
-  const { workflow_runs: runs } = actionsApi(path)
+  const { workflow_runs: runs } = await actionsApi(path)
   for (const run of runs) {
     if (!trustedPreview(run) || String(run.id) === env.GITHUB_RUN_ID) continue
-    const job = previewJobs(run.id).find(
+    const job = (await previewJobs(run.id)).find(
       (item) => item.name === `Compile ${target}`
     )
     const step = job?.steps?.find(
