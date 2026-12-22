@@ -126,16 +126,34 @@ pub async fn iyw_announcements_list_core(
         AppCommandError::network("Announcement response was invalid")
             .with_detail(error.without_url().to_string())
     })?;
-    // envelope: {"code":1,"data":{"items":[...]},"message":""} 或直接 data
+    decode_announcements(payload)
+}
+
+fn decode_announcements(payload: Value) -> Result<Vec<AnnouncementItem>, AppCommandError> {
+    const FUSION_SUCCESS: i64 = 1;
+    if payload
+        .get("code")
+        .is_some_and(|code| code.as_i64() != Some(FUSION_SUCCESS))
+    {
+        if payload.pointer("/data/errorCode").and_then(Value::as_str)
+            == Some("authentication_failed")
+        {
+            return Err(AppCommandError::authentication_failed(
+                "Sign in to view announcements",
+            ));
+        }
+        return Err(AppCommandError::network("Announcement request failed"));
+    }
+    // Fusion 返回 data.items，同时兼容直接返回 items 的旧响应。
     let items_value = payload
         .get("data")
         .and_then(|data| data.get("items"))
         .or_else(|| payload.get("items"))
         .cloned()
-        .unwrap_or(Value::Array(vec![]));
-    let items: Vec<AnnouncementItem> = serde_json::from_value(items_value)
-        .map_err(|e| AppCommandError::network("Announcement payload decode failed").with_detail(e.to_string()))?;
-    Ok(items)
+        .ok_or_else(|| AppCommandError::network("Announcement response is missing items"))?;
+    serde_json::from_value(items_value).map_err(|e| {
+        AppCommandError::network("Announcement payload decode failed").with_detail(e.to_string())
+    })
 }
 
 pub async fn iyw_announcements_state_get_core(

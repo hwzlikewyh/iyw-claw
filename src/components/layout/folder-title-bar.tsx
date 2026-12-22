@@ -28,6 +28,7 @@ import {
   matchShortcutEvent,
 } from "@/lib/keyboard-shortcuts"
 import { AppTitleBar } from "./app-title-bar"
+import { AnnouncementButton } from "@/components/announcements/announcement-button"
 import { AccountWorkspaceSwitch } from "@/components/account/account-workspace-switch"
 import { BranchDropdown } from "./branch-dropdown"
 import { NewFolderDropdown } from "./new-folder-dropdown"
@@ -165,6 +166,7 @@ export function FolderTitleBar() {
             <div className="flex items-center gap-1">
               <AccountWorkspaceSwitch mobile />
               <TitleBarUpdateControl mobile />
+              <AnnouncementButton key="announcements" mobile />
               {visible("aux-panel") && (<Button
                 variant="ghost"
                 size="icon"
@@ -233,6 +235,7 @@ export function FolderTitleBar() {
                 <PanelRight className="h-3.5 w-3.5" />
               </Button>)}
               <TitleBarUpdateControl />
+              <AnnouncementButton key="announcements" />
               {browserVisible &&
               isLocalDesktop() &&
               browserState?.capability.supported ? (
