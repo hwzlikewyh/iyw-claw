@@ -76,7 +76,7 @@ export async function followPreview(match, options) {
       return
     if (!step && Date.now() - started >= startGrace) return
     if (options.ready && step?.conclusion === "success") {
-      const artifact = options.ready(run.id)
+      const artifact = options.ready()
       if (artifact) return { artifact }
       const save = job.steps?.find(
         (item) => item.name === "Preserve compiled desktop executable"
@@ -116,17 +116,7 @@ export async function waitForExecutable(target, tree, name) {
     )
   )
     return
-  const ready = (runId) => {
-    const { artifacts } = actionsApi(`runs/${runId}/artifacts?name=${name}`)
-    return artifacts.find(
-      (item) =>
-        item.name === name &&
-        !item.expired &&
-        /^sha256:[a-f0-9]{64}$/.test(item.digest) &&
-        item.workflow_run?.id === runId &&
-        item.workflow_run.head_sha === env.GITHUB_SHA
-    )
-  }
+  const ready = () => previewArtifact(match.run, name)
   const result = await followPreview(match, {
     jobName,
     expected,
@@ -135,5 +125,47 @@ export async function waitForExecutable(target, tree, name) {
     timeout: compileLimits[env.RUNNER_OS] * minute,
   })
   if (result?.failure || result?.artifact) return result
-  return { artifact: ready(match.run.id) }
+  return { artifact: ready() }
+}
+
+function previewArtifact(run, name) {
+  const { artifacts } = actionsApi(`runs/${run.id}/artifacts?name=${name}`)
+  return artifacts.find(
+    (item) =>
+      item.name === name &&
+      !item.expired &&
+      /^sha256:[a-f0-9]{64}$/.test(item.digest) &&
+      item.workflow_run?.id === run.id &&
+      item.workflow_run.head_sha === run.head_sha
+  )
+}
+
+async function followArchive(run, job, name) {
+  const expected = `Archive dependencies ${name}`
+  const deadline = Date.now() + startGrace
+  console.log(`[desktop-deps] matching archive in progress: ${job.html_url}`)
+  while (Date.now() < deadline) {
+    await delay(inputPollInterval)
+    const current = actionsApi(`jobs/${job.id}`)
+    const step = current.steps?.find((item) => item.name === expected)
+    if (step?.status !== "in_progress") break
+  }
+  return previewArtifact(run, name)
+}
+
+export async function waitForDependency(target, name) {
+  const path =
+    "workflows/build-cache-probe.yml/runs?branch=main&event=push&status=in_progress&per_page=5"
+  const { workflow_runs: runs } = actionsApi(path)
+  for (const run of runs) {
+    if (!trustedPreview(run) || String(run.id) === env.GITHUB_RUN_ID) continue
+    const job = previewJobs(run.id).find(
+      (item) => item.name === `Compile ${target}`
+    )
+    const step = job?.steps?.find(
+      (item) => item.name === `Archive dependencies ${name}`
+    )
+    if (step?.status === "in_progress") return followArchive(run, job, name)
+    if (step?.conclusion === "success") return previewArtifact(run, name)
+  }
 }
