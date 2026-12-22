@@ -14,6 +14,10 @@ on:
         description: Reuse signed draft assets from a completed sign job; skip signing
         required: false
         type: string
+      repair_macos_arm64:
+        description: Rebuild only failed macOS ARM64 using the original Release frontend
+        type: boolean
+        default: false
       refresh_bootstrapper:
         description: Sign only the independently downloaded installer; keep app assets unchanged
         type: boolean
@@ -34,12 +38,18 @@ jobs:
       asset: ${{ steps.inputs.outputs.asset }}
       sha256: ${{ steps.inputs.outputs.sha256 }}
     steps:
+      - if: inputs.repair_macos_arm64
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/release
+          persist-credentials: false
       - id: inputs
         uses: actions/github-script@v7
         env:
           VERSION: ${{ inputs.version }}
           BUILD_RUN: ${{ inputs.build_run_id }}
           SIGNED_RUN: ${{ inputs.signed_run_id }}
+          REPAIR_ARM64: ${{ inputs.repair_macos_arm64 }}
         with:
           script: |
             const version=process.env.VERSION, runId=Number(process.env.BUILD_RUN);
@@ -51,6 +61,10 @@ jobs:
             if(!release)throw new Error('Existing unpublished draft required');
             const run=(await github.rest.actions.getWorkflowRun({...context.repo,run_id:runId})).data;
             if(run.path!=='.github/workflows/release.yml'||run.display_title!==`Release ${tag}`)throw new Error('Original release run mismatch');
+            if(process.env.REPAIR_ARM64==='true'){
+              const {checkRepair}=require('./.github/scripts/release/recovery-checks.cjs');
+              await checkRepair({github,context,run,source,release});
+            }
             if(process.env.SIGNED_RUN){
               const signedId=Number(process.env.SIGNED_RUN);
               if(!Number.isSafeInteger(signedId)||signedId<=0)throw new Error('Invalid signing run');
@@ -75,6 +89,22 @@ jobs:
             if(assets.length!==1||!/^sha256:[a-f0-9]{64}$/.test(assets[0].digest||''))throw new Error('Exactly one verified staging asset required');
             core.setOutput('source',source);core.setOutput('release',release.id);
             core.setOutput('asset',assets[0].id);core.setOutput('sha256',assets[0].digest.slice(7));
+  repair-macos-arm64:
+    needs: resolve
+    if: inputs.repair_macos_arm64
+    uses: ./.github/workflows/release-tauri.yml
+    with:
+      source_ref: ${{ needs.resolve.outputs.source }}
+      release_id: ${{ needs.resolve.outputs.release }}
+      release_tag: v${{ inputs.version }}
+      release_body: ""
+      prerelease: false
+      parallel_worker: true
+      frontend_run_id: ${{ inputs.build_run_id }}
+      build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
   sign:
     needs: resolve
     if: ${{ inputs.signed_run_id == '' || inputs.refresh_bootstrapper }}
@@ -228,8 +258,12 @@ jobs:
             Where-Object Name -in 'installer-error.log','last-error.log','environment-prepare.log.stderr' |
             ForEach-Object { Write-Output $_.Name; Get-Content -LiteralPath $_.FullName -Tail 80 }
   publish:
-    needs: [resolve, sign, verify-direct-fresh, verify-direct-legacy]
-    if: ${{ !cancelled() && needs.resolve.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') && needs.verify-direct-fresh.result == 'success' && needs.verify-direct-legacy.result == 'success' }}
+    needs: [resolve, sign, verify-direct-fresh, verify-direct-legacy, repair-macos-arm64]
+    if: >-
+      ${{ !cancelled() && needs.resolve.result == 'success' &&
+          (needs.sign.result == 'success' || needs.sign.result == 'skipped') &&
+          needs.verify-direct-fresh.result == 'success' && needs.verify-direct-legacy.result == 'success' &&
+          (!inputs.repair_macos_arm64 || needs.repair-macos-arm64.result == 'success') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
@@ -242,35 +276,20 @@ jobs:
           RELEASE_ID: ${{ needs.resolve.outputs.release }}
           SOURCE_REF: ${{ needs.resolve.outputs.source }}
           VERSION: ${{ inputs.version }}
+          ARM64_REPAIRED: ${{ inputs.repair_macos_arm64 && needs.repair-macos-arm64.result == 'success' }}
           GH_TOKEN: ${{ github.token }}
         with:
           script: |
             const runId=Number(process.env.BUILD_RUN),releaseId=Number(process.env.RELEASE_ID);
             const tag=`v${process.env.VERSION}`,source=process.env.SOURCE_REF;
-            const required=['build-windows (x86_64-pc-windows-msvc) / build','build-tauri / Build macOS arm64',
-              'build-macos-x64 / Build macOS x64','verify-macos-x64-installer / verify'];
-            for(;;){
-              const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRun,{...context.repo,run_id:runId,per_page:100});
-              const selected=required.map(name=>jobs.find(job=>job.name===name));
-              for(const job of selected)if(job?.status==='completed'&&job.conclusion!=='success')throw new Error(`${job.name} failed`);
-              if(selected.every(job=>job?.conclusion==='success'))break;
-              const run=(await github.rest.actions.getWorkflowRun({...context.repo,run_id:runId})).data;
-              if(run.status==='completed')throw new Error('Original build lacks required macOS or source verification');
-              core.info('Waiting for original macOS build and installation checks');
-              await new Promise(resolve=>setTimeout(resolve,30000));
-            }
+            const checks=require('./.github/scripts/release/recovery-checks.cjs');
+            await checks.waitForBuild({github,context,runId,core});
             const helpers=await import(`${process.cwd()}/.github/scripts/release/github-assets.mjs`);
             const repo=`${context.repo.owner}/${context.repo.repo}`;
             const release=helpers.requireReleaseSource({repo,releaseId,tag,sourceRef:source});
-            for(const suffix of ['x64-app-payload.zip','x64-bootstrapper.exe']){
-              const name=`iyw-claw_${process.env.VERSION}_${suffix}`;
-              for(const expected of [name,`${name}.sig`]){
-                const assets=release.assets.filter(asset=>asset.name===expected&&asset.state==='uploaded'&&asset.size>0);
-                if(assets.length!==1||!/^sha256:[a-f0-9]{64}$/.test(assets[0].digest||''))throw new Error(`Missing verified direct asset: ${expected}`);
-              }
-            }
-            await helpers.cleanupStaging({repo,releaseId,tag});
+            checks.checkAssets(release);
             const updater=require('./.github/scripts/release/upload-updater-json.cjs');
             await updater({github,context,core,tag,releaseId,notes:release.body||''});
             await updater.assertPublishableReleaseAssets({github,context,core,releaseId});
+            await helpers.cleanupStaging({repo,releaseId,tag});
             await github.rest.repos.updateRelease({...context.repo,release_id:releaseId,draft:false,prerelease:false});
