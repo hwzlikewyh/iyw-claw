@@ -47,7 +47,7 @@ function cacheName() {
   return `desktop-deps-v2-${target}-${hash.digest("hex")}-${env.PATH_DEPENDENCIES}`
 }
 
-function trustedArchive(artifacts, name) {
+async function trustedArchive(artifacts, name) {
   const candidates = artifacts.filter(
     (item) =>
       !item.expired &&
@@ -58,7 +58,7 @@ function trustedArchive(artifacts, name) {
       item.workflow_run.repository_id === item.workflow_run.head_repository_id
   )
   for (const item of candidates.slice(0, artifactLimit)) {
-    const run = actionsApi(`runs/${item.workflow_run.id}`)
+    const run = await actionsApi(`runs/${item.workflow_run.id}`)
     if (trustedPreview(run) && run.head_sha === item.workflow_run.head_sha)
       return item
   }
@@ -67,11 +67,13 @@ function trustedArchive(artifacts, name) {
 async function prepare() {
   const name = cacheName()
   output("name", name)
-  const { artifacts } = actionsApi(`artifacts?name=${name}&per_page=100`)
-  const artifact =
-    trustedArchive(artifacts, name) ??
-    trustedArchive(actionsApi("artifacts?per_page=100").artifacts, name) ??
-    (await waitForDependency(target, name))
+  const { artifacts } = await actionsApi(`artifacts?name=${name}&per_page=100`)
+  let artifact = await trustedArchive(artifacts, name)
+  if (!artifact) {
+    const recent = await actionsApi("artifacts?per_page=100")
+    artifact = await trustedArchive(recent.artifacts, name)
+  }
+  if (!artifact) artifact = await waitForDependency(target, name)
   if (artifact) {
     output("archive", artifact.name)
     output("artifact", artifact.id)
