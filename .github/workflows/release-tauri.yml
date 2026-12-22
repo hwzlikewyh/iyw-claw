@@ -454,6 +454,17 @@ jobs:
           includeUpdaterJson: false
           retryAttempts: 2
 
+      # tauri-action 每次扫描所有包格式。保留已上传的 DEB 供补包和体积检查，避免后续再次上传。
+      - name: Keep uploaded DEB outside the next Tauri scan
+        if: matrix.target == 'aarch64-unknown-linux-gnu' && inputs.parallel_worker
+        shell: bash
+        working-directory: src-tauri/target/aarch64-unknown-linux-gnu/release/bundle
+        run: |
+          test -s deb/*.deb
+          test -s deb/*.deb.sig
+          test ! -e uploaded-deb
+          mv -T -- deb uploaded-deb
+
       - name: Build and upload Linux arm64 AppImage
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         timeout-minutes: ${{ inputs.parallel_worker && 180 || 100 }}
@@ -475,7 +486,7 @@ jobs:
           includeUpdaterJson: false
           retryAttempts: 2
 
-      - name: Build and upload Linux arm64 RPM
+      - name: Build Linux arm64 RPM
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         timeout-minutes: ${{ inputs.parallel_worker && 30 || 100 }}
         uses: tauri-apps/tauri-action@v0.6.1
@@ -485,8 +496,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          releaseId: ${{ inputs.release_id }}
-          tagName: ${{ inputs.release_tag }}
+          # 正式版保留 RPM 封装和签名检查，避免重复上传 AppImage。候选版沿用原有上传入口。
+          releaseId: ${{ !inputs.parallel_worker && inputs.release_id || '' }}
+          tagName: ${{ !inputs.parallel_worker && inputs.release_tag || '' }}
           releaseBody: ${{ inputs.release_body }}
           releaseDraft: ${{ inputs.release_draft }}
           prerelease: ${{ inputs.prerelease }}
@@ -499,7 +511,15 @@ jobs:
       - name: Verify Linux arm64 bundle size
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         shell: bash
-        run: pnpm tauri:verify-bundle-size --target "${{ matrix.target }}"
+        run: |
+          if [[ "${{ inputs.parallel_worker }}" == true ]]; then
+            root=src-tauri/target/aarch64-unknown-linux-gnu/release/bundle
+            test -s "$root"/appimage/*.AppImage
+            test -s "$root"/appimage/*.AppImage.sig
+            test -s "$root"/rpm/*.rpm
+            test -s "$root"/rpm/*.rpm.sig
+          fi
+          pnpm tauri:verify-bundle-size --target "${{ matrix.target }}"
 
       - name: Build and upload Windows
         if: contains(matrix.target, 'windows')
