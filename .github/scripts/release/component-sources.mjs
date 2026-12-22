@@ -2,20 +2,29 @@ import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-const roots = {
-  "iyw-office-engine": "src-tauri/vendor/officecli-embedded/",
-  "iyw-share-core": "src-tauri/share-core/",
-  "qdrant-edge": "harness/codex/patches/qdrant-edge/",
-  "sacp-tokio": "src-tauri/vendor/sacp-tokio/",
-  "iyw-codex-harness": "harness/codex/src/",
-}
-const entries = Object.entries(roots)
 const current = join(process.env.RUNNER_TEMP ?? ".", "desktop-sources.json")
 const digestLength = 64
+const manifestPath =
+  /^(?:harness\/codex\/patches|src-tauri\/vendor)\/[^/]+\/Cargo\.toml$/
 
-export function componentSources() {
+function componentRoots(files) {
+  const roots = [
+    ["iyw-share-core", "src-tauri/share-core/"],
+    ["iyw-codex-harness", "harness/codex/src/"],
+  ]
+  for (const path of files.filter((file) => manifestPath.test(file))) {
+    // 仅识别明确的包名。未知格式保留在共享摘要中，两个 windows-link 共用一组。
+    const section = readFileSync(path, "utf8").match(/^\[package\]\s*$([^[]*)/m)
+    const name = section?.[1].match(/^name\s*=\s*"([\w-]+)"\s*$/m)?.[1]
+    if (name) roots.push([name, path.slice(0, -"Cargo.toml".length)])
+  }
+  return roots
+}
+
+export function componentSources(files) {
+  const entries = componentRoots(files)
   const hashes = new Map(
-    ["shared", ...Object.keys(roots)].map((name) => [
+    ["shared", ...entries.map(([name]) => name)].map((name) => [
       name,
       createHash("sha256"),
     ])
@@ -66,7 +75,8 @@ export function exclusions(directory, expected, restored) {
     restored.slice(0, -digestLength) !== expected.slice(0, -digestLength)
   )
     throw Error("Shared Cargo inputs changed")
-  const changed = Object.keys(roots).filter(
+  // 排除发生变化的包及其指纹，由 Cargo 传播下游的重新编译要求。
+  const changed = Object.keys(after).filter(
     (name) => before[name] !== after[name]
   )
   const patterns = changed.flatMap((name) => {

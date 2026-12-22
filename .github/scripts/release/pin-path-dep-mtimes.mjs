@@ -24,7 +24,7 @@ if (files.length === 0) {
 
 const pinned = new Date("2000-01-01T00:00:00Z")
 const hash = createHash("sha256")
-const components = componentSources()
+const components = componentSources(files)
 const directories = new Set()
 for (const file of files) {
   const content = readFileSync(file)
