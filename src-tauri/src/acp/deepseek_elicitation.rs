@@ -14,6 +14,8 @@ use crate::web::event_bridge::{emit_with_state, EventEmitter};
 
 #[path = "deepseek_elicitation_lifecycle.rs"]
 mod lifecycle;
+#[path = "deepseek_elicitation_automation.rs"]
+mod automation;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonRpcRequest)]
 #[request(method = "elicitation/create", response = serde_json::Value)]
@@ -95,6 +97,7 @@ impl SessionRequestRouter {
             .and_then(|millis| {
                 tokio::time::Instant::now().checked_add(Duration::from_millis(millis))
             });
+        let tool_kind = automation::core_tool_approval(&request.0);
         let (session_id, plan) = match parse_request(request.0) {
             Ok(parsed) => parsed,
             Err(error) => {
@@ -129,6 +132,13 @@ impl SessionRequestRouter {
             },
             None => None,
         };
+        if let Some(decision) = automation::decision(&route, request_lease.as_ref(), tool_kind).await
+        {
+            if responder.respond(serde_json::to_value(decision).unwrap_or_default()).is_err() {
+                tracing::warn!(%session_id, "[ACP] unattended elicitation response was not delivered");
+            }
+            return Ok(());
+        }
         if !plan.is_approval() && !access.config.is_enabled().await {
             tracing::info!(
                 session_id = %session_id,

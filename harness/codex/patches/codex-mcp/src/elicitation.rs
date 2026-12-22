@@ -500,6 +500,19 @@ impl ElicitationRequestManager {
             let authority = authority.clone();
             async move {
                 let traceparent = elicitation.take_traceparent();
+                // Tool-call approval is issued by Core. A server's own form cannot grant it.
+                if elicitation
+                    .meta()
+                    .and_then(|meta| meta.get(APPROVAL_KIND_KEY))
+                    .and_then(Value::as_str)
+                    == Some(APPROVAL_KIND_MCP_TOOL_CALL)
+                {
+                    return Ok(ElicitationResponse {
+                        action: ElicitationAction::Decline,
+                        content: None,
+                        meta: None,
+                    });
+                }
                 let authority = authority
                     .lock()
                     .ok()

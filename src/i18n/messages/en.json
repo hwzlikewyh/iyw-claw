@@ -7152,6 +7152,8 @@
     "modelUnavailable": "The selected model “{model}” is unavailable or could not be confirmed. Edit this task, select an available model, save, and run it again.",
     "changeModel": "Change model",
     "agentStartFailed": "The task was interrupted because the agent exited unexpectedly. Check the task's agent and model settings, then retry.",
+    "runInterruptedByRestart": "The task was still open when the app restarted. The elapsed time includes waiting and offline time. You can retry this run.",
+    "runEndedWithoutReason": "The session ended without a recorded stop reason. Open the conversation for details or retry this run.",
     "automaticModeLabel": "Automatic execution",
     "notificationState": "Notification",
     "taskRemoved": "Task is no longer available",

@@ -7152,6 +7152,8 @@
     "modelUnavailable": "所选模型“{model}”不可用或未能确认。请修改任务，重新选择可用模型，保存后再运行。",
     "changeModel": "修改模型",
     "agentStartFailed": "任务因智能体意外退出而中断。请检查任务的智能体和模型设置后重试。",
+    "runInterruptedByRestart": "应用重启时发现任务尚未结束。所示时长包含等待和离线时间，可补跑。",
+    "runEndedWithoutReason": "会话已中断，未记录明确的结束原因。可查看会话或补跑。",
     "automaticModeLabel": "自动执行模式",
     "notificationState": "完成通知",
     "taskRemoved": "任务已不可用",
