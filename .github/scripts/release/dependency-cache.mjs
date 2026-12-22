@@ -2,7 +2,11 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { command, output, toolchain } from "./build-inputs.mjs"
-import { actionsApi, trustedPreview } from "./preview-run.mjs"
+import {
+  actionsApi,
+  trustedPreview,
+  waitForDependency,
+} from "./preview-run.mjs"
 import { sharedDigest } from "./component-sources.mjs"
 
 const env = process.env
@@ -60,13 +64,14 @@ function trustedArchive(artifacts, name) {
   }
 }
 
-function prepare() {
+async function prepare() {
   const name = cacheName()
   output("name", name)
   const { artifacts } = actionsApi(`artifacts?name=${name}&per_page=100`)
   const artifact =
     trustedArchive(artifacts, name) ??
-    trustedArchive(actionsApi("artifacts?per_page=100").artifacts, name)
+    trustedArchive(actionsApi("artifacts?per_page=100").artifacts, name) ??
+    (await waitForDependency(target, name))
   if (artifact) {
     output("archive", artifact.name)
     output("artifact", artifact.id)
@@ -98,6 +103,6 @@ function checkSave() {
   output("save", "true")
 }
 
-if (process.argv[2] === "prepare") prepare()
+if (process.argv[2] === "prepare") await prepare()
 else if (process.argv[2] === "check-save") checkSave()
 else throw Error("Expected prepare or check-save")

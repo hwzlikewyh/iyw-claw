@@ -182,7 +182,8 @@ jobs:
         with:
           target: ${{ matrix.target }}
           name: ${{ steps.executable.outputs.name }}
-      - if: steps.compile.outcome == 'success' && steps.executable.outputs.dependencies-exact != 'true' && steps.executable.outputs.dependencies-name != ''
+      - name: Archive dependencies ${{ steps.executable.outputs.dependencies-name }}
+        if: steps.compile.outcome == 'success' && steps.executable.outputs.dependencies-exact != 'true' && steps.executable.outputs.dependencies-name != ''
         uses: ./.github/actions/save-desktop-dependencies
         with:
           target: ${{ matrix.target }}
@@ -284,7 +285,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Embedded runtime metadata preparation failed' }
           node src-tauri/scripts/verify-xinghe-worker-bundle.mjs --target $env:TAURI_TARGET_TRIPLE
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime compatibility verification failed' }
-      - if: steps.compile.outcome == 'success' && steps.executable.outputs.dependencies-exact != 'true' && steps.executable.outputs.dependencies-name != ''
+      - name: Archive dependencies ${{ steps.executable.outputs.dependencies-name }}
+        if: steps.compile.outcome == 'success' && steps.executable.outputs.dependencies-exact != 'true' && steps.executable.outputs.dependencies-name != ''
         uses: ./.github/actions/save-desktop-dependencies
         with:
           target: x86_64-pc-windows-msvc
