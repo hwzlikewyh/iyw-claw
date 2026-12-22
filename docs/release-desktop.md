@@ -117,8 +117,8 @@ NSIS smoke 卸载使用 `_?=<已验证临时安装目录>` 原地运行，等待
 - 任一签名、摘要、版本、发布策略或安装验证失败都会停止，不跳过验证强行发布。
 
 发布资产上传每次最多等待五分钟，最多尝试三次；响应超时后先回读对象摘要和长度，
-已经上传成功时直接复用，未完成才重试。签名机对 `uploads.github.com` 使用现有代理，
-避免大型载荷绕过代理而长时间阻塞。
+已经上传成功时直接复用，未完成才重试。Windows 正式签名和重签都直连
+`api.github.com` 和 `uploads.github.com`，检出源码和下载资产仍使用签名机的代理。
 
 Linux 与 Win7 某一架构失败时，可分别使用 `Repair Linux Release`、
 `Repair Windows 7 Release`，传入原草稿的版本、源码提交、Release ID 与前端 run ID。
