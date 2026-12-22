@@ -1,3 +1,5 @@
+#[path = "history_receipts.rs"]
+mod history;
 #[path = "source_scopes.rs"]
 mod scopes;
 use crate::acp::runtime_task_receipts::{self, TaskReceipt};
@@ -14,6 +16,7 @@ pub(super) struct LedgerSource {
     pub scopes: HashMap<String, HashSet<String>>,
     pub incomplete: bool,
     pub unscoped_descendants: bool,
+    ambiguous_messages: HashSet<String>,
     goal_turns: HashMap<String, String>,
     tool_goals: HashMap<String, String>,
     tool_parents: HashMap<String, String>,
@@ -58,7 +61,10 @@ pub(super) async fn collect(
             }
         }
     }
-    load_receipts(conn, (actors, files), &mut source).await;
+    load_receipts(conn, (&actors, files), &mut source).await;
+    if detail.summary.agent_type == AgentType::ClaudeCode {
+        history::recover(detail, actors, &mut source).await;
+    }
     source
 }
 
@@ -238,7 +244,7 @@ fn read_codex(
 async fn load_receipts(
     conn: &DatabaseConnection,
     input: (
-        Vec<Actor>,
+        &[Actor],
         HashMap<String, crate::parsers::codex::billing::Receipts>,
     ),
     source: &mut LedgerSource,
@@ -247,13 +253,19 @@ async fn load_receipts(
     let mut associated = Vec::new();
     for actor in actors {
         let receipts = match actor.agent {
-            AgentType::Codex => read_codex(&actor, files.get(&actor.id), source),
+            AgentType::Codex => read_codex(actor, files.get(&actor.id), source),
             AgentType::ClaudeCode => runtime_task_receipts::load(conn, actor.agent, &actor.id)
                 .await
-                .unwrap_or_default(),
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "[conversation-points] failed to read runtime receipts");
+                    source.incomplete = true;
+                    Vec::new()
+                }),
             _ => Vec::new(),
         };
-        source.incomplete |= receipts.is_empty();
+        if !actor.own || actor.agent != AgentType::ClaudeCode {
+            source.incomplete |= receipts.is_empty();
+        }
         for receipt in receipts {
             if let Some(parent) = &receipt.parent_tool_use_id {
                 source.tool_parents.extend(
@@ -271,10 +283,10 @@ async fn load_receipts(
                         .map(|tool| (tool.clone(), goal.clone())),
                 );
             }
-            associated.push((actor.clone(), receipt));
+            associated.push((actor, receipt));
         }
     }
     for (actor, receipt) in associated {
-        source.append(&actor, receipt);
+        source.append(actor, receipt);
     }
 }

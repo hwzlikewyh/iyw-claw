@@ -1,6 +1,9 @@
 import { getTransport, type Transport } from "./transport"
 import type { ConfirmedConsumption } from "./types"
-import { clearConversationConsumption } from "@/stores/conversation-runtime-store"
+import {
+  clearConversationConsumption,
+  refreshHistoryConsumption,
+} from "@/stores/conversation-runtime-store"
 import {
   readConversationUsage,
   type ConversationUsageSnapshot,
@@ -144,6 +147,7 @@ async function refresh(entry: Entry) {
       {
         conversationId: entry.conversationId,
         includeTurn: [...entry.listeners.values()].some(Boolean),
+        onConfirmed: refreshHistoryConsumption,
       },
       () => current(entry, generation)
     )

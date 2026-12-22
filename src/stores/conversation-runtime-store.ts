@@ -9,15 +9,13 @@ import type {
   ToolCallInfo,
 } from "@/contexts/acp-connections-context"
 import { getFolderConversation } from "@/lib/api"
+import { applyBackendConsumption } from "@/lib/backend-consumption"
 import {
   mergeEarlierConversationHistory,
   mergeRefreshedConversationHistory,
 } from "@/lib/conversation-history-merge"
 import { getTransport } from "@/lib/transport"
-import {
-  metadataRefreshDelay,
-  USAGE_RETRY_DELAYS_MS,
-} from "@/lib/conversation-usage-retry"
+import { metadataRefreshDelay } from "@/lib/conversation-usage-retry"
 import { registerBackendScopedStoreReset } from "@/stores/backend-scoped-store-reset"
 import type {
   AgentExecutionStats,
@@ -41,10 +39,7 @@ import {
   extractDeliveredImage,
   isImageGenerationToolName,
 } from "@/lib/image-delivery"
-import {
-  computeTurnMetadataPatches,
-  resolveForkMessageId,
-} from "@/stores/turn-metadata"
+import { replyMetadataPatches } from "@/stores/turn-metadata"
 import { completeTurnTiming } from "@/lib/turn-duration"
 import {
   mergeTurnCompletions,
@@ -2474,9 +2469,8 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
     const runtimeId = runtimeConversationId ?? dbConversationId
     const transport = getTransport()
     const moneyEpoch = consumptionEpoch()
-    let isCodex =
-      get().byConversationId.get(runtimeId)?.detail?.summary.agent_type ===
-      "codex"
+    let agent =
+      get().byConversationId.get(runtimeId)?.detail?.summary.agent_type
     let cancelled = false
     let timerId: ReturnType<typeof setTimeout> | null = null
     const isCurrent = () =>
@@ -2485,7 +2479,8 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
       moneyEpoch === consumptionEpoch()
 
     const trySync = (attempt: number) => {
-      const delay = metadataRefreshDelay(attempt, isCodex)
+      const delay = metadataRefreshDelay(attempt, agent)
+      if (delay == null) return
       timerId = setTimeout(() => {
         if (!isCurrent()) return
         const session = get().byConversationId.get(runtimeId)
@@ -2498,46 +2493,15 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
             const cur = get().byConversationId.get(runtimeId)
             if (!cur || cur.localTurns.length === 0) return
             if (cur.syncState === "awaiting_persist") return
-            isCodex = parsed.summary.agent_type === "codex"
+            if (cur.externalId && cur.externalId !== parsed.summary.external_id)
+              return
+            agent = parsed.summary.agent_type
 
-            const localAssistantIndices: number[] = []
-            for (let i = 0; i < cur.localTurns.length; i++) {
-              if (cur.localTurns[i].role === "assistant") {
-                localAssistantIndices.push(i)
-              }
-            }
-
-            const parsedAssistantTurns = parsed.turns.filter(
-              (t) => t.role === "assistant"
+            const { patches, needsRefresh } = replyMetadataPatches(
+              cur.localTurns,
+              parsed,
+              cur.historyAssistantBaseline ?? 0
             )
-            const patches = computeTurnMetadataPatches({
-              localAssistantIndices,
-              parsedAssistantTurns,
-              persistedAssistantCount: cur.historyAssistantBaseline ?? 0,
-              parsedAssistantTurnsBefore: parsed.history_assistant_turns_before,
-            })
-            const promptModels = new Map(
-              parsed.turns.flatMap((turn) =>
-                turn.role === "user" && turn.model
-                  ? [[turn.id, turn.model] as const]
-                  : []
-              )
-            )
-            cur.localTurns.forEach((turn, index) => {
-              const model =
-                turn.role === "user" && !turn.model && promptModels.get(turn.id)
-              if (model) patches.push({ index, model })
-            })
-            for (const index of localAssistantIndices) {
-              const messageId = resolveForkMessageId(
-                cur.localTurns[index],
-                parsedAssistantTurns
-              )
-              if (!messageId) continue
-              const patch = patches.find((patch) => patch.index === index)
-              if (patch) patch.fork_message_id = messageId
-              else patches.push({ index, fork_message_id: messageId })
-            }
 
             if (patches.length > 0 || parsed.session_stats) {
               dispatch({
@@ -2548,18 +2512,7 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
               })
             }
 
-            const lastLocalAssistantIndex =
-              localAssistantIndices[localAssistantIndices.length - 1]
-            const latestCoverage = patches.find(
-              (patch) => patch.index === lastLocalAssistantIndex
-            )
-            if (
-              lastLocalAssistantIndex !== undefined &&
-              latestCoverage?.usage?.confirmed_points?.state !== "confirmed" &&
-              attempt < (isCodex ? USAGE_RETRY_DELAYS_MS.length : 1)
-            ) {
-              trySync(attempt + 1)
-            }
+            if (needsRefresh) trySync(attempt + 1)
           })
           .catch((error: unknown) => {
             if (!isCurrent()) return
@@ -2569,8 +2522,7 @@ export const useConversationRuntimeStore = create<ConversationRuntimeStore>()((
                 error,
               })
             }
-            if (attempt < (isCodex ? USAGE_RETRY_DELAYS_MS.length : 1))
-              trySync(attempt + 1)
+            trySync(attempt + 1)
           })
       }, delay)
     }
@@ -2719,6 +2671,42 @@ export function selectTimelineTurns(
  *  state slices, never `actions`), so consumers re-render zero times. */
 export function useConversationRuntimeActions(): RuntimeActions {
   return useConversationRuntimeStore((s) => s.actions)
+}
+
+/** 会话面板补齐账单时，只更新同一份历史上的消费，保留已翻开的页面和正文。 */
+export function refreshHistoryConsumption(page: DbConversationDetail) {
+  const id = page.summary.id
+  const bill = page.backend_consumption
+  if (!bill || !page.summary.external_id || page.transcript_watermark == null)
+    return
+  useConversationRuntimeStore.setState((state) => {
+    const session = state.byConversationId.get(id)
+    const detail = session?.detail
+    const previous = detail?.backend_consumption?.session
+    if (
+      !session ||
+      !detail ||
+      session.localTurns.length ||
+      session.liveMessage ||
+      session.syncState === "awaiting_persist" ||
+      (previous?.account_scope &&
+        previous.account_scope !== bill.session.account_scope) ||
+      detail.summary.external_id !== page.summary.external_id ||
+      detail.transcript_watermark !== page.transcript_watermark ||
+      detail.history_total_turns !== page.history_total_turns ||
+      previous?.state === "confirmed"
+    )
+      return state
+    const next = applyBackendConsumption({
+      ...detail,
+      backend_consumption: bill,
+    })
+    return updateSessionInState(state, id, (current) => ({
+      ...current,
+      detail: next,
+      sessionStats: next.session_stats ?? current.sessionStats,
+    }))
+  })
 }
 
 /** 账户改变时仅撤回金额，并使旧身份下的异步读取失效；保留全部对话正文。 */

@@ -36,6 +36,24 @@ pub(super) fn filtered(headers: &HeaderMap) -> HeaderMap {
     result
 }
 
+// 远山 SDK 从 request-id 生成消息回执，与 Fusion 账本用的 x-request-id 保持一致。
+pub(super) fn align_message_receipt(path: &str, response: &mut reqwest::Response) {
+    if !response.status().is_success() || !matches!(path, "/anthropic/v1/messages" | "/v1/messages")
+    {
+        return;
+    }
+    let headers = response.headers_mut();
+    let Some(id) = headers.get("x-request-id") else {
+        return;
+    };
+    if id
+        .to_str()
+        .is_ok_and(crate::acp::runtime_task_receipts::valid_request_id)
+    {
+        headers.insert("request-id", id.clone());
+    }
+}
+
 pub(super) fn token(headers: &HeaderMap) -> Result<String, GatewayError> {
     let value = headers
         .get("token")

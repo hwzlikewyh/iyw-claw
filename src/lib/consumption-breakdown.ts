@@ -1,5 +1,5 @@
 import type { ConfirmedConsumption, ConsumptionStage } from "./types"
-import { mergeConfirmedPoints } from "./point-decimal"
+import { mergeConfirmedPoints, uniqueConsumptionStages } from "./point-decimal"
 
 function purposeOf(row: ConsumptionStage): string {
   if (row.purpose) return row.purpose
@@ -20,10 +20,7 @@ export function consumptionBreakdown(
       consumption: ConfirmedConsumption
     }
   >()
-  const unique = new Map<string, ConsumptionStage>()
-  for (const record of consumption?.records ?? [])
-    unique.set(JSON.stringify([record.request_id, record.stage_key]), record)
-  for (const record of unique.values()) {
+  for (const record of uniqueConsumptionStages(consumption?.records ?? [])) {
     const purpose = purposeOf(record)
     const name = record.display_name?.trim() || null
     const key = JSON.stringify([purpose, name])
