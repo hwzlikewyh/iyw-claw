@@ -169,7 +169,8 @@ jobs:
       - name: Compile application ${{ steps.preview.outputs.tree }} ${{ steps.executable.outputs.name }}
         id: compile
         if: steps.executable.outputs.hit != 'true'
-        timeout-minutes: 200
+        # 0.1.444 的 macOS ARM64 冷编译超过 200 分钟，保留 30 分钟用于准备和归档。
+        timeout-minutes: ${{ runner.os == 'macOS' && 240 || 200 }}
         env:
           BUILD_TARGET: ${{ matrix.target }}
           IYW_CLAW_SKIP_SIDECAR: "1"

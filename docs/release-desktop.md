@@ -92,6 +92,13 @@ gh workflow run release-resign-windows.yml -R hwzlikewyh/iyw-claw --ref main -f 
 不重新编译应用。正式发布还要等待原 macOS 构建及安装检查成功。若当前构建尚未结束，
 流程先等待原 Windows 构建结果；不启动第二轮编译。
 
+若 Windows 已在恢复任务中签名成功、原 macOS ARM64 构建失败，可在同一工作流传入
+`signed_run_id` 并选择 `repair_macos_arm64`。从 `main` 派发，沿用原版本和
+`build_run_id`。恢复前核对标签源码、原草稿、前端及 Rust 检查、Linux 双架构与 Windows
+构建结果。仅补建 ARM64，使用原生 `macos-15` 和原 Release 的前端制品，重验 Windows
+全新及升级安装。补建通过且原 Intel Mac 构建和安装验证成功后才可公开发布。
+macOS 预热编译时限为 240 分钟，原生 ARM64 补建与正式 Release 的任务上限均为 360 分钟。
+
 签名向导作为单独的 `bootstrapper` 制品下载；随后从 Fusion 获取 app payload。
 向导文件不嵌入 NSIS，也不嵌入应用 ZIP。
 正常发布与重新签名流程固定使用已发布的 `v0.2.11` 统一安装器，启动时识别已有安装并沿用原位置更新。
