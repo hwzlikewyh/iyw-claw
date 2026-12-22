@@ -2,6 +2,19 @@ name: Release Tauri Bundles
 
 on:
   workflow_call:
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      WINDOWS_SIGN_PFX_BASE64:
+        required: false
+      WINDOWS_SIGN_PFX_PASSWORD:
+        required: false
+      WINDOWS_SIGN_AZURE_METADATA:
+        required: false
+      WINDOWS_SIGN_AZURE_DLIB:
+        required: false
     inputs:
       parallel_worker:
         default: false
@@ -56,7 +69,7 @@ jobs:
       contents: write
       actions: read
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.workflow == 'Release' }}
       matrix: ${{ fromJSON(inputs.build_matrix) }}
     runs-on: ${{ matrix.runner }}
     env:
@@ -158,31 +171,10 @@ jobs:
 
       - name: Install native Linux dependencies
         if: matrix.target == 'x86_64-unknown-linux-gnu' || (matrix.target == 'aarch64-unknown-linux-gnu' && runner.arch == 'ARM64')
-        run: |
-          sudo apt-get -o Dir::Etc::sourceparts=- update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            patchelf \
-            xdg-utils \
-            desktop-file-utils
-
-      - name: Configure native Linux arm64 compiler
-        if: matrix.target == 'aarch64-unknown-linux-gnu' && runner.arch == 'ARM64'
         shell: bash
-        run: |
-          set -euo pipefail
-          gcc -dumpmachine
-          sudo apt-get install -y lld
-          linker="$RUNNER_TEMP/iyw-arm64-linker"
-          printf '%s\n' '#!/bin/sh' 'exec /usr/bin/gcc -fuse-ld=lld "$@"' > "$linker"
-          chmod +x "$linker"
-          {
-            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=$linker"
-            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_AR=ar"
-          } >> "$GITHUB_ENV"
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: bash .release-workflow/.github/scripts/release/setup-linux-native.sh "$BUILD_TARGET"
 
       - name: Install Linux arm64 cross dependencies
         if: matrix.target == 'aarch64-unknown-linux-gnu' && runner.arch != 'ARM64'
@@ -210,29 +202,6 @@ jobs:
           BUILD_TARGET: ${{ matrix.target }}
         run: |
           node -e 'const fs=require("node:fs"),path=require("node:path");const root=path.resolve("src-tauri/target");const target=process.env.BUILD_TARGET;if(!/^[a-z0-9_-]+$/.test(target))throw new Error("invalid target");const output=path.resolve(root,target,"release/bundle");if(!output.startsWith(root+path.sep))throw new Error("bundle path escapes target directory");fs.rmSync(output,{recursive:true,force:true});'
-
-      - name: Download frontend build contents
-        id: download_frontend
-        # A transient artifact-service failure retries once below instead of
-        # failing the whole build job.
-        continue-on-error: true
-        timeout-minutes: 10
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.frontend_artifact }}
-          path: out
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.frontend_run_id || github.run_id }}
-
-      - name: Retry frontend download
-        if: steps.download_frontend.outcome == 'failure'
-        timeout-minutes: 10
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.frontend_artifact }}
-          path: out
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.frontend_run_id || github.run_id }}
 
       # Must run BEFORE helper staging so the environment helper and the
       # Tauri build inherit the same signing configuration.
@@ -330,17 +299,41 @@ jobs:
       - name: Verify staged sidecars
         run: node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
 
-      - name: Prepare memory for Linux application compilation
-        if: ${{ contains(matrix.target, 'linux') && !contains(toJSON(matrix.runner), 'self-hosted') }}
-        shell: bash
-        run: bash .release-workflow/.github/scripts/release/prepare-linux-memory.sh
+      - name: Wait for the release frontend
+        if: github.workflow == 'Release' && inputs.frontend_run_id == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .release-workflow/.github/scripts/release/wait-release-input.mjs prepare-frontend
+      - name: Download frontend build contents
+        id: download_frontend
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.frontend_artifact }}
+          path: out
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.frontend_run_id || github.run_id }}
+      - name: Retry frontend download
+        if: steps.download_frontend.outcome == 'failure'
+        timeout-minutes: 10
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.frontend_artifact }}
+          path: out
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.frontend_run_id || github.run_id }}
 
       - name: Reuse identical desktop executable
         id: executable
-        if: inputs.parallel_worker && runner.os == 'macOS' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
+        if: inputs.parallel_worker && (runner.os == 'macOS' || runner.os == 'Linux') && runner.environment == 'github-hosted' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
+      - name: Prepare memory for Linux application compilation
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted' && steps.executable.outputs.hit != 'true'
+        shell: bash
+        run: bash .release-workflow/.github/scripts/release/prepare-linux-memory.sh
       - name: Rust cache
         if: ${{ !contains(toJSON(matrix.runner), 'self-hosted') && steps.executable.outputs.hit != 'true' }}
         uses: swatinem/rust-cache@v2
@@ -351,10 +344,11 @@ jobs:
           shared-key: desktop-${{ matrix.target }}-${{ steps.pathdeps.outputs.hash }}
           cache-bin: "false"
           cache-workspace-crates: ${{ runner.os == 'macOS' }}
+          save-if: ${{ github.workflow != 'Release' || runner.os != 'macOS' }}
           cache-on-failure: "true"
 
       - name: Restore missing Linux V8 archive after Cargo cache restore
-        if: contains(matrix.target, 'linux')
+        if: contains(matrix.target, 'linux') && steps.executable.outputs.hit != 'true'
         env:
           BUILD_TARGET: ${{ matrix.target }}
         shell: bash
@@ -376,7 +370,8 @@ jobs:
           BUILD_TARGET: ${{ matrix.target }}
           IYW_CLAW_SKIP_SIDECAR: "1"
           TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
-        run: bash .github/scripts/release/compile-desktop.sh "$BUILD_TARGET"
+          GH_TOKEN: ${{ github.token }}
+        run: node .release-workflow/.github/scripts/release/compile-with-check.mjs
 
       - name: Preserve compiled desktop executable
         if: steps.compile.outcome == 'success' && steps.executable.outputs.name != ''
@@ -416,6 +411,12 @@ jobs:
       - name: Prepare worker for legacy source
         if: ${{ !inputs.parallel_worker && hashFiles('.github/actions/prepare-worker/action.yml') == '' }}
         run: pnpm tauri:prepare-xinghe-worker --target "${{ matrix.target }}"
+
+      - name: Require Rust validation before bundling
+        if: github.workflow == 'Release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .release-workflow/.github/scripts/release/wait-release-input.mjs check-desktop
 
       - name: Revalidate draft before bundling and uploading
         uses: actions/github-script@v7

@@ -5,25 +5,56 @@ target="${1:?usage: compile-desktop.sh <target>}"
 if [[ "$target" == *-apple-darwin ]]; then export MACOSX_DEPLOYMENT_TARGET=11.0; fi
 configs=(--config src-tauri/tauri.ci.conf.json)
 cargo_args=(--timings --config profile.release.package.iyw-claw.opt-level=1)
+readonly GIB_BYTES=$((1024 * 1024 * 1024))
+readonly PARALLEL_MEMORY_GIB=14
+readonly LINUX_SWAP_GIB=20
+readonly HOSTED_JOBS=4
+readonly ARM_LINUX_JOBS=3
+
+hosted_jobs() {
+  local fallback="$1" maximum="$2" memory_bytes cpu_count swap_kib
+  if [[ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]]; then
+    echo "$fallback"
+    return
+  fi
+  if [[ "$OSTYPE" == darwin* ]]; then
+    memory_bytes="$(sysctl -n hw.memsize)"
+    cpu_count="$(sysctl -n hw.logicalcpu)"
+  else
+    swap_kib="$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)"
+    if (( swap_kib * 1024 < LINUX_SWAP_GIB * GIB_BYTES )); then
+      echo "$fallback"
+      return
+    fi
+    memory_bytes=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) * 1024 ))
+    cpu_count="$(nproc)"
+  fi
+  if (( memory_bytes < PARALLEL_MEMORY_GIB * GIB_BYTES )); then
+    echo "$fallback"
+  else
+    echo "$(( cpu_count < maximum ? cpu_count : maximum ))"
+  fi
+}
+
 case "$target" in
   x86_64-apple-darwin|aarch64-apple-darwin)
-    # 限制同机编译压力；仅覆盖应用 package，不改变 worker 和依赖的缓存身份。
-    export CARGO_BUILD_JOBS=2
+    CARGO_BUILD_JOBS="$(hosted_jobs 2 "$HOSTED_JOBS")"
     cargo_args+=(--config profile.release.package.iyw-claw.codegen-units=16)
     ;;
   x86_64-unknown-linux-gnu)
     # 限制依赖内部 LLVM 并发，避免大型 crate 同时编译耗尽内存导致 runner 失联。
-    export CARGO_BUILD_JOBS=2
+    CARGO_BUILD_JOBS="$(hosted_jobs 2 "$HOSTED_JOBS")"
     export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
     cargo_args+=(--config profile.release.package.iyw-claw.codegen-units=16)
     ;;
   aarch64-unknown-linux-gnu)
-    export CARGO_BUILD_JOBS=1
+    CARGO_BUILD_JOBS="$(hosted_jobs 1 "$ARM_LINUX_JOBS")"
     export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
     cargo_args+=(--config profile.release.package.iyw-claw.codegen-units=16)
     ;;
   *) echo "::error::Unsupported parallel desktop target: $target"; exit 1 ;;
 esac
+export CARGO_BUILD_JOBS
 if [[ "$target" == "aarch64-unknown-linux-gnu" ]]; then
   configs+=(--config src-tauri/tauri.linux-arm64-ci.conf.json)
 fi
