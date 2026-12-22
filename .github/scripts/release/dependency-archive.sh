@@ -36,7 +36,12 @@ save_dependencies() {
   check_free_space
   mkdir -p "$cache"
   cp "$(dirname "$cache")/desktop-sources.json" "$cache/sources.json"
-  local entries=(release/{.fingerprint,build,deps} "$target"/release/{.fingerprint,build,deps})
+  # macOS 的系统 Bash 会把 local 声明中的两组大括号展开合并成一个参数。
+  local entries
+  entries=(
+    release/.fingerprint release/build release/deps
+    "$target/release/.fingerprint" "$target/release/build" "$target/release/deps"
+  )
   if [[ -d "$root/$target/release/gn_out" ]]; then
     entries+=("$target/release/gn_out")
   fi

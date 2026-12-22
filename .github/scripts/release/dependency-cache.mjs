@@ -4,14 +4,14 @@ import { join } from "node:path"
 import { command, output, toolchain } from "./build-inputs.mjs"
 import {
   actionsApi,
-  trustedPreview,
+  exactArchive,
+  trustedArchive,
   waitForDependency,
 } from "./preview-run.mjs"
 import { sharedDigest } from "./component-sources.mjs"
 
 const env = process.env
 const target = env.BUILD_TARGET
-const artifactLimit = 5
 const digestLength = 64
 const versionLine = /^(name = "iyw-claw"\nversion = )"[^"]+"$/m
 
@@ -47,31 +47,18 @@ function cacheName() {
   return `desktop-deps-v2-${target}-${hash.digest("hex")}-${env.PATH_DEPENDENCIES}`
 }
 
-async function trustedArchive(artifacts, name) {
-  const candidates = artifacts.filter(
-    (item) =>
-      !item.expired &&
-      item.name.slice(0, -digestLength) === name.slice(0, -digestLength) &&
-      /^[a-f0-9]{64}$/.test(item.name.slice(-digestLength)) &&
-      /^sha256:[a-f0-9]{64}$/.test(item.digest) &&
-      item.workflow_run?.head_branch === "main" &&
-      item.workflow_run.repository_id === item.workflow_run.head_repository_id
-  )
-  for (const item of candidates.slice(0, artifactLimit)) {
-    const run = await actionsApi(`runs/${item.workflow_run.id}`)
-    if (trustedPreview(run) && run.head_sha === item.workflow_run.head_sha)
-      return item
-  }
-}
-
 async function prepare() {
   const name = cacheName()
   output("name", name)
-  const { artifacts } = await actionsApi(`artifacts?name=${name}&per_page=100`)
-  let artifact = await trustedArchive(artifacts, name)
+  let artifact = await exactArchive(name)
   if (!artifact) {
     const recent = await actionsApi("artifacts?per_page=100")
-    artifact = await trustedArchive(recent.artifacts, name)
+    artifact = await trustedArchive(
+      recent.artifacts,
+      (candidate) =>
+        candidate.slice(0, -digestLength) === name.slice(0, -digestLength) &&
+        /^[a-f0-9]{64}$/.test(candidate.slice(-digestLength))
+    )
   }
   if (!artifact) artifact = await waitForDependency(target, name)
   if (artifact) {
