@@ -8,25 +8,25 @@ import {
   type LibraryFile,
 } from "@/lib/knowledge-library"
 import { cn } from "@/lib/utils"
-import { LibraryFileMenu, type LibraryFileAction } from "./library-file-menu"
+import { LibraryFileMenu, type LibraryFileMenuProps } from "./library-file-menu"
+
+type FileListProps = Omit<LibraryFileMenuProps, "file"> & {
+  files: LibraryFile[]
+}
 
 export function LibraryFileList({
   files,
   searching,
-  onAction,
-}: {
-  files: LibraryFile[]
-  searching: boolean
-  onAction: (action: LibraryFileAction, file: LibraryFile) => void
-}) {
+  ...menu
+}: FileListProps & { searching: boolean }) {
   const t = useTranslations("Library")
   if (!files.length) return <EmptyFiles searching={searching} />
   return (
     <>
-      <DesktopFileTable files={files} onAction={onAction} />
+      <DesktopFileTable files={files} {...menu} />
       <ul className="xl:hidden" aria-label={t("files")}>
         {files.map((file) => (
-          <MobileFileRow key={file.fileId} file={file} onAction={onAction} />
+          <MobileFileRow key={file.fileId} file={file} {...menu} />
         ))}
       </ul>
     </>
@@ -49,13 +49,7 @@ function EmptyFiles({ searching }: { searching: boolean }) {
   )
 }
 
-function DesktopFileTable({
-  files,
-  onAction,
-}: {
-  files: LibraryFile[]
-  onAction: (action: LibraryFileAction, file: LibraryFile) => void
-}) {
+function DesktopFileTable({ files, ...menu }: FileListProps) {
   const t = useTranslations("Library")
   return (
     <table className="hidden w-full table-fixed text-sm xl:table">
@@ -72,7 +66,7 @@ function DesktopFileTable({
       <FileColumnHeaders />
       <tbody>
         {files.map((file) => (
-          <DesktopFileRow key={file.fileId} file={file} onAction={onAction} />
+          <DesktopFileRow key={file.fileId} file={file} {...menu} />
         ))}
       </tbody>
     </table>
@@ -111,13 +105,7 @@ function FileColumnHeaders() {
   )
 }
 
-function DesktopFileRow({
-  file,
-  onAction,
-}: {
-  file: LibraryFile
-  onAction: (action: LibraryFileAction, file: LibraryFile) => void
-}) {
+function DesktopFileRow({ file, ...menu }: LibraryFileMenuProps) {
   const locale = useLocale()
   const date = fileDate(file.updatedAt, locale)
   return (
@@ -152,19 +140,13 @@ function DesktopFileRow({
         <time dateTime={date.iso}>{date.label}</time>
       </td>
       <td className="px-1 text-right">
-        <LibraryFileMenu file={file} onAction={onAction} />
+        <LibraryFileMenu file={file} {...menu} />
       </td>
     </tr>
   )
 }
 
-function MobileFileRow({
-  file,
-  onAction,
-}: {
-  file: LibraryFile
-  onAction: (action: LibraryFileAction, file: LibraryFile) => void
-}) {
+function MobileFileRow({ file, ...menu }: LibraryFileMenuProps) {
   const locale = useLocale()
   const date = fileDate(file.updatedAt, locale)
   return (
@@ -175,7 +157,7 @@ function MobileFileRow({
           <span className="text-xs tabular-nums text-muted-foreground">
             {libraryFileSize(file.fileSize, locale)}
           </span>
-          <LibraryFileMenu file={file} onAction={onAction} />
+          <LibraryFileMenu file={file} {...menu} />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
@@ -192,7 +174,7 @@ function MobileFileRow({
   )
 }
 
-function LibraryFileStatus({ file }: { file: LibraryFile }) {
+export function LibraryFileStatus({ file }: { file: LibraryFile }) {
   const t = useTranslations("Library")
   const processing = isFileProcessing(file.docProcessStatus)
   const complete = file.docProcessStatus === 0

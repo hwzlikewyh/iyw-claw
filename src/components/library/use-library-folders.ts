@@ -19,25 +19,20 @@ export function useLibraryFolders(
     const key = `${category}:${revision}`
     getLibraryFolders(transport, category)
       .then((next) => {
-        if (active) setData(next)
-        if (active) setLoadedKey(key)
+        if (!active) return
+        setData(next)
+        setError("")
+        setLoadedKey(key)
       })
       .catch((reason) => {
-        if (active) setError(knowledgeError(reason))
-        if (active) setLoadedKey(key)
-      })
-      .finally(() => {
-        if (active) setLoadedKey(key)
+        if (!active) return
+        setError(knowledgeError(reason))
+        setLoadedKey(key)
       })
     return () => {
       active = false
     }
   }, [transport, category, revision])
-  return {
-    data,
-    error,
-    busy: loadedKey !== `${category}:${revision}`,
-    reload,
-    revision,
-  }
+  const busy = loadedKey !== `${category}:${revision}`
+  return { data, error: busy ? "" : error, busy, reload, revision }
 }

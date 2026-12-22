@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use axum::{extract::Extension, Json};
+use axum::{body::Body, extract::Extension, http::header, response::IntoResponse, Json};
 use serde::Deserialize;
 
 use crate::{
     app_error::AppCommandError,
     app_state::AppState,
-    commands::knowledge::{library, upload, upload_models::*},
+    commands::knowledge::{download, library, upload, upload_models::*},
 };
 
 #[derive(Deserialize)]
@@ -33,6 +33,23 @@ pub async fn files(
     Json(params): Json<Input<library::LibraryQuery>>,
 ) -> Result<Json<library::LibraryFiles>, AppCommandError> {
     library::files(&state.db.conn, params.input).await.map(Json)
+}
+
+pub async fn file_download(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<Input<download::Download>>,
+) -> Result<impl IntoResponse, AppCommandError> {
+    library::require_scope(&state.db.conn, &params.input.scope).await?;
+    let stream = params.input.stream().await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CONTENT_DISPOSITION, "attachment"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Body::from_stream(stream),
+    ))
 }
 
 pub async fn refresh(
