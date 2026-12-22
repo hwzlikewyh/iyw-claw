@@ -14,6 +14,13 @@ export function useAutomationErrorMessage() {
     const message = error instanceof Error ? error.message : String(error)
     const model = unavailableAutomationModel(message)
     if (model) return t("modelUnavailable", { model })
+    if (message === "interrupted by restart")
+      return t("runInterruptedByRestart")
+    if (
+      message === "agent cancelled or refused" ||
+      message === "connection closed before turn completion"
+    )
+      return t("runEndedWithoutReason")
     if (message.includes("agent process exited unexpectedly"))
       return t("agentStartFailed")
     return message

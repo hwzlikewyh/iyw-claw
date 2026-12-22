@@ -980,12 +980,18 @@ impl AutomationEngine {
             ConversationStatus::Completed => {
                 (AutomationRunStatus::Succeeded, "succeeded", None, false)
             }
-            ConversationStatus::Cancelled => (
-                AutomationRunStatus::Failed,
-                "failed",
-                Some("agent cancelled or refused".to_string()),
-                false,
-            ),
+            ConversationStatus::Cancelled => match run.stop_reason.as_deref() {
+                Some("cancelled") => (AutomationRunStatus::Cancelled, "cancelled", None, false),
+                reason => (
+                    AutomationRunStatus::Failed,
+                    "failed",
+                    Some(match reason {
+                        Some(reason) => format!("agent stopped: {reason}"),
+                        None => "connection closed before turn completion".to_string(),
+                    }),
+                    false,
+                ),
+            },
             ConversationStatus::InProgress => return false,
         };
         let recovered_summary = if run_status == AutomationRunStatus::Succeeded {

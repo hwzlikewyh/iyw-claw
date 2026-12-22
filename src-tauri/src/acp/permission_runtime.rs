@@ -1,4 +1,5 @@
 mod automation;
+pub(crate) use automation::check_automation_tool_mode;
 
 use std::sync::Arc;
 
