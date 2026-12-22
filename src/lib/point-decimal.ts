@@ -1,4 +1,4 @@
-import type { ConfirmedConsumption } from "./types"
+import type { ConfirmedConsumption, ConsumptionStage } from "./types"
 
 const SCALE = 18
 const FACTOR = BigInt("1000000000000000000")
@@ -75,16 +75,26 @@ function decimal(amount: bigint): string {
   return whole + (fraction ? "." + fraction : "")
 }
 
+export function uniqueConsumptionStages(rows: ConsumptionStage[]) {
+  const stages = new Map<string, ConsumptionStage>()
+  for (const row of rows) {
+    const key = JSON.stringify([row.request_id, row.stage_key])
+    // 历史与实时片段可能重复携带同一笔回执，待确认占位不能盖掉已有金额。
+    if (row.actual_points == null && stages.get(key)?.actual_points != null)
+      continue
+    stages.set(key, row)
+  }
+  return [...stages.values()]
+}
+
 function mergeStages(
   left: ConfirmedConsumption,
   right: ConfirmedConsumption
 ): ConfirmedConsumption {
-  const stages = new Map<
-    string,
-    NonNullable<ConfirmedConsumption["records"]>[number]
-  >()
-  for (const row of [...(left.records ?? []), ...(right.records ?? [])])
-    stages.set(JSON.stringify([row.request_id, row.stage_key]), row)
+  const stages = uniqueConsumptionStages([
+    ...(left.records ?? []),
+    ...(right.records ?? []),
+  ])
   let total = ZERO
   let charged = ZERO
   let available = false
@@ -95,7 +105,7 @@ function mergeStages(
     right.records !== undefined
   let chargedComplete = complete
   const settlement_statuses: Record<string, number> = {}
-  for (const row of stages.values()) {
+  for (const row of stages) {
     const actual = row.actual_points == null ? null : units(row.actual_points)
     const debit = row.charged_points == null ? null : units(row.charged_points)
     available ||= actual !== null
@@ -119,8 +129,10 @@ function mergeStages(
           ? "pending"
           : "unavailable",
     charged_points:
-      chargedComplete && complete && stages.size > 0 ? decimal(charged) : null,
+      chargedComplete && complete && stages.length > 0
+        ? decimal(charged)
+        : null,
     settlement_statuses,
-    records: [...stages.values()],
+    records: stages,
   }
 }

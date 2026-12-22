@@ -2,7 +2,7 @@ use super::super::decimal::Total;
 use super::query::RequestRows;
 use crate::acp::runtime_task_receipts::TaskReceipt as Receipt;
 use crate::models::{
-    BackendConsumption, ConfirmedConsumption, DbConversationDetail, TurnRole, TurnUsage,
+    AgentType, BackendConsumption, ConfirmedConsumption, DbConversationDetail, TurnRole, TurnUsage,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -128,11 +128,16 @@ fn consumption(
         charged_complete: true,
         ..Default::default()
     };
-    let mut seen = HashSet::new();
+    let mut seen_requests = HashSet::new();
+    let mut seen_stages = HashSet::new();
     let mut confirmed = false;
     let mut pending = false;
     let mut unavailable = requests.is_empty();
     for receipt in requests {
+        // 同一次模型请求的思考、工具和正文各有回执，待确认时也只列一笔。
+        if !seen_requests.insert(&receipt.request_id) {
+            continue;
+        }
         let Some(rows) = records.get(&receipt.request_id) else {
             pending = true;
             totals.pending(receipt);
@@ -143,7 +148,7 @@ fn consumption(
             totals.pending(receipt);
         }
         for row in &rows.items {
-            if !seen.insert((&row.request_id, &row.stage_key)) {
+            if !seen_stages.insert((&row.request_id, &row.stage_key)) {
                 continue;
             }
             if !totals.add(row, &receipt.purpose) {
@@ -182,26 +187,65 @@ pub(super) fn summarize(detail: &DbConversationDetail, source: Source<'_>) -> Ba
         session: consumption(&requests.iter().collect::<Vec<_>>(), records),
         ..Default::default()
     };
+    let mut by_turn: HashMap<String, Vec<&Receipt>> = HashMap::new();
+    for receipt in requests
+        .iter()
+        .filter(|row| row.purpose != "compaction" && row.parent_tool_use_id.is_none())
+    {
+        let key = format!("{}:{}", receipt.thread_id, receipt.turn_id);
+        by_turn.entry(key).or_default().push(receipt);
+    }
     let (last_turns, mut unverified) = last_display_turns(detail, messages);
     for (native, display) in last_turns {
-        let correlated: Vec<_> = requests
-            .iter()
-            .filter(|receipt| {
-                receipt.purpose != "compaction"
-                    && format!("{}:{}", receipt.thread_id, receipt.turn_id) == native
-            })
-            .collect();
-        if correlated.is_empty() {
-            unverified = true;
-        }
+        let correlated = by_turn.get(&native).map(Vec::as_slice).unwrap_or_default();
+        unverified |= correlated.is_empty();
         result
             .turns
-            .insert(display, consumption(&correlated, records));
+            .insert(display, consumption(correlated, records));
+    }
+    if detail.summary.agent_type == AgentType::ClaudeCode {
+        unverified |= mark_missing_generation(detail, &mut result, |display| {
+            messages
+                .get(display)
+                .and_then(|native| by_turn.get(native))
+                .is_some_and(|rows| rows.iter().any(|row| row.purpose == "generation"))
+        });
     }
     if unverified && result.session.state == "confirmed" {
         result.session.state = "partial".into();
     }
     result
+}
+
+// 远山每个有用量的模型消息都有独立请求。工具回执可能先到，不能把工具小计确认为本轮总额。
+fn mark_missing_generation(
+    detail: &DbConversationDetail,
+    result: &mut BackendConsumption,
+    has_generation: impl Fn(&str) -> bool,
+) -> bool {
+    let mut missing = false;
+    for turn in &detail.turns {
+        let display = turn.fork_message_id.as_ref().unwrap_or(&turn.id);
+        if !matches!(turn.role, TurnRole::Assistant)
+            || !turn
+                .usage
+                .as_ref()
+                .is_some_and(|usage| super::super::counts(usage) != [0; 4])
+            || has_generation(display)
+        {
+            continue;
+        }
+        missing = true;
+        let bill = result.turns.entry(display.clone()).or_default();
+        bill.charged_points = None;
+        bill.state = if bill.amount.is_some() {
+            "partial"
+        } else {
+            "pending"
+        }
+        .into();
+    }
+    missing
 }
 
 pub(super) struct Source<'a> {
