@@ -11,6 +11,7 @@ const pollInterval = minute
 const inputPollInterval = 15_000
 const startGrace = 10 * minute
 const compileLimits = { Windows: 125, Linux: 100, macOS: 185 }
+const artifactLimit = 5
 
 async function readWithRetry(read) {
   for (const interval of retryDelays) {
@@ -42,6 +43,27 @@ export function trustedPreview(run) {
     run.repository?.full_name === repo &&
     run.head_repository?.full_name === repo
   )
+}
+
+export async function trustedArchive(artifacts, matches) {
+  const candidates = artifacts.filter(
+    (item) =>
+      !item.expired &&
+      matches(item.name) &&
+      /^sha256:[a-f0-9]{64}$/.test(item.digest) &&
+      item.workflow_run?.head_branch === "main" &&
+      item.workflow_run.repository_id === item.workflow_run.head_repository_id
+  )
+  for (const item of candidates.slice(0, artifactLimit)) {
+    const run = await actionsApi(`runs/${item.workflow_run.id}`)
+    if (trustedPreview(run) && run.head_sha === item.workflow_run.head_sha)
+      return item
+  }
+}
+
+export async function exactArchive(name) {
+  const { artifacts } = await actionsApi(`artifacts?name=${name}&per_page=100`)
+  return trustedArchive(artifacts, (candidate) => candidate === name)
 }
 
 export async function findPreview() {

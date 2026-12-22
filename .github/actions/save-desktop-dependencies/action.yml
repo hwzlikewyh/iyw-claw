@@ -30,7 +30,8 @@ runs:
         BUILD_TARGET: ${{ inputs.target }}
         EXPECTED_CACHE: ${{ inputs.name }}
       run: bash .github/scripts/release/dependency-archive.sh save
-    - if: steps.pack.outcome == 'success'
+    - id: upload
+      if: steps.pack.outcome == 'success'
       continue-on-error: true
       uses: actions/upload-artifact@v4
       with:
@@ -39,3 +40,12 @@ runs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 7
+    - if: ${{ !cancelled() && (steps.check.outcome == 'failure' || steps.pack.outcome == 'failure' || steps.upload.outcome == 'failure') }}
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+        PHASE: ${{ steps.check.outcome == 'failure' && '输入检查' || steps.pack.outcome == 'failure' && '压缩' || '上传' }}
+      run: |
+        message="$BUILD_TARGET 的依赖归档在${PHASE}阶段失败。已编译的程序仍可用，下次构建可能需要重编依赖。"
+        echo "::warning::$message"
+        echo "### $message" >> "$GITHUB_STEP_SUMMARY"
