@@ -13,10 +13,10 @@ const env = process.env
 const target = env.BUILD_TARGET
 const artifactLimit = 5
 const digestLength = 64
-const versionLine = /^(name = "iyw-claw"\r?\nversion = )"[^"]+"\r?$/m
+const versionLine = /^(name = "iyw-claw"\nversion = )"[^"]+"$/m
 
 function manifest(path) {
-  const text = readFileSync(path, "utf8")
+  const text = readFileSync(path, "utf8").replaceAll("\r\n", "\n")
   if (!versionLine.test(text))
     throw Error(`Missing application version in ${path}`)
   return text.replace(versionLine, '$1"<release>"')
@@ -88,7 +88,18 @@ async function prepare() {
 
 function checkSave() {
   const name = cacheName()
-  if (name !== env.EXPECTED_CACHE) return
+  if (name !== env.EXPECTED_CACHE) {
+    const changed = command("git", [
+      "diff",
+      "--name-only",
+      "--ignore-cr-at-eol",
+      "--",
+      "src-tauri/Cargo.toml",
+      "src-tauri/Cargo.lock",
+    ])
+    const cause = changed ? changed.split("\n").join(", ") : "build settings"
+    throw Error(`Dependency cache inputs changed during compilation: ${cause}`)
+  }
   command("git", [
     "diff",
     "--quiet",
