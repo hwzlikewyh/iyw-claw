@@ -12,6 +12,7 @@ pub(super) struct DrainRequest<'a> {
     pub to_user_id: &'a str,
     pub context_token: &'a str,
     pub reply_context: &'a Mutex<Option<WeixinReplyContext>>,
+    pub session: &'a super::session::SessionGuard,
 }
 
 pub(super) async fn enqueue(
@@ -118,6 +119,7 @@ async fn send_item(request: &DrainRequest<'_>, text: &str) -> Result<(), ChatCha
         database: request.database,
         channel_id: request.channel_id,
         reply_context: request.reply_context,
+        session: request.session,
     })
     .await
     .map(|_| ())

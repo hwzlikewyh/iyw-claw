@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use super::{protocol, response_code, ChatChannelError};
 
 pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(35);
-pub(super) const SESSION_PAUSE: Duration = Duration::from_secs(60 * 60);
 
 pub(super) fn request(client: &Client, base_url: &str, token: &str) -> RequestBuilder {
     client
@@ -54,10 +53,9 @@ fn validate(body: &Value) -> Result<(), ChatChannelError> {
             "Invalid Weixin getupdates response".into(),
         ));
     }
-    if body["ret"].as_i64() == Some(-14) || body["errcode"].as_i64() == Some(-14) {
-        return Err(ChatChannelError::AuthenticationFailed(
-            "WEIXIN_ACCOUNT_SESSION_UNAVAILABLE".into(),
-        ));
+    if session_unavailable(body) {
+        // -14 交给会话陈旧窗口处理：先原 token 重试，持续失败才算过期。
+        return Ok(());
     }
     if let Some(code) = response_code(body).filter(|code| *code != 0) {
         return Err(ChatChannelError::ConnectionFailed(format!(
@@ -65,6 +63,10 @@ fn validate(body: &Value) -> Result<(), ChatChannelError> {
         )));
     }
     Ok(())
+}
+
+pub(super) fn session_unavailable(body: &Value) -> bool {
+    body["ret"].as_i64() == Some(-14) || body["errcode"].as_i64() == Some(-14)
 }
 
 pub(super) fn next_timeout(body: &Value, current: Duration) -> Duration {
