@@ -28,6 +28,7 @@ import {
 import type { KnowledgeSelection } from "@/lib/cloud-knowledge"
 import { useConversationFileUpload } from "./use-conversation-file-upload"
 import { useNativeShareComposer } from "@/components/native-share/use-native-share-composer"
+import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { ComposerActivityBorder } from "./composer-activity-border"
 import { PluginComposerChip } from "./plugin-composer-chip"
 import { pluginPrompt } from "@/lib/plugin-composer-context"
@@ -182,6 +183,7 @@ import {
   APPEND_TEXT_TO_SESSION_EVENT,
   INSERT_REFERENCE_TO_SESSION_EVENT,
   INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
+  registerReadySessionDraft,
   type AttachFileToSessionDetail,
   type AttachImageToSessionDetail,
   type AppendTextToSessionDetail,
@@ -1037,6 +1039,7 @@ export function MessageInput({
   const [composerEditor, setComposerEditor] = useState<Editor | null>(null)
   const composerReady = composerEditor !== null
   const [composerHydrated, setComposerHydrated] = useState(false)
+  const { isConversations } = useWorkbenchRoute()
   useEffect(() => {
     if (!botScope || !composerEditor || !composerHydrated) return
     if (!botScope.members.items.length && !botScope.stale) return
@@ -3244,6 +3247,7 @@ export function MessageInput({
     if (!attachmentTabId) return
 
     const handleAppendText = (event: Event) => {
+      if (event.defaultPrevented) return
       const customEvent = event as CustomEvent<AppendTextToSessionDetail>
       if (!customEvent.detail) return
       if (customEvent.detail.tabId !== attachmentTabId) return
@@ -3251,12 +3255,11 @@ export function MessageInput({
       const appendText = customEvent.detail.text
       const editor = editorRef.current?.getEditor()
       if (!editor) return
-      event.preventDefault()
       // Append at the very end, separated by a space when the document isn't
       // empty (and doesn't already end in whitespace).
       const ed = editorRef.current
       const needsSpace = ed != null && !ed.isEmpty()
-      editor
+      const accepted = editor
         .chain()
         .focus("end")
         .insertContent({
@@ -3264,6 +3267,7 @@ export function MessageInput({
           text: `${needsSpace ? " " : ""}${appendText}`,
         })
         .run()
+      if (accepted) event.preventDefault()
     }
 
     window.addEventListener(APPEND_TEXT_TO_SESSION_EVENT, handleAppendText)
@@ -3309,12 +3313,12 @@ export function MessageInput({
       if (detail?.tabId !== attachmentTabId || disabledRef.current) return
       const editor = editorRef.current?.getEditor()
       if (!editor) return
-      insertPluginReferences(editor, {
+      const accepted = insertPluginReferences(editor, {
         plugin: detail.plugin,
         prefix: skillPrefix,
         instruction: detail.instruction,
       })
-      event.preventDefault()
+      if (accepted) event.preventDefault()
     }
     window.addEventListener(
       INSERT_PLUGIN_REFERENCE_TO_SESSION_EVENT,
@@ -3326,6 +3330,18 @@ export function MessageInput({
         handleInsertPluginReference
       )
   }, [attachmentTabId, skillPrefix])
+
+  useEffect(() => {
+    if (
+      !attachmentTabId ||
+      !isConversations ||
+      !isActive ||
+      !composerHydrated ||
+      disabled
+    )
+      return
+    return registerReadySessionDraft(attachmentTabId)
+  }, [attachmentTabId, isConversations, isActive, composerHydrated, disabled])
 
   useEffect(() => {
     let cancelled = false

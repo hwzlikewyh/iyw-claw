@@ -14,8 +14,8 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { ConnectorMigrationDialog } from "@/components/connectors/connector-migration-dialog"
 import { useTabStore } from "@/contexts/tab-context"
-import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
-import { getTransport } from "@/lib/transport"
+import { useMarketDraft } from "./use-market-draft"
+import { getTransport, type Transport } from "@/lib/transport"
 import {
   emitAppendTextToSession,
   emitInsertPluginReferenceToSession,
@@ -54,7 +54,7 @@ export function MarketConversationReferenceProvider({
 }: {
   children: ReactNode
 }) {
-  const route = useWorkbenchRoute()
+  const insertDraft = useMarketDraft()
   const activeTabId = useTabStore((state) => state.activeTabId)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [pendingMigration, setPendingMigration] =
@@ -67,7 +67,7 @@ export function MarketConversationReferenceProvider({
     busyRef,
     setBusyKey,
     setPendingMigration,
-    route,
+    insertDraft,
     messages,
   })
 
@@ -88,7 +88,6 @@ export function MarketConversationReferenceProvider({
 
 interface ReferenceMessages {
   connectorPrompt: (name: string) => string
-  draftFailed: () => string
   conversationTitle: () => string
   connectorUnavailable: () => string
   connectorEnabled: () => string
@@ -104,7 +103,6 @@ function useReferenceMessages(): ReferenceMessages {
   const preparation = useTranslations("PluginPreparation")
   return {
     connectorPrompt: (name) => connector("referencePrompt", { name }),
-    draftFailed: () => connector("referenceDraftFailed"),
     conversationTitle: () => conversation("newConversation"),
     connectorUnavailable: () => connector("unavailableCurrent"),
     connectorEnabled: () => connector("conversationEnabled"),
@@ -120,7 +118,7 @@ function useReferenceHandlers(input: {
   busyRef: { current: boolean }
   setBusyKey: (key: string | null) => void
   setPendingMigration: (value: PendingMigration | null) => void
-  route: ReturnType<typeof useWorkbenchRoute>
+  insertDraft: ReturnType<typeof useMarketDraft>
   messages: ReferenceMessages
 }) {
   const reference = useCallback(
@@ -153,7 +151,7 @@ function buildRunReferenceInput(
     busyRef: runtime.busyRef,
     setBusyKey: runtime.setBusyKey,
     setPendingMigration: runtime.setPendingMigration,
-    route: runtime.route,
+    insertDraft: runtime.insertDraft,
   }
 }
 
@@ -164,9 +162,8 @@ interface RunReferenceInput {
   busyRef: { current: boolean }
   setBusyKey: (key: string | null) => void
   setPendingMigration: (value: PendingMigration | null) => void
-  route: ReturnType<typeof useWorkbenchRoute>
+  insertDraft: ReturnType<typeof useMarketDraft>
   connectorPrompt: (name: string) => string
-  draftFailed: () => string
   conversationTitle: () => string
   connectorUnavailable: () => string
   connectorEnabled: () => string
@@ -202,7 +199,9 @@ async function runReference(input: RunReferenceInput): Promise<void> {
     toast.error(toErrorMessage(cause))
     console.error("[capability-market] reference to conversation failed", {
       target: marketReferenceKey(input.target),
+      tabId: tab.id,
       error: toErrorMessage(cause),
+      reason: cause instanceof Error ? cause.name : undefined,
     })
   } finally {
     input.busyRef.current = false
@@ -224,10 +223,9 @@ async function referenceSkill(
     workspacePath,
     transport,
   })
-  if (!isCurrentTab(tabId) || getTransport() !== transport) return
-  if (!emitInsertReferenceToSession({ tabId, reference }))
-    throw new Error(input.draftFailed())
-  input.route.openConversations()
+  await input.insertDraft(tabId, transport, () =>
+    emitInsertReferenceToSession({ tabId, reference })
+  )
 }
 
 async function referencePlugin(
@@ -247,16 +245,14 @@ async function referencePlugin(
     stateMessage: input.pluginState,
     instruction: input.pluginInstruction,
   })
-  if (!result || !isCurrentTab(tabId) || getTransport() !== transport) return
-  if (
-    !emitInsertPluginReferenceToSession({
+  if (!result) return
+  await input.insertDraft(tabId, transport, () =>
+    emitInsertPluginReferenceToSession({
       tabId,
       plugin: result.plugin,
       instruction: result.instruction,
     })
   )
-    throw new Error(input.draftFailed())
-  input.route.openConversations()
 }
 
 async function referenceConnector(
@@ -265,10 +261,12 @@ async function referenceConnector(
 ): Promise<void> {
   if (input.target.kind !== "connector") return
   const target = input.target
+  const transport = getTransport()
   const current = await getConversationConnectors(
     tab.conversationId ?? null,
     tab.agentType
   )
+  if (!isCurrentTab(tab.id) || getTransport() !== transport) return
   const choice = current.connectors.find((item) => item.id === target.id)
   if (!choice?.compatible)
     throw new Error(choice?.reason ?? input.connectorUnavailable())
@@ -279,31 +277,38 @@ async function referenceConnector(
     input.setPendingMigration({ target, tabId: tab.id })
     return
   }
-  await applyConnectorSelection(input, tab, target, current)
+  await applyConnectorSelection(input, tab, { target, current, transport })
 }
 
 async function applyConnectorSelection(
   input: RunReferenceInput,
   tab: NonNullable<ReturnType<typeof findTab>>,
-  target: Extract<MarketReferenceTarget, { kind: "connector" }>,
-  current: Awaited<ReturnType<typeof getConversationConnectors>>
+  selection: {
+    target: Extract<MarketReferenceTarget, { kind: "connector" }>
+    current: Awaited<ReturnType<typeof getConversationConnectors>>
+    transport: Transport
+  }
 ): Promise<void> {
+  const { target, current, transport } = selection
   const prepared = await prepareConnectorConversation(
     tab.id,
     input.conversationTitle()
   )
+  if (getTransport() !== transport) return
   const result = await setConversationConnectors({
     conversationId: prepared.id,
     revision: current.revision,
     selected: [...new Set([...current.selected, target.id])],
   })
+  if (getTransport() !== transport) return
   prepared.bind()
-  const inserted = emitAppendTextToSession({
-    tabId: tab.id,
-    text: input.connectorPrompt(target.label),
-  })
-  input.route.openConversations()
-  if (!inserted) throw new Error(input.draftFailed())
+  const inserted = await input.insertDraft(tab.id, transport, () =>
+    emitAppendTextToSession({
+      tabId: tab.id,
+      text: input.connectorPrompt(target.label),
+    })
+  )
+  if (!inserted) return
   toast.success(
     result.migrated.length
       ? input.connectorMigrated()
