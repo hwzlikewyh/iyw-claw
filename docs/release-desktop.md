@@ -100,7 +100,8 @@ gh workflow run release-resign-windows.yml -R hwzlikewyh/iyw-claw --ref main -f 
 `build_run_id`。恢复前核对标签源码、原草稿、前端及 Rust 检查、Linux 双架构与 Windows
 构建结果。仅补建 ARM64，使用原生 `macos-15` 和原 Release 的前端制品，重验 Windows
 全新及升级安装。补建通过且原 Intel Mac 构建和安装验证成功后才可公开发布。
-macOS 预热编译时限为 240 分钟，原生 ARM64 补建与正式 Release 的任务上限均为 360 分钟。
+若原 Release 的 Windows 签名和实际安装均已成功，补建 ARM64 时可将 `signed_run_id` 与 `build_run_id` 同设为原 Release 编号。此方式不允许同时刷新安装向导。仍会重新核验全新安装和升级安装。若原 ARM64 任务在 `macos-15` 未获分配且有 GitHub 明确的未接单注解，补建会在 `macos-15-intel` 上交叉编译相同 ARM64 目标。其他补建仍使用原生执行机。
+macOS 预热编译时限为 240 分钟，ARM64 补建与正式 Release 的任务上限均为 360 分钟。
 
 签名向导作为单独的 `bootstrapper` 制品下载；随后从 Fusion 获取 app payload。
 向导文件不嵌入 NSIS，也不嵌入应用 ZIP。
