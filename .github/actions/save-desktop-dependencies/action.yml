@@ -40,6 +40,10 @@ runs:
         if-no-files-found: error
         compression-level: 0
         retention-days: 7
+    - name: Avoid duplicating an uploaded dependency archive in the compiler cache
+      if: steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && env.IYW_SCCACHE_DEFERRED == 'true'
+      shell: bash
+      run: echo "IYW_SCCACHE_CACHE_KEY=" >> "$GITHUB_ENV"
     - if: ${{ !cancelled() && (steps.check.outcome == 'failure' || steps.pack.outcome == 'failure' || steps.upload.outcome == 'failure') }}
       shell: bash
       env:

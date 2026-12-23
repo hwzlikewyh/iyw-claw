@@ -19,6 +19,10 @@ on:
       WIN7_WEBVIEW2_X86_CAB_SHA256:
         required: false
     inputs:
+      desktop_preview:
+        description: Verified main preview for release-only changes
+        type: string
+        default: ""
       parallel_worker:
         default: false
         type: boolean
@@ -188,6 +192,8 @@ jobs:
           run-id: ${{ inputs.frontend_run_id || github.run_id }}
       - name: Reuse identical desktop executable
         id: executable
+        env:
+          IYW_DESKTOP_PREVIEW: ${{ inputs.desktop_preview }}
         if: inputs.parallel_worker && inputs.target == 'x86_64-pc-windows-msvc' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:

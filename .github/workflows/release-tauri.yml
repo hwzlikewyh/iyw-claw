@@ -16,6 +16,10 @@ on:
       WINDOWS_SIGN_AZURE_DLIB:
         required: false
     inputs:
+      desktop_preview:
+        description: Verified main preview for release-only changes
+        type: string
+        default: ""
       parallel_worker:
         default: false
         type: boolean
@@ -329,6 +333,8 @@ jobs:
 
       - name: Reuse identical desktop executable
         id: executable
+        env:
+          IYW_DESKTOP_PREVIEW: ${{ inputs.desktop_preview }}
         if: inputs.parallel_worker && (runner.os == 'macOS' || runner.os == 'Linux') && runner.environment == 'github-hosted' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:
