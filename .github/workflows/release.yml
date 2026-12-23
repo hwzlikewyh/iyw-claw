@@ -329,29 +329,41 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   confirm-macos-x64:
-    needs: build-macos-x64
-    # 被调用工作流可能将未获得执行机的子任务汇总为失败。仍须以原任务和注解为准。
+    needs: [build-macos-x64, create-draft-release, prepare-workers, await-macos-x64]
+    # 未接单时子任务是 cancelled，不能用 !cancelled() 阻止只读判定。
     if: >-
-      ${{ !cancelled() && (needs.build-macos-x64.result == 'cancelled' ||
-          needs.build-macos-x64.result == 'failure') }}
+      ${{ always() && needs.build-macos-x64.result != 'success' &&
+          needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
+          needs.await-macos-x64.result == 'success' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions: *preview_permissions
+    outputs:
+      retry: ${{ steps.decision.outputs.retry }}
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: .github/scripts/release
           persist-credentials: false
-      - uses: actions/github-script@v7
+      - id: decision
+        uses: actions/github-script@v7
         with:
           script: |
             const { checkIntelRunner } = require('./.github/scripts/release/recovery-checks.cjs')
             await checkIntelRunner({ github, context })
+            const { data: run } = await github.rest.actions.getWorkflowRun({
+              ...context.repo, run_id: context.runId
+            })
+            if (!['queued', 'in_progress'].includes(run.status) || run.conclusion ||
+                run.head_sha !== context.sha || run.run_attempt !== Number(process.env.GITHUB_RUN_ATTEMPT))
+              throw Error('Original release is no longer active')
+            core.setOutput('retry', 'true')
 
   retry-macos-x64:
     needs: [confirm-macos-x64, create-draft-release, prepare-workers, await-macos-x64]
     if: >-
-      ${{ !cancelled() && needs.confirm-macos-x64.result == 'success' &&
+      ${{ always() && needs.confirm-macos-x64.result == 'success' &&
+          needs.confirm-macos-x64.outputs.retry == 'true' &&
           needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
           needs.await-macos-x64.result == 'success' }}
     permissions: *intel_permissions
