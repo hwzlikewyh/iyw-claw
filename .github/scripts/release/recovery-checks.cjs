@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const verifySource = require("./verified-release-source.cjs")
 const pollInterval = 30_000
-const armBuild = "build-tauri / Build macOS arm64"
+const armBuild = "build-macos-arm64 / Build macOS arm64"
+const legacyArmBuild = "build-tauri / Build macOS arm64"
 const windowsBuild = "build-windows (x86_64-pc-windows-msvc) / build"
 const originalInputs = [
   "prepare-release",
@@ -22,6 +23,10 @@ async function jobsFor(github, repo, runId) {
   })
 }
 
+function armBuildName(jobs) {
+  return jobs.some((job) => job.name === armBuild) ? armBuild : legacyArmBuild
+}
+
 async function checkRepair({ github, context, run, source, release }) {
   const repo = context.repo
   if (
@@ -37,7 +42,8 @@ async function checkRepair({ github, context, run, source, release }) {
     if (jobs.find((job) => job.name === name)?.conclusion !== "success")
       throw Error(`Required original job has not succeeded: ${name}`)
   }
-  const original = jobs.find((job) => job.name === armBuild)
+  const name = armBuildName(jobs)
+  const original = jobs.find((job) => job.name === name)
   if (!["failure", "cancelled", "timed_out"].includes(original?.conclusion))
     throw Error("Only a failed macOS ARM64 build can be repaired")
   const files = await github.paginate(
@@ -60,12 +66,14 @@ async function waitForBuild({ github, context, runId, core }) {
     "verify-macos-x64-installer / verify",
   ]
   if (process.env.ARM64_REPAIRED === "true") required.push(...originalInputs)
-  else required.push(windowsBuild, armBuild)
+  else required.push(windowsBuild)
   for (;;) {
     const jobs = await jobsFor(github, context.repo, runId)
-    const selected = required.map((name) =>
-      jobs.find((job) => job.name === name)
-    )
+    const names =
+      process.env.ARM64_REPAIRED === "true"
+        ? required
+        : [...required, armBuildName(jobs)]
+    const selected = names.map((name) => jobs.find((job) => job.name === name))
     for (const job of selected) {
       if (job?.status === "completed" && job.conclusion !== "success")
         throw Error(`${job.name} failed`)
@@ -104,4 +112,4 @@ function checkAssets(release) {
   }
 }
 
-module.exports = { checkRepair, waitForBuild, checkAssets }
+module.exports = { armBuildName, checkRepair, waitForBuild, checkAssets }

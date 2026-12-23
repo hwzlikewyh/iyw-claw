@@ -1,5 +1,9 @@
-pub mod entities;
+pub use iyw_db_schema::entities;
 pub mod error;
+#[cfg(not(test))]
+pub use iyw_db_schema::migration;
+// 保持主包单元测试对迁移目录中原有测试的发现。
+#[cfg(test)]
 pub mod migration;
 pub mod restore_memory;
 pub mod service;

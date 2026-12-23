@@ -29,10 +29,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           path: .release-tools
+          persist-credentials: false
           sparse-checkout: .github/scripts/release
       - uses: actions/setup-node@v4
         with:
@@ -43,6 +45,14 @@ jobs:
           path: src-tauri
           run-id: ${{ inputs.verification_run_id }}
           github-token: ${{ github.token }}
+      - name: Restore signed Windows files from the release draft
+        if: hashFiles('src-tauri/windows-verification.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          VERIFICATION_RUN_ID: ${{ inputs.verification_run_id }}
+        run: node .release-tools/.github/scripts/release/windows-verification.mjs restore
       - name: Verify signed embedded runtime against build input
         shell: pwsh
         env:
@@ -79,6 +89,7 @@ jobs:
     with:
       source_ref: ${{ inputs.source_ref }}
       artifact_run_id: ${{ inputs.verification_run_id }}
+      release_id: ${{ inputs.release_id }}
   publish:
     needs: [verify-x64, verify-installation]
     runs-on: ubuntu-22.04
@@ -111,7 +122,7 @@ jobs:
             const required = [
               'build-tauri / Build Linux x64',
               'build-tauri / Build Linux arm64',
-              'build-tauri / Build macOS arm64',
+              require('./.github/scripts/release/recovery-checks.cjs').armBuildName(jobs),
               'build-macos-x64 / Build macOS x64',
               'build-windows (x86_64-pc-windows-msvc) / build',
               'build-windows (x86_64-pc-windows-msvc) / sign',
@@ -129,9 +140,9 @@ jobs:
             const release=(await github.rest.repos.getRelease({...context.repo,release_id:releaseId})).data;
             if(!release.draft || release.tag_name!==tag) throw new Error('Release is not ready');
             const {cleanupStaging}=await import(`${process.cwd()}/.github/scripts/release/github-assets.mjs`);
-            await cleanupStaging({repo:`${context.repo.owner}/${context.repo.repo}`,releaseId,tag});
             const updater=require('./.github/scripts/release/upload-updater-json.cjs');
             const notes=release.body || '';
             await updater({github,context,core,tag,releaseId,notes});
             await updater.assertPublishableReleaseAssets({github,context,core,releaseId});
+            await cleanupStaging({repo:`${context.repo.owner}/${context.repo.repo}`,releaseId,tag});
             await github.rest.repos.updateRelease({...context.repo,release_id:releaseId,draft:false,prerelease:false,body:notes});

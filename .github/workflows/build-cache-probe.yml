@@ -86,6 +86,23 @@ jobs:
       - name: Check desktop Rust ${{ steps.preview.outputs.tree }}
         uses: ./.github/actions/check-desktop
 
+  mac-queue:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency: desktop-mac-queue-${{ github.ref }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 280
+    outputs:
+      start: ${{ steps.priority.outputs.start }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/release
+          persist-credentials: false
+      - id: priority
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/release/mac-preview.mjs warmup
+
   unix:
     name: Compile ${{ matrix.target }}
     concurrency: desktop-warm-${{ github.ref }}-${{ matrix.target }}-${{ inputs.source_ref || 'latest' }}
@@ -95,20 +112,24 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { target: x86_64-apple-darwin, runner: macos-15-intel }
-          - { target: aarch64-apple-darwin, runner: macos-15-intel }
           - { target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
           - { target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm }
-    env:
+    env: &unix_env
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
       CARGO_PROFILE_RELEASE_LTO: "off"
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
-    steps:
+    steps: &unix_steps
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           fetch-depth: 1
+      - name: Yield a queued Mac to a newly started release
+        id: admit
+        if: runner.os == 'macOS' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/release/mac-preview.mjs admit
       - uses: actions/checkout@v4
         if: inputs.source_ref != ''
         with:
@@ -119,47 +140,55 @@ jobs:
             .github/scripts/release
           sparse-checkout-cone-mode: false
       - uses: pnpm/action-setup@v4
+        if: &admitted steps.admit.outputs.start != 'false'
         with:
           run_install: false
       - uses: actions/setup-node@v4
+        if: *admitted
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@1.99.1
+        if: *admitted
         with:
           targets: ${{ matrix.target }}
       - uses: ./.github/actions/setup-sccache
+        if: *admitted
         with:
           cache-target: ${{ matrix.target }}
       - id: pathdeps
+        if: *admitted
         run: node ${{ inputs.source_ref && '.build-tools/' || '' }}.github/scripts/release/pin-path-dep-mtimes.mjs
       - id: preview
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: steps.admit.outputs.start != 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: node .github/scripts/release/preview-version.mjs
       - if: runner.os == 'Linux'
         run: bash ${{ inputs.source_ref && '.build-tools/' || '' }}.github/scripts/release/setup-linux-native.sh "${{ matrix.target }}"
       - name: Stage desktop sidecars
-        if: hashFiles('.github/actions/stage-sidecars/action.yml') != ''
+        if: steps.admit.outputs.start != 'false' && hashFiles('.github/actions/stage-sidecars/action.yml') != ''
         uses: ./.github/actions/stage-sidecars
         with:
           target: ${{ matrix.target }}
-      - if: hashFiles('.github/actions/stage-sidecars/action.yml') == ''
+      - if: steps.admit.outputs.start != 'false' && hashFiles('.github/actions/stage-sidecars/action.yml') == ''
         run: pnpm tauri:prepare-sidecars --target ${{ matrix.target }}
       - name: Verify staged sidecars
+        if: *admitted
         run: |
           if [[ -f .build-tools/src-tauri/scripts/environment-helper-runtime.mjs ]]; then
             cp .build-tools/src-tauri/scripts/environment-helper-runtime.mjs src-tauri/scripts/environment-helper-runtime.mjs
           fi
           node src-tauri/scripts/verify-sidecar-bundle.mjs --target "${{ matrix.target }}"
       - run: node ${{ inputs.source_ref && '.build-tools/' || '' }}.github/scripts/release/wait-release-input.mjs frontend
+        if: *admitted
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v4
+        if: *admitted
         with:
           name: cache-probe-frontend-${{ steps.preview.outputs.tree || 'out' }}
           path: out
       - name: Reuse identical desktop executable
         id: executable
-        if: hashFiles('.github/actions/compiled-desktop/action.yml') != ''
+        if: steps.admit.outputs.start != 'false' && hashFiles('.github/actions/compiled-desktop/action.yml') != ''
         uses: ./.github/actions/compiled-desktop
         with:
           target: ${{ matrix.target }}
@@ -168,7 +197,7 @@ jobs:
         run: bash .github/scripts/release/prepare-linux-memory.sh
       - name: Compile application ${{ steps.preview.outputs.tree }} ${{ steps.executable.outputs.name }}
         id: compile
-        if: steps.executable.outputs.hit != 'true'
+        if: steps.admit.outputs.start != 'false' && steps.executable.outputs.hit != 'true'
         # 0.1.444 的 macOS ARM64 冷编译超过 200 分钟，保留 30 分钟用于准备和归档。
         timeout-minutes: ${{ runner.os == 'macOS' && 240 || 200 }}
         env:
@@ -190,19 +219,35 @@ jobs:
           target: ${{ matrix.target }}
           source: ${{ steps.pathdeps.outputs.source }}
           name: ${{ steps.executable.outputs.dependencies-name }}
-      - if: always()
+      - if: &report_admitted always() && steps.admit.outputs.start != 'false'
         uses: ./.github/actions/build-timings
         with:
           target: ${{ matrix.target }}
-      - if: always()
+      - if: *report_admitted
         uses: actions/upload-artifact@v4
         with:
           name: cache-probe-resources-${{ matrix.target }}
           path: ${{ runner.temp }}/desktop-build-${{ matrix.target }}.log
           if-no-files-found: ignore
           retention-days: 7
-      - if: always()
+      - if: *report_admitted
         uses: ./.github/actions/save-sccache
+
+  macos:
+    name: Compile ${{ matrix.target }}
+    needs: mac-queue
+    if: ${{ !cancelled() && (needs.mac-queue.result == 'skipped' || needs.mac-queue.outputs.start == 'true') }}
+    concurrency: desktop-warm-${{ github.ref }}-${{ matrix.target }}-${{ inputs.source_ref || 'latest' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 270
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+          - { target: aarch64-apple-darwin, runner: macos-15-intel }
+    env: *unix_env
+    steps: *unix_steps
 
   windows:
     name: Compile x86_64-pc-windows-msvc

@@ -227,8 +227,13 @@ mod tauri_app {
         }
     }
 
-    #[cfg_attr(mobile, tauri::mobile_entry_point)]
+    #[cfg(mobile)]
+    #[tauri::mobile_entry_point]
     pub fn run() {
+        run_with_context(|| tauri::generate_context!())
+    }
+
+    pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
         if let Err(error) = crate::brand::initialize() {
             crate::logging::emergency::write_event("brand_configuration", "error", "startup", Some(error));
             return;
@@ -2175,7 +2180,7 @@ mod tauri_app {
                 web::update_web_service_config,
                 web::probe_web_service_port,
             ])
-            .build(crate::brand::configure(tauri::generate_context!()));
+            .build(crate::brand::configure(create_context()));
         let app = match app {
             Ok(app) => {
                 build_stage.complete();
@@ -2235,5 +2240,7 @@ mod tauri_app {
     }
 }
 
-#[cfg(feature = "tauri-runtime")]
+#[cfg(all(feature = "tauri-runtime", mobile))]
 pub use tauri_app::run;
+#[cfg(feature = "tauri-runtime")]
+pub use tauri_app::run_with_context;

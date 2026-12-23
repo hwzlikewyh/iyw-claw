@@ -10724,6 +10724,7 @@ dependencies = [
  "indexmap 1.9.3",
  "insta",
  "iyw-codex-harness",
+ "iyw-db-schema",
  "iyw-office-engine",
  "iyw-share-core",
  "junction",
@@ -10827,6 +10828,17 @@ dependencies = [
  "sacp",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "iyw-db-schema"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde",
+ "tracing",
 ]
 
 [[package]]

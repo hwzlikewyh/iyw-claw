@@ -9,6 +9,9 @@ const manifestPath =
 
 function componentRoots(files) {
   const roots = [
+    ["iyw-db-schema", "src-tauri/db-schema/"],
+    ["iyw-db-schema", "src-tauri/src/db/entities/"],
+    ["iyw-db-schema", "src-tauri/src/db/migration/"],
     ["iyw-share-core", "src-tauri/share-core/"],
     ["iyw-codex-harness", "harness/codex/src/"],
   ]

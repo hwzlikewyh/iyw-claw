@@ -54,7 +54,7 @@ jobs:
             }
   await-desktop:
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       - uses: actions/github-script@v7
         env:
@@ -62,10 +62,10 @@ jobs:
         with:
           script: |
             const run_id = Number(process.env.DESKTOP_RUN_ID);
-            const names = ['macOS x64', 'macOS arm64', 'Linux x64'].map(name => `build-tauri / Build ${name}`);
+            const names = ['macOS x64', 'macOS arm64', 'Linux x64'];
             while (true) {
               const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun,{...context.repo,run_id,per_page:100});
-              const selected = names.map(name => jobs.find(job => job.name === name));
+              const selected = names.map(name => jobs.find(job => job.name === `build-tauri / Build ${name}` || (name.startsWith('macOS ') && job.name === `build-macos-${name.split(' ')[1]} / Build ${name}`)));
               for (const job of selected) if (job?.status === 'completed' && job.conclusion !== 'success') throw new Error(`${job.name}: ${job.conclusion}`);
               if (selected.every(job => job?.conclusion === 'success')) break;
               core.info('Waiting for macOS and Linux artifacts');
@@ -285,7 +285,7 @@ jobs:
           script: |
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {...context.repo, run_id: Number(process.env.DESKTOP_RUN_ID), per_page: 100});
             for (const name of ['macOS x64', 'macOS arm64', 'Linux x64']) {
-              const job = jobs.find(value => value.name === `build-tauri / Build ${name}`);
+              const job = jobs.find(value => value.name === `build-tauri / Build ${name}` || (name.startsWith('macOS ') && value.name === `build-macos-${name.split(' ')[1]} / Build ${name}`));
               if (job?.conclusion !== 'success') throw new Error(`${name} build is not successful`);
             }
             const releaseId = Number(process.env.RELEASE_ID);
