@@ -29,18 +29,32 @@ runs:
         PATH_DEPENDENCIES: ${{ inputs.source }}
       run: node .github/scripts/release/dependency-cache.mjs prepare
     - name: Recover Cargo downloads for the locked desktop dependencies
+      id: sources
       if: >-
         steps.lookup.outputs.sources != '' && steps.lookup.outputs.home != '' &&
         github.ref == 'refs/heads/main' &&
         (github.event_name == 'push' || (github.workflow == 'Release' && steps.lookup.outputs.artifact != ''))
       continue-on-error: true
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         key: ${{ steps.lookup.outputs.sources }}
         path: |
           ${{ steps.lookup.outputs.home }}/registry/index
           ${{ steps.lookup.outputs.home }}/registry/cache
           ${{ steps.lookup.outputs.home }}/git/db
+    # 复合操作收尾时 steps.lookup 的输出可能不在当前作用域。交给编译成功后的显式保存步骤。
+    - name: Remember a missing Cargo download cache
+      if: >-
+        github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        steps.sources.outcome == 'success' && steps.sources.outputs.cache-hit != 'true' &&
+        steps.sources.outputs.cache-primary-key == steps.lookup.outputs.sources
+      shell: bash
+      env:
+        SOURCE_KEY: ${{ steps.lookup.outputs.sources }}
+        SOURCE_HOME: ${{ steps.lookup.outputs.home }}
+      run: |
+        echo "IYW_CARGO_DOWNLOAD_KEY=$SOURCE_KEY" >> "$GITHUB_ENV"
+        echo "IYW_CARGO_DOWNLOAD_HOME=$SOURCE_HOME" >> "$GITHUB_ENV"
     - id: download
       if: steps.lookup.outputs.artifact != ''
       continue-on-error: true

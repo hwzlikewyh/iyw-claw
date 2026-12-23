@@ -42,3 +42,16 @@ runs:
         compression-level: 1
         if-no-files-found: error
         retention-days: 3
+    - name: Save Cargo downloads after a verified desktop build
+      if: >-
+        steps.save.outcome == 'success' && github.event_name == 'push' &&
+        github.ref == 'refs/heads/main' && env.IYW_CARGO_DOWNLOAD_KEY != '' &&
+        env.IYW_CARGO_DOWNLOAD_HOME != ''
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        key: ${{ env.IYW_CARGO_DOWNLOAD_KEY }}
+        path: |
+          ${{ env.IYW_CARGO_DOWNLOAD_HOME }}/registry/index
+          ${{ env.IYW_CARGO_DOWNLOAD_HOME }}/registry/cache
+          ${{ env.IYW_CARGO_DOWNLOAD_HOME }}/git/db

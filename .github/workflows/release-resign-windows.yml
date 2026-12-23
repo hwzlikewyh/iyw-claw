@@ -31,8 +31,13 @@ concurrency:
 jobs:
   resolve:
     runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+      checks: read
+      contents: write
     timeout-minutes: 120
     outputs:
+      mac_runner: ${{ steps.inputs.outputs.mac_runner }}
       source: ${{ steps.inputs.outputs.source }}
       release: ${{ steps.inputs.outputs.release }}
       asset: ${{ steps.inputs.outputs.asset }}
@@ -50,6 +55,7 @@ jobs:
           BUILD_RUN: ${{ inputs.build_run_id }}
           SIGNED_RUN: ${{ inputs.signed_run_id }}
           REPAIR_ARM64: ${{ inputs.repair_macos_arm64 }}
+          REFRESH_INSTALLER: ${{ inputs.refresh_bootstrapper }}
         with:
           script: |
             const version=process.env.VERSION, runId=Number(process.env.BUILD_RUN);
@@ -61,11 +67,16 @@ jobs:
             if(!release)throw new Error('Existing unpublished draft required');
             const run=(await github.rest.actions.getWorkflowRun({...context.repo,run_id:runId})).data;
             if(run.path!=='.github/workflows/release.yml'||run.display_title!==`Release ${tag}`)throw new Error('Original release run mismatch');
+            const originalSigning=process.env.SIGNED_RUN===process.env.BUILD_RUN;
+            if(originalSigning && (process.env.REPAIR_ARM64!=='true'||process.env.REFRESH_INSTALLER==='true'))
+              throw new Error('Original signing is only reusable for a standalone ARM64 repair');
             if(process.env.REPAIR_ARM64==='true'){
-              const {checkRepair}=require('./.github/scripts/release/recovery-checks.cjs');
-              await checkRepair({github,context,run,source,release});
+              const checks=require('./.github/scripts/release/recovery-checks.cjs');
+              const repair=await checks.checkRepair({github,context,run,source,release});
+              core.setOutput('mac_runner',repair.runner);
+              if(originalSigning) checks.checkOriginalSigning(repair.jobs);
             }
-            if(process.env.SIGNED_RUN){
+            if(process.env.SIGNED_RUN && !originalSigning){
               const signedId=Number(process.env.SIGNED_RUN);
               if(!Number.isSafeInteger(signedId)||signedId<=0)throw new Error('Invalid signing run');
               const signed=(await github.rest.actions.getWorkflowRun({...context.repo,run_id:signedId})).data;
@@ -101,7 +112,7 @@ jobs:
       prerelease: false
       parallel_worker: true
       frontend_run_id: ${{ inputs.build_run_id }}
-      build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
+      build_matrix: '{"include":[{"name":"macOS arm64","runner":"${{ needs.resolve.outputs.mac_runner }}","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}

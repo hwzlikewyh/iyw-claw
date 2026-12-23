@@ -32,10 +32,10 @@ function armBuildName(jobs) {
 }
 
 // 只允许 GitHub 明确报告未取得执行机的任务补建，已执行过任何步骤都不得重试。
-function unassignedIntel(job, sha) {
+function unassigned(job, sha, attempt) {
   return (
     job.head_sha === sha &&
-    job.run_attempt === Number(process.env.GITHUB_RUN_ATTEMPT) &&
+    job.run_attempt === attempt &&
     job.status === "completed" &&
     job.conclusion === "cancelled" &&
     !job.runner_id &&
@@ -44,23 +44,53 @@ function unassignedIntel(job, sha) {
   )
 }
 
-async function checkIntelRunner({ github, context }) {
-  const jobs = await jobsFor(github, context.repo, context.runId)
-  const original = jobs.filter((job) => job.name === intelBuild)
-  const job = original[0]
-  if (original.length !== 1 || !unassignedIntel(job, context.sha))
-    throw Error("Intel build did not qualify for runner recovery")
+async function confirmAllocationFailure(github, repo, job) {
   const { data } = await github.request(
     "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
-    { ...context.repo, check_run_id: job.id }
+    { ...repo, check_run_id: job.id }
   )
   const confirmed = data.some(
     (note) =>
       note.annotation_level === "failure" && note.message === noHostedRunner
   )
   if (!confirmed)
-    throw Error("Intel runner allocation failure was not confirmed")
+    throw Error("Hosted runner allocation failure was not confirmed")
+}
+
+async function checkIntelRunner({ github, context }) {
+  const jobs = await jobsFor(github, context.repo, context.runId)
+  const original = jobs.filter((job) => job.name === intelBuild)
+  const job = original[0]
+  const attempt = Number(process.env.GITHUB_RUN_ATTEMPT)
+  if (original.length !== 1 || !unassigned(job, context.sha, attempt))
+    throw Error("Intel build did not qualify for runner recovery")
+  await confirmAllocationFailure(github, context.repo, job)
   console.log(`[release-recovery] retrying unassigned Intel job ${job.id}`)
+}
+
+// 仅为未获原生执行机的任务切换宿主，输出仍锁定 aarch64-apple-darwin。
+async function repairRunner({ github, repo, run, original }) {
+  if (
+    !original.labels?.includes("macos-15") ||
+    !unassigned(original, run.head_sha, run.run_attempt)
+  )
+    return "macos-15"
+  await confirmAllocationFailure(github, repo, original)
+  console.log(`[release-recovery] retrying ARM64 job ${original.id} on Intel`)
+  return "macos-15-intel"
+}
+
+function checkOriginalSigning(jobs) {
+  const required = [
+    "build-windows (x86_64-pc-windows-msvc) / sign",
+    "verify-windows-installers / Verify installed x86_64-pc-windows-msvc",
+  ]
+  for (const name of required) {
+    if (jobs.find((job) => job.name === name)?.conclusion !== "success")
+      throw Error(
+        `Original Windows signing or installation is incomplete: ${name}`
+      )
+  }
 }
 
 function intelBuildName(jobs) {
@@ -112,6 +142,7 @@ async function checkRepair({ github, context, run, source, release }) {
     !/^sha256:[a-f0-9]{64}$/.test(frontend[0].digest)
   )
     throw Error("Original Release frontend is missing, expired or ambiguous")
+  return { jobs, runner: await repairRunner({ github, repo, run, original }) }
 }
 
 async function waitForBuild({ github, context, runId, core }) {
@@ -167,6 +198,7 @@ module.exports = {
   armBuildName,
   intelBuildName,
   checkIntelRunner,
+  checkOriginalSigning,
   checkRepair,
   waitForBuild,
   checkAssets,
