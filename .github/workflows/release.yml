@@ -305,18 +305,18 @@ jobs:
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
-      build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15-intel","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
+      build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   build-macos-x64:
     needs: [create-draft-release, prepare-workers, await-macos-x64]
-    permissions:
+    permissions: &intel_permissions
       contents: write
       actions: read
     uses: ./.github/workflows/release-tauri.yml
-    with:
+    with: &intel_inputs
       release_id: ${{ needs.create-draft-release.outputs.release_id }}
       release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
       release_body: ${{ needs.create-draft-release.outputs.release_body }}
@@ -324,9 +324,40 @@ jobs:
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
       build_matrix: '{"include":[{"name":"macOS x64","runner":"macos-15-intel","target":"x86_64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
-    secrets:
+    secrets: &intel_signing
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  confirm-macos-x64:
+    needs: build-macos-x64
+    # 被调用工作流可能将未获得执行机的子任务汇总为失败。仍须以原任务和注解为准。
+    if: >-
+      ${{ !cancelled() && (needs.build-macos-x64.result == 'cancelled' ||
+          needs.build-macos-x64.result == 'failure') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions: *preview_permissions
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/release
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { checkIntelRunner } = require('./.github/scripts/release/recovery-checks.cjs')
+            await checkIntelRunner({ github, context })
+
+  retry-macos-x64:
+    needs: [confirm-macos-x64, create-draft-release, prepare-workers, await-macos-x64]
+    if: >-
+      ${{ !cancelled() && needs.confirm-macos-x64.result == 'success' &&
+          needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
+          needs.await-macos-x64.result == 'success' }}
+    permissions: *intel_permissions
+    uses: ./.github/workflows/release-tauri.yml
+    with: *intel_inputs
+    secrets: *intel_signing
 
   build-windows:
     needs: [create-draft-release, prepare-workers]
@@ -399,6 +430,10 @@ jobs:
     needs:
       - create-draft-release
       - build-macos-x64
+      - retry-macos-x64
+    if: >-
+      ${{ !cancelled() && needs.create-draft-release.result == 'success' &&
+          (needs.build-macos-x64.result == 'success' || needs.retry-macos-x64.result == 'success') }}
     permissions:
       contents: read
       actions: read
@@ -415,6 +450,7 @@ jobs:
       - build-tauri
       - build-macos-arm64
       - build-macos-x64
+      - retry-macos-x64
       - build-windows
       - build-windows7
       - verify-windows-installers
@@ -424,7 +460,8 @@ jobs:
           needs.prepare-frontend.result == 'success' && needs.prepare-workers.result == 'success' &&
           needs.create-draft-release.result == 'success' && needs.build-tauri.result == 'success' &&
           needs.build-macos-arm64.result == 'success' &&
-          needs.build-macos-x64.result == 'success' && needs.build-windows.result == 'success' &&
+          (needs.build-macos-x64.result == 'success' || needs.retry-macos-x64.result == 'success') &&
+          needs.build-windows.result == 'success' &&
           needs.verify-windows-installers.result == 'success' && needs.verify-macos-x64-installer.result == 'success' &&
           (vars.IYW_WIN7_RELEASE_ENABLED != 'true' || needs.build-windows7.result == 'success') }}
     runs-on: ubuntu-22.04

@@ -28,6 +28,19 @@ runs:
         BUILD_TARGET: ${{ inputs.target }}
         PATH_DEPENDENCIES: ${{ inputs.source }}
       run: node .github/scripts/release/dependency-cache.mjs prepare
+    - name: Recover Cargo downloads for the locked desktop dependencies
+      if: >-
+        steps.lookup.outputs.sources != '' && steps.lookup.outputs.home != '' &&
+        github.ref == 'refs/heads/main' &&
+        (github.event_name == 'push' || (github.workflow == 'Release' && steps.lookup.outputs.artifact != ''))
+      continue-on-error: true
+      uses: actions/cache@v4
+      with:
+        key: ${{ steps.lookup.outputs.sources }}
+        path: |
+          ${{ steps.lookup.outputs.home }}/registry/index
+          ${{ steps.lookup.outputs.home }}/registry/cache
+          ${{ steps.lookup.outputs.home }}/git/db
     - id: download
       if: steps.lookup.outputs.artifact != ''
       continue-on-error: true
@@ -46,7 +59,20 @@ runs:
         BUILD_TARGET: ${{ inputs.target }}
         EXPECTED_CACHE: ${{ steps.lookup.outputs.name }}
         RESTORED_CACHE: ${{ steps.lookup.outputs.archive }}
-      run: bash .github/scripts/release/dependency-archive.sh restore
+      run: |
+        set -euo pipefail
+        # 预取只写 Cargo 源码目录，归档只恢复 target。等待两者收尾再启动编译。
+        if [[ "$GITHUB_REF" != refs/heads/main || ( "$GITHUB_EVENT_NAME" != push && "$GITHUB_WORKFLOW" != Release ) ]]; then
+          exec bash .github/scripts/release/dependency-archive.sh restore
+        fi
+        node .github/scripts/release/dependency-cache.mjs fetch-sources &
+        fetch_pid=$!
+        status=0
+        bash .github/scripts/release/dependency-archive.sh restore || status=$?
+        restored=$SECONDS
+        wait "$fetch_pid" || echo "::warning::Cargo prefetch unavailable. Continuing with normal compilation."
+        echo "[desktop-deps] archive=${restored}s combined=${SECONDS}s"
+        exit "$status"
     - id: library
       if: steps.lookup.outputs.name != '' && (steps.unpack.outputs.hit == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
       continue-on-error: true

@@ -155,16 +155,21 @@ jobs:
       - name: Reuse pinned signing toolchain
         shell: pwsh
         run: ./.release-tools/.github/scripts/release/ensure-signing-toolchain.ps1
-      - name: Prepare existing bundle inputs
+      - name: Prepare standalone installer tools
+        if: inputs.refresh_bootstrapper
         shell: pwsh
         run: |
           pnpm install --frozen-lockfile --prefer-offline
           if ($LASTEXITCODE -ne 0) { throw 'Bundler dependencies failed' }
-          "IYW_CLAW_STAGING_DIR=$env:RUNNER_TEMP/resign-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_ENV
       - id: download
+        name: Download verified staging and prepare local bundler
         if: ${{ !inputs.refresh_bootstrapper }}
         shell: pwsh
-        run: node .release-tools/.github/scripts/release/windows-release.mjs download
+        env:
+          IYW_CLAW_SAFENET_PIN: ""
+        run: |
+          "IYW_CLAW_STAGING_DIR=$env:RUNNER_TEMP/resign-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_ENV
+          ./.release-tools/.github/scripts/release/prepare-windows-signing.ps1
       - shell: pwsh
         if: ${{ !inputs.refresh_bootstrapper }}
         env:
