@@ -66,6 +66,13 @@ runs:
       with:
         source: ${{ inputs.dependencies }}
         target: ${{ inputs.target }}
+    - name: Restore compiler objects only on a cold build
+      if: env.IYW_SCCACHE_DEFERRED == 'true' && steps.restore.outputs.hit != 'true' && steps.components.outputs.hit != 'true'
+      uses: ./.github/actions/restore-sccache
+    - name: Keep the previous compiler cache after a desktop cache hit
+      if: env.IYW_SCCACHE_DEFERRED == 'true' && (steps.restore.outputs.hit == 'true' || steps.components.outputs.hit == 'true')
+      shell: bash
+      run: echo "IYW_SCCACHE_CACHE_KEY=" >> "$GITHUB_ENV"
     - shell: bash
       env:
         TARGET: ${{ inputs.target }}

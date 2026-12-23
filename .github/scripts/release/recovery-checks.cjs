@@ -3,6 +3,10 @@ const verifySource = require("./verified-release-source.cjs")
 const pollInterval = 30_000
 const armBuild = "build-macos-arm64 / Build macOS arm64"
 const legacyArmBuild = "build-tauri / Build macOS arm64"
+const intelBuild = "build-macos-x64 / Build macOS x64"
+const intelRetry = "retry-macos-x64 / Build macOS x64"
+const noHostedRunner =
+  "The job was not acquired by Runner of type hosted even after multiple attempts"
 const windowsBuild = "build-windows (x86_64-pc-windows-msvc) / build"
 const originalInputs = [
   "prepare-release",
@@ -25,6 +29,86 @@ async function jobsFor(github, repo, runId) {
 
 function armBuildName(jobs) {
   return jobs.some((job) => job.name === armBuild) ? armBuild : legacyArmBuild
+}
+
+// 只允许 GitHub 明确报告未取得执行机的任务补建，已执行过任何步骤都不得重试。
+function unassigned(job, sha, attempt) {
+  return (
+    job.head_sha === sha &&
+    job.run_attempt === attempt &&
+    job.status === "completed" &&
+    job.conclusion === "cancelled" &&
+    !job.runner_id &&
+    !job.runner_name &&
+    job.steps?.length === 0
+  )
+}
+
+async function confirmAllocationFailure(github, repo, job) {
+  const { data } = await github.request(
+    "GET /repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
+    { ...repo, check_run_id: job.id }
+  )
+  const confirmed = data.some(
+    (note) =>
+      note.annotation_level === "failure" && note.message === noHostedRunner
+  )
+  if (!confirmed)
+    throw Error("Hosted runner allocation failure was not confirmed")
+}
+
+async function checkIntelRunner({ github, context }) {
+  const jobs = await jobsFor(github, context.repo, context.runId)
+  const original = jobs.filter((job) => job.name === intelBuild)
+  const job = original[0]
+  const attempt = Number(process.env.GITHUB_RUN_ATTEMPT)
+  if (original.length !== 1 || !unassigned(job, context.sha, attempt))
+    throw Error("Intel build did not qualify for runner recovery")
+  await confirmAllocationFailure(github, context.repo, job)
+  console.log(`[release-recovery] retrying unassigned Intel job ${job.id}`)
+}
+
+// 仅为未获原生执行机的任务切换宿主，输出仍锁定 aarch64-apple-darwin。
+async function repairRunner({ github, repo, run, original }) {
+  if (
+    !original.labels?.includes("macos-15") ||
+    !unassigned(original, run.head_sha, run.run_attempt)
+  )
+    return "macos-15"
+  await confirmAllocationFailure(github, repo, original)
+  console.log(`[release-recovery] retrying ARM64 job ${original.id} on Intel`)
+  return "macos-15-intel"
+}
+
+function checkOriginalSigning(jobs) {
+  const required = [
+    "build-windows (x86_64-pc-windows-msvc) / sign",
+    "verify-windows-installers / Verify installed x86_64-pc-windows-msvc",
+  ]
+  for (const name of required) {
+    if (jobs.find((job) => job.name === name)?.conclusion !== "success")
+      throw Error(
+        `Original Windows signing or installation is incomplete: ${name}`
+      )
+  }
+}
+
+function intelBuildName(jobs) {
+  const original = jobs.find((job) => job.name === intelBuild)
+  const decision = jobs.find((job) => job.name === "confirm-macos-x64")
+  return original?.conclusion === "cancelled" &&
+    decision?.conclusion === "success"
+    ? intelRetry
+    : intelBuild
+}
+
+function failedBuild(job, jobs) {
+  if (job?.status !== "completed" || job.conclusion === "success") return false
+  // 重签和原构建可并行，先等调度判定。缺少成功任务仍不能通过最终检查。
+  if (job.name === intelBuild && job.conclusion === "cancelled") {
+    return Boolean(jobs.find((j) => j.name === "confirm-macos-x64")?.conclusion)
+  }
+  return true
 }
 
 async function checkRepair({ github, context, run, source, release }) {
@@ -58,13 +142,11 @@ async function checkRepair({ github, context, run, source, release }) {
     !/^sha256:[a-f0-9]{64}$/.test(frontend[0].digest)
   )
     throw Error("Original Release frontend is missing, expired or ambiguous")
+  return { jobs, runner: await repairRunner({ github, repo, run, original }) }
 }
 
 async function waitForBuild({ github, context, runId, core }) {
-  const required = [
-    "build-macos-x64 / Build macOS x64",
-    "verify-macos-x64-installer / verify",
-  ]
+  const required = ["verify-macos-x64-installer / verify"]
   if (process.env.ARM64_REPAIRED === "true") required.push(...originalInputs)
   else required.push(windowsBuild)
   for (;;) {
@@ -73,11 +155,11 @@ async function waitForBuild({ github, context, runId, core }) {
       process.env.ARM64_REPAIRED === "true"
         ? required
         : [...required, armBuildName(jobs)]
-    const selected = names.map((name) => jobs.find((job) => job.name === name))
-    for (const job of selected) {
-      if (job?.status === "completed" && job.conclusion !== "success")
-        throw Error(`${job.name} failed`)
-    }
+    const selected = [...names, intelBuildName(jobs)].map((name) =>
+      jobs.find((job) => job.name === name)
+    )
+    const failed = selected.find((job) => failedBuild(job, jobs))
+    if (failed) throw Error(`${failed.name} failed`)
     if (selected.every((job) => job?.conclusion === "success")) return
     const { data } = await github.rest.actions.getWorkflowRun({
       ...context.repo,
@@ -112,4 +194,12 @@ function checkAssets(release) {
   }
 }
 
-module.exports = { armBuildName, checkRepair, waitForBuild, checkAssets }
+module.exports = {
+  armBuildName,
+  intelBuildName,
+  checkIntelRunner,
+  checkOriginalSigning,
+  checkRepair,
+  waitForBuild,
+  checkAssets,
+}

@@ -22,10 +22,5 @@ runs:
         SCCACHE_CACHE_TARGET: ${{ inputs.cache-target }}
       run: node "$SCCACHE_ACTION_PATH/configure.mjs"
     - name: Restore compiler objects across source revisions
-      if: env.IYW_SCCACHE_CACHE_KEY != ''
-      continue-on-error: true
-      uses: actions/cache/restore@v4
-      with:
-        path: ${{ env.SCCACHE_DIR }}
-        key: ${{ env.IYW_SCCACHE_CACHE_KEY }}
-        restore-keys: ${{ env.IYW_SCCACHE_CACHE_PREFIX }}
+      if: env.IYW_SCCACHE_CACHE_KEY != '' && env.IYW_SCCACHE_DEFERRED != 'true'
+      uses: ./.github/actions/restore-sccache

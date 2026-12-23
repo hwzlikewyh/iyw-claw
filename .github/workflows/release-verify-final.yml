@@ -123,7 +123,7 @@ jobs:
               'build-tauri / Build Linux x64',
               'build-tauri / Build Linux arm64',
               require('./.github/scripts/release/recovery-checks.cjs').armBuildName(jobs),
-              'build-macos-x64 / Build macOS x64',
+              require('./.github/scripts/release/recovery-checks.cjs').intelBuildName(jobs),
               'build-windows (x86_64-pc-windows-msvc) / build',
               'build-windows (x86_64-pc-windows-msvc) / sign',
               'verify-macos-x64-installer / verify',

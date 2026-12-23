@@ -1,8 +1,11 @@
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync, statSync } from "node:fs"
 import { basename, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { promisify } from "node:util"
+
+const runFile = promisify(execFile)
 
 const COMMAND_TIMEOUT = 20 * 60 * 1000
 const DOWNLOAD_TIMEOUT = 5 * 60 * 1000
@@ -12,8 +15,8 @@ const UPLOAD_TIMEOUT = 5 * 60 * 1000
 const UPLOAD_ATTEMPTS = 3
 const UPLOAD_RETRY_DELAY = 5000
 
-export function gh(args, options = {}) {
-  return execFileSync("gh", args, {
+function ghOptions(options) {
+  return {
     encoding: "utf8",
     windowsHide: true,
     timeout: COMMAND_TIMEOUT,
@@ -33,11 +36,18 @@ export function gh(args, options = {}) {
       TERM: "dumb",
     },
     ...options,
-  })
+  }
+}
+
+export function gh(args, options = {}) {
+  return execFileSync("gh", args, ghOptions(options))
 }
 
 export function github(path, args = [], options = {}) {
-  const text = gh(["api", path, ...args], options)
+  return parseResponse(path, gh(["api", path, ...args], options))
+}
+
+function parseResponse(path, text) {
   // `gh` on a Windows runner can emit a UTF-8 BOM. `String.trim()` does not
   // strip U+FEFF, so JSON.parse used to fail with
   // `Unexpected token '\ufeff', "{"... is not valid JSON` on the very first
@@ -103,12 +113,16 @@ export function requireReleaseSource({ repo, releaseId, tag, sourceRef }) {
   return release
 }
 
-function uploadDraftAttempt(context, path, expected) {
+async function uploadDraftAttempt(context, path, expected) {
   const release = requireDraft(context)
   const { name, size, digest } = expected
   const existing = release.assets.filter((asset) => asset.name === name)
   if (existing.length > 1) throw new Error(`duplicate release asset: ${name}`)
-  if (existing[0]?.digest === digest && existing[0].size === size)
+  if (
+    existing[0]?.state === "uploaded" &&
+    existing[0].digest === digest &&
+    existing[0].size === size
+  )
     return existing[0]
   if (existing[0])
     github(`repos/${context.repo}/releases/assets/${existing[0].id}`, [
@@ -116,15 +130,21 @@ function uploadDraftAttempt(context, path, expected) {
       "DELETE",
     ])
   const endpoint = `https://uploads.github.com/repos/${context.repo}/releases/${context.releaseId}/assets?name=${encodeURIComponent(name)}`
-  const asset = github(
-    endpoint,
+  const { stdout } = await runFile(
+    "gh",
     [
-      "--method", "POST",
-      "--header", "Content-Type: application/octet-stream",
-      "--input", path,
+      "api",
+      endpoint,
+      "--method",
+      "POST",
+      "--header",
+      "Content-Type: application/octet-stream",
+      "--input",
+      path,
     ],
-    { timeout: UPLOAD_TIMEOUT }
+    ghOptions({ timeout: UPLOAD_TIMEOUT })
   )
+  const asset = parseResponse(endpoint, stdout)
   if (
     asset.state !== "uploaded" ||
     asset.digest !== digest ||
@@ -146,7 +166,7 @@ export async function uploadDraftFile(context, path) {
       console.log(
         `[release-assets] upload ${expected.name}; attempt=${attempt}/${UPLOAD_ATTEMPTS}`
       )
-      return uploadDraftAttempt(context, path, expected)
+      return await uploadDraftAttempt(context, path, expected)
     } catch (error) {
       // 上传后连接断开时，以服务器回读摘要判断是否已完成，避免重复传输。
       const assets = requireDraft(context).assets.filter(
