@@ -8,7 +8,7 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
-use super::{is_asset, resources};
+use super::{is_asset, resources, Source};
 use crate::{app_error::AppCommandError, commands::folders::open_no_follow};
 
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
@@ -24,25 +24,27 @@ pub async fn serve(
         .get(&id)
         .cloned()
         .ok_or_else(|| AppCommandError::not_found("Preview expired"))?;
+    let source = match &resource.source {
+        Source::File(file) => file,
+        Source::Url(url) => {
+            return super::external::proxy(url, &name, request, resource.cancelled.clone()).await
+        }
+    };
     let permit = tokio::select! {
         _ = resource.cancelled.cancelled() => return Err(AppCommandError::not_found("Preview closed")),
         slot = READ_SLOTS.clone().acquire_owned() => slot.map_err(|_| AppCommandError::invalid_input("Preview read unavailable"))?,
     };
     let candidate = if name == "file" {
-        resource.target.clone()
-    } else if resource.assets {
-        resource
-            .target
-            .parent()
-            .unwrap_or(&resource.root)
-            .join(&name)
+        source.target.clone()
+    } else if source.assets {
+        source.target.parent().unwrap_or(&source.root).join(&name)
     } else {
         return Err(AppCommandError::not_found("Preview asset not found"));
     };
     let target = tokio::fs::canonicalize(candidate)
         .await
         .map_err(AppCommandError::io)?;
-    if !target.starts_with(&resource.root) || (target != resource.target && !is_asset(&target)) {
+    if !target.starts_with(&source.root) || (target != source.target && !is_asset(&target)) {
         return Err(AppCommandError::invalid_input(
             "Preview asset outside allowed scope",
         ));
@@ -64,7 +66,7 @@ pub async fn serve(
             "Preview asset exceeds limit",
         ));
     }
-    if target == resource.target && (metadata.len(), metadata.modified().ok()) != resource.version {
+    if target == source.target && (metadata.len(), metadata.modified().ok()) != source.version {
         return response(StatusCode::CONFLICT, Body::empty());
     }
     if resource.cancelled.is_cancelled() {

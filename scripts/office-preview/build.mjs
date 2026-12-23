@@ -55,6 +55,8 @@ function adaptDocumentViewer(text) {
   if (!verify) throw new Error("Upstream source-map verification block changed")
   const replacements = [
     [verify, "      await verifyChunkNodes(template.content, sourceMap.entries, this.abort.signal);"],
+    // 保留完整索引的序号校验，跳过 PPT 备注的占位和加载。
+    ["for (const descriptor of page.chunks) {", "for (const descriptor of page.chunks) { if (this.manifest.source.format === 'pptx' && descriptor.region === 'note') continue;"],
     ["placeholder.dataset.hcdChunkId = descriptor.chunkId;", "placeholder.dataset.hcdChunkId = descriptor.chunkId; placeholder.dataset.officeRegion = descriptor.region;"],
     ["placeholder.dataset.hcdChunkId = slot.descriptor.chunkId;", "placeholder.dataset.hcdChunkId = slot.descriptor.chunkId; placeholder.dataset.officeRegion = slot.descriptor.region;"],
     ["return new URL(href, this.base);", "return window.officeUrl(new URL(href, this.base));"],
@@ -66,7 +68,7 @@ function adaptDocumentViewer(text) {
     ["fetchDecoded(this.resolve(href), limit, kind, hash, length)", "fetchDecoded(this.resolve(href), limit, kind, hash, length, this.abort.signal)"],
     ["const page = await this.readJson(href, `index page ${pageNumber}`);", "const page = await this.readJson(href, `index page ${pageNumber}`); if (this.abort.signal.aborted) return;"],
     ["const roots = [...template.content.children];", "if (generation !== this.generation) return; const roots = [...template.content.children];"],
-    ["node.dataset.hcdSequence = String(slot.descriptor.sequence);", "node = this.preparePresentation(node, slot.descriptor); node.dataset.hcdSequence = String(slot.descriptor.sequence);"],
+    ["node.dataset.hcdSequence = String(slot.descriptor.sequence);", "node = this.preparePresentation(node); node.dataset.hcdSequence = String(slot.descriptor.sequence);"],
     ["close() {", "close() { this.abort.abort();"],
     ["this.tailObserver = new frame.contentWindow.IntersectionObserver", "this.tailObserver = new IntersectionObserver"],
     ["}, { rootMargin: '200% 0px' });", "}, { root: frame, rootMargin: '200% 0px' });"],
@@ -148,7 +150,7 @@ try {
   await writeFile(join(output, "LICENSE-OfficeCLI.txt"), await source("LICENSE"))
   await writeFile(join(output, "upstream.json"), JSON.stringify({
     repository: "RainLib/Foldly", version: "0.1.36", commit,
-    changes: ["Capability-aware asset URLs", "Sandbox-compatible shadow document viewport", "Word page geometry, measured line spacing, table row continuation and keep-next headings", "Fit slide width and reserve matching space for unloaded slides and speaker notes", "Restore source picture cropping and spreadsheet shrink-to-fit", "Index chunk nodes once and verify hashes in bounded batches", "Cancelled stale document requests", "Ignore inactive worksheet eviction and disposed grid callbacks", "Host-driven reload and viewport restoration", "Read-only embedded grid entry"],
+    changes: ["Capability-aware asset URLs", "Sandbox-compatible shadow document viewport", "Word page geometry, measured line spacing, table row continuation and keep-next headings", "Fit slide width, reserve space for unloaded slides and skip speaker notes in previews", "Restore source picture cropping and spreadsheet shrink-to-fit", "Index chunk nodes once and verify hashes in bounded batches", "Cancelled stale document requests", "Ignore inactive worksheet eviction and disposed grid callbacks", "Host-driven reload and viewport restoration", "Read-only embedded grid entry"],
     sources: hashes,
   }, null, 2) + "\n")
 } finally {

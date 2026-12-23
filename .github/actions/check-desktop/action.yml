@@ -1,0 +1,17 @@
+name: Check desktop Rust
+description: Check desktop commands and types without generating release binaries
+runs:
+  using: composite
+  steps:
+    - name: Prepare Linux desktop libraries
+      shell: bash
+      run: |
+        bash .github/scripts/release/setup-linux-native.sh x86_64-unknown-linux-gnu
+        bash .github/scripts/release/prepare-linux-memory.sh
+    - name: Check Rust commands and types
+      shell: bash
+      env:
+        CARGO_PROFILE_DEV_DEBUG: "0"
+        CARGO_INCREMENTAL: "0"
+        TAURI_CONFIG: '{"bundle":{"resources":null}}'
+      run: cargo check --locked --manifest-path src-tauri/Cargo.toml --features tauri-runtime --bin iyw-claw --jobs 4

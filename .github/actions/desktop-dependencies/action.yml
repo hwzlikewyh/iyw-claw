@@ -1,0 +1,49 @@
+name: Restore compiled desktop dependencies
+description: Recover Cargo build outputs from a trusted main-branch preview
+inputs:
+  target:
+    required: true
+    description: Native desktop target
+  source:
+    required: true
+    description: Digest of all local Rust dependencies
+outputs:
+  hit:
+    description: Successfully restored a verified archive
+    value: ${{ steps.unpack.outputs.hit }}
+  name:
+    description: Version-independent dependency archive name
+    value: ${{ steps.lookup.outputs.name }}
+  exact:
+    description: All cached component sources match this version
+    value: ${{ steps.unpack.outputs.hit == 'true' && steps.lookup.outputs.name == steps.lookup.outputs.archive }}
+runs:
+  using: composite
+  steps:
+    - id: lookup
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUILD_TARGET: ${{ inputs.target }}
+        PATH_DEPENDENCIES: ${{ inputs.source }}
+      run: node .github/scripts/release/dependency-cache.mjs prepare
+    - id: download
+      if: steps.lookup.outputs.artifact != ''
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: ${{ steps.lookup.outputs.run }}
+        artifact-ids: ${{ steps.lookup.outputs.artifact }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/desktop-deps
+    - id: unpack
+      if: steps.download.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+        EXPECTED_CACHE: ${{ steps.lookup.outputs.name }}
+        RESTORED_CACHE: ${{ steps.lookup.outputs.archive }}
+      run: bash .github/scripts/release/dependency-archive.sh restore

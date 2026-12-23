@@ -21,6 +21,7 @@ mod outbox;
 mod persistence;
 mod polling;
 mod protocol;
+mod session;
 
 const ILINK_BASE_URL: &str = "https://ilinkai.weixin.qq.com";
 const TYPING_TICKET_TTL: Duration = Duration::from_secs(600);
@@ -131,6 +132,7 @@ struct SendRequest<'a> {
     database: &'a DatabaseConnection,
     channel_id: i32,
     reply_context: &'a Mutex<Option<WeixinReplyContext>>,
+    session: &'a session::SessionGuard,
 }
 
 async fn expire_reply_context(req: &SendRequest<'_>) {
@@ -474,6 +476,7 @@ pub struct WeixinBackend {
     shutdown_tx: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     reply_context: Arc<Mutex<Option<WeixinReplyContext>>>,
     typing_tickets: Arc<Mutex<HashMap<String, TypingTicket>>>,
+    session: session::SessionGuard,
 }
 
 impl WeixinBackend {
@@ -483,6 +486,7 @@ impl WeixinBackend {
         base_url: String,
         database: DatabaseConnection,
     ) -> Self {
+        let session = session::SessionGuard::new(database.clone(), channel_id, &bot_token);
         Self {
             bot_token,
             base_url,
@@ -497,6 +501,7 @@ impl WeixinBackend {
             shutdown_tx: Arc::new(Mutex::new(None)),
             reply_context: Arc::new(Mutex::new(None)),
             typing_tickets: Arc::new(Mutex::new(HashMap::new())),
+            session,
         }
     }
 
@@ -538,10 +543,14 @@ impl WeixinBackend {
             .map_err(crate::chat_channel::media_http::transport)?;
 
         let response = delivery_error::receipt(resp).await?;
+        if response_code(&response) == Some(-14) {
+            return Err(session_stale_error(&req.session).await);
+        }
         if delivery_error::context_expired(&response) {
             expire_reply_context(&req).await;
         }
         delivery_error::check(&response)?;
+        req.session.clear().await;
         Ok(SentMessageId(
             delivery_error::message_id(&response).unwrap_or(client_id),
         ))
@@ -575,6 +584,7 @@ impl WeixinBackend {
             database: &self.database,
             channel_id: self.channel_id,
             reply_context: &self.reply_context,
+            session: &self.session,
         })
         .await;
         match result {
@@ -839,7 +849,12 @@ impl ChatChannelBackend for WeixinBackend {
                 .await
                 .unwrap_or_default();
         let initial_batch = self.first_updates(&initial_cursor).await?;
-        *self.status.lock().await = ChannelConnectionStatus::Connected;
+        if polling::session_unavailable(&initial_batch) {
+            self.session.note_stale().await;
+        } else {
+            self.session.clear().await;
+            *self.status.lock().await = ChannelConnectionStatus::Connected;
+        }
 
         // Start long-polling loop
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
@@ -852,6 +867,7 @@ impl ChatChannelBackend for WeixinBackend {
         let database = self.database.clone();
         let status = self.status.clone();
         let reply_context = self.reply_context.clone();
+        let session = self.session.clone();
 
         tokio::spawn(async move {
             let mut cursor = initial_cursor;
@@ -882,18 +898,39 @@ impl ChatChannelBackend for WeixinBackend {
                             &error.to_string(),
                         )
                         .await;
-                        let stopped = if matches!(error, ChatChannelError::AuthenticationFailed(_))
-                        {
-                            wait_weixin_delay(polling::SESSION_PAUSE, &mut shutdown_rx).await
-                        } else {
-                            wait_weixin_retry(consecutive_errors, &mut shutdown_rx).await
-                        };
+                        let stopped = wait_weixin_retry(consecutive_errors, &mut shutdown_rx).await;
                         if stopped {
                             break;
                         }
                         continue;
                     }
                 };
+                if polling::session_unavailable(&body) {
+                    // -14 是会话暂时陈旧：窗口内继续用原 token 重试，不要求重新扫码。
+                    let delay = match session.note_stale().await {
+                        session::SessionStale::Stale => session::STALE_RETRY,
+                        session::SessionStale::Expired => {
+                            let error = ChatChannelError::AuthenticationFailed(
+                                "WEIXIN_ACCOUNT_SESSION_UNAVAILABLE".into(),
+                            );
+                            report_weixin_error(
+                                &status,
+                                &runtime_tx,
+                                channel_id,
+                                generation,
+                                error.category(),
+                                &error.to_string(),
+                            )
+                            .await;
+                            session::EXPIRED_RETRY
+                        }
+                    };
+                    if wait_weixin_delay(delay, &mut shutdown_rx).await {
+                        break;
+                    }
+                    continue;
+                }
+                session.clear().await;
                 timeout = polling::next_timeout(&body, timeout);
                 report_weixin_connected(&status, &runtime_tx, channel_id, generation).await;
                 consecutive_errors = 0;
@@ -968,6 +1005,7 @@ impl ChatChannelBackend for WeixinBackend {
                                 to_user_id: from_user_id,
                                 context_token,
                                 reply_context: &reply_context,
+                                session: &session,
                             })
                             .await;
                         }
@@ -1038,6 +1076,7 @@ impl ChatChannelBackend for WeixinBackend {
                                         database: &database,
                                         channel_id,
                                         reply_context: &reply_context,
+                                        session: &session,
                                     })
                                     .await;
                                 }
@@ -1103,7 +1142,21 @@ impl ChatChannelBackend for WeixinBackend {
     }
 
     async fn test_connection(&self) -> Result<(), ChatChannelError> {
-        self.first_updates("").await.map(|_| ())
+        let body = self.first_updates("").await?;
+        if polling::session_unavailable(&body) {
+            return Err(session_stale_error(&self.session).await);
+        }
+        self.session.clear().await;
+        Ok(())
+    }
+}
+
+async fn session_stale_error(session: &session::SessionGuard) -> ChatChannelError {
+    match session.note_stale().await {
+        session::SessionStale::Stale => ChatChannelError::DeliveryDeferred("SESSION_STALE".into()),
+        session::SessionStale::Expired => {
+            ChatChannelError::AuthenticationFailed("WEIXIN_ACCOUNT_SESSION_UNAVAILABLE".into())
+        }
     }
 }
 

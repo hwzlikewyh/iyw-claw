@@ -8,6 +8,7 @@ use serde_json::Value;
 const RECEIPT_PREFIX: &str = "runtime.receipts.v1";
 const TASK_PREFIX: &str = "runtime.tasks.v1";
 const MAX_ID_BYTES: usize = 160;
+const MAX_REQUEST_ID_BYTES: usize = 64;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TaskReceipt {
@@ -26,17 +27,28 @@ pub struct TaskReceipt {
     pub goal_identity_known: bool,
 }
 
+pub(super) fn valid_request_id(id: &str) -> bool {
+    valid_id(id)
+        && id.len() <= MAX_REQUEST_ID_BYTES
+        && id.trim() == id
+        && !id.starts_with("tool-call:")
+}
+
 pub(crate) fn from_sdk(session: &str, message: &Value) -> Option<TaskReceipt> {
     if message.get("type")?.as_str()? != "assistant" {
         return None;
     }
-    let request_id = message.get("request_id")?.as_str()?;
-    let message_id = message.get("uuid")?.as_str()?;
-    let turn_id = message.pointer("/message/id")?.as_str()?;
-    if ![session, request_id, message_id, turn_id]
+    let request_id = ["request_id", "requestId"]
         .into_iter()
-        .all(valid_id)
-    {
+        .filter_map(|field| message.get(field)?.as_str())
+        .find(|id| valid_request_id(id))?;
+    let turn_id = message.pointer("/message/id")?.as_str()?;
+    let message_id = message
+        .get("uuid")
+        .and_then(Value::as_str)
+        .filter(|id| valid_id(id))
+        .unwrap_or(turn_id);
+    if !valid_id(session) || !valid_id(turn_id) {
         return None;
     }
     Some(TaskReceipt {
@@ -64,6 +76,7 @@ pub(crate) fn from_sdk(session: &str, message: &Value) -> Option<TaskReceipt> {
         parent_tool_use_id: message
             .get("parent_tool_use_id")
             .and_then(Value::as_str)
+            .or_else(|| message.get("parentToolUseId")?.as_str())
             .filter(|id| valid_id(id))
             .map(str::to_string),
         goal_identity_known: false,
@@ -114,7 +127,8 @@ pub(crate) async fn load(
         .collect::<Result<Vec<_>, _>>()
         .map(|rows| {
             rows.into_iter()
-                .filter(|row| row.thread_id == session)
+                // 旧回执可能超出账单接口的长度上限，不能让一条无效编号拖累整批查询。
+                .filter(|row| row.thread_id == session && valid_request_id(&row.request_id))
                 .collect()
         })
 }

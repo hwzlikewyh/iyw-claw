@@ -115,16 +115,28 @@ async function waitForRelease(version, runId) {
   // 远程发布门禁统一要求本次全部桌面平台通过。
   while (!findRelease(version)) {
     const run = github(`repos/${REPO}/actions/runs/${runId}`)
+    const jobs = github(`repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`)
+    const failed = jobs.jobs.find((job) => job.conclusion === "failure")
+    if (failed) {
+      const step = failed.steps?.find((item) => item.conclusion === "failure")
+      throw new Error(
+        `${failed.name} / ${step?.name || "job"} failed: ${failed.html_url}`
+      )
+    }
     if (run.status === "completed" && run.conclusion !== "success")
       throw new Error(
         `build ${runId} ${run.conclusion}; retry the same version after addressing the failed step`
       )
     if (run.status === "completed")
       throw new Error("workflow finished without a published release")
-    const jobs = github(`repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`)
     const status = jobs.jobs
       .filter((job) => job.status !== "completed")
-      .map((job) => `${job.name}: ${job.status}`)
+      .map((job) => {
+        const step = job.steps?.find((item) => item.conclusion === "failure")
+        return step
+          ? `${job.name} / ${step.name} failed: ${job.html_url}`
+          : `${job.name}: ${job.status}`
+      })
       .join("; ")
     if (status !== lastStatus) {
       console.log(`[release] ${status || run.status}`)
@@ -171,7 +183,7 @@ async function main() {
     )
   }
   console.log(
-    `[release] ${version}: Windows x64, Win7 x64/x86, macOS and Linux x64/ARM64; Fusion 1% optional rollout`
+    `[release] ${version}: Windows x64, macOS and Linux x64/ARM64; Fusion 1% optional rollout`
   )
   if (args.includes("--check")) return
   if (!findRelease(version))

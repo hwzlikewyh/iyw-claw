@@ -1,0 +1,56 @@
+name: Prepare release frontend
+description: Reuse a matching preview or build the checked-out release
+inputs:
+  artifact-digest:
+    description: GitHub SHA-256 of the trusted frontend archive
+    required: false
+  artifact-id:
+    description: Frontend artifact for the release source tree
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Verify and unpack matching frontend
+      id: select
+      if: inputs.artifact-id != '' && inputs.artifact-digest != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        DIGEST: ${{ inputs.artifact-digest }}
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/preview-frontend.zip"
+        output="$RUNNER_TEMP/preview-frontend"
+        if [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] &&
+          timeout 120 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$archive" &&
+          printf '%s  %s\n' "${DIGEST#sha256:}" "$archive" | sha256sum --check --status &&
+          unzip -q "$archive" -d "$output" && [[ -s "$output/index.html" ]]; then
+          echo "path=$output" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Frontend download or integrity check failed. Building from source."
+        fi
+    - uses: pnpm/action-setup@v4
+      if: steps.select.outputs.path == ''
+      with:
+        run_install: false
+    - uses: actions/setup-node@v4
+      if: steps.select.outputs.path == ''
+      with:
+        node-version: 24
+        cache: pnpm
+    - if: steps.select.outputs.path == ''
+      shell: bash
+      run: pnpm install --frozen-lockfile
+    - if: steps.select.outputs.path == '' && hashFiles('.github/actions/frontend-cache/action.yml') != ''
+      uses: ./.github/actions/frontend-cache
+    - if: steps.select.outputs.path == ''
+      shell: bash
+      run: pnpm build
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-frontend-out
+        path: ${{ steps.select.outputs.path || 'out' }}
+        compression-level: 1
+        if-no-files-found: error
+        retention-days: 1

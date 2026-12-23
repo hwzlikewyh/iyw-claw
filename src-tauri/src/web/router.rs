@@ -61,6 +61,10 @@ pub fn build_router(
             post(handlers::knowledge_library::files),
         )
         .route(
+            "/knowledge_library_download",
+            post(handlers::knowledge_library::file_download),
+        )
+        .route(
             "/knowledge_library_refresh",
             post(handlers::knowledge_library::refresh),
         )
@@ -169,6 +173,23 @@ pub fn build_router(
             post(handlers::iyw_account::list_models),
         )
         .route("/iyw_account_logout", post(handlers::iyw_account::logout))
+        // ─── announcements ───
+        .route(
+            "/iyw_announcements_list",
+            post(handlers::announcement::list),
+        )
+        .route(
+            "/iyw_announcements_state_get",
+            post(handlers::announcement::state_get),
+        )
+        .route(
+            "/iyw_announcements_mark_read",
+            post(handlers::announcement::mark_read),
+        )
+        .route(
+            "/iyw_announcements_dismiss_today",
+            post(handlers::announcement::dismiss_today),
+        )
         // Debug endpoint: operator-facing snapshot of `EventBusMetrics`
         // (emit volume, lag/eviction counts, attach decision counts).
         // Sits behind the same auth middleware as every other route.
@@ -780,6 +801,10 @@ pub fn build_router(
         .route(
             "/open_preview_resource",
             post(crate::preview_resources::open_handler),
+        )
+        .route(
+            "/open_url_preview_resource",
+            post(crate::preview_resources::open_url_handler),
         )
         .route(
             "/close_preview_resource",

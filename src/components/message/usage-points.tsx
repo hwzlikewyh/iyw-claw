@@ -26,26 +26,29 @@ export function UsagePointsValue({
   const locale = useLocale()
   const t = useTranslations("UsagePoints")
   const confirmed = points ?? consumption?.amount
-  const value = resolveUsagePoints(confirmed, estimate, consumption?.state)
+  const partial = !live && consumption?.state === "partial"
+  const awaiting = !live && consumption?.state === "pending"
+  const value = awaiting
+    ? null
+    : resolveUsagePoints(confirmed, estimate, consumption?.state)
+  if (value == null) return <span className="tabular-nums">{t("pending")}</span>
+  const formatted = fixedDecimals
+    ? formatTurnPoints(value, locale)
+    : live
+      ? formatLiveUsagePoints(value, locale)
+      : typeof value === "string"
+        ? formatPointDecimal(value, locale)
+        : formatUsagePoints(value, locale)
   return (
-    <span
-      className="tabular-nums"
-      title={value == null ? undefined : String(value)}
-    >
-      {value != null ? (
-        <>
-          {t("value", {
-            points: fixedDecimals
-              ? formatTurnPoints(value, locale)
-              : live
-                ? formatLiveUsagePoints(value, locale)
-                : typeof value === "string"
-                  ? formatPointDecimal(value, locale)
-                  : formatUsagePoints(value, locale),
-          })}
-        </>
-      ) : (
-        t("pending")
+    <span className="tabular-nums" title={String(value)}>
+      {t("value", { points: formatted })}
+      {partial && (
+        <span
+          className="ms-1 text-xs font-normal text-muted-foreground"
+          title={t("partialHint")}
+        >
+          {t("pending")}
+        </span>
       )}
     </span>
   )

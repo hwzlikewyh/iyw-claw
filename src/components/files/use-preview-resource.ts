@@ -46,3 +46,17 @@ export function usePreviewResource(
   }, [enabled, key, path, rootPath])
   return enabled && state?.key === key ? state : null
 }
+
+/// 外部存储地址（如知识库文件）经后端预览租约转发，供 pdf.js 等按字节读取。
+export function useUrlPreviewResource(url: string, enabled: boolean) {
+  const [state, setState] = useState<ResourceState | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    const release = acquireResource({ url, key: url }, setState)
+    return () => {
+      release()
+      setState(null)
+    }
+  }, [enabled, url])
+  return enabled && state?.key === url ? state : null
+}

@@ -74,9 +74,9 @@ LazyHcdViewer.prototype.showChunkError = function (slot, error) {
   this.fail(error)
 }
 
-LazyHcdViewer.prototype.preparePresentation = function (node, descriptor) {
+LazyHcdViewer.prototype.preparePresentation = function (node) {
   if (!this.slideLayout) return node
-  const page = prepareSlide(node, descriptor.region === "note")
+  const page = prepareSlide(node)
   if (page.matches(".office-slide-page")) this.slideLayout.fit(page)
   return page
 }

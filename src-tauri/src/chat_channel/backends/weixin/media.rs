@@ -137,6 +137,7 @@ impl WeixinBackend {
             database: &self.database,
             channel_id: self.channel_id,
             reply_context: &self.reply_context,
+            session: &self.session,
         })
         .await
     }

@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import process from "node:process"
+import { nativeComponent } from "./native-component.mjs"
 import {
   environmentHelperBuildOptions,
   environmentHelperHostTarget,
@@ -18,9 +19,7 @@ const MANIFEST = join(SRC_TAURI, "environment-core", "Cargo.toml")
 const TARGET_DIR = join(SRC_TAURI, "target", "environment-helper")
 const BINARIES = join(SRC_TAURI, "binaries")
 
-export function prepareEnvironmentHelper(target = null) {
-  const resolvedTarget =
-    target || process.env.TAURI_TARGET_TRIPLE || environmentHelperHostTarget()
+function compileHelper(resolvedTarget) {
   const options = environmentHelperBuildOptions(resolvedTarget)
   execFileSync(
     "cargo",
@@ -37,15 +36,28 @@ export function prepareEnvironmentHelper(target = null) {
     ],
     { cwd: SRC_TAURI, stdio: "inherit", env: options.env }
   )
+}
+
+export function prepareEnvironmentHelper(target = null) {
+  const resolvedTarget =
+    target || process.env.TAURI_TARGET_TRIPLE || environmentHelperHostTarget()
   const source = join(
     TARGET_DIR,
     resolvedTarget,
     "release",
     helperExecutableName(resolvedTarget)
   )
-  if (!existsSync(source))
-    throw new Error(`environment helper missing: ${source}`)
-  verifyEnvironmentRuntime(source, resolvedTarget)
+  nativeComponent({
+    name: helperExecutableName(resolvedTarget),
+    target: resolvedTarget,
+    path: source,
+    build: () => compileHelper(resolvedTarget),
+    verify: () => {
+      if (!existsSync(source))
+        throw new Error(`environment helper missing: ${source}`)
+      verifyEnvironmentRuntime(source, resolvedTarget)
+    },
+  })
   mkdirSync(BINARIES, { recursive: true })
   const destination = join(BINARIES, helperFileName(resolvedTarget))
   copyFileSync(source, destination)

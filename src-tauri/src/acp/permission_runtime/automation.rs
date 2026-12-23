@@ -6,7 +6,7 @@ use crate::acp::types::PermissionOptionInfo;
 use crate::db::service::automation_run_service;
 
 impl PermissionRuntime<'_> {
-    pub(super) async fn automation_turn(&self) -> Option<i64> {
+    pub(crate) async fn automation_turn(&self) -> Option<i64> {
         let state = self.state.read().await;
         let turn = state.turn_generation;
         if state.owner_window_label == "automation" {
@@ -92,16 +92,25 @@ fn allow_once<'a>(
     {
         return Err("external_authorization");
     }
-    let kind = card.tool_call["kind"].as_str();
-    match state.current_mode.as_deref() {
-        Some("dontAsk") => return Err("preapproved_only"),
-        Some("read-only" | "plan") if !matches!(kind, Some("read" | "search")) => {
-            return Err("restricted_mode");
-        }
-        _ => {}
-    }
+    check_automation_tool_mode(
+        state.current_mode.as_deref(),
+        card.tool_call["kind"].as_str(),
+    )?;
     card.options
         .iter()
         .find(|option| option.kind == "allow_once" && !option.option_id.trim().is_empty())
         .ok_or("no_single_use_option")
+}
+
+pub(crate) fn check_automation_tool_mode(
+    mode: Option<&str>,
+    kind: Option<&str>,
+) -> Result<(), &'static str> {
+    match mode {
+        Some("dontAsk") => Err("preapproved_only"),
+        Some("read-only" | "plan") if !matches!(kind, Some("read" | "search")) => {
+            Err("restricted_mode")
+        }
+        _ => Ok(()),
+    }
 }

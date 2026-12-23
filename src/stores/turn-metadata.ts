@@ -1,4 +1,4 @@
-import type { MessageTurn, TurnUsage } from "@/lib/types"
+import type { DbConversationDetail, MessageTurn, TurnUsage } from "@/lib/types"
 import { addUsagePoints } from "@/lib/usage-points"
 import { mergeConfirmedPoints } from "@/lib/point-decimal"
 import { sumTurnDurations } from "@/lib/turn-duration"
@@ -56,6 +56,105 @@ function mergeUsage(current: TurnUsage | null | undefined, extra: TurnUsage) {
     cache_read_input_tokens:
       current.cache_read_input_tokens + extra.cache_read_input_tokens,
   }
+}
+
+// 一个用户输入可触发多次模型调用，流式展示和历史落盘拆分的助手片段数不一定相同。
+function replyGroups(turns: MessageTurn[], skip = 0) {
+  const groups: number[][] = []
+  let group: number[] = []
+  turns.forEach((turn, index) => {
+    if (turn.role === "user") group = []
+    if (turn.role !== "assistant") return
+    if (skip > 0) {
+      skip -= 1
+      return
+    }
+    if (!group.length) groups.push(group)
+    group.push(index)
+  })
+  return groups
+}
+
+function groupedPatches(
+  local: MessageTurn[],
+  parsed: DbConversationDetail,
+  options: {
+    baseline: number
+    replies: number[][]
+    identities: Map<number, string>
+  }
+) {
+  const { baseline, replies, identities } = options
+  const before = parsed.history_assistant_turns_before ?? 0
+  const history = replyGroups(parsed.turns, baseline - before)
+  const used = new Set<number[]>()
+  return replies.flatMap((targets, position) => {
+    const last = targets[targets.length - 1]
+    const id = local[last].fork_message_id ?? identities.get(last)
+    // 分页或历史尚未落齐时，仅用明确的原生消息关联，避免把旧轮消费挪到当前回复。
+    const indices = id
+      ? history.find((group) =>
+          group.some((i) => parsed.turns[i].fork_message_id === id)
+        )
+      : before <= baseline && replies.length === history.length
+        ? history[position]
+        : undefined
+    if (!indices || used.has(indices)) return []
+    used.add(indices)
+    const turns = indices.map((index) => parsed.turns[index])
+    return computeTurnMetadataPatches({
+      localAssistantIndices: targets.slice(-turns.length),
+      parsedAssistantTurns: turns,
+      persistedAssistantCount: 0,
+    })
+  })
+}
+
+export function replyMetadataPatches(
+  local: MessageTurn[],
+  parsed: DbConversationDetail,
+  baseline: number
+) {
+  const replies = replyGroups(local)
+  const assistants = parsed.turns.filter((turn) => turn.role === "assistant")
+  const identities = new Map<number, string>()
+  for (const index of replies.flat()) {
+    const id = resolveForkMessageId(local[index], assistants)
+    if (id) identities.set(index, id)
+  }
+  const agent = parsed.summary.agent_type
+  const patches =
+    agent === "claude_code" || agent === "codex"
+      ? groupedPatches(local, parsed, { baseline, replies, identities })
+      : computeTurnMetadataPatches({
+          localAssistantIndices: replies.flat(),
+          parsedAssistantTurns: assistants,
+          persistedAssistantCount: baseline,
+          parsedAssistantTurnsBefore: parsed.history_assistant_turns_before,
+        })
+  for (const [index, id] of identities) {
+    const patch = patches.find((row) => row.index === index)
+    if (patch) patch.fork_message_id = id
+    else patches.push({ index, fork_message_id: id })
+  }
+  const prompts = new Map(
+    parsed.turns
+      .filter((turn) => turn.role === "user" && turn.model)
+      .map((turn) => [turn.id, turn.model])
+  )
+  local.forEach((turn, index) => {
+    const model = turn.role === "user" && !turn.model && prompts.get(turn.id)
+    if (model) patches.push({ index, model })
+  })
+  const last = new Set(replies[replies.length - 1])
+  const bills = patches
+    .filter((patch) => last.has(patch.index))
+    .map((patch) => patch.usage?.confirmed_points)
+    .filter((bill) => bill != null)
+  const needsRefresh =
+    last.size > 0 &&
+    (!bills.length || bills.some((bill) => bill.state !== "confirmed"))
+  return { patches, needsRefresh }
 }
 
 export function computeTurnMetadataPatches(params: {

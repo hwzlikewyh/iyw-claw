@@ -85,12 +85,18 @@ function validateMacOS(plan, osVersion) {
   }
 }
 
+const cancellation = new AbortController()
+const planTimeout = 30_000
+
 async function verifyPlatform(target, arch, osVersion) {
   const response = await fetch(endpoint, {
     method: "POST",
     redirect: "error",
     headers: { "content-type": "application/json" },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.any([
+      cancellation.signal,
+      AbortSignal.timeout(planTimeout),
+    ]),
     body: JSON.stringify({
       schemaVersion: 1,
       installationId: "release-environment-preflight",
@@ -117,21 +123,31 @@ async function verifyPlatform(target, arch, osVersion) {
   return validatePlan(envelope.data, target, arch)
 }
 
-for (const [target, arch] of platforms) {
+async function verifyTarget([target, arch]) {
+  let baseline = ""
   try {
     const components = await verifyPlatform(target, arch)
     if (target === "darwin") {
-      await verifyPlatform(target, arch, "11.0")
-      await verifyPlatform(target, arch, "13.5")
+      for (baseline of ["11.0", "13.5"]) {
+        await verifyPlatform(target, arch, baseline)
+      }
     }
     console.log(
       `[environment-plan] ${version} ${target}/${arch}: ${components}`
     )
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown failure"
-    console.error(
-      `[environment-plan] ${version} ${target}/${arch} failed: ${message}`
+    const system = baseline ? ` macOS ${baseline}` : ""
+    throw new Error(
+      `[environment-plan] ${version} ${target}/${arch}${system} failed: ${message}`
     )
-    process.exitCode = 1
   }
+}
+
+try {
+  await Promise.all(platforms.map(verifyTarget))
+} catch (error) {
+  cancellation.abort()
+  console.error(error.message)
+  process.exitCode = 1
 }

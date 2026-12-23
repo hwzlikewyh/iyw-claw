@@ -28,10 +28,18 @@ export function applyBackendConsumption(
       },
     }
   }
+  // 追加输入可能把同一原生回复拆成几段，补读或翻页时只给末段挂账。
+  const last = new Map<string, number>()
+  detail.turns.forEach((turn, index) => {
+    if (turn.role === "assistant")
+      last.set(turn.fork_message_id ?? turn.id, index)
+  })
   return {
     ...detail,
-    turns: detail.turns.map((turn) => {
-      const confirmed = points.turns[turn.fork_message_id ?? turn.id]
+    turns: detail.turns.map((turn, index) => {
+      const id = turn.fork_message_id ?? turn.id
+      if (last.get(id) !== index) return turn
+      const confirmed = points.turns[id]
       return confirmed
         ? {
             ...turn,

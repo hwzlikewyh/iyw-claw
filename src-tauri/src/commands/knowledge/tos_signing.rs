@@ -88,6 +88,10 @@ fn object_key(credentials: &UploadCredentials, file_name: &str) -> Result<String
     ))
 }
 
+pub(super) fn is_storage_host(host: &str) -> bool {
+    host.ends_with(".iyw.cn") || host.ends_with(".volces.com")
+}
+
 fn public_url(domain: &str, path: &str) -> Result<String, AppCommandError> {
     let domain = domain
         .trim()
@@ -96,7 +100,7 @@ fn public_url(domain: &str, path: &str) -> Result<String, AppCommandError> {
         .trim_start_matches("http://");
     let base = Url::parse(&format!("https://{domain}/")).map_err(|_| invalid_credentials())?;
     let host = base.host_str().ok_or_else(invalid_credentials)?;
-    if !clean_https_origin(&base) || !(host.ends_with(".iyw.cn") || host.ends_with(".volces.com")) {
+    if !clean_https_origin(&base) || !is_storage_host(host) {
         return Err(invalid_credentials());
     }
     Ok(format!("{base}{path}"))

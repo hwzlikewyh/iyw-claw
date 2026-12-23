@@ -54,7 +54,7 @@ impl ElicitationRegistry {
 }
 
 impl ElicitationLease {
-    fn is_cancelled(&self) -> bool {
+    pub(super) fn is_cancelled(&self) -> bool {
         *self.cancelled.borrow()
     }
 

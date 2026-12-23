@@ -5,21 +5,41 @@ import process from "node:process"
 
 const version = process.argv[2]
 if (!version) throw new Error("release version is required")
-const adminToken =
-  process.env.IYW_FUSION_ADMIN_TOKEN || process.env.FUSION_ADMIN_TOKEN
-if (!adminToken) throw new Error("Fusion admin token is required")
-const accessToken =
-  process.env.IYW_FUSION_GATEWAY_TOKEN || process.env.FUSION_ACCESS_TOKEN
-if (!accessToken) throw new Error("Fusion access token is required")
-
+const production = "https://gateway.iyw.cn/iyw-fusion-api"
 const baseUrl = (
   process.env.IYW_CLAW_FUSION_API_BASE_URL ||
   process.env.FUSION_BASE_URL ||
-  "https://gateway.iyw.cn/iyw-fusion-api"
+  production
 ).replace(/\/$/, "")
-const endpoint = new URL(
-  `${baseUrl}/admin/api/agent-environment-bindings/prepare`
-)
+const releaseToken = process.env.FUSION_RELEASE_TOKEN
+const useReleaseApi = process.env.GITHUB_ACTIONS === "true" || !!releaseToken
+
+function bindingHeaders() {
+  if (useReleaseApi) {
+    if (baseUrl !== production)
+      throw new Error("Unexpected Fusion release host")
+    if (!/^[a-f0-9]{64}$/.test(releaseToken ?? ""))
+      throw new Error(
+        "Configure FUSION_RELEASE_TOKEN with 64 lowercase hex characters"
+      )
+    return { "X-IYW-Release-Token": releaseToken }
+  }
+  const admin =
+    process.env.IYW_FUSION_ADMIN_TOKEN || process.env.FUSION_ADMIN_TOKEN
+  const token =
+    process.env.IYW_FUSION_GATEWAY_TOKEN || process.env.FUSION_ACCESS_TOKEN
+  if (!admin || !token)
+    throw new Error("Fusion admin and access tokens are required")
+  return {
+    "admin-token": admin,
+    token,
+    "X-IYW-Admin-Actor": "desktop-release-script",
+  }
+}
+
+const headers = bindingHeaders()
+const api = useReleaseApi ? "release-ci/v1" : "admin/api"
+const endpoint = new URL(`${baseUrl}/${api}/agent-environment-bindings/prepare`)
 assert.equal(endpoint.protocol, "https:")
 assert.ok(!endpoint.username && !endpoint.password)
 
@@ -71,12 +91,7 @@ if (targets.some(({ target }) => target === "darwin")) {
 const response = await fetch(endpoint, {
   method: "POST",
   redirect: "error",
-  headers: {
-    "content-type": "application/json",
-    "admin-token": adminToken,
-    token: accessToken,
-    "X-IYW-Admin-Actor": "github-actions-environment-binding",
-  },
+  headers: { "content-type": "application/json", ...headers },
   signal: AbortSignal.timeout(30_000),
   body: JSON.stringify({
     pcVersion: version,
@@ -87,10 +102,22 @@ const response = await fetch(endpoint, {
       : {}),
   }),
 })
+if (useReleaseApi && response.status === 404)
+  throw new Error(
+    "Check the Fusion release-ci routes and release digest configuration"
+  )
 if (!response.ok) throw new Error(`Fusion HTTP ${response.status}`)
 const envelope = await response.json()
 if (envelope.code !== 1) {
   const detail = envelope.data?.error
+  if (useReleaseApi && envelope.data?.errorCode === "RELEASE_TOKEN_INVALID")
+    throw new Error(
+      "FUSION_RELEASE_TOKEN does not match the Fusion release credential"
+    )
+  if (useReleaseApi && Number(envelope.code) === 403)
+    throw new Error(
+      "Gateway rejected release-ci/v1. Check the service authentication route"
+    )
   if (detail?.code === "AGENT_DISTRIBUTION_INCOMPLETE" && detail.message) {
     throw new Error(`${detail.code}: ${detail.message}`)
   }

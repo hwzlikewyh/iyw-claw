@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { Loader2 } from "lucide-react"
-import { useLocale, useTranslations } from "next-intl"
+import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -22,7 +22,17 @@ import {
 import { knowledgeError } from "@/lib/cloud-knowledge"
 import type { KnowledgeFolder } from "@/lib/cloud-knowledge"
 import { LibraryPointsDialog } from "./library-points-dialog"
+import { FileDetailsDialog } from "./library-file-details"
 import type { LibraryFileAction } from "./library-file-menu"
+export { FileDetailsDialog } from "./library-file-details"
+
+interface MutationDialogProps {
+  file: LibraryFile
+  target: LibraryTarget
+  transport: Parameters<typeof updateLibraryFile>[0]
+  onClose: () => void
+  onChanged: () => void
+}
 
 export function LibraryFileDialogs({
   action,
@@ -44,117 +54,22 @@ export function LibraryFileDialogs({
   onOpenPoints: () => void
 }) {
   if (!action || !file) return null
-  if (action === "points")
-    return (
-      <LibraryPointsDialog
-        file={file}
-        target={target}
-        transport={transport}
-        onClose={onClose}
-      />
-    )
+  const dialogProps = { file, target, transport, onClose, onChanged }
+  if (action === "points") return <LibraryPointsDialog {...dialogProps} />
   if (action === "details")
     return (
       <FileDetailsDialog
         file={file}
+        folderName={target.folderName}
         onClose={onClose}
         onPoints={onOpenPoints}
       />
     )
-  if (action === "rename")
-    return (
-      <RenameDialog
-        file={file}
-        target={target}
-        transport={transport}
-        onClose={onClose}
-        onChanged={onChanged}
-      />
-    )
+  if (action === "rename") return <RenameDialog {...dialogProps} />
   if (action === "move")
-    return (
-      <MoveDialog
-        file={file}
-        target={target}
-        folders={folders}
-        transport={transport}
-        onClose={onClose}
-        onChanged={onChanged}
-      />
-    )
-  if (action === "delete")
-    return (
-      <DeleteDialog
-        file={file}
-        target={target}
-        transport={transport}
-        onClose={onClose}
-        onChanged={onChanged}
-      />
-    )
+    return <MoveDialog {...dialogProps} folders={folders} />
+  if (action === "delete") return <DeleteDialog {...dialogProps} />
   return null
-}
-
-export function FileDetailsDialog({
-  file,
-  onClose,
-  onPoints,
-}: {
-  file: LibraryFile
-  onClose: () => void
-  onPoints: () => void
-}) {
-  const t = useTranslations("Library")
-  const locale = useLocale()
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-    >
-      <DialogContent className="max-w-xl rounded-lg p-5">
-        <DialogHeader>
-          <DialogTitle>{t("details")}</DialogTitle>
-          <DialogDescription className="truncate">
-            {file.fileName}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-3 text-sm">
-          <Detail label={t("fileName")} value={file.fileName} />
-          <Detail
-            label={t("size")}
-            value={new Intl.NumberFormat(locale).format(file.fileSize)}
-          />
-          <Detail
-            label={t("format")}
-            value={file.fileExt?.toUpperCase() || "—"}
-          />
-          <Detail
-            label={t("status")}
-            value={file.docProcessMessage || t("unknownStatus")}
-          />
-          <Detail label={t("syncStatus")} value={file.syncMessage || "—"} />
-          <Detail label={t("folder")} value={file.folderId} />
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            {t("close")}
-          </Button>
-          <Button onClick={onPoints}>{t("sliceManagement")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function Detail({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex justify-between gap-4 border-b border-border/50 pb-2">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="max-w-[70%] break-words text-right">{value}</span>
-    </div>
-  )
 }
 
 function RenameDialog({
@@ -163,13 +78,7 @@ function RenameDialog({
   transport,
   onClose,
   onChanged,
-}: {
-  file: LibraryFile
-  target: LibraryTarget
-  transport: Parameters<typeof updateLibraryFile>[0]
-  onClose: () => void
-  onChanged: () => void
-}) {
+}: MutationDialogProps) {
   const t = useTranslations("Library")
   const [name, setName] = useState(file.fileName)
   const [busy, setBusy] = useState(false)
@@ -206,6 +115,7 @@ function RenameDialog({
         </DialogHeader>
         <Input
           value={name}
+          aria-label={t("fileName")}
           onChange={(event) => setName(event.target.value)}
           maxLength={180}
           autoFocus
@@ -219,7 +129,10 @@ function RenameDialog({
           <Button variant="outline" onClick={onClose} disabled={busy}>
             {t("cancel")}
           </Button>
-          <Button onClick={() => void save()} disabled={busy || !name.trim()}>
+          <Button
+            onClick={() => void save()}
+            disabled={busy || !name.trim() || name.trim() === file.fileName}
+          >
             {busy && <Loader2 className="size-4 animate-spin" />}
             {t("save")}
           </Button>
@@ -236,14 +149,7 @@ function MoveDialog({
   transport,
   onClose,
   onChanged,
-}: {
-  file: LibraryFile
-  target: LibraryTarget
-  folders: KnowledgeFolder[]
-  transport: Parameters<typeof updateLibraryFile>[0]
-  onClose: () => void
-  onChanged: () => void
-}) {
+}: MutationDialogProps & { folders: KnowledgeFolder[] }) {
   const t = useTranslations("Library")
   const options = useMemo(() => flattenFolders(folders), [folders])
   const [folderId, setFolderId] = useState(file.folderId)
@@ -283,6 +189,7 @@ function MoveDialog({
         </DialogHeader>
         <select
           className="h-9 rounded-md border bg-background px-3 text-sm"
+          aria-label={t("moveTo")}
           value={folderId}
           onChange={(event) => setFolderId(event.target.value)}
         >
@@ -301,7 +208,10 @@ function MoveDialog({
           <Button variant="outline" onClick={onClose} disabled={busy}>
             {t("cancel")}
           </Button>
-          <Button onClick={() => void save()} disabled={busy}>
+          <Button
+            onClick={() => void save()}
+            disabled={busy || !folderId || folderId === file.folderId}
+          >
             {busy && <Loader2 className="size-4 animate-spin" />}
             {t("save")}
           </Button>
@@ -317,13 +227,7 @@ function DeleteDialog({
   transport,
   onClose,
   onChanged,
-}: {
-  file: LibraryFile
-  target: LibraryTarget
-  transport: Parameters<typeof deleteLibraryFile>[0]
-  onClose: () => void
-  onChanged: () => void
-}) {
+}: MutationDialogProps) {
   const t = useTranslations("Library")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")

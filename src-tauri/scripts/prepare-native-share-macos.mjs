@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { nativeComponent } from "./native-component.mjs"
 
 function run(tool, args) {
   execFileSync(tool, args, { stdio: "inherit" })
@@ -93,7 +94,12 @@ export function prepareMacShare(target, root) {
   ).version
   const bundle = join(root, "build/IywAssistantShare.appex")
   const context = { target, root, bundle, version, group, identity }
-  compileExtension(context)
+  nativeComponent({
+    name: "IywAssistantShare",
+    target,
+    path: join(bundle, "Contents/MacOS/IywAssistantShare"),
+    build: () => compileExtension(context),
+  })
   writeMetadata(context)
   signExtension(context)
   writeFileSync(

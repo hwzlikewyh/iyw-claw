@@ -93,7 +93,11 @@ async function readTurnUsage(
 
 export async function readConversationUsage(
   transport: Transport,
-  request: { conversationId: number; includeTurn: boolean },
+  request: {
+    conversationId: number
+    includeTurn: boolean
+    onConfirmed?: (page: DbConversationDetail) => void
+  },
   isCurrent: () => boolean
 ): Promise<ConversationUsageSnapshot> {
   const readPage = (before?: number) =>
@@ -104,6 +108,12 @@ export async function readConversationUsage(
       forceRefresh: before === undefined,
     })
   const first = await readPage()
+  if (
+    isCurrent() &&
+    first.in_flight_user_turn_id == null &&
+    first.backend_consumption?.session.state === "confirmed"
+  )
+    request.onConfirmed?.(first)
   const turnUsage =
     request.includeTurn && first.in_flight_user_turn_id != null
       ? await readTurnUsage(first, readPage, isCurrent)
