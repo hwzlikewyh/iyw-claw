@@ -264,12 +264,10 @@ jobs:
     steps: *unix_steps
 
   confirm-intel:
-    needs: macos
-    if: >-
-      ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          (needs.macos.result == 'cancelled' || needs.macos.result == 'failure') }}
+    needs: mac-queue
+    if: &watch_mac ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.mac-queue.outputs.start == 'true' }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 280
     permissions: &preview_read
       actions: read
       checks: read
@@ -289,12 +287,10 @@ jobs:
         run: node .github/scripts/release/mac-preview.mjs retry
 
   confirm-arm64:
-    needs: macos-arm64
-    if: >-
-      ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          (needs.macos-arm64.result == 'cancelled' || needs.macos-arm64.result == 'failure') }}
+    needs: mac-queue
+    if: *watch_mac
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 280
     permissions: *preview_read
     env:
       BUILD_TARGET: aarch64-apple-darwin
@@ -304,7 +300,7 @@ jobs:
   retry-intel:
     name: Retry ${{ matrix.target }}
     needs: confirm-intel
-    if: ${{ always() && needs.confirm-intel.result == 'success' && needs.confirm-intel.outputs.retry == 'true' }}
+    if: needs.confirm-intel.outputs.retry == 'true'
     concurrency: *mac_slot
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 270
@@ -315,7 +311,7 @@ jobs:
   retry-arm64:
     name: Retry ${{ matrix.target }}
     needs: confirm-arm64
-    if: ${{ always() && needs.confirm-arm64.result == 'success' && needs.confirm-arm64.outputs.retry == 'true' }}
+    if: needs.confirm-arm64.outputs.retry == 'true'
     concurrency: *mac_slot
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 270
