@@ -9,6 +9,7 @@ import {
   publishFusion,
   releasePolicy,
 } from "./release-fusion.mjs"
+import { createReleaseDownloads } from "./release-downloads.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const REPO = "hwzlikewyh/iyw-claw"
@@ -38,10 +39,10 @@ function findRelease(version) {
         "--repo",
         REPO,
         "--json",
-        "tagName,isDraft",
+        "tagName,isDraft,isPrerelease,assets",
       ])
     )
-    return result.tagName === `v${version}` && !result.isDraft ? result : null
+    return result.tagName === `v${version}` ? result : null
   } catch (error) {
     if (error.status === 1 && /release not found/i.test(error.stderr ?? ""))
       return null
@@ -109,11 +110,13 @@ async function startOrResume(version) {
   )
 }
 
-async function waitForRelease(version, runId) {
+async function waitForRelease(version, runId, downloads) {
   console.log(`[release] https://github.com/${REPO}/actions/runs/${runId}`)
   let lastStatus = ""
   // 远程发布门禁统一要求本次全部桌面平台通过。
-  while (!findRelease(version)) {
+  while (true) {
+    const release = findRelease(version)
+    if (release && !release.isDraft) return
     const run = github(`repos/${REPO}/actions/runs/${runId}`)
     const jobs = github(`repos/${REPO}/actions/runs/${runId}/jobs?per_page=100`)
     const failed = jobs.jobs.find((job) => job.conclusion === "failure")
@@ -127,8 +130,12 @@ async function waitForRelease(version, runId) {
       throw new Error(
         `build ${runId} ${run.conclusion}; retry the same version after addressing the failed step`
       )
-    if (run.status === "completed")
+    if (run.status === "completed") {
+      const published = findRelease(version)
+      if (published && !published.isDraft) return
       throw new Error("workflow finished without a published release")
+    }
+    if (release) downloads.stage(release)
     const status = jobs.jobs
       .filter((job) => job.status !== "completed")
       .map((job) => {
@@ -186,10 +193,19 @@ async function main() {
     `[release] ${version}: Windows x64, macOS and Linux x64/ARM64; Fusion 1% optional rollout`
   )
   if (args.includes("--check")) return
-  if (!findRelease(version))
-    await waitForRelease(version, await startOrResume(version))
   const directory = join(ROOT, "artifacts", `release-${version}`)
   mkdirSync(directory, { recursive: true })
+  const downloads = createReleaseDownloads({ repo: REPO, version, directory })
+  const current = findRelease(version)
+  if (!current || current.isDraft) {
+    try {
+      await waitForRelease(version, await startOrResume(version), downloads)
+    } catch (error) {
+      downloads.stop()
+      throw error
+    }
+    await downloads.finish()
+  }
   const result = await publishFusion({ repo: REPO, version, directory })
   writeFileSync(
     join(directory, "fusion-release.json"),

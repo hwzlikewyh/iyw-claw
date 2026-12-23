@@ -2,6 +2,8 @@ import { createReadStream, readFileSync, statSync } from "node:fs"
 import { macOSArchiveMinimum } from "./macos-archive-minimum.mjs"
 import { connectFusion } from "./release-fusion-client.mjs"
 import { submitArtifactReceipt } from "./release-fusion-receipts.mjs"
+import { createReleaseDownloads } from "./release-downloads.mjs"
+import { verifyUpdateCatalog } from "./release-fusion-catalog.mjs"
 export { connectFusion } from "./release-fusion-client.mjs"
 import {
   github,
@@ -245,30 +247,6 @@ async function uploadArtifacts(api, releaseId, inputs) {
   if (failure) throw failure.reason
 }
 
-async function verifyUpdateCatalog(api, release, inputs) {
-  for (const input of inputs) {
-    const route = `/app-updates/v1/check/${input.target}/${input.arch}`
-    const update = await api(`${route}/0.1.92?reason=manual`)
-    const artifact = input.packageKind === "app_payload_zip" ? update?.app_payload :
-      input.packageKind === "bootstrapper" ? update?.bootstrapper : update
-    if (
-      !update ||
-      update.version !== release.version ||
-      update.release_id !== release.id ||
-      update.rollout_percent !== ROLLOUT_PERCENT ||
-      artifact?.sha256 !== input.sha256 ||
-      artifact?.size !== input.size
-    ) {
-      throw new Error(
-        `published release update check failed: ${input.target}/${input.arch}`
-      )
-    }
-    const current = await api(`${route}/${release.version}?reason=manual`)
-    if (current && Object.keys(current).length > 0)
-      throw new Error("current version unexpectedly receives an update")
-  }
-}
-
 export async function publishFusion({ repo, version, directory }) {
   releasePolicy(version, "")
   const context = { repo, tag: `v${version}` }
@@ -278,6 +256,13 @@ export async function publishFusion({ repo, version, directory }) {
   if (release.assets.some((asset) => asset.name.startsWith("iyw-staging-")))
     throw new Error("temporary staging assets remain in release")
   const api = await connectFusion()
+  const downloads = createReleaseDownloads({ repo, version, directory })
+  downloads.stage({
+    tagName: release.tag_name,
+    isPrerelease: release.prerelease,
+    assets: release.assets,
+  })
+  await downloads.finish()
   const inputs = await artifactInputs(context, release, directory)
   const value = await draft(
     api,

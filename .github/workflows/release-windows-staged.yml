@@ -59,7 +59,7 @@ jobs:
   build:
     if: inputs.staging_name == ''
     runs-on: windows-2022
-    timeout-minutes: ${{ github.workflow == 'Release' && inputs.parallel_worker && 285 || 150 }}
+    timeout-minutes: ${{ github.workflow == 'Release' && inputs.parallel_worker && 300 || 150 }}
     permissions:
       contents: write
       actions: read
@@ -394,7 +394,27 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node .release-tools/.github/scripts/release/windows-release.mjs finalize
+      - name: Record signed verification digests
+        id: verification_record
+        if: github.workflow == 'Release' && inputs.target == 'x86_64-pc-windows-msvc'
+        run: node .release-tools/.github/scripts/release/windows-verification.mjs record
+      - name: Upload signed verification digests
+        if: steps.verification_record.outcome == 'success'
+        id: upload_digests
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with: &digest_upload
+          name: windows-installer-verification-${{ inputs.target }}
+          path: ${{ runner.temp }}/windows-verification.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 2
+      - name: Retry signed verification digests
+        if: steps.upload_digests.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with: *digest_upload
       - name: Upload signed installation verification input
+        if: steps.verification_record.outcome == 'skipped'
         id: upload_verification
         continue-on-error: true
         uses: actions/upload-artifact@v4

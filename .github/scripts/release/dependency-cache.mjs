@@ -94,6 +94,9 @@ function checkSave() {
     "harness/codex",
     "src-tauri/vendor",
     "src-tauri/share-core",
+    "src-tauri/db-schema",
+    "src-tauri/src/db/entities",
+    "src-tauri/src/db/migration",
   ])
   const root = join("src-tauri", "target", target, "release")
   for (const directory of [".fingerprint", "build", "deps"]) {

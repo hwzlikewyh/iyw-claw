@@ -47,3 +47,29 @@ runs:
         EXPECTED_CACHE: ${{ steps.lookup.outputs.name }}
         RESTORED_CACHE: ${{ steps.lookup.outputs.archive }}
       run: bash .github/scripts/release/dependency-archive.sh restore
+    - id: library
+      if: steps.lookup.outputs.name != '' && (steps.unpack.outputs.hit == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      continue-on-error: true
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUILD_TARGET: ${{ inputs.target }}
+        EXPECTED_CACHE: ${{ steps.lookup.outputs.name }}
+        EXACT_DEPENDENCIES: ${{ steps.unpack.outputs.hit == 'true' && steps.lookup.outputs.name == steps.lookup.outputs.archive }}
+      run: node .github/scripts/release/desktop-library.mjs prepare
+    - id: library_download
+      if: steps.library.outputs.artifact != ''
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: ${{ steps.library.outputs.run }}
+        artifact-ids: ${{ steps.library.outputs.artifact }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/desktop-library
+    - if: steps.library_download.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+      run: node .github/scripts/release/desktop-library.mjs restore

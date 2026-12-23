@@ -9,6 +9,9 @@ on:
       artifact_run_id:
         required: false
         type: string
+      release_id:
+        required: false
+        type: string
       verify_environment:
         description: Requires environment bindings for this published PC version
         required: false
@@ -25,7 +28,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write
       actions: read
     strategy:
       fail-fast: false
@@ -37,6 +40,7 @@ jobs:
         with:
           ref: ${{ inputs.source_ref }}
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -56,8 +60,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: .verification-tools
-          sparse-checkout: src-tauri/scripts/nsis-smoke-windows.mjs
+          sparse-checkout: |
+            src-tauri/scripts/nsis-smoke-windows.mjs
+            .github/scripts/release
           sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Restore signed Windows files from the release draft
+        if: inputs.release_id != '' && (github.workflow == 'Release' || hashFiles('src-tauri/windows-verification.json') != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          VERIFICATION_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
+        run: node .verification-tools/.github/scripts/release/windows-verification.mjs restore
       - name: Apply synchronous smoke uninstaller cleanup
         shell: pwsh
         run: Copy-Item -LiteralPath .verification-tools/src-tauri/scripts/nsis-smoke-windows.mjs -Destination src-tauri/scripts/nsis-smoke-windows.mjs -Force
