@@ -255,7 +255,7 @@ jobs:
     concurrency: *mac_slot
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 270
-    strategy: &silicon
+    strategy:
       fail-fast: false
       matrix:
         include:
@@ -315,7 +315,12 @@ jobs:
     concurrency: *mac_slot
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 270
-    strategy: *silicon
+    # 原生池明确未接单才切换宿主。编译目标、归档键校验和发布优先级保持不变。
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, runner: macos-15-intel }
     env: *unix_env
     steps: *unix_steps
 
