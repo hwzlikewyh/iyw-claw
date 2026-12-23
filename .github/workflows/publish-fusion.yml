@@ -40,7 +40,9 @@ jobs:
             { echo "::error::Dispatch Publish Fusion Release from $DEFAULT_BRANCH."; exit 1; }
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .github/scripts/release/fusion-request.sh
+          sparse-checkout: |
+            .github/scripts/release/fusion-request.sh
+            .github/scripts/release/fusion-assets.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Validate Fusion credential, release and rollout
@@ -50,6 +52,8 @@ jobs:
         run: |
           source .github/scripts/release/fusion-request.sh
           validate_release
+          request "$detail_url" | jq -ce '[.data.artifacts[]? |
+            {target,arch,packageKind,fileName,size,sha256,runtime,status}]' > "$RUNNER_TEMP/fusion-state.json"
 
       - name: Download signed GitHub release assets
         shell: bash
@@ -57,26 +61,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="v${FUSION_VERSION}"
-          release="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,assets)"
-          jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and .isPrerelease == false' <<<"$release" >/dev/null ||
-            { echo "::error::Expected a published stable GitHub release for $tag."; exit 1; }
-          mkdir -p release-assets
-          packages=("_${FUSION_VERSION}_x64-setup.exe")
-          if [[ "$FUSION_ARTIFACT_SET" == "desktop_all" ]]; then
-            packages+=("_${FUSION_VERSION}_amd64.AppImage" "_x64.app.tar.gz" "_aarch64.app.tar.gz")
-          fi
-          patterns=()
-          for suffix in "${packages[@]}"; do
-            jq -e --arg suffix "$suffix" '
-              [.assets[] | select(.state == "uploaded" and .size > 0) | .name] as $names |
-              [$names[] | select(endswith($suffix))] as $packages |
-              ($packages | length) == 1 and ($names | index($packages[0] + ".sig") != null)
-            ' <<<"$release" >/dev/null ||
-              { echo "::error::Missing, ambiguous or unsigned asset ending in $suffix."; exit 1; }
-            patterns+=(--pattern "*$suffix" --pattern "*$suffix.sig")
-          done
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir release-assets "${patterns[@]}"
+          node .github/scripts/release/fusion-assets.mjs download < "$RUNNER_TEMP/fusion-state.json"
 
       - name: Upload artifacts and publish Fusion release
         shell: bash
@@ -85,18 +70,6 @@ jobs:
         run: |
           source .github/scripts/release/fusion-request.sh
           validate_release
-
-          artifact_path() {
-            local suffix="$1"
-            local -a matches
-            shopt -s nullglob
-            matches=(release-assets/*"$suffix")
-            if [[ "${#matches[@]}" -ne 1 ]]; then
-              echo "Expected exactly one artifact ending in $suffix" >&2
-              return 1
-            fi
-            printf '%s' "${matches[0]}"
-          }
 
           ready_artifact_digest() {
             local target="$1"
@@ -118,26 +91,26 @@ jobs:
             set -euo pipefail
             local target arch package_kind package signature
             IFS=/ read -r target arch package_kind <<< "$1"
-            package="$(artifact_path "$2")"
+            local meta
+            meta="$(jq -ce --arg slot "$1" '.[] | select(.slot == $slot)' "$RUNNER_TEMP/fusion-assets.json")"
+            package="release-assets/$(jq -er '.name' <<<"$meta")"
             signature="$package.sig"
             local size upload upload_url upload_method
             local digest ready_digest
             local -a upload_headers upload_args
 
-            test -s "$package"
-            test -s "$signature"
-            size="$(stat --format=%s "$package")"
-            digest="$(sha256sum < "$package")"
-            digest="${digest%% *}"
+            size="$(jq -er '.size' <<<"$meta")"
+            digest="$(jq -er '.sha256' <<<"$meta")"
             ready_digest="$(ready_artifact_digest "$target" "$arch" "$package_kind")"
             if [[ -n "$ready_digest" ]]; then
               if [[ "$ready_digest" != "$digest" ]]; then
-                echo "Ready $target/$arch/$package_kind artifact differs from local package" >&2
+                echo "Ready $target/$arch/$package_kind artifact differs from published GitHub package" >&2
                 return 1
               fi
               echo "Skipping already verified $target/$arch artifact"
               return 0
             fi
+            test -s "$package" && test -s "$signature" || return 1
             local pending_id
             pending_id="$(request "$detail_url" | jq -er --arg target "$target" --arg arch "$arch" \
               --arg kind "$package_kind" --arg name "$(basename "$package")" --argjson size "$size" \
@@ -184,29 +157,28 @@ jobs:
               jq -ce 'select(.data.artifact.id and .data.upload.url and .data.upload.method) | .data.upload'
           }
 
-          finish_pair() {
-            local failed=0
-            wait "$1" || failed=1
-            wait "$2" || failed=1
-            return "$failed"
-          }
+          # 最多两路直传。一项完成就补下一项，失败后停止领取新文件。
+          mapfile -t slots < <(jq -r '.[].slot' "$RUNNER_TEMP/fusion-assets.json")
+          running=0
+          failed=0
+          for slot in "${slots[@]}"; do
+            if ((running == 2)); then
+              wait -n || failed=1
+              running=$((running - 1))
+            fi
+            if ((failed)); then break; fi
+            upload_artifact "$slot" &
+            running=$((running + 1))
+          done
+          while ((running)); do
+            wait -n || failed=1
+            running=$((running - 1))
+          done
+          if ((failed)); then exit 1; fi
 
-          if [[ "$FUSION_ARTIFACT_SET" == "desktop_all" ]]; then
-            upload_artifact windows/x86_64/nsis "_${FUSION_VERSION}_x64-setup.exe" &
-            windows_upload=$!
-            upload_artifact linux/x86_64/appimage "_${FUSION_VERSION}_amd64.AppImage" &
-            finish_pair "$windows_upload" "$!"
-            upload_artifact darwin/x86_64/app_tar_gz '_x64.app.tar.gz' &
-            intel_upload=$!
-            upload_artifact darwin/aarch64/app_tar_gz '_aarch64.app.tar.gz' &
-            finish_pair "$intel_upload" "$!"
-          else
-            upload_artifact windows/x86_64/nsis "_${FUSION_VERSION}_x64-setup.exe"
-          fi
-
-          release_status="$(request "$detail_url" | jq -er '
-            if .code == 1 and (.data.artifacts | length > 0 and all(.status == "ready")) then .data.release.status
-            else error("Draft is waiting for protected artifact verification. Resume after receipts are submitted.") end')"
+          detail="$(request "$detail_url")"
+          jq -ce '.data.artifacts' <<<"$detail" | node .github/scripts/release/fusion-assets.mjs verify
+          release_status="$(jq -er '.data.release.status' <<<"$detail")"
           if [[ "$release_status" == published ]]; then exit 0; fi
           [[ "$release_status" == draft ]]
           request --request POST --header 'Content-Type: application/json' --data '{}' \

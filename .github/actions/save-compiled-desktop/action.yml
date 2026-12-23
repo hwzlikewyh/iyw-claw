@@ -26,3 +26,19 @@ runs:
         compression-level: 1
         if-no-files-found: error
         retention-days: 3
+    - id: library
+      if: steps.save.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      continue-on-error: true
+      shell: bash
+      env:
+        BUILD_TARGET: ${{ inputs.target }}
+      run: node .github/scripts/release/desktop-library.mjs save
+    - if: steps.library.outputs.name != ''
+      uses: actions/upload-artifact@v4
+      continue-on-error: true
+      with:
+        name: ${{ steps.library.outputs.name }}
+        path: ${{ runner.temp }}/desktop-library
+        compression-level: 1
+        if-no-files-found: error
+        retention-days: 3

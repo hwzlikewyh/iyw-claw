@@ -26,6 +26,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      checks: read
     outputs:
       release_tag: ${{ steps.source.outputs.release_tag }}
       source_ref: ${{ steps.release.outputs.source_ref }}
@@ -240,6 +241,37 @@ jobs:
           artifact-digest: ${{ needs.prepare-release.outputs.frontend_digest || steps.preview.outputs.frontend_digest }}
           artifact-id: ${{ needs.prepare-release.outputs.frontend_id || steps.preview.outputs.frontend_id }}
 
+  await-macos-x64:
+    needs: prepare-release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 280
+    permissions: &preview_permissions
+      actions: read
+      contents: read
+      checks: read
+    env:
+      BUILD_TARGET: x86_64-apple-darwin
+    steps: &wait_for_mac
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts/release
+          persist-credentials: false
+      - name: Wait for matching macOS preview before reserving a Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TREE: ${{ needs.prepare-release.outputs.release_tree }}
+        run: node .github/scripts/release/mac-preview.mjs release
+
+  await-macos-arm64:
+    needs: prepare-release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 280
+    permissions: *preview_permissions
+    env:
+      BUILD_TARGET: aarch64-apple-darwin
+    steps: *wait_for_mac
+
   build-tauri:
     needs:
       - create-draft-release
@@ -255,13 +287,31 @@ jobs:
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
-      build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15-intel","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false},{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}'
+      build_matrix: '{"include":[{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}'
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  build-macos-arm64:
+    needs: [create-draft-release, prepare-workers, await-macos-arm64]
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-tauri.yml
+    with:
+      release_id: ${{ needs.create-draft-release.outputs.release_id }}
+      release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
+      release_body: ${{ needs.create-draft-release.outputs.release_body }}
+      source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
+      parallel_worker: true
+      build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15-intel","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   build-macos-x64:
-    needs: [create-draft-release, prepare-workers]
+    needs: [create-draft-release, prepare-workers, await-macos-x64]
     permissions:
       contents: write
       actions: read
@@ -335,11 +385,12 @@ jobs:
       - create-draft-release
       - build-windows
     permissions:
-      contents: read
+      contents: write
       actions: read
     uses: ./.github/workflows/release-windows-verification.yml
     with:
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      release_id: ${{ needs.create-draft-release.outputs.release_id }}
       # A reusable workflow resolves github.run_id to its own run, so the
       # signed Windows artifact has to be addressed explicitly.
       artifact_run_id: ${{ github.run_id }}
@@ -362,6 +413,7 @@ jobs:
       - prepare-frontend
       - prepare-workers
       - build-tauri
+      - build-macos-arm64
       - build-macos-x64
       - build-windows
       - build-windows7
@@ -371,6 +423,7 @@ jobs:
       ${{ !cancelled() && needs.check-desktop.result == 'success' &&
           needs.prepare-frontend.result == 'success' && needs.prepare-workers.result == 'success' &&
           needs.create-draft-release.result == 'success' && needs.build-tauri.result == 'success' &&
+          needs.build-macos-arm64.result == 'success' &&
           needs.build-macos-x64.result == 'success' && needs.build-windows.result == 'success' &&
           needs.verify-windows-installers.result == 'success' && needs.verify-macos-x64-installer.result == 'success' &&
           (vars.IYW_WIN7_RELEASE_ENABLED != 'true' || needs.build-windows7.result == 'success') }}
@@ -387,14 +440,6 @@ jobs:
           path: .release-workflow
           sparse-checkout: .github/scripts/release
           sparse-checkout-cone-mode: false
-
-      - name: Remove temporary Windows staging assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.create-draft-release.outputs.release_id }}
-          RELEASE_TAG: ${{ needs.create-draft-release.outputs.release_tag }}
-        run: |
-          node --input-type=module -e 'import {cleanupStaging} from "./.release-workflow/.github/scripts/release/github-assets.mjs"; cleanupStaging({repo:process.env.GITHUB_REPOSITORY,releaseId:process.env.RELEASE_ID,tag:process.env.RELEASE_TAG});'
 
       - name: Upload updater manifest (latest.json)
         uses: actions/github-script@v7
@@ -419,6 +464,9 @@ jobs:
       - name: Publish draft release
         uses: actions/github-script@v7
         env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.create-draft-release.outputs.release_tag }}
+          SOURCE_REF: ${{ needs.create-draft-release.outputs.source_ref }}
           RELEASE_ID: ${{ needs.create-draft-release.outputs.release_id }}
           PRERELEASE: ${{ needs.create-draft-release.outputs.prerelease }}
         with:
@@ -436,6 +484,10 @@ jobs:
               core,
               releaseId,
             });
+            const helpers = await import(`${process.cwd()}/.release-workflow/.github/scripts/release/github-assets.mjs`);
+            const draft = {repo: `${owner}/${repo}`, releaseId, tag: process.env.RELEASE_TAG, sourceRef: process.env.SOURCE_REF};
+            helpers.requireReleaseSource(draft);
+            helpers.cleanupStaging(draft);
             await github.rest.repos.updateRelease({
               owner,
               repo,

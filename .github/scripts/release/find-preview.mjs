@@ -1,5 +1,10 @@
 import { appendFileSync } from "node:fs"
-import { actionsApi, findPreview, followPreview } from "./preview-run.mjs"
+import {
+  actionsApi,
+  compilationTimedOut,
+  findPreview,
+  followPreview,
+} from "./preview-run.mjs"
 
 const env = process.env
 const waitMinutes = { frontend: 10, check: 20 }
@@ -20,7 +25,7 @@ async function findFrontend(run) {
   )
 }
 
-function checkSteps(jobs) {
+async function checkSteps(jobs) {
   const checks = new Set(
     ["Compile frontend", "Compile application", "Check desktop Rust"].map(
       (label) => `${label} ${env.RELEASE_TREE}`
@@ -34,10 +39,20 @@ function checkSteps(jobs) {
           `Compile application ${env.RELEASE_TREE} compiled-desktop-`
         )
     )
-    if (step?.conclusion === "failure")
+    if (step?.conclusion === "failure") {
+      if (
+        step.name.startsWith("Compile application ") &&
+        (await compilationTimedOut(job, step))
+      ) {
+        console.warn(
+          `::warning::Preview timed out, compiling in Release: ${job.html_url}`
+        )
+        continue
+      }
       throw new Error(
         `${job.name} failed for this release source. Fix the error or rerun ${job.html_url}`
       )
+    }
     if (job.conclusion !== "success" || step?.conclusion !== "success") continue
     if (job.name === "Check desktop Rust") output("rust_checked", "true")
   }
@@ -72,9 +87,9 @@ async function selectPreview() {
       result.job.conclusion !== "success"
     )
       return
-    checkSteps([result.job])
+    await checkSteps([result.job])
     if (mode === "check") return
-  } else checkSteps(jobs)
+  } else await checkSteps(jobs)
   if (
     !mode &&
     !jobs.some((job) => job.name === "frontend" && job.conclusion === "success")

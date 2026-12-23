@@ -50,7 +50,8 @@ fn main() {
         }
         return;
     }
-    iyw_claw_lib::run()
+    // 前端静态资源只嵌入最终二进制，仍在原启动阶段按需创建上下文。
+    iyw_claw_lib::run_with_context(|| tauri::generate_context!())
 }
 
 #[cfg(windows)]

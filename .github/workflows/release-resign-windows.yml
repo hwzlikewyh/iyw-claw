@@ -265,7 +265,7 @@ jobs:
           needs.verify-direct-fresh.result == 'success' && needs.verify-direct-legacy.result == 'success' &&
           (!inputs.repair_macos_arm64 || needs.repair-macos-arm64.result == 'success') }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:

@@ -11,7 +11,14 @@ import { componentSources } from "./component-sources.mjs"
 const roots =
   process.argv.length > 2
     ? process.argv.slice(2)
-    : ["harness/codex", "src-tauri/vendor", "src-tauri/share-core"]
+    : [
+        "harness/codex",
+        "src-tauri/vendor",
+        "src-tauri/share-core",
+        "src-tauri/db-schema",
+        "src-tauri/src/db/entities",
+        "src-tauri/src/db/migration",
+      ]
 const files = execFileSync("git", ["ls-files", "-z", "--", ...roots], {
   encoding: "utf8",
 })

@@ -10,7 +10,9 @@ const minute = 60_000
 const pollInterval = minute
 const inputPollInterval = 15_000
 const startGrace = 10 * minute
-const compileLimits = { Windows: 125, Linux: 100, macOS: 185 }
+const compileLimits = { Windows: 135, Linux: 210 }
+// 预热任务上限包含工具准备、240 分钟编译和成品上传。
+export const macPreviewLimit = 270 * minute
 const artifactLimit = 5
 
 async function readWithRetry(read) {
@@ -81,11 +83,34 @@ export async function findPreview() {
   return { run, jobs: await previewJobs(run.id) }
 }
 
-async function previewJobs(runId) {
+export async function previewJobs(runId) {
   const { jobs } = await actionsApi(
     `runs/${runId}/jobs?filter=latest&per_page=100`
   )
   return jobs
+}
+
+export async function compilationTimedOut(job, step) {
+  if (step.conclusion === "timed_out") return true
+  if (job.conclusion === "timed_out" && step.conclusion !== "success")
+    return true
+  if (step.conclusion !== "failure") return false
+  const path = `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`
+  try {
+    const notes = await readWithRetry(() =>
+      github(path, [], { timeout: requestTimeout })
+    )
+    return notes.some(
+      (note) =>
+        note.annotation_level === "failure" &&
+        note.message?.startsWith(
+          `The action '${step.name}' has timed out after `
+        )
+    )
+  } catch {
+    // 未能确认超时时仍按编译错误处理。
+    return false
+  }
 }
 
 export async function followPreview(match, options) {
@@ -99,7 +124,10 @@ export async function followPreview(match, options) {
     const job = jobs.find((item) => item.name === jobName)
     if (!job) return
     const step = job.steps?.find((item) => item.name === expected)
-    if (step?.conclusion === "failure") return { failure: job.html_url }
+    if (step?.conclusion === "failure") {
+      if (options.ready && (await compilationTimedOut(job, step))) return
+      return { failure: job.html_url }
+    }
     if (job.status === "completed") return { job, step }
     if (options.ready && step?.conclusion === "cancelled") return
     if (!checkPassed) {
@@ -123,7 +151,7 @@ export async function followPreview(match, options) {
       const save = job.steps?.find(
         (item) => item.name === "Preserve compiled desktop executable"
       )
-      if (save?.status === "completed" && save.conclusion !== "success") return
+      if (save?.status === "completed") return
     }
     if (!announced) {
       console.log(`[release-preview] waiting for ${jobName}: ${job.html_url}`)
@@ -138,6 +166,8 @@ export async function followPreview(match, options) {
 }
 
 export async function waitForExecutable(target, tree, name) {
+  // 两个 Mac 目标在分配执行机之前各自等待，不在 Mac 内再等一轮。
+  if (!Object.hasOwn(compileLimits, env.RUNNER_OS)) return
   const match = await findPreview()
   if (!match) return
   const jobName = `Compile ${target}`
@@ -170,7 +200,7 @@ export async function waitForExecutable(target, tree, name) {
   return { artifact: await ready() }
 }
 
-async function previewArtifact(run, name) {
+export async function previewArtifact(run, name) {
   const { artifacts } = await actionsApi(
     `runs/${run.id}/artifacts?name=${name}`
   )
