@@ -33,6 +33,7 @@ jobs:
       release_tree: ${{ steps.source.outputs.tree }}
       frontend_digest: ${{ steps.preview.outputs.frontend_digest }}
       frontend_id: ${{ steps.preview.outputs.frontend_id }}
+      desktop_preview: ${{ steps.preview.outputs.desktop_preview }}
       rust_checked: ${{ steps.preview.outputs.rust_checked }}
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +82,7 @@ jobs:
         name: Find trusted preview and report existing build errors
         env:
           RELEASE_TREE: ${{ steps.source.outputs.tree }}
+          EXISTING_SOURCE: ${{ steps.source.outputs.source_ref }}
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/release/find-preview.mjs
 
@@ -160,6 +162,7 @@ jobs:
       prerelease: ${{ steps.resolve.outputs.prerelease }}
       release_body: ${{ steps.release.outputs.release_body }}
       source_ref: ${{ needs.prepare-release.outputs.source_ref }}
+      desktop_preview: ${{ needs.prepare-release.outputs.desktop_preview }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -258,6 +261,7 @@ jobs:
           sparse-checkout: .github/scripts/release
           persist-credentials: false
       - name: Wait for matching macOS preview before reserving a Mac
+        id: preview
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TREE: ${{ needs.prepare-release.outputs.release_tree }}
@@ -268,6 +272,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 280
     permissions: *preview_permissions
+    outputs:
+      runner: ${{ steps.preview.outputs.runner }}
     env:
       BUILD_TARGET: aarch64-apple-darwin
     steps: *wait_for_mac
@@ -285,6 +291,7 @@ jobs:
       release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
       release_body: ${{ needs.create-draft-release.outputs.release_body }}
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      desktop_preview: ${{ needs.create-draft-release.outputs.desktop_preview }}
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
       build_matrix: '{"include":[{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}'
@@ -294,7 +301,7 @@ jobs:
 
   build-macos-arm64:
     needs: [create-draft-release, prepare-workers, await-macos-arm64]
-    permissions:
+    permissions: &mac_permissions
       contents: write
       actions: read
     uses: ./.github/workflows/release-tauri.yml
@@ -303,30 +310,28 @@ jobs:
       release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
       release_body: ${{ needs.create-draft-release.outputs.release_body }}
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      desktop_preview: ${{ needs.create-draft-release.outputs.desktop_preview }}
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
-      build_matrix: '{"include":[{"name":"macOS arm64","runner":"macos-15","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
-    secrets:
+      build_matrix: '{"include":[{"name":"macOS arm64","runner":"${{ needs.await-macos-arm64.outputs.runner || ''macos-15'' }}","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
+    secrets: &mac_signing
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   build-macos-x64:
     needs: [create-draft-release, prepare-workers, await-macos-x64]
-    permissions: &intel_permissions
-      contents: write
-      actions: read
+    permissions: *mac_permissions
     uses: ./.github/workflows/release-tauri.yml
     with: &intel_inputs
       release_id: ${{ needs.create-draft-release.outputs.release_id }}
       release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
       release_body: ${{ needs.create-draft-release.outputs.release_body }}
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      desktop_preview: ${{ needs.create-draft-release.outputs.desktop_preview }}
       prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
       parallel_worker: true
       build_matrix: '{"include":[{"name":"macOS x64","runner":"macos-15-intel","target":"x86_64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
-    secrets: &intel_signing
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    secrets: *mac_signing
 
   confirm-macos-x64:
     needs: [build-macos-x64, create-draft-release, prepare-workers, await-macos-x64]
@@ -338,9 +343,12 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions: *preview_permissions
-    outputs:
+    env:
+      MAC_ARCH: x64
+    outputs: &mac_decision
       retry: ${{ steps.decision.outputs.retry }}
-    steps:
+      runner: ${{ steps.decision.outputs.runner }}
+    steps: &confirm_mac
       - uses: actions/checkout@v4
         with:
           sparse-checkout: .github/scripts/release
@@ -349,15 +357,50 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const { checkIntelRunner } = require('./.github/scripts/release/recovery-checks.cjs')
-            await checkIntelRunner({ github, context })
+            const { checkMacRunner } = require('./.github/scripts/release/recovery-checks.cjs')
+            const runner = await checkMacRunner({ github, context, arch: process.env.MAC_ARCH })
             const { data: run } = await github.rest.actions.getWorkflowRun({
               ...context.repo, run_id: context.runId
             })
             if (!['queued', 'in_progress'].includes(run.status) || run.conclusion ||
                 run.head_sha !== context.sha || run.run_attempt !== Number(process.env.GITHUB_RUN_ATTEMPT))
               throw Error('Original release is no longer active')
+            core.setOutput('runner', runner)
             core.setOutput('retry', 'true')
+
+  confirm-macos-arm64:
+    needs: [build-macos-arm64, create-draft-release, prepare-workers, await-macos-arm64]
+    if: >-
+      ${{ always() && needs.build-macos-arm64.result != 'success' &&
+          needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
+          needs.await-macos-arm64.result == 'success' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions: *preview_permissions
+    env:
+      MAC_ARCH: arm64
+    outputs: *mac_decision
+    steps: *confirm_mac
+
+  retry-macos-arm64:
+    needs: [confirm-macos-arm64, create-draft-release, prepare-workers, await-macos-arm64]
+    if: >-
+      ${{ always() && needs.confirm-macos-arm64.result == 'success' &&
+          needs.confirm-macos-arm64.outputs.retry == 'true' &&
+          needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
+          needs.await-macos-arm64.result == 'success' }}
+    permissions: *mac_permissions
+    uses: ./.github/workflows/release-tauri.yml
+    with:
+      release_id: ${{ needs.create-draft-release.outputs.release_id }}
+      release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
+      release_body: ${{ needs.create-draft-release.outputs.release_body }}
+      source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      desktop_preview: ${{ needs.create-draft-release.outputs.desktop_preview }}
+      prerelease: ${{ needs.create-draft-release.outputs.prerelease == 'true' }}
+      parallel_worker: true
+      build_matrix: '{"include":[{"name":"macOS arm64","runner":"${{ needs.confirm-macos-arm64.outputs.runner }}","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
+    secrets: *mac_signing
 
   retry-macos-x64:
     needs: [confirm-macos-x64, create-draft-release, prepare-workers, await-macos-x64]
@@ -366,10 +409,10 @@ jobs:
           needs.confirm-macos-x64.outputs.retry == 'true' &&
           needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
           needs.await-macos-x64.result == 'success' }}
-    permissions: *intel_permissions
+    permissions: *mac_permissions
     uses: ./.github/workflows/release-tauri.yml
     with: *intel_inputs
-    secrets: *intel_signing
+    secrets: *mac_signing
 
   build-windows:
     needs: [create-draft-release, prepare-workers]
@@ -385,6 +428,7 @@ jobs:
       parallel_worker: true
       target: ${{ matrix.target }}
       source_ref: ${{ needs.create-draft-release.outputs.source_ref }}
+      desktop_preview: ${{ needs.create-draft-release.outputs.desktop_preview }}
       release_id: ${{ needs.create-draft-release.outputs.release_id }}
       release_tag: ${{ needs.create-draft-release.outputs.release_tag }}
     secrets:
@@ -461,6 +505,7 @@ jobs:
       - prepare-workers
       - build-tauri
       - build-macos-arm64
+      - retry-macos-arm64
       - build-macos-x64
       - retry-macos-x64
       - build-windows
@@ -471,7 +516,7 @@ jobs:
       ${{ !cancelled() && needs.check-desktop.result == 'success' &&
           needs.prepare-frontend.result == 'success' && needs.prepare-workers.result == 'success' &&
           needs.create-draft-release.result == 'success' && needs.build-tauri.result == 'success' &&
-          needs.build-macos-arm64.result == 'success' &&
+          (needs.build-macos-arm64.result == 'success' || needs.retry-macos-arm64.result == 'success') &&
           (needs.build-macos-x64.result == 'success' || needs.retry-macos-x64.result == 'success') &&
           needs.build-windows.result == 'success' &&
           needs.verify-windows-installers.result == 'success' && needs.verify-macos-x64-installer.result == 'success' &&

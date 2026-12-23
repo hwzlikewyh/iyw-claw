@@ -90,6 +90,14 @@ export async function previewJobs(runId) {
   return jobs
 }
 
+export function targetJob(jobs, target) {
+  const first = jobs.find((job) => job.name === `Compile ${target}`)
+  if (first?.conclusion !== "cancelled" || !target.endsWith("-apple-darwin"))
+    return first
+  const retry = jobs.find((job) => job.name === `Retry ${target}`)
+  return retry && retry.conclusion !== "skipped" ? retry : first
+}
+
 export async function compilationTimedOut(job, step) {
   if (step.conclusion === "timed_out") return true
   if (job.conclusion === "timed_out" && step.conclusion !== "success")
@@ -233,9 +241,7 @@ export async function waitForDependency(target, name) {
   const { workflow_runs: runs } = await actionsApi(path)
   for (const run of runs) {
     if (!trustedPreview(run) || String(run.id) === env.GITHUB_RUN_ID) continue
-    const job = (await previewJobs(run.id)).find(
-      (item) => item.name === `Compile ${target}`
-    )
+    const job = targetJob(await previewJobs(run.id), target)
     const step = job?.steps?.find(
       (item) => item.name === `Archive dependencies ${name}`
     )
