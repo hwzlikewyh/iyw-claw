@@ -334,14 +334,10 @@ jobs:
     secrets: *mac_signing
 
   confirm-macos-x64:
-    needs: [build-macos-x64, create-draft-release, prepare-workers, await-macos-x64]
-    # 未接单时子任务是 cancelled，不能用 !cancelled() 阻止只读判定。
-    if: >-
-      ${{ always() && needs.build-macos-x64.result != 'success' &&
-          needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
-          needs.await-macos-x64.result == 'success' }}
+    # 与原构建同时开始。GitHub 未能分配执行机时可能跳过直接依赖该任务的后续步骤。
+    needs: [create-draft-release, prepare-workers, await-macos-x64]
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions: *preview_permissions
     env:
       MAC_ARCH: x64
@@ -359,23 +355,20 @@ jobs:
           script: |
             const { checkMacRunner } = require('./.github/scripts/release/recovery-checks.cjs')
             const runner = await checkMacRunner({ github, context, arch: process.env.MAC_ARCH })
+            if (!runner) return
             const { data: run } = await github.rest.actions.getWorkflowRun({
               ...context.repo, run_id: context.runId
             })
-            if (!['queued', 'in_progress'].includes(run.status) || run.conclusion ||
+            if (!['pending', 'queued', 'in_progress'].includes(run.status) || run.conclusion ||
                 run.head_sha !== context.sha || run.run_attempt !== Number(process.env.GITHUB_RUN_ATTEMPT))
               throw Error('Original release is no longer active')
             core.setOutput('runner', runner)
             core.setOutput('retry', 'true')
 
   confirm-macos-arm64:
-    needs: [build-macos-arm64, create-draft-release, prepare-workers, await-macos-arm64]
-    if: >-
-      ${{ always() && needs.build-macos-arm64.result != 'success' &&
-          needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
-          needs.await-macos-arm64.result == 'success' }}
+    needs: [create-draft-release, prepare-workers, await-macos-arm64]
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions: *preview_permissions
     env:
       MAC_ARCH: arm64
@@ -385,7 +378,7 @@ jobs:
   retry-macos-arm64:
     needs: [confirm-macos-arm64, create-draft-release, prepare-workers, await-macos-arm64]
     if: >-
-      ${{ always() && needs.confirm-macos-arm64.result == 'success' &&
+      ${{ !cancelled() && needs.confirm-macos-arm64.result == 'success' &&
           needs.confirm-macos-arm64.outputs.retry == 'true' &&
           needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
           needs.await-macos-arm64.result == 'success' }}
@@ -405,7 +398,7 @@ jobs:
   retry-macos-x64:
     needs: [confirm-macos-x64, create-draft-release, prepare-workers, await-macos-x64]
     if: >-
-      ${{ always() && needs.confirm-macos-x64.result == 'success' &&
+      ${{ !cancelled() && needs.confirm-macos-x64.result == 'success' &&
           needs.confirm-macos-x64.outputs.retry == 'true' &&
           needs.create-draft-release.result == 'success' && needs.prepare-workers.result == 'success' &&
           needs.await-macos-x64.result == 'success' }}

@@ -59,12 +59,13 @@ function unassignedPreview(run, job) {
   return recovery.allocationFailure(github(path, [], { timeout: pollInterval }))
 }
 
-// 同一版本的原生预热已确认未接单时，不在同一个执行机池再排一次。
-function preferIntel({ run, jobs }, job) {
+// 原生池未接单时使用 Intel。若补建已启动，继续等同架构的预热产物。
+function preferIntel({ run, jobs }) {
+  if (target !== "aarch64-apple-darwin") return false
+  const original = jobs.find((job) => job.name === `Compile ${target}`)
   if (
-    target !== "aarch64-apple-darwin" ||
-    !job?.labels?.includes("macos-15") ||
-    !unassignedPreview(run, job)
+    !original?.labels?.includes("macos-15") ||
+    !unassignedPreview(run, original)
   )
     return false
   const frontend = jobs.find((item) => item.name === "frontend")
@@ -81,12 +82,16 @@ async function waitForMac() {
   const match = await findPreview()
   if (!match) return
   const first = targetJob(match.jobs, target)
-  if (preferIntel(match, first)) {
+  if (preferIntel(match)) {
     output("runner", "macos-15-intel")
     console.log(
-      `[release-preview] native ARM64 runner unavailable for ${first.id}, using Intel`
+      `[release-preview] native ARM64 runner unavailable in ${match.run.html_url}, using Intel`
     )
-    return
+    if (
+      first.name !== `Retry ${target}` ||
+      !first.labels?.includes("macos-15-intel")
+    )
+      return
   }
   const started =
     first?.status === "in_progress" && Date.parse(first.started_at)
@@ -160,7 +165,7 @@ async function allowWarmup(queued) {
   return false
 }
 
-async function retryWarmup() {
+async function activePreview() {
   const { workflow_runs: runs } = await actionsApi(
     "workflows/build-cache-probe.yml/runs?branch=main&event=push&per_page=1"
   )
@@ -169,13 +174,24 @@ async function retryWarmup() {
     !trustedPreview(run) ||
     run.head_sha !== env.GITHUB_SHA ||
     String(run.id) !== env.GITHUB_RUN_ID ||
-    !["queued", "in_progress"].includes(run.status) ||
+    !["pending", "queued", "in_progress"].includes(run.status) ||
     run.conclusion ||
     String(run.run_attempt) !== env.GITHUB_RUN_ATTEMPT
   )
-    return false
+    return
+  return run
+}
+
+async function retryWarmup() {
+  const first = await recovery.observeAssignment(
+    () => previewJobs(env.GITHUB_RUN_ID),
+    `Compile ${target}`,
+    true
+  )
+  if (first?.conclusion !== "cancelled") return false
+  const run = await activePreview()
+  if (!run) return false
   const jobs = await previewJobs(run.id)
-  const first = jobs.find((job) => job.name === `Compile ${target}`)
   if (!unassignedPreview(run, first) || failedInput(jobs, "frontend"))
     return false
   return allowWarmup(true)
