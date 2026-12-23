@@ -1,0 +1,11 @@
+name: Restore compiler objects
+description: Restore the configured sccache directory on a cold build
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v4
+      continue-on-error: true
+      with:
+        path: ${{ env.SCCACHE_DIR }}
+        key: ${{ env.IYW_SCCACHE_CACHE_KEY }}
+        restore-keys: ${{ env.IYW_SCCACHE_CACHE_PREFIX }}

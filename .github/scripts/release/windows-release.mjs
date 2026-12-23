@@ -8,7 +8,10 @@ import {
 import { execFileSync } from "node:child_process"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { publishBootstrapper, publishWindowsPayload } from "./windows-payload-release.mjs"
+import {
+  publishBootstrapper,
+  publishWindowsPayload,
+} from "./windows-payload-release.mjs"
 import { isWin7Target } from "../../../src-tauri/scripts/build-desktop-windows.mjs"
 import {
   windowsLayout,
@@ -92,7 +95,7 @@ async function download() {
   output({ archive: path })
 }
 
-async function finalize() {
+function signedInstaller() {
   if (source() !== process.env.SOURCE_REF || `v${version()}` !== context.tag)
     throw new Error("signing source or version mismatch")
   node(join(TOOL_ROOT, "src-tauri/scripts/finalize-staged-windows.mjs"), [], {
@@ -132,12 +135,49 @@ async function finalize() {
   const name = `iyw-claw_${version()}_${platform}${layout.arch}-setup.exe`
   copyFileSync(installer, join(assets, name))
   copyFileSync(`${installer}.sig`, join(assets, `${name}.sig`))
-  await uploadDraftFile(context, join(assets, name))
-  await uploadDraftFile(context, join(assets, `${name}.sig`))
-  if (TARGET === "x86_64-pc-windows-msvc")
-    await publishWindowsPayload({ root: ROOT, version: version(), sourceCommit: source(), context, assets })
-  else if (isWin7Target(TARGET))
-    await publishBootstrapper({ root: ROOT, version: version(), context, platform: `win7-${layout.arch}` })
+  return join(assets, name)
+}
+
+async function uploadInstaller(path) {
+  await uploadDraftFile(context, path)
+  await uploadDraftFile(context, `${path}.sig`)
+}
+
+async function observeUpload(name, task) {
+  try {
+    await task
+  } catch (error) {
+    console.error(
+      `::error::${name} failed. Waiting for the other signed upload to finish.`
+    )
+    throw error
+  }
+}
+
+async function finalize() {
+  const installer = signedInstaller()
+  const input = { root: ROOT, version: version(), context }
+  if (TARGET === "x86_64-pc-windows-msvc") {
+    // 硬件签名和内外层校验已完成。载荷仅使用打包器还原后的已签主程序。
+    const payload = {
+      ...input,
+      sourceCommit: source(),
+      assets: dirname(installer),
+    }
+    const results = await Promise.allSettled([
+      observeUpload("NSIS upload", uploadInstaller(installer)),
+      observeUpload(
+        "Windows payload preparation or upload",
+        publishWindowsPayload(payload)
+      ),
+    ])
+    const failure = results.find((item) => item.status === "rejected")
+    if (failure) throw failure.reason
+    return
+  }
+  await uploadInstaller(installer)
+  if (isWin7Target(TARGET))
+    await publishBootstrapper({ ...input, platform: `win7-${layout.arch}` })
 }
 
 const commands = { prepare, upload, download, finalize }

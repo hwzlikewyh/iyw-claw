@@ -353,12 +353,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Prepare local bundler
-        run: pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
       - id: download
-        name: Download or reuse verified staging
+        name: Download verified staging and prepare local bundler
         timeout-minutes: 16
-        run: node .release-tools/.github/scripts/release/windows-release.mjs download
+        shell: pwsh
+        env:
+          IYW_CLAW_SAFENET_PIN: ""
+        run: ./.release-tools/.github/scripts/release/prepare-windows-signing.ps1 -IgnoreScripts
       - name: Extract signing input
         env:
           ARCHIVE: ${{ steps.download.outputs.archive }}

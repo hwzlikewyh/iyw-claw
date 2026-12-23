@@ -20,6 +20,11 @@ export function configureDiskCache(target) {
     .digest("hex")
     .slice(0, 16)
   const env = process.env
+  const deferred =
+    env.GITHUB_REF === "refs/heads/main" &&
+    env.RUNNER_ENVIRONMENT === "github-hosted" &&
+    ["Release", "Warm Desktop Build Cache"].includes(env.GITHUB_WORKFLOW) &&
+    !target.includes("-win7-")
   const directory = join(env.RUNNER_TEMP, `desktop-sccache-${target}`)
   const prefix = `v1-desktop-objects-${env.RUNNER_OS}-${env.RUNNER_ARCH}-${target}-${identity}-`
   const key = `${prefix}${env.GITHUB_SHA}-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`
@@ -32,6 +37,7 @@ export function configureDiskCache(target) {
       `SCCACHE_DIR=${directory}`,
       `SCCACHE_CACHE_SIZE=${CACHE_SIZE}`,
       `IYW_SCCACHE_CACHE_KEY=${key}`,
+      `IYW_SCCACHE_DEFERRED=${deferred}`,
       `IYW_SCCACHE_CACHE_PREFIX=${prefix}`,
       "",
     ].join("\n")
