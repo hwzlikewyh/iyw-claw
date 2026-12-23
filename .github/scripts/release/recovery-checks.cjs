@@ -1,6 +1,9 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const verifySource = require("./verified-release-source.cjs")
 const pollInterval = 30_000
+const minute = 60_000
+const allocationWindow = 20 * minute
+const pendingWindow = 270 * minute
 const armBuild = "build-macos-arm64 / Build macOS arm64"
 const legacyArmBuild = "build-tauri / Build macOS arm64"
 const intelBuild = "build-macos-x64 / Build macOS x64"
@@ -34,11 +37,13 @@ function macBuildName(jobs, arch) {
   const name = macBuilds.get(arch)
   const original = jobs.find((job) => job.name === name)
   const decision = jobs.find((job) => job.name === `confirm-macos-${arch}`)
+  const retry = name.replace("build-macos-", "retry-macos-")
   if (
     original?.conclusion === "cancelled" &&
-    decision?.conclusion === "success"
+    decision?.conclusion === "success" &&
+    jobs.some((job) => job.name === retry && job.conclusion !== "skipped")
   )
-    return name.replace("build-macos-", "retry-macos-")
+    return retry
   return name
 }
 
@@ -82,18 +87,38 @@ async function confirmAllocationFailure(github, repo, job) {
     throw Error("Hosted runner allocation failure was not confirmed")
 }
 
+function assigned(job) {
+  return Boolean(job && (job.runner_id || job.runner_name || job.steps?.length))
+}
+
+// 不依赖被取消的任务。拿到执行机立即退出，排在前一轮相同架构之后的时间单独计算。
+async function observeAssignment(read, name, warmup = false) {
+  const limit = Date.now() + pendingWindow
+  let deadline = Date.now() + allocationWindow
+  while (Date.now() < Math.min(limit, deadline)) {
+    const jobs = (await read()).filter((job) => job.name === name)
+    const job = jobs[0]
+    if (jobs.length > 1 || assigned(job)) return
+    if (job?.status === "completed") return job
+    const pending = warmup && job?.status === "pending"
+    if (pending) deadline = Date.now() + allocationWindow
+    await new Promise((resolve) =>
+      setTimeout(resolve, pending ? minute : pollInterval)
+    )
+  }
+  console.warn(`::warning::Could not confirm runner allocation for ${name}`)
+}
+
 async function checkMacRunner({ github, context, arch }) {
   if (!macBuilds.has(arch)) throw Error("Invalid macOS recovery target")
-  const jobs = await jobsFor(github, context.repo, context.runId)
-  const original = jobs.filter((job) => job.name === macBuilds.get(arch))
-  const job = original[0]
+  const read = () => jobsFor(github, context.repo, context.runId)
+  const job = await observeAssignment(read, macBuilds.get(arch))
   const expected = {
     id: context.runId,
     head_sha: context.sha,
     run_attempt: Number(process.env.GITHUB_RUN_ATTEMPT),
   }
-  if (original.length !== 1 || !unassigned(job, expected))
-    throw Error(`macOS ${arch} build did not qualify for runner recovery`)
+  if (!job || !unassigned(job, expected)) return
   await confirmAllocationFailure(github, context.repo, job)
   const runner =
     arch === "arm64" && job.labels?.includes("macos-15-intel")
@@ -243,6 +268,7 @@ module.exports = {
   armBuildName,
   intelBuildName,
   checkMacRunner,
+  observeAssignment,
   allocationFailure,
   unassigned,
   checkOriginalSigning,

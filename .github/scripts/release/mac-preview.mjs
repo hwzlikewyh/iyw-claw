@@ -160,7 +160,7 @@ async function allowWarmup(queued) {
   return false
 }
 
-async function retryWarmup() {
+async function activePreview() {
   const { workflow_runs: runs } = await actionsApi(
     "workflows/build-cache-probe.yml/runs?branch=main&event=push&per_page=1"
   )
@@ -169,13 +169,24 @@ async function retryWarmup() {
     !trustedPreview(run) ||
     run.head_sha !== env.GITHUB_SHA ||
     String(run.id) !== env.GITHUB_RUN_ID ||
-    !["queued", "in_progress"].includes(run.status) ||
+    !["pending", "queued", "in_progress"].includes(run.status) ||
     run.conclusion ||
     String(run.run_attempt) !== env.GITHUB_RUN_ATTEMPT
   )
-    return false
+    return
+  return run
+}
+
+async function retryWarmup() {
+  const first = await recovery.observeAssignment(
+    () => previewJobs(env.GITHUB_RUN_ID),
+    `Compile ${target}`,
+    true
+  )
+  if (first?.conclusion !== "cancelled") return false
+  const run = await activePreview()
+  if (!run) return false
   const jobs = await previewJobs(run.id)
-  const first = jobs.find((job) => job.name === `Compile ${target}`)
   if (!unassignedPreview(run, first) || failedInput(jobs, "frontend"))
     return false
   return allowWarmup(true)
