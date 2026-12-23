@@ -4,8 +4,10 @@ import {
   lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { command, output, targets, toolchain } from "./build-inputs.mjs"
 import { actionsApi, waitForExecutable } from "./preview-run.mjs"
+import { compatibleExecutable } from "./compatible-preview.mjs"
 import { verifyHelperBinary } from "../../../src-tauri/scripts/xinghe-worker-binary.mjs"
 
 const MAX_SOURCE_RUNS = 5
@@ -15,6 +17,7 @@ if (!targets.has(target)) throw Error("Unsupported compiled desktop target")
 const executable = target.includes("windows") ? "iyw-claw.exe" : "iyw-claw"
 const directory = join(env.RUNNER_TEMP, `compiled-desktop-${target}`)
 const identityFile = join(directory, "inputs.json")
+const priorFile = join(directory, "verified-preview.json")
 const binary = join("src-tauri/target", target, "release", executable)
 function source() {
   const tree = command("git", ["write-tree"])
@@ -39,13 +42,23 @@ async function hashFiles(hash, path) {
   }
 }
 
-async function identity() {
+function revision(preview) {
+  if (preview)
+    return { source: preview.tree, trigger: preview.sha, workflow: preview.sha }
+  return {
+    source: source(),
+    trigger: env.GITHUB_SHA,
+    workflow: env.GITHUB_WORKFLOW_SHA || env.GITHUB_SHA,
+  }
+}
+
+async function identity(preview) {
   command("git", ["diff", "--quiet", "--", "src-tauri/src", "harness", ".cargo",
     "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/build.rs", "src-tauri/build_computer.rs"])
   const hash = createHash("sha256")
   const inputs = {
-    ...toolchain(target), source: source(), trigger: env.GITHUB_SHA,
-    workflow: env.GITHUB_WORKFLOW_SHA || env.GITHUB_SHA,
+    ...toolchain(target),
+    ...revision(preview),
     version: JSON.parse(readFileSync("package.json", "utf8")).version,
   }
   if (!inputs.image) throw Error("Runner image identity is required")
@@ -88,6 +101,16 @@ async function prepare() {
     output("run", run.id)
     return
   }
+  const prior = await compatibleExecutable(inputs, identity)
+  if (prior) {
+    writeFileSync(priorFile, JSON.stringify(prior.inputs))
+    output("artifact", prior.item.id)
+    output("run", prior.item.workflow_run.id)
+    console.log(
+      `[compiled-desktop] verified release-only preview ${prior.item.workflow_run.id}`
+    )
+    return
+  }
   const preview = await waitForExecutable(target, inputs.source, name)
   if (preview?.failure) {
     output("failed", preview.failure)
@@ -100,12 +123,23 @@ async function prepare() {
 }
 
 async function restore() {
-  const expected = JSON.parse(readFileSync(identityFile, "utf8"))
-  const saved = JSON.parse(readFileSync(join(directory, "download/manifest.json"), "utf8"))
+  const current = JSON.parse(readFileSync(identityFile, "utf8"))
+  if (current.source !== source()) throw Error("Release source changed")
+  const expected = existsSync(priorFile)
+    ? JSON.parse(readFileSync(priorFile, "utf8"))
+    : current
+  const saved = JSON.parse(
+    readFileSync(join(directory, "download/manifest.json"), "utf8")
+  )
   const path = join(directory, "download", executable)
-  if (saved.inputs.digest !== expected.digest || saved.inputs.source !== source() ||
-      saved.inputs.target !== target || saved.size !== statSync(path).size ||
-      saved.sha256 !== await digest(path)) throw Error("Compiled executable identity mismatch")
+  if (
+    !isDeepStrictEqual(saved.inputs, expected) ||
+    expected.version !== current.version ||
+    expected.target !== target ||
+    saved.size !== statSync(path).size ||
+    saved.sha256 !== (await digest(path))
+  )
+    throw Error("Compiled executable identity mismatch")
   verifyHelperBinary(readFileSync(path), target)
   mkdirSync(dirname(binary), { recursive: true })
   copyFileSync(path, binary + ".restoring")

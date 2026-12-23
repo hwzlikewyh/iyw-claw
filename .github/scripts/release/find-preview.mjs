@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs"
+import { completedPreview } from "./compatible-preview.mjs"
 import {
   actionsApi,
   compilationTimedOut,
@@ -58,38 +59,58 @@ async function checkSteps(jobs) {
   }
 }
 
+async function selectCompatible() {
+  const prior = await completedPreview()
+  if (!prior) return
+  output("frontend_id", prior.frontend.id)
+  output("frontend_digest", prior.frontend.digest)
+  output("desktop_preview", JSON.stringify(prior.match))
+  console.log(
+    `[release-preview] release-only changes, verified preview ${prior.match.run} tree ${prior.match.tree}`
+  )
+}
+
+function waitForInput(match, mode) {
+  const frontend = mode === "frontend"
+  const prefix = frontend ? "Compile frontend " : "Check desktop Rust "
+  return followPreview(match, {
+    jobName: frontend ? "frontend" : "Check desktop Rust",
+    prefix,
+    expected: prefix + env.RELEASE_TREE,
+    timeout: waitMinutes[mode] * 60_000,
+  })
+}
+
+function previewPassed(result) {
+  if (result?.failure) throw new Error(`Preview failed: ${result.failure}`)
+  return (
+    result?.step?.conclusion === "success" &&
+    result.job.conclusion === "success"
+  )
+}
+
 async function selectPreview() {
-  let match
   const mode = process.argv[2]
+  let match
   let result
   try {
     match = await findPreview()
-    if (match && waitMinutes[mode]) {
-      const frontend = mode === "frontend"
-      const prefix = frontend ? "Compile frontend " : "Check desktop Rust "
-      result = await followPreview(match, {
-        jobName: frontend ? "frontend" : "Check desktop Rust",
-        prefix,
-        expected: prefix + env.RELEASE_TREE,
-        timeout: waitMinutes[mode] * 60_000,
-      })
-    }
+    if (!match && !mode) return await selectCompatible()
+    if (match && waitMinutes[mode]) result = await waitForInput(match, mode)
   } catch {
     console.warn("::warning::Preview lookup unavailable. Building from source.")
     return
   }
   if (!match) return
-  if (result?.failure) throw new Error(`Preview failed: ${result.failure}`)
-  const { run, jobs } = match
   if (mode) {
-    if (
-      result?.step?.conclusion !== "success" ||
-      result.job.conclusion !== "success"
-    )
-      return
+    if (!previewPassed(result)) return
     await checkSteps([result.job])
     if (mode === "check") return
-  } else await checkSteps(jobs)
+  } else await checkSteps(match.jobs)
+  await selectFrontend(match, mode)
+}
+
+async function selectFrontend({ run, jobs }, mode) {
   if (
     !mode &&
     !jobs.some((job) => job.name === "frontend" && job.conclusion === "success")

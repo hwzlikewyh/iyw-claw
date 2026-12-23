@@ -39,7 +39,9 @@ function cacheName(tools) {
     ".github/scripts/release/component-sources.mjs",
     ".github/scripts/release/compile-desktop.sh",
     ".github/scripts/release/compile-with-check.mjs",
-    ".github/scripts/release/setup-linux-native.sh",
+    ...(target.endsWith("-linux-gnu")
+      ? [".github/scripts/release/setup-linux-native.sh"]
+      : []),
     ".github/scripts/release/dependency-archive.sh",
   ])
     hash.update(path).update(readFileSync(path))

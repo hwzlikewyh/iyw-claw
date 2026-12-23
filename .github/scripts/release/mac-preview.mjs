@@ -8,6 +8,8 @@ import {
   previewJobs,
 } from "./preview-run.mjs"
 import { output } from "./build-inputs.mjs"
+import { github } from "./github-assets.mjs"
+import recovery from "./recovery-checks.cjs"
 import { failedInput, rustPassed } from "./release-jobs.mjs"
 
 const env = process.env
@@ -49,16 +51,46 @@ async function previewState(run, job) {
     : "wait"
 }
 
+// 同一版本的原生预热已确认未接单时，不在同一个执行机池再排一次。
+function preferIntel({ run, jobs }, job) {
+  if (
+    target !== "aarch64-apple-darwin" ||
+    !job?.labels?.includes("macos-15") ||
+    !recovery.unassigned(job, run)
+  )
+    return false
+  const frontend = jobs.find((item) => item.name === "frontend")
+  if (
+    !frontend?.steps?.some(
+      (step) =>
+        step.name === `Compile frontend ${tree}` &&
+        step.conclusion === "success"
+    )
+  )
+    return false
+  const path = `repos/${env.GITHUB_REPOSITORY}/check-runs/${job.id}/annotations?per_page=100`
+  return recovery.allocationFailure(github(path, [], { timeout: pollInterval }))
+}
+
 async function waitForMac() {
   const match = await findPreview()
   if (!match) return
-  const { run } = match
-  let jobs = match.jobs
-  let checked = false
-  const first = jobs.find((item) => item.name === `Compile ${target}`)
+  const first = match.jobs.find((item) => item.name === `Compile ${target}`)
+  if (preferIntel(match, first)) {
+    output("runner", "macos-15-intel")
+    console.log(
+      `[release-preview] native ARM64 runner unavailable for ${first.id}, using Intel`
+    )
+    return
+  }
   const started =
     first?.status === "in_progress" && Date.parse(first.started_at)
   const deadline = Math.min(started || Date.now(), Date.now()) + macPreviewLimit
+  return followMac(match, deadline)
+}
+
+async function followMac({ run, jobs }, deadline) {
+  let checked = false
   let announced = false
   while (Date.now() < deadline) {
     const job = jobs.find((j) => j.name === `Compile ${target}`)
