@@ -6,6 +6,8 @@ import {
   macPreviewLimit,
   previewArtifact,
   previewJobs,
+  targetJob,
+  trustedPreview,
 } from "./preview-run.mjs"
 import { output } from "./build-inputs.mjs"
 import { github } from "./github-assets.mjs"
@@ -51,31 +53,34 @@ async function previewState(run, job) {
     : "wait"
 }
 
+function unassignedPreview(run, job) {
+  if (!job || !recovery.unassigned(job, run)) return false
+  const path = `repos/${env.GITHUB_REPOSITORY}/check-runs/${job.id}/annotations?per_page=100`
+  return recovery.allocationFailure(github(path, [], { timeout: pollInterval }))
+}
+
 // 同一版本的原生预热已确认未接单时，不在同一个执行机池再排一次。
 function preferIntel({ run, jobs }, job) {
   if (
     target !== "aarch64-apple-darwin" ||
     !job?.labels?.includes("macos-15") ||
-    !recovery.unassigned(job, run)
+    !unassignedPreview(run, job)
   )
     return false
   const frontend = jobs.find((item) => item.name === "frontend")
-  if (
-    !frontend?.steps?.some(
+  return Boolean(
+    frontend?.steps?.some(
       (step) =>
         step.name === `Compile frontend ${tree}` &&
         step.conclusion === "success"
     )
   )
-    return false
-  const path = `repos/${env.GITHUB_REPOSITORY}/check-runs/${job.id}/annotations?per_page=100`
-  return recovery.allocationFailure(github(path, [], { timeout: pollInterval }))
 }
 
 async function waitForMac() {
   const match = await findPreview()
   if (!match) return
-  const first = match.jobs.find((item) => item.name === `Compile ${target}`)
+  const first = targetJob(match.jobs, target)
   if (preferIntel(match, first)) {
     output("runner", "macos-15-intel")
     console.log(
@@ -93,7 +98,7 @@ async function followMac({ run, jobs }, deadline) {
   let checked = false
   let announced = false
   while (Date.now() < deadline) {
-    const job = jobs.find((j) => j.name === `Compile ${target}`)
+    const job = targetJob(jobs, target)
     const state = await previewState(run, job)
     if (state !== "wait") {
       console.log(`[release-preview] ${target} ${state}: ${run.html_url}`)
@@ -155,7 +160,37 @@ async function allowWarmup(queued) {
   return false
 }
 
-if (process.argv[2] === "release") {
+async function retryWarmup() {
+  const { workflow_runs: runs } = await actionsApi(
+    "workflows/build-cache-probe.yml/runs?branch=main&event=push&per_page=1"
+  )
+  const run = runs[0]
+  if (
+    !trustedPreview(run) ||
+    run.head_sha !== env.GITHUB_SHA ||
+    String(run.id) !== env.GITHUB_RUN_ID ||
+    !["queued", "in_progress"].includes(run.status) ||
+    run.conclusion ||
+    String(run.run_attempt) !== env.GITHUB_RUN_ATTEMPT
+  )
+    return false
+  const jobs = await previewJobs(run.id)
+  const first = jobs.find((job) => job.name === `Compile ${target}`)
+  if (!unassignedPreview(run, first) || failedInput(jobs, "frontend"))
+    return false
+  return allowWarmup(true)
+}
+
+if (process.argv[2] === "retry") {
+  const retry = await retryWarmup().catch(() => {
+    console.warn(
+      "::warning::Cannot verify Mac runner availability, skipping retry"
+    )
+    return false
+  })
+  output("retry", String(retry))
+  console.log(`[release-preview] ${target} retry=${retry}`)
+} else if (process.argv[2] === "release") {
   if (
     !/^(x86_64|aarch64)-apple-darwin$/.test(target) ||
     !/^[a-f0-9]{40}$/.test(tree)
