@@ -67,6 +67,7 @@ pub mod iyw_account;
 pub mod iyw_account_profile;
 pub mod knowledge;
 pub mod log_report;
+pub mod route_groups;
 pub mod logging;
 pub mod managed_skills;
 pub mod mcp;

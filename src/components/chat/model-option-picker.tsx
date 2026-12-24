@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { Box, ChevronDown } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
@@ -12,6 +12,25 @@ import {
 import { ModelOptionList } from "@/components/chat/model-option-list"
 import { ModelIcon } from "@/components/chat/model-icon"
 import { useScrollbarSafeDismiss } from "@/hooks/use-scrollbar-safe-dismiss"
+import {
+  getRouteSelection,
+  listChannelOptions,
+  listRouteGroups,
+  setRouteSelection as setRouteSelectionPreference,
+} from "@/lib/api"
+import { openUrl } from "@/lib/platform"
+import {
+  isSameSelection,
+  normalizeRouteSelection,
+  parseChannelOptions,
+  parseRouteGroups,
+  readRouteSelection,
+  ROUTE_GROUPS_EDIT_URL,
+  writeRouteSelection,
+  type ChannelOptionModel,
+  type RouteGroup,
+  type RouteSelection,
+} from "@/lib/route-groups"
 import { cn } from "@/lib/utils"
 import type { ModelOptionGroup } from "@/lib/model-config-groups"
 import type { AgentType, SessionConfigOptionInfo } from "@/lib/types"
@@ -45,8 +64,87 @@ export function ModelOptionPicker({
 }: ModelOptionPickerProps) {
   const t = useTranslations("Folder.chat.messageInput")
   const [open, setOpen] = useState(false)
+  const [routeGroups, setRouteGroups] = useState<RouteGroup[]>([])
+  const [channelOptions, setChannelOptions] = useState<ChannelOptionModel[]>([])
+  const [routeSelection, setRouteSelection] =
+    useState<RouteSelection>(readRouteSelection)
   const { contentRef, onPointerDownOutside, onFocusOutside } =
     useScrollbarSafeDismiss()
+
+  const loadRouteData = useCallback(async () => {
+    const [groupsResult, channelsResult] = await Promise.allSettled([
+      listRouteGroups(),
+      listChannelOptions(),
+    ])
+    if (groupsResult.status === "fulfilled") {
+      setRouteGroups(parseRouteGroups(groupsResult.value))
+    } else {
+      console.warn(
+        "[ModelOptionPicker] route groups unavailable",
+        groupsResult.reason
+      )
+      setRouteGroups([])
+    }
+    if (channelsResult.status === "fulfilled") {
+      setChannelOptions(parseChannelOptions(channelsResult.value))
+    } else {
+      console.warn(
+        "[ModelOptionPicker] channel options unavailable",
+        channelsResult.reason
+      )
+      setChannelOptions([])
+    }
+  }, [])
+
+  // 后端保存的选择是权威值；为空时继续沿用本机 localStorage 中的选择。
+  const reconcileSelection = useCallback(async () => {
+    try {
+      const stored = normalizeRouteSelection(await getRouteSelection())
+      if (!stored.routeGroup && !stored.channel) return
+      const local = readRouteSelection()
+      if (isSameSelection(stored, local)) return
+      writeRouteSelection(stored)
+      setRouteSelection(stored)
+    } catch (error) {
+      console.warn("[ModelOptionPicker] route selection unavailable", error)
+    }
+  }, [])
+
+  const applySelection = useCallback((next: RouteSelection) => {
+    const normalized = writeRouteSelection(next)
+    setRouteSelection(normalized)
+    void setRouteSelectionPreference(
+      normalized.routeGroup,
+      normalized.channel
+    ).catch((error) => {
+      console.warn(
+        "[ModelOptionPicker] failed to persist route selection",
+        error
+      )
+    })
+  }, [])
+
+  const handleRouteGroupSelect = useCallback(
+    (groupId: string) => {
+      applySelection({
+        routeGroup: routeSelection.routeGroup === groupId ? null : groupId,
+        channel: null,
+      })
+    },
+    [applySelection, routeSelection.routeGroup]
+  )
+
+  const handleChannelSelect = useCallback(
+    (channelId: string | null) => {
+      applySelection({ routeGroup: null, channel: channelId })
+    },
+    [applySelection]
+  )
+
+  const handleEditRouteGroups = useCallback(() => {
+    void openUrl(ROUTE_GROUPS_EDIT_URL)
+  }, [])
+
   const kind = option.kind.type === "select" ? option.kind : null
   const currentValue = kind?.current_value ?? ""
   const currentOption = useMemo(() => {
@@ -57,7 +155,12 @@ export function ModelOptionPicker({
     }
     return null
   }, [groups, currentValue])
+  const selectedGroup = routeSelection.routeGroup
+    ? (routeGroups.find((group) => group.id === routeSelection.routeGroup) ??
+      null)
+    : null
   const currentLabel =
+    selectedGroup?.name ??
     currentOption?.name ??
     (currentValue
       ? t("modelPicker.unavailable", { model: currentValue })
@@ -70,7 +173,11 @@ export function ModelOptionPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
-        if (next) onOpen?.()
+        if (next) {
+          onOpen?.()
+          void loadRouteData()
+          void reconcileSelection()
+        }
       }}
     >
       <PopoverTrigger asChild>
@@ -110,6 +217,12 @@ export function ModelOptionPicker({
           agentType={agentType}
           currentValue={currentValue}
           onSelect={(value) => {
+            if (
+              routeSelection.routeGroup ||
+              (routeSelection.channel && value !== currentValue)
+            ) {
+              applySelection({ routeGroup: null, channel: null })
+            }
             onSelect(option.id, value)
             setOpen(false)
           }}
@@ -119,12 +232,24 @@ export function ModelOptionPicker({
           emptyLabel={t("noModels")}
           behaviorOptions={behaviorOptions}
           onBehaviorSelect={(modelValue, configId, valueId) => {
+            if (
+              routeSelection.routeGroup ||
+              (routeSelection.channel && modelValue !== currentValue)
+            ) {
+              applySelection({ routeGroup: null, channel: null })
+            }
             if (modelValue !== currentValue) {
               onSelect(option.id, modelValue)
             }
             onBehaviorSelect?.(modelValue, configId, valueId)
             setOpen(false)
           }}
+          routeGroups={routeGroups}
+          channelOptions={channelOptions}
+          routeSelection={routeSelection}
+          onRouteGroupSelect={handleRouteGroupSelect}
+          onSelectChannel={handleChannelSelect}
+          onEditRouteGroups={handleEditRouteGroups}
           autoFocus
         />
       </PopoverContent>

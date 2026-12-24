@@ -32,6 +32,7 @@ pub mod folder_commands;
 pub mod folders;
 pub mod git;
 pub mod iyw_account;
+pub mod route_groups;
 pub mod conversation_share;
 pub mod knowledge;
 pub mod knowledge_library;

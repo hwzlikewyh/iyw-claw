@@ -41,6 +41,7 @@ mod reference_access;
 mod retry;
 mod retry_progress;
 mod rewrite;
+pub(crate) mod route_selection;
 pub(crate) mod routing;
 mod session_image;
 mod spool;
