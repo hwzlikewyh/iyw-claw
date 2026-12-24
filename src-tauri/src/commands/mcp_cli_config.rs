@@ -10,6 +10,22 @@ use crate::app_error::AppCommandError;
 const MAX_ARGS: usize = 64;
 const MAX_ARG_BYTES: usize = 4096;
 const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+// Windows 单进程命令行总长受 MAX_PATH(260) 约束；账号目录后的运行时路径
+// 常包含 npm 包与原生可执行文件，完整摘要会超过上限导致子进程启动 ENOENT。
+const DIR_HASH_LEN: usize = 16;
+
+fn short_hash(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
+        .chars()
+        .take(DIR_HASH_LEN)
+        .collect()
+}
+
+fn legacy_auth_dir(id: &str, scope: &str) -> Result<PathBuf, AppCommandError> {
+    let key = format!("{:x}", Sha256::digest(id.as_bytes()));
+    let space = format!("{:x}", Sha256::digest(scope.as_bytes()));
+    Ok(profile()?.join("connector-auth").join(space).join(key))
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -43,9 +59,22 @@ fn profile() -> Result<PathBuf, AppCommandError> {
 }
 
 pub(crate) fn auth_dir(id: &str, scope: &str) -> Result<PathBuf, AppCommandError> {
-    let key = format!("{:x}", Sha256::digest(id.as_bytes()));
-    let space = format!("{:x}", Sha256::digest(scope.as_bytes()));
-    Ok(profile()?.join("connector-auth").join(space).join(key))
+    let dir = profile()?
+        .join("connector-auth")
+        .join(short_hash(scope))
+        .join(short_hash(id));
+    if !dir.exists() {
+        let legacy = legacy_auth_dir(id, scope)?;
+        if legacy.exists() {
+            if let Some(parent) = dir.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::rename(&legacy, &dir).is_err() {
+                return Ok(legacy);
+            }
+        }
+    }
+    Ok(dir)
 }
 
 pub(crate) async fn account_scope(
@@ -129,6 +158,10 @@ pub(crate) fn scope_runtime(source: &Value, resolved: &mut Value) -> Result<(), 
         .as_str()
         .ok_or_else(|| AppCommandError::configuration_invalid("连接器账号范围缺失，请重新配置"))?;
     let home = auth_dir(id, scope)?;
+    let legacy = legacy_auth_dir(id, scope)?;
+    if resolved["cwd"].as_str().is_some_and(|cwd| PathBuf::from(cwd) == legacy) {
+        resolved["cwd"] = Value::String(home.to_string_lossy().into_owned());
+    }
     std::fs::create_dir_all(&home)
         .map_err(|_| AppCommandError::configuration_invalid("无法准备连接器账号目录"))?;
     let env = resolved
@@ -138,6 +171,10 @@ pub(crate) fn scope_runtime(source: &Value, resolved: &mut Value) -> Result<(), 
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| AppCommandError::configuration_invalid("连接器环境配置无效"))?;
+    env.insert(
+        "IYW_CONNECTOR_AUTH_DIR".into(),
+        Value::String(home.to_string_lossy().into_owned()),
+    );
     for (key, path) in [
         ("HOME", home.clone()),
         ("USERPROFILE", home.clone()),
