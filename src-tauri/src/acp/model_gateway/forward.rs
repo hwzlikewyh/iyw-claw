@@ -159,11 +159,13 @@ async fn forward_http(
         Output::Prepared(asset) => return Ok(prepared_response(asset, original_bytes, started)),
     };
     let final_bytes = body.len();
+    let mut forwarded_headers = headers::filtered(&parts.headers);
+    super::route_selection::current().apply(&mut forwarded_headers);
     let request = CloudRequest {
         client: &runtime.client,
         method: parts.method,
         target,
-        headers: headers::filtered(&parts.headers),
+        headers: forwarded_headers,
         token: &token,
         scope,
         content_length: final_bytes,

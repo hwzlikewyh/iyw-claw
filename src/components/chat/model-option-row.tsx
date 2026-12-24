@@ -14,12 +14,15 @@ interface ModelOptionRowProps {
   id: string
   onPreview: () => void
   onSelect: () => void
+  /** 选中渠道后的倍率；未选择渠道时沿用模型默认倍率。 */
+  displayMultiplier?: number | null
 }
 
 function ModelOptionContent({
   option,
   selected,
-}: Pick<ModelOptionRowProps, "option" | "selected">) {
+  displayMultiplier,
+}: Pick<ModelOptionRowProps, "option" | "selected" | "displayMultiplier">) {
   const t = useTranslations("Folder.chat.messageInput.modelPicker")
   return (
     <>
@@ -34,7 +37,7 @@ function ModelOptionContent({
         </span>
       ) : null}
       <ModelPriceMultiplier
-        value={option.priceMultiplier}
+        value={displayMultiplier ?? option.priceMultiplier}
         className="w-12 text-[11px]"
       />
       <span className="flex size-3.5 shrink-0 items-center">
@@ -51,6 +54,7 @@ export function ModelOptionRow({
   id,
   onPreview,
   onSelect,
+  displayMultiplier,
 }: ModelOptionRowProps) {
   return (
     <button
@@ -73,7 +77,11 @@ export function ModelOptionRow({
       ) : (
         <Box className="size-4 shrink-0 text-muted-foreground" />
       )}
-      <ModelOptionContent option={option} selected={selected} />
+      <ModelOptionContent
+        option={option}
+        selected={selected}
+        displayMultiplier={displayMultiplier}
+      />
     </button>
   )
 }

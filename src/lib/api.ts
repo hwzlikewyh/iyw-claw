@@ -3944,6 +3944,30 @@ export async function listGatewayModels(
   })
 }
 
+// ── Route groups / channel selection ──
+
+export async function listRouteGroups(): Promise<unknown> {
+  return getTransport().call("iyw_route_groups_list")
+}
+
+export async function listChannelOptions(): Promise<unknown> {
+  return getTransport().call("iyw_channel_options_list")
+}
+
+export async function getRouteSelection(): Promise<unknown> {
+  return getTransport().call("iyw_route_selection_get")
+}
+
+export async function setRouteSelection(
+  routeGroup: string | null,
+  channel: string | null
+): Promise<unknown> {
+  return getTransport().call("iyw_route_selection_set", {
+    routeGroup,
+    channel,
+  })
+}
+
 export async function iywAccountGetWechatQrcode(): Promise<IywWechatQrcode> {
   return getTransport().call("iyw_account_get_wechat_qrcode")
 }

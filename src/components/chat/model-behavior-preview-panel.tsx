@@ -2,6 +2,7 @@
 
 import { ModelBehaviorMenu } from "@/components/chat/model-behavior-menu"
 import { ModelPriceMultiplier } from "@/components/chat/model-price-multiplier"
+import { ChannelSelectorRow } from "@/components/chat/route-group-picker"
 import { useModelPanePosition } from "@/components/chat/use-model-pane-position"
 import { useTranslations } from "next-intl"
 import { getCachedGatewayModels } from "@/lib/gateway-model-catalog"
@@ -9,6 +10,11 @@ import {
   contextWindowLabel,
   CONTEXT_WINDOW_CONFIG_ID,
 } from "@/lib/model-context-window"
+import {
+  effectiveMultiplier,
+  type ChannelOptionModel,
+  type RouteSelection,
+} from "@/lib/route-groups"
 import { cn } from "@/lib/utils"
 import type {
   AgentType,
@@ -23,18 +29,40 @@ interface ModelBehaviorPreviewPanelProps {
   onSelect?: (modelValue: string, configId: string, valueId: string) => void
   compact: boolean
   offset?: number
+  channelOptions?: ChannelOptionModel[]
+  routeSelection?: RouteSelection
+  onSelectChannel?: (channelId: string | null) => void
 }
+
+const EMPTY_SELECTION: RouteSelection = { routeGroup: null, channel: null }
 
 function ModelDetailSummary({
   model,
   agentType,
   options,
-}: Pick<ModelBehaviorPreviewPanelProps, "model" | "agentType" | "options">) {
+  channelOptions = [],
+  routeSelection = EMPTY_SELECTION,
+  onSelectChannel,
+}: Pick<
+  ModelBehaviorPreviewPanelProps,
+  | "model"
+  | "agentType"
+  | "options"
+  | "channelOptions"
+  | "routeSelection"
+  | "onSelectChannel"
+>) {
   const t = useTranslations("Folder.chat.messageInput.modelPicker")
   const catalogModel = getCachedGatewayModels(agentType ?? undefined).find(
     (item) => item.id === model.value
   )
   const maximum = catalogModel?.contextWindow
+  const channelMultiplier = effectiveMultiplier(
+    model.value,
+    channelOptions,
+    routeSelection
+  )
+  const multiplier = channelMultiplier ?? model.priceMultiplier
   return (
     <>
       <div className="space-y-1 border-b border-primary/10 px-2 pt-1 pb-3">
@@ -45,10 +73,10 @@ function ModelDetailSummary({
           </p>
         ) : null}
       </div>
-      {model.priceMultiplier != null ? (
+      {multiplier != null ? (
         <div className="flex items-center justify-between gap-2 px-2 py-2.5 text-sm">
           <span>{t("consumption")}</span>
-          <ModelPriceMultiplier value={model.priceMultiplier} />
+          <ModelPriceMultiplier value={multiplier} />
         </div>
       ) : null}
       {maximum &&
@@ -60,6 +88,12 @@ function ModelDetailSummary({
           </span>
         </div>
       ) : null}
+      <ChannelSelectorRow
+        model={model.value}
+        channelOptions={channelOptions}
+        selection={routeSelection}
+        onSelectChannel={onSelectChannel}
+      />
     </>
   )
 }
@@ -78,7 +112,7 @@ export function ModelBehaviorPreviewPanel(
     >
       <div
         className={cn(
-          "w-60 max-w-full rounded-2xl border border-primary/10 bg-popover p-2 text-popover-foreground shadow-lg",
+          "relative w-60 max-w-full rounded-2xl border border-primary/10 bg-popover p-2 text-popover-foreground shadow-lg",
           compact && "w-full"
         )}
       >
