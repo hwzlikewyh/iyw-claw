@@ -62,6 +62,12 @@ export function ConnectorOAuthContent({
       <p className="text-sm" role="status">
         {state.status ? t(`oauth_${state.status.state}`) : t("oauth_starting")}
       </p>
+      {state.status?.state === "pending" &&
+      state.status.authorization_url ? (
+        <p className="select-all break-all rounded-md bg-muted p-2 font-mono text-xs text-muted-foreground">
+          {state.status.authorization_url}
+        </p>
+      ) : null}
       {state.error || state.status?.error ? (
         <p role="alert" className="break-words text-sm text-destructive">
           {state.error || state.status?.error}
