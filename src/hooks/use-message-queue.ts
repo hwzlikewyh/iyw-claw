@@ -1,6 +1,12 @@
 "use client"
 
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  isQueuedInputDraft,
+  readQueuedDrafts,
+  removeQueuedDraft,
+  saveQueuedDrafts,
+} from "@/lib/queued-input-drafts"
 import type { InputDelivery, PromptDraft } from "@/lib/types"
 import { randomUUID } from "@/lib/utils"
 
@@ -59,7 +65,10 @@ export interface UseMessageQueueReturn {
   cancelEditing: () => void
 }
 
-export function useMessageQueue(): UseMessageQueueReturn {
+export function useMessageQueue(
+  draftKey: string | null = null,
+  onStorageError?: () => void
+): UseMessageQueueReturn {
   const [queue, setQueue] = useState<QueuedMessage[]>([])
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
   // Authoritative copy of the queue, updated SYNCHRONOUSLY by every mutation
@@ -78,6 +87,36 @@ export function useMessageQueue(): UseMessageQueueReturn {
     queueRef.current = next
     setQueue(next)
   }, [])
+
+  const scope = useRef<string | null>(null)
+  useEffect(() => {
+    if (scope.current === draftKey) return
+    scope.current = draftKey
+    const current = queueRef.current.filter(
+      (item) => !isQueuedInputDraft(item.id)
+    )
+    try {
+      commit([...(draftKey ? readQueuedDrafts(draftKey) : []), ...current])
+    } catch {
+      commit(current)
+      onStorageError?.()
+    }
+    setEditingItemId((id) => (id && isQueuedInputDraft(id) ? null : id))
+  }, [commit, draftKey, onStorageError])
+
+  const commitOrder = useCallback(
+    (next: QueuedMessage[]) => {
+      try {
+        if (draftKey) saveQueuedDrafts(draftKey, next)
+      } catch {
+        onStorageError?.()
+        return false
+      }
+      commit(next)
+      return true
+    },
+    [commit, draftKey, onStorageError]
+  )
 
   const enqueue = useCallback(
     (draft: PromptDraft, modeId: string | null, options?: EnqueueOptions) => {
@@ -103,7 +142,7 @@ export function useMessageQueue(): UseMessageQueueReturn {
       modeId: string | null,
       inputDelivery?: InputDelivery
     ) => {
-      commit([
+      const next: QueuedMessage[] = [
         ...queueRef.current,
         {
           id,
@@ -113,9 +152,11 @@ export function useMessageQueue(): UseMessageQueueReturn {
           inputDelivery,
           queuedAt: Date.now(),
         },
-      ])
+      ]
+      if (draftKey && isQueuedInputDraft(id)) saveQueuedDrafts(draftKey, next)
+      commit(next)
     },
-    [commit]
+    [commit, draftKey]
   )
 
   const moveToFront = useCallback(
@@ -125,14 +166,13 @@ export function useMessageQueue(): UseMessageQueueReturn {
       if (index < 0 || current[index].blocked || editingItemId === id)
         return false
       if (index === 0) return true
-      commit([
+      return commitOrder([
         current[index],
         ...current.slice(0, index),
         ...current.slice(index + 1),
       ])
-      return true
     },
-    [commit, editingItemId]
+    [commitOrder, editingItemId]
   )
 
   const requeueFront = useCallback(
@@ -153,9 +193,10 @@ export function useMessageQueue(): UseMessageQueueReturn {
 
   const requeueItemFront = useCallback(
     (item: QueuedMessage) => {
+      if (isQueuedInputDraft(item.id) && scope.current !== draftKey) return
       commit([item, ...queueRef.current])
     },
-    [commit]
+    [commit, draftKey]
   )
 
   const dequeue = useCallback((): QueuedMessage | undefined => {
@@ -167,12 +208,17 @@ export function useMessageQueue(): UseMessageQueueReturn {
 
   const remove = useCallback(
     (id: string) => {
+      try {
+        if (draftKey) removeQueuedDraft(draftKey, id)
+      } catch {
+        onStorageError?.()
+      }
       if (editingItemId === id) {
         setEditingItemId(null)
       }
       commit(queueRef.current.filter((item) => item.id !== id))
     },
-    [commit, editingItemId]
+    [commit, draftKey, editingItemId, onStorageError]
   )
 
   const reorder = useCallback(
@@ -196,21 +242,22 @@ export function useMessageQueue(): UseMessageQueueReturn {
         seen.add(item.id)
         next.push(authoritative)
       }
-      commit(next)
+      commitOrder(next)
     },
-    [commit]
+    [commitOrder]
   )
 
   const updateItem = useCallback(
     (id: string, draft: PromptDraft) => {
-      commit(
-        queueRef.current.map((item) =>
-          item.id === id ? { ...item, draft, blocked: false } : item
-        )
+      const next = queueRef.current.map((item) =>
+        item.id === id ? { ...item, draft, blocked: false } : item
       )
+      if (draftKey && isQueuedInputDraft(id) && editingItemId === id)
+        saveQueuedDrafts(draftKey, next)
+      commit(next)
       setEditingItemId(null)
     },
-    [commit]
+    [commit, draftKey, editingItemId]
   )
 
   const getQueueLength = useCallback(() => queueRef.current.length, [])

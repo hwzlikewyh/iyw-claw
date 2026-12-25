@@ -13,6 +13,7 @@ import {
 import { useTranslations } from "next-intl"
 import { cn } from "@/lib/utils"
 import type { QueuedMessage } from "@/hooks/use-message-queue"
+import { isQueuedInputDraft } from "@/lib/queued-input-drafts"
 
 interface MessageQueueDisplayProps {
   queue: QueuedMessage[]
@@ -83,10 +84,14 @@ function QueueItem({
       <span className="min-w-0 flex-1 truncate text-[10px] text-foreground/80">
         {item.draft.displayText}
       </span>
-      {onSendNow && activity !== "retry" ? (
+      {activity === "preparing" && (
+        <span role="status" className="shrink-0 text-muted-foreground">
+          {t("preparing")}
+        </span>
+      )}
+      {onSendNow && !item.blocked && activity !== "retry" ? (
         <button
           type="button"
-          disabled={item.blocked}
           aria-busy={activity === "preparing"}
           onClick={() => onSendNow(item.id)}
           className="flex shrink-0 items-center gap-0.5 rounded-sm px-1 py-0.5 text-[10px] text-primary hover:bg-primary/10 disabled:opacity-40"
@@ -111,15 +116,16 @@ function QueueItem({
       >
         <Pencil className="h-2.5 w-2.5" />
       </button>
-      {item.blocked || activity === "retry" ? (
+      {!isEditing && (item.blocked || activity === "retry") ? (
         <button
           type="button"
           onClick={() => onRetry(item.id)}
-          className="shrink-0 rounded-sm p-0.5 text-primary hover:bg-primary/10"
+          className="flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-primary hover:bg-primary/10"
           aria-label={t("retryItem")}
           title={t("retryItem")}
         >
-          <RotateCcw className="h-2.5 w-2.5" />
+          <RotateCcw aria-hidden="true" className="size-3" />
+          {t("retryItem")}
         </button>
       ) : null}
       <button
@@ -144,10 +150,20 @@ export function MessageQueueDisplay({
   onSendNow,
   editingItemId,
 }: MessageQueueDisplayProps) {
+  const t = useTranslations("Folder.chat.agentInput")
   if (queue.length === 0) return null
 
   return (
     <div className="max-h-28 overflow-y-auto pb-1">
+      {queue[0].blocked && isQueuedInputDraft(queue[0].id) ? (
+        <p role="status" className="px-1 pb-1 text-xs text-muted-foreground">
+          {t("savedForRetry")}
+        </p>
+      ) : activity === "retry" ? (
+        <p role="status" className="px-1 pb-1 text-xs text-muted-foreground">
+          {t("waitingForSetup")}
+        </p>
+      ) : null}
       <Reorder.Group
         as="div"
         axis="y"

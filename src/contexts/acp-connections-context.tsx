@@ -99,6 +99,7 @@ import {
   isModelConfigOption,
 } from "@/lib/model-config-groups"
 import { CONNECTION_KEEPALIVE_INTERVAL_MS } from "@/lib/constants"
+import { waitForSendPreflight } from "@/lib/send-preflight"
 import {
   COMPACTION_THRESHOLD_CONFIG_ID,
   CONTEXT_WINDOW_CONFIG_ID,
@@ -379,6 +380,25 @@ function replacementRetryDelay(attempt: number): number {
     REPLACEMENT_RETRY_BASE_DELAY_MS * 2 ** exponent,
     REPLACEMENT_RETRY_MAX_DELAY_MS
   )
+}
+
+async function requestReplacement(connectionId: string) {
+  const request = acpDisconnectForReplacementDetailed(connectionId).catch(
+    async () => {
+      const replaced = await acpDisconnectForReplacement(connectionId)
+      return {
+        replaced,
+        reason: replaced
+          ? ("replaced" as const)
+          : ("state_unavailable" as const),
+      }
+    }
+  )
+  // 超时只表示旧连接的释放状态未知，继续对同一连接核对，不能直接启动第二个实例。
+  return waitForSendPreflight(request, "context_timeout").catch(() => ({
+    replaced: false,
+    reason: "state_unavailable" as const,
+  }))
 }
 
 function sameConnectRequest(a: ConnectRequest, b: ConnectRequest) {
@@ -3450,18 +3470,17 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
     (contextKey: string, expectedGeneration?: number) => {
       const pending = pendingReplacementsRef.current.get(contextKey)
       if (
-        !pending ||
-        pending.attempt === 0 ||
+        pending?.timer == null ||
         (expectedGeneration !== undefined &&
           pending.generation !== expectedGeneration)
       ) {
         return
       }
-      if (pending.timer) clearTimeout(pending.timer)
+      clearTimeout(pending.timer)
       pending.timer = null
       queueMicrotask(() => {
         const latest = pendingReplacementsRef.current.get(contextKey)
-        if (!latest || latest.generation !== pending.generation) return
+        if (latest !== pending) return
         connectRef
           .current?.(
             contextKey,
@@ -3479,10 +3498,16 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
               continuationContext: latest.request.continuationContext,
             }
           )
-          .catch(() => {})
+          .catch(() => {
+            // connect 已报告失败。仅释放本次请求，保留后来登记的新目标。
+            if (pendingReplacementsRef.current.get(contextKey) !== pending)
+              return
+            clearPendingReplacement(contextKey)
+            setReplacementState(contextKey, false)
+          })
       })
     },
-    []
+    [clearPendingReplacement, setReplacementState]
   )
 
   const scheduleReplacementRetry = useCallback(
@@ -4054,14 +4079,22 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             confirmationId: e.confirmation_id,
           })
           break
-        case "runtime_tasks_changed":
-          if (e.activity)
-            dispatch({
-              type: "SET_RUNTIME_TASK_ACTIVITY",
-              contextKey,
-              activity: e.activity,
-            })
+        case "runtime_tasks_changed": {
+          if (!e.activity) break
+          const previous = storeRef.current.connections.get(contextKey)
+          dispatch({
+            type: "SET_RUNTIME_TASK_ACTIVITY",
+            contextKey,
+            activity: e.activity,
+          })
+          if (
+            previous?.runtimeTaskActivity?.outstanding &&
+            e.activity.outstanding === 0
+          ) {
+            runPendingReplacement(contextKey)
+          }
           break
+        }
         case "background_activity": {
           const sessionId =
             storeRef.current.connections.get(contextKey)?.sessionId
@@ -4106,6 +4139,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             }
           }
           if (e.settled && e.settled.length > 0) {
+            if (e.outstanding === 0) {
+              runPendingReplacement(contextKey)
+            }
             const connection = storeRef.current.connections.get(contextKey)
             const agentLabel = connection
               ? getAgentDisplayName(connection.agentType)
@@ -5419,7 +5455,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       ) {
         return
       }
-      // 旧连接移除会触发自动重连。相同配置的普通连接复用正在进行的重启。
+      // 切回标签页时普通重连可能缺少预算选项，不能撤销同会话已排队的配置替换。
       const restart =
         pendingReplacement?.request ??
         pendingConnectRequestsRef.current.get(contextKey) ??
@@ -5427,7 +5463,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       if (
         restart?.forceHostRestart &&
         !request.forceHostRestart &&
-        sameConnectRequest(restart, { ...request, forceHostRestart: true })
+        sameConnectTarget(restart, request) &&
+        restart.conversationId === request.conversationId &&
+        !request.continuationFromSessionId &&
+        !request.continuationContext
       ) {
         return
       }
@@ -5436,6 +5475,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         !sameConnectRequest(pendingReplacement.request, request)
       ) {
         clearPendingReplacement(contextKey)
+        if (!request.forceHostRestart) setReplacementState(contextKey, false)
       } else if (pendingReplacement?.timer) {
         return
       }
@@ -5479,7 +5519,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         ) {
           clearPendingReplacement(contextKey)
           const refresh =
-            agentType === "codex" &&
+            (agentType === "codex" || agentType === "claude_code") &&
             current.status !== "prompting" &&
             pendingInputKeysRef.current.has(contextKey)
           const [live] = await Promise.all([
@@ -5487,7 +5527,11 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             refresh &&
               recoverConnectionFromSnapshot(contextKey, current.connectionId),
           ])
-          if (agentType !== "codex" || live !== false || obsoleteReason())
+          if (
+            (agentType !== "codex" && !refresh) ||
+            live !== false ||
+            obsoleteReason()
+          )
             return
           // 不等下一次保活。只允许淘汰复查过的那个连接，继续走正常的发现与恢复。
           if (!markConnectionGone(contextKey, current.connectionId)) return
@@ -5563,19 +5607,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
             // acpDisconnect (that would kill the owner's agent). Owners are
             // disconnected normally before re-spawning under new params.
             if (!existing.isViewer) {
-              const replacement = await acpDisconnectForReplacementDetailed(
+              const replacement = await requestReplacement(
                 existing.connectionId
-              ).catch(async () => {
-                const replaced = await acpDisconnectForReplacement(
-                  existing.connectionId
-                ).catch(() => false)
-                return {
-                  replaced,
-                  reason: replaced
-                    ? ("replaced" as const)
-                    : ("state_unavailable" as const),
-                }
-              })
+              )
               if (abandonedKeysRef.current.has(contextKey)) return
               if (!replacement.replaced) {
                 if (obsoleteReason()) return
@@ -6056,6 +6090,18 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       // its restart button for them, but guard here too. Return false so the
       // caller doesn't show a false "applied" confirmation on this no-op.
       if (!conn || conn.isViewer || conn.isDelegationChild) return false
+      // 队列重试只提前执行原有的替换请求，不并发断开，也不覆盖已选配置。
+      if (forceHostRestart && pendingReplacementsRef.current.has(contextKey)) {
+        runPendingReplacement(contextKey)
+        return false
+      }
+      if (forceHostRestart && storeRef.current.replacingKeys.has(contextKey)) {
+        if (connectingKeysRef.current.has(contextKey)) return false
+        if (conn.status === "connecting") {
+          await recoverConnectionFromSnapshot(contextKey, conn.connectionId)
+          return false
+        }
+      }
       conversationId = resolveDatabaseConversationId(conversationId)
       // Capture identity BEFORE teardown. `sessionId` is what makes the new
       // process resume this conversation (session/load) rather than start fresh.
@@ -6094,7 +6140,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         preferredConfigValues,
         forceHostRestart,
       }
-      if (agentType === "codex") {
+      const trackReplacement = forceHostRestart || agentType === "codex"
+      if (trackReplacement) {
         clearPendingReplacement(contextKey)
         pendingReplacementsRef.current.set(contextKey, {
           request,
@@ -6104,22 +6151,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         })
       }
       if (forceHostRestart) setReplacementState(contextKey, true)
-      const replacement = await acpDisconnectForReplacementDetailed(
-        conn.connectionId
-      ).catch(async () => {
-        const replaced = await acpDisconnectForReplacement(
-          conn.connectionId
-        ).catch(() => false)
-        return {
-          replaced,
-          reason: replaced
-            ? ("replaced" as const)
-            : ("state_unavailable" as const),
-        }
-      })
+      const replacement = await requestReplacement(conn.connectionId)
       // 等待旧连接退出期间，关闭标签、切换目标或更新配置都可撤销本次接管。
       if (
-        agentType === "codex" &&
+        trackReplacement &&
         pendingReplacementsRef.current.get(contextKey)?.request !== request
       ) {
         return false
@@ -6157,7 +6192,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       clearPendingReplacement,
       connect,
       dispatch,
+      recoverConnectionFromSnapshot,
       releaseConnectionRoute,
+      runPendingReplacement,
       scheduleReplacementRetry,
       setReplacementState,
       teardownAttachSubscription,
