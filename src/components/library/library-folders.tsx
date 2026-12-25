@@ -1,8 +1,14 @@
 "use client"
 
 import { useState } from "react"
-import { ChevronRight, Folder, FolderOpen } from "lucide-react"
+import { ChevronRight, Folder, FolderOpen, FolderPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import {
   Dialog,
   DialogContent,
@@ -17,6 +23,7 @@ interface FolderTreeProps {
   folders: KnowledgeFolder[]
   selected: string
   onSelect: (id: string) => void
+  onCreateFolder: (folder: KnowledgeFolder) => void
 }
 
 export function LibraryFolders(props: FolderTreeProps) {
@@ -49,29 +56,46 @@ function FolderRow({
   const t = useTranslations("Library")
   return (
     <div>
-      <div
-        className={cn(
-          "flex min-w-0 items-center rounded-md",
-          active && "bg-muted"
-        )}
-      >
-        {folder.children.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => setExpanded(!expanded)}
-            aria-expanded={expanded}
-            aria-label={t(expanded ? "collapseFolder" : "expandFolder", {
-              name: folder.folderName,
-            })}
-            className="flex size-7 shrink-0 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline focus-visible:outline-ring"
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div
+            className={cn(
+              "flex min-w-0 items-center rounded-md",
+              active && "bg-muted"
+            )}
           >
-            <ChevronRight className={cn("size-3", expanded && "rotate-90")} />
-          </button>
-        ) : (
-          <span className="w-7 shrink-0" />
-        )}
-        <FolderName folder={folder} tree={tree} />
-      </div>
+            {folder.children.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setExpanded(!expanded)}
+                aria-expanded={expanded}
+                aria-label={t(expanded ? "collapseFolder" : "expandFolder", {
+                  name: folder.folderName,
+                })}
+                className="flex size-7 shrink-0 items-center justify-center rounded-sm hover:bg-muted focus-visible:outline focus-visible:outline-ring"
+              >
+                <ChevronRight
+                  className={cn("size-3", expanded && "rotate-90")}
+                />
+              </button>
+            ) : (
+              <span className="w-7 shrink-0" />
+            )}
+            <FolderName folder={folder} tree={tree} />
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent className="w-44">
+          <ContextMenuItem
+            onSelect={() => {
+              setExpanded(true)
+              tree.onCreateFolder(folder)
+            }}
+          >
+            <FolderPlus />
+            {t("newFolder")}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
       {expanded && folder.children.length > 0 && (
         <div className="pl-3">
           {folder.children.map((child) => (
@@ -138,6 +162,10 @@ export function MobileFolderPicker(props: FolderTreeProps) {
             onSelect={(id) => {
               props.onSelect(id)
               setOpen(false)
+            }}
+            onCreateFolder={(folder) => {
+              setOpen(false)
+              props.onCreateFolder(folder)
             }}
           />
         </DialogContent>

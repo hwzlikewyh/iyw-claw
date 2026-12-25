@@ -54,6 +54,10 @@ pub fn build_router(
             post(handlers::knowledge_library::folders),
         )
         .route(
+            "/knowledge_library_folder_create",
+            post(handlers::knowledge_library::folder_create),
+        )
+        .route(
             "/knowledge_library_files",
             post(handlers::knowledge_library::files),
         )

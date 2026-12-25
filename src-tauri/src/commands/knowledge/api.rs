@@ -45,6 +45,24 @@ impl KnowledgeClient {
         .map_err(|_| invalid_response())
     }
 
+    pub async fn create_folder(
+        &self,
+        category: u8,
+        parent_id: &str,
+        folder_name: &str,
+    ) -> Result<Folder, AppCommandError> {
+        super::models::validate_category(category)?;
+        self.post(
+            "folders/create",
+            json!({
+                "folderName": folder_name,
+                "parentId": parent_id,
+                "category": category,
+            }),
+        )
+        .await
+    }
+
     pub async fn files(&self, input: &BrowseFiles) -> Result<FilePage, AppCommandError> {
         super::models::validate_category(input.category)?;
         if !super::models::valid_id(&input.folder_id) || input.page == 0 {
@@ -104,6 +122,9 @@ impl KnowledgeClient {
 fn upstream_error(operation: &str, status: u16) -> AppCommandError {
     if operation == "files/create" && (200..300).contains(&status) {
         return AppCommandError::invalid_input("云端未接受该文件，请检查格式、目录权限和可用容量");
+    }
+    if operation == "folders/create" && (200..300).contains(&status) {
+        return AppCommandError::invalid_input("无法创建文件夹，请检查名称是否重复或父目录权限");
     }
     let error = match status {
         400 | 404 => AppCommandError::invalid_input("知识库范围无效或无权访问，请重新选择"),

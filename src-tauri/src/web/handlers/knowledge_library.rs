@@ -28,6 +28,15 @@ pub async fn folders(
         .map(Json)
 }
 
+pub async fn folder_create(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<Input<library::FolderCreate>>,
+) -> Result<Json<crate::commands::knowledge::models::Folder>, AppCommandError> {
+    library::create_folder(&state.db.conn, params.input)
+        .await
+        .map(Json)
+}
+
 pub async fn files(
     Extension(state): Extension<Arc<AppState>>,
     Json(params): Json<Input<library::LibraryQuery>>,
