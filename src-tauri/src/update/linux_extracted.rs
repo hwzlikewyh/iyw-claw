@@ -9,7 +9,7 @@ use std::{
 
 use std::io::Result;
 
-pub(super) fn managed_app_dir() -> Result<Option<PathBuf>> {
+pub(crate) fn managed_app_dir() -> Result<Option<PathBuf>> {
     let executable = std::env::current_exe()?;
     let Some(root) = executable.ancestors().nth(4) else {
         return Ok(None);
