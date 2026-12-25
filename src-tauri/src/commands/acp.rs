@@ -7280,6 +7280,15 @@ fn publish_shared_skill_to_agent(
     if !source.join("SKILL.md").is_file() {
         return Err(AcpError::protocol(format!("skill not found: {skill_id}")));
     }
+    if agent_type == AgentType::Codex {
+        // 星河直接读取中央技能库（extra_skill_roots），不再向 profile 目录创建链接；
+        // 启停通过启动配置里的 skills.config 规则投影。
+        remove_shared_skill_publication_from_agent(agent_type, skill_id)?;
+        let mut skill = build_shared_skill_item_for_agent(agent_type, skill_id.to_string())?;
+        skill.enabled = true;
+        skill.copy_mode = false;
+        return Ok(skill);
+    }
     let target = preferred_shared_skill_publish_path(agent_type, skill_id)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| {
@@ -7541,6 +7550,13 @@ fn reconcile_shared_market_skill_for_agent(
     requested_enabled: Option<bool>,
 ) -> Result<(), AcpError> {
     let source = Path::new(&skill.path);
+    if agent_type == AgentType::Codex {
+        // 星河从中央技能库直读；这里只清理历史遗留的 profile 链接。
+        if shared_skill_publish_status(agent_type, source, &skill.id)?.0 {
+            remove_shared_skill_publication_from_agent(agent_type, &skill.id)?;
+        }
+        return Ok(());
+    }
     if requested_enabled == Some(false) {
         remove_shared_skill_publication_from_agent(agent_type, &skill.id)?;
         return Ok(());
@@ -8945,7 +8961,23 @@ async fn build_runtime_env_for_launch(
             .map_err(AcpError::protocol)?;
         timing.next("mcp_projection");
         let native = super::mcp::project_xinghe_preferences(&db.conn, &native).await?;
-        crate::acp::xinghe_runtime_config::project(&mut runtime_env, &native, &catalog_path)?;
+        let disabled_skill_ids = match requested_global_skill_states(&db.conn, agent_type).await {
+            Ok(states) => states
+                .into_iter()
+                .filter(|(_, enabled)| !*enabled)
+                .map(|(skill_id, _)| skill_id)
+                .collect::<Vec<_>>(),
+            Err(error) => {
+                tracing::warn!(%error, "[ACP] failed to resolve Xinghe Skill activation state");
+                Vec::new()
+            }
+        };
+        crate::acp::xinghe_runtime_config::project(
+            &mut runtime_env,
+            &native,
+            &catalog_path,
+            &disabled_skill_ids,
+        )?;
         runtime_env.insert("IYW_MODEL_CATALOG_REVISION".into(), revision);
     }
     timing.next("tool_environment");
