@@ -484,7 +484,7 @@ type Action =
       contextKey: string
       state: AutoContinuationInfo
     }
-  | { type: "CLEAR_AUTO_CONTINUATION"; contextKey: string }
+  | { type: "USER_MESSAGE"; contextKey: string; message: PendingUserMessage }
   | {
       type: "SETTLE_SESSION_FAILURES"
       contextKey: string
@@ -761,12 +761,35 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>
 }
 
+// 已进入当前回合的消息仍可能有派发回执。只移除待发显示，失败由后续回执处理。
+export function isCurrentPromptReceipt(
+  item: AgentInputItem,
+  prompt: PendingUserMessage | null
+): boolean {
+  return (
+    item.status === "dispatching" &&
+    item.id === prompt?.messageId &&
+    (item.strategy == null || item.strategy === "deferred_next")
+  )
+}
+
+function withoutPromptReceipt(
+  inputs: AgentInputItem[],
+  prompt: PendingUserMessage | null
+): AgentInputItem[] {
+  if (!prompt || inputs.length === 0) return inputs
+  return inputs.filter((item) => !isCurrentPromptReceipt(item, prompt))
+}
+
 function mergeRecoveredAgentInputs(
   current: AgentInputItem[],
-  recovered: AgentInputItem[]
+  recovered: AgentInputItem[],
+  currentPrompt: PendingUserMessage | null
 ): AgentInputItem[] {
   if (recovered.length === 0) return current
   const known = new Set(current.map((item) => item.id))
+  // 旧快照可能来自本轮出队前，避免把已展示的消息重新补回队列。
+  if (currentPrompt) known.add(currentPrompt.messageId)
   const missing = recovered.filter((item) => !known.has(item.id))
   if (missing.length === 0) return current
   return [...current, ...missing].sort(
@@ -1475,9 +1498,9 @@ function connectionsReducer(
         current.availableCommands ?? action.patch.availableCommands
       const mergedPromptCapabilities =
         action.patch.promptCapabilities ?? current.promptCapabilities
-      const mergedAgentInputs = mergeRecoveredAgentInputs(
-        current.agentInputs,
-        action.patch.agentInputs
+      const snapshotInputs = withoutPromptReceipt(
+        action.patch.agentInputs,
+        action.patch.pendingUserMessage
       )
       const mergedSessionFailures = mergeSessionFailures(
         current.sessionFailures,
@@ -1491,6 +1514,11 @@ function connectionsReducer(
       // overwritten — but the latched/fill-null fields above are still
       // applied so the once-per-lifetime bits can recover.
       if (action.patch.eventSeq <= current.lastAppliedSeq) {
+        const mergedAgentInputs = mergeRecoveredAgentInputs(
+          current.agentInputs,
+          snapshotInputs,
+          current.pendingUserMessage
+        )
         // 可能只收到握手最后的配置事件。仅允许同连接、同序号、已就绪的
         // 快照补齐握手，不覆盖其他会话、运行中的回合或终止状态。
         const completeHandshake =
@@ -1563,7 +1591,7 @@ function connectionsReducer(
         liveMessage: hydratedLiveMessage,
         activity: action.patch.activity ?? null,
         pendingPermission: hydratedPendingPermission,
-        agentInputs: action.patch.agentInputs,
+        agentInputs: snapshotInputs,
         sessionFailures: mergedSessionFailures,
         pendingAskQuestion: action.patch.pendingAskQuestion,
         interactiveHtml: action.patch.interactiveHtml,
@@ -1625,11 +1653,16 @@ function connectionsReducer(
       return next
     }
 
-    case "CLEAR_AUTO_CONTINUATION": {
+    case "USER_MESSAGE": {
       const conn = state.get(action.contextKey)
-      if (!conn || conn.autoContinuation === null) return state
+      if (!conn) return state
       const next = new Map(state)
-      next.set(action.contextKey, { ...conn, autoContinuation: null })
+      next.set(action.contextKey, {
+        ...conn,
+        autoContinuation: null,
+        pendingUserMessage: action.message,
+        agentInputs: withoutPromptReceipt(conn.agentInputs, action.message),
+      })
       return next
     }
 
@@ -1641,6 +1674,7 @@ function connectionsReducer(
       )
       const removeFromProjection =
         action.item.status === "deleted" ||
+        isCurrentPromptReceipt(action.item, current.pendingUserMessage) ||
         (action.item.status === "consumed" &&
           action.item.strategy === "deferred_next")
       const agentInputs = removeFromProjection
@@ -1770,6 +1804,7 @@ function connectionsReducer(
       if (!conn) return state
       const next = new Map(state)
       const updated = { ...conn, status: action.status }
+      if (action.status !== "prompting") updated.pendingUserMessage = null
       if (action.status === "prompting") {
         if (conn.status !== "prompting" || !conn.liveMessage) {
           updated.liveMessage = {
@@ -4271,7 +4306,11 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           })
           break
         case "user_message":
-          dispatch({ type: "CLEAR_AUTO_CONTINUATION", contextKey })
+          dispatch({
+            type: "USER_MESSAGE",
+            contextKey,
+            message: { messageId: e.message_id, blocks: e.blocks },
+          })
           break
         case "session_failure":
           flushStreamingQueue()
