@@ -33,6 +33,9 @@ pub(super) fn filtered(headers: &HeaderMap) -> HeaderMap {
     }
     result.remove("origin");
     result.remove("referer");
+    // 路由选择只由宿主本地设置注入，不透传 SDK 或调用方自带的值。
+    result.remove(super::route_selection::ROUTE_GROUP_HEADER);
+    result.remove(super::route_selection::CHANNEL_HEADER);
     result
 }
 

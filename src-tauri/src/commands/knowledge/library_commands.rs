@@ -1,4 +1,4 @@
-use super::{download, library, upload, upload_models::*};
+use super::{download, library, models, upload, upload_models::*};
 use crate::{app_error::AppCommandError, db::AppDatabase};
 
 #[tauri::command]
@@ -7,6 +7,14 @@ pub async fn knowledge_library_folders(
     db: tauri::State<'_, AppDatabase>,
 ) -> Result<library::LibraryFolders, AppCommandError> {
     library::folders(&db.conn, category).await
+}
+
+#[tauri::command]
+pub async fn knowledge_library_folder_create(
+    input: library::FolderCreate,
+    db: tauri::State<'_, AppDatabase>,
+) -> Result<models::Folder, AppCommandError> {
+    library::create_folder(&db.conn, input).await
 }
 
 #[tauri::command]

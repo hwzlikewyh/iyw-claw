@@ -8,12 +8,22 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { ModelOptionRow } from "@/components/chat/model-option-row"
 import { ModelFastModeToggle } from "@/components/chat/model-picker-controls"
 import { ModelBehaviorPreviewPanel } from "@/components/chat/model-behavior-preview-panel"
+import {
+  RouteGroupSection,
+  RouteGroupSummaryPanel,
+} from "@/components/chat/route-group-picker"
 import { useModelOptionKeyboard } from "@/components/chat/use-model-option-keyboard"
 import {
   filterModelGroups,
   flattenModelGroups,
   type ModelOptionGroup,
 } from "@/lib/model-config-groups"
+import {
+  effectiveMultiplier,
+  type ChannelOptionModel,
+  type RouteGroup,
+  type RouteSelection,
+} from "@/lib/route-groups"
 import type { AgentType, SessionConfigOptionInfo } from "@/lib/types"
 import { useModelBehaviorPreview } from "@/components/chat/use-model-behavior-preview"
 
@@ -35,10 +45,17 @@ interface ModelOptionListProps {
   /** Focus the search box on mount (the wide popover opens straight into it). */
   autoFocus?: boolean
   agentType?: AgentType | null
+  routeGroups?: RouteGroup[]
+  channelOptions?: ChannelOptionModel[]
+  routeSelection?: RouteSelection
+  onRouteGroupSelect?: (groupId: string) => void
+  onSelectChannel?: (channelId: string | null) => void
+  onEditRouteGroups?: () => void
 }
 
 const ROW_ESTIMATE_PX = 32
 const MAX_LIST_HEIGHT_PX = 320
+const EMPTY_SELECTION: RouteSelection = { routeGroup: null, channel: null }
 
 export function ModelOptionList({
   groups,
@@ -53,6 +70,12 @@ export function ModelOptionList({
   compact = false,
   autoFocus = false,
   agentType,
+  routeGroups = [],
+  channelOptions = [],
+  routeSelection = EMPTY_SELECTION,
+  onRouteGroupSelect,
+  onSelectChannel,
+  onEditRouteGroups,
 }: ModelOptionListProps) {
   const [query, setQuery] = useState("")
   const listRef = useRef<HTMLDivElement>(null)
@@ -113,6 +136,10 @@ export function ModelOptionList({
 
   const activeIndexClamped =
     optionCount === 0 ? 0 : Math.min(activeIndex, optionCount - 1)
+  const activeGroup = routeSelection.routeGroup
+    ? (routeGroups.find((group) => group.id === routeSelection.routeGroup) ??
+      null)
+    : null
 
   const moveActiveTo = useCallback(
     (next: number) => {
@@ -170,6 +197,14 @@ export function ModelOptionList({
               : undefined
           }
         />
+        {onRouteGroupSelect ? (
+          <RouteGroupSection
+            groups={routeGroups}
+            channelOptions={channelOptions}
+            selection={routeSelection}
+            onSelect={onRouteGroupSelect}
+          />
+        ) : null}
         <div className="flex items-center gap-2 border-b border-primary/10 px-3 py-2">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
@@ -243,6 +278,16 @@ export function ModelOptionList({
                       const optionIndex = optionIndexByRow.get(flatIndex) ?? 0
                       const selected = row.option.value === currentValue
                       const active = optionIndex === activeIndexClamped
+                      const channelMultiplier =
+                        channelOptions.length > 0 &&
+                        !routeSelection.routeGroup &&
+                        routeSelection.channel
+                          ? effectiveMultiplier(
+                              row.option.value,
+                              channelOptions,
+                              routeSelection
+                            )
+                          : null
                       return (
                         <ModelOptionRow
                           key={row.key}
@@ -250,6 +295,9 @@ export function ModelOptionList({
                           selected={selected}
                           active={active}
                           id={optionId(optionIndex)}
+                          displayMultiplier={
+                            channelMultiplier ?? row.option.priceMultiplier
+                          }
                           onPreview={() => {
                             setActiveIndex(optionIndex)
                             setBehaviorModelValue(row.option.value)
@@ -284,7 +332,15 @@ export function ModelOptionList({
           </div>
         )}
       </div>
-      {activeModel ? (
+      {activeGroup ? (
+        <div className="z-10 w-[15.5rem] max-w-full px-1">
+          <RouteGroupSummaryPanel
+            group={activeGroup}
+            channelOptions={channelOptions}
+            onEdit={onEditRouteGroups}
+          />
+        </div>
+      ) : activeModel ? (
         <ModelBehaviorPreviewPanel
           key={behaviorModelValue}
           model={activeModel}
@@ -293,6 +349,9 @@ export function ModelOptionList({
           options={activeBehaviorOptions}
           onSelect={onBehaviorSelect}
           compact={compact}
+          channelOptions={channelOptions}
+          routeSelection={routeSelection}
+          onSelectChannel={onSelectChannel}
         />
       ) : null}
     </div>

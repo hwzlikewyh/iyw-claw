@@ -57,6 +57,10 @@ pub fn build_router(
             post(handlers::knowledge_library::folders),
         )
         .route(
+            "/knowledge_library_folder_create",
+            post(handlers::knowledge_library::folder_create),
+        )
+        .route(
             "/knowledge_library_files",
             post(handlers::knowledge_library::files),
         )
@@ -173,6 +177,23 @@ pub fn build_router(
             post(handlers::iyw_account::list_models),
         )
         .route("/iyw_account_logout", post(handlers::iyw_account::logout))
+        // ─── route groups ───
+        .route(
+            "/iyw_route_groups_list",
+            post(handlers::route_groups::list_groups),
+        )
+        .route(
+            "/iyw_channel_options_list",
+            post(handlers::route_groups::channel_options),
+        )
+        .route(
+            "/iyw_route_selection_get",
+            post(handlers::route_groups::selection_get),
+        )
+        .route(
+            "/iyw_route_selection_set",
+            post(handlers::route_groups::selection_set),
+        )
         // ─── announcements ───
         .route(
             "/iyw_announcements_list",

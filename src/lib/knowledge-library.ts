@@ -48,6 +48,18 @@ export function getLibraryFolders(
   })
 }
 
+export function createLibraryFolder(
+  transport: Transport,
+  input: Pick<LibraryTarget, "scope" | "category"> & {
+    parentId: string
+    folderName: string
+  }
+) {
+  return transport.call<KnowledgeFolder>("knowledge_library_folder_create", {
+    input,
+  })
+}
+
 export function getLibraryFiles(
   transport: Transport,
   input: LibraryTarget & { searchText: string; page: number }

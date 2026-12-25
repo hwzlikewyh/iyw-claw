@@ -104,6 +104,7 @@ fn handshake(
             .parse()
             .map_err(|_| GatewayError::input("Invalid model authentication"))?,
     );
+    super::route_selection::current().apply(request.headers_mut());
     if let Some(protocols) = headers.get("sec-websocket-protocol") {
         request
             .headers_mut()

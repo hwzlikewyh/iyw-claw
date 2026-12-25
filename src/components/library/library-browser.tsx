@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Upload } from "lucide-react"
+import { FolderPlus, Upload } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import type { Transport } from "@/lib/transport"
@@ -17,6 +17,10 @@ import { LibraryError, LibraryLoading } from "./library-states"
 import { LibraryUploadDialog } from "./library-upload-dialog"
 import { LibraryFileDialogs } from "./library-file-dialogs"
 import { LibraryFilePreview } from "./library-file-preview"
+import {
+  LibraryCreateFolderDialog,
+  type FolderCreateParent,
+} from "./library-folder-dialog"
 import { useLibraryFileActions } from "./use-library-file-actions"
 import { useLibraryFolders } from "./use-library-folders"
 
@@ -36,6 +40,9 @@ export function LibraryBrowser(props: BrowserProps) {
     fileAction,
     selectedFile,
     setFileAction,
+    createParent,
+    setCreateParent,
+    setFolderId,
   } = model
   if (!browse.data)
     return browse.error ? (
@@ -54,6 +61,12 @@ export function LibraryBrowser(props: BrowserProps) {
             folders={browse.data.folders}
             selected={target.folderId}
             onSelect={model.setFolderId}
+            onCreateFolder={(folder) =>
+              setCreateParent({
+                folderId: folder.folderId,
+                folderName: folder.folderName,
+              })
+            }
           />
         </aside>
         <LibraryFolderContent model={model} />
@@ -76,6 +89,18 @@ export function LibraryBrowser(props: BrowserProps) {
         onChanged={browse.reload}
         onOpenPoints={() => setFileAction("points")}
       />
+      {createParent && (
+        <LibraryCreateFolderDialog
+          transport={props.transport}
+          target={target}
+          parent={createParent}
+          onClose={() => setCreateParent(null)}
+          onCreated={(folderId) => {
+            browse.reload()
+            setFolderId(folderId)
+          }}
+        />
+      )}
       {fileAction === "view" && selectedFile && (
         <LibraryFilePreview
           key={selectedFile.fileId}
@@ -95,6 +120,9 @@ function useLibraryBrowser(props: BrowserProps) {
   const browse = useLibraryFolders(props.transport, props.category)
   const [folderId, setFolderId] = useState("0")
   const [uploadTarget, setUploadTarget] = useState<LibraryTarget | null>(null)
+  const [createParent, setCreateParent] = useState<FolderCreateParent | null>(
+    null
+  )
   const path = useMemo(
     () => folderPath(browse.data?.folders ?? [], folderId),
     [browse.data?.folders, folderId]
@@ -124,6 +152,8 @@ function useLibraryBrowser(props: BrowserProps) {
     setFolderId,
     uploadTarget,
     setUploadTarget,
+    createParent,
+    setCreateParent,
   }
 }
 
@@ -137,6 +167,12 @@ function LibraryFolderContent({ model }: { model: BrowserModel }) {
         folders={browse.data?.folders ?? []}
         selected={target.folderId}
         onSelect={setFolderId}
+        onCreateFolder={(folder) =>
+          model.setCreateParent({
+            folderId: folder.folderId,
+            folderName: folder.folderName,
+          })
+        }
       />
       {path.length ? (
         <LibraryFiles
@@ -159,14 +195,29 @@ function LibraryFolderActions({ model }: { model: BrowserModel }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
       <FolderBreadcrumb path={model.path} onSelect={model.setFolderId} />
-      <Button
-        disabled={!model.path.length}
-        onClick={() => model.setUploadTarget(model.target)}
-        className="bg-foreground text-background hover:bg-foreground/90"
-      >
-        <Upload className="size-4" />
-        {t("upload")}
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          disabled={!model.path.length}
+          onClick={() =>
+            model.setCreateParent({
+              folderId: model.target.folderId,
+              folderName: model.target.folderName,
+            })
+          }
+        >
+          <FolderPlus className="size-4" />
+          {t("newFolder")}
+        </Button>
+        <Button
+          disabled={!model.path.length}
+          onClick={() => model.setUploadTarget(model.target)}
+          className="bg-foreground text-background hover:bg-foreground/90"
+        >
+          <Upload className="size-4" />
+          {t("upload")}
+        </Button>
+      </div>
     </div>
   )
 }
