@@ -1,5 +1,6 @@
 "use client"
 
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import {
@@ -11,6 +12,11 @@ import {
 } from "@/components/ui/dialog"
 import { TerminalView } from "@/components/terminal/terminal-view"
 import type { ConnectorCheck } from "@/lib/connector-auth"
+import {
+  appendAuthOutput,
+  pickAuthorizationUrl,
+} from "@/lib/connector-cli-auth"
+import { openUrl } from "@/lib/platform"
 import { useConnectorCLI } from "./use-connector-cli"
 
 type CLIState = ReturnType<typeof useConnectorCLI>
@@ -53,7 +59,32 @@ export function ConnectorCLIContent({
   id: string
   onChecked: (value: ConnectorCheck) => void
 }) {
+  const t = useTranslations("ConnectorMarket")
   const state = useConnectorCLI(id, onChecked, true)
+  const [auth, setAuth] = useState<{ terminal: string; url: string } | null>(
+    null
+  )
+  const bufferRef = useRef({ terminal: "", text: "" })
+  const openedRef = useRef<string | null>(null)
+  const failRef = useRef(state.fail)
+  useEffect(() => {
+    failRef.current = state.fail
+  }, [state.fail])
+  const handleOutput = useCallback(
+    (data: string) => {
+      if (!state.terminal) return
+      if (bufferRef.current.terminal !== state.terminal)
+        bufferRef.current = { terminal: state.terminal, text: "" }
+      bufferRef.current.text = appendAuthOutput(bufferRef.current.text, data)
+      const url = pickAuthorizationUrl(bufferRef.current.text)
+      if (!url || openedRef.current === `${state.terminal}:${url}`) return
+      openedRef.current = `${state.terminal}:${url}`
+      setAuth({ terminal: state.terminal, url })
+      void openUrl(url).catch((cause) => failRef.current(cause))
+    },
+    [state.terminal]
+  )
+  const authUrl = auth?.terminal === state.terminal ? auth.url : null
   return (
     <>
       {state.terminal ? (
@@ -66,7 +97,25 @@ export function ConnectorCLIContent({
             spawnProcess={state.spawn}
             onProcessExited={() => void state.verify()}
             onProcessError={state.fail}
+            onOutput={handleOutput}
           />
+        </div>
+      ) : null}
+      {authUrl ? (
+        <div className="space-y-2 rounded-md bg-muted p-2">
+          <p className="text-xs text-muted-foreground">{t("cliAuthUrlHint")}</p>
+          <p className="select-all break-all font-mono text-xs text-muted-foreground">
+            {authUrl}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void openUrl(authUrl).catch((cause) => state.fail(cause))
+            }
+          >
+            {t("openAuthorization")}
+          </Button>
         </div>
       ) : null}
       <CLIStatus state={state} />

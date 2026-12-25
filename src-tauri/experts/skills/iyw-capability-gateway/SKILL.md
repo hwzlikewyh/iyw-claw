@@ -25,6 +25,7 @@ routing:
 ## 直接执行
 
 - 图片用 generate_iyw_image，无图 generate、有图 edit，省略 parameters.model，明确选型或默认模型恢复时才查 list_iyw_image_models。用户指定平台模型一至三用 parameters.modelChannel，保留指定路线。禁用 image-to-3d，不绕过；本地真实网格建模仍可用。特殊操作和回退见[直连参数](references/direct-routes.md)。视频先按电商视频约定选 type=video 或 fetch_iyw_url，导演脚本和任务 ID 都不代表成片。隐藏供应商、模型引用和货币价格，仅说明实际返回的点数。
+- 用户指定“爱原物内部视频通道/内部模型”时，按 [电商视频](references/iyw-api-ecommerce-video.md) 页面契约调用 fetch_iyw_url -> videoGenerator，使用 modelChannel=4；旧 type=video 封装不承载该页面通道。
 - 业务 JSON 仅用已记录的 fetch_iyw_url 路由。upload_iyw_file 获取文件链接，search_iyw_knowledge 检索正文。上传不代替发布或入库。
 - 在原助理内安装、查看、启停或卸载[技能和插件](references/extension-management.md)用 manage_iyw_extensions。导入本机配置、检查服务、接入当前对话或卸载 [MCP 连接器](references/connector-management.md)用 manage_iyw_connectors。先查已安装项，再做最小范围的变更并回读。不要因新工具暂未出现在本轮就假定宿主无法接入，也不要承诺重启后一定可用。
 - manage_iyw_memory 的 recall、append、propose、retire、documents.read 直接用内联定义，其他操作读一次对应映射；业务字段放 parameters。遵守修订号与策略，区分无证据和不可用，禁止直接改记忆文件。

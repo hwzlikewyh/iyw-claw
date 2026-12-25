@@ -9,13 +9,17 @@
 | 任务 | 现有入口 | 选择依据 |
 | --- | --- | --- |
 | 已符合旧工具契约的单图视频 | `generate_iyw_image`，`type:video` | 单图 + prompt，ratio、4-15 秒整数 duration、mode=normal/hd；主机上传图片并等待任务 |
-| 电商产品演绎、视频复刻、多图或 1-3 秒视频 | `fetch_iyw_url` -> `videoGenerator` | 按下方页面完整请求体；现有 video 封装只自动取 images 第一张，强制 mode 和 4-15 秒，不能直接表达这组页面契约 |
+| 指定爱原物内部视频通道，或电商产品演绎、视频复刻、多图或 1-3 秒视频 | `fetch_iyw_url` -> `videoGenerator` | 按下方页面完整请求体；现有 video 封装只自动取 images 第一张，强制 mode 和 4-15 秒，不能直接表达这组页面契约 |
 | 自动导演、智能复刻提示词 | `fetch_iyw_url` -> `videoAutoDirector` / `videoRemakeDirector` | 返回脚本；页面用 userHint，现有同名图片工具类型仍强制 prompt，未做 prompt -> userHint 映射 |
 | 查询进度、视频历史、删除任务 | `fetch_iyw_url` | 保留真实 taskId；删除需属于用户当前授权 |
 
 上述 fetch 路径是已知页面契约的现有网关入口，参数不匹配可在提交前判断，无需先制造工具失败。不要为通过旧校验补虚构 mode、丢参考图或改变时长。仅在用户指定其他服务，或适用的爱原物路径有明确不支持、不可用或失败证据时考虑其他路线；超时/未知结果不构成重新生成的依据。
 
+用户说“爱原物内部视频通道”或“内部模型”时，按页面契约使用 `modelChannel: 4`，并保留 `channelName: 电商视频` 与 `toolName: video`。旧 `generate_iyw_image(type=video)` 的 `mode` 参数不代表该页面通道，也不能替代 `modelChannel`。
+
 不先查 `list_iyw_image_models`，它只提供图片模型。不要将视频页内部通道编号说成模型名称，也不要将“返回脚本”或“任务创建成功”描述为“视频已生成”。
+
+用户要求按其偏好定风格时，先使用当前对话中已明确的偏好；需要补充历史偏好时，按记忆工作流读取可用记录，再将偏好落实到 `productStyle` 和最终提示词。没有可用偏好且风格会影响成片时，提交生成前询问一次。
 
 ## 请求约定与输入
 

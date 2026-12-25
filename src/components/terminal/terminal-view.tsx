@@ -144,6 +144,7 @@ interface TerminalViewProps {
   isVisible: boolean
   onProcessExited?: (terminalId: string) => void
   onProcessError?: (error: unknown) => void
+  onOutput?: (data: string) => void
   spawnProcess?: (terminalId: string) => Promise<void>
 }
 
@@ -156,6 +157,7 @@ export function TerminalView({
   isVisible,
   onProcessExited,
   onProcessError,
+  onOutput,
   spawnProcess,
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -166,6 +168,7 @@ export function TerminalView({
   const isVisibleRef = useRef(isVisible)
   const onProcessExitedRef = useRef(onProcessExited)
   const onProcessErrorRef = useRef(onProcessError)
+  const onOutputRef = useRef(onOutput)
   const { zoomLevel } = useZoomLevel()
   const { terminalFontStack, terminalFontSize, terminalLigatures } =
     useTerminalFont()
@@ -184,7 +187,8 @@ export function TerminalView({
   useEffect(() => {
     onProcessExitedRef.current = onProcessExited
     onProcessErrorRef.current = onProcessError
-  }, [onProcessExited, onProcessError])
+    onOutputRef.current = onOutput
+  }, [onProcessExited, onProcessError, onOutput])
 
   useEffect(() => {
     let cancelled = false
@@ -327,7 +331,9 @@ export function TerminalView({
       const unlisten = await subscribe<TerminalEvent>(
         `terminal://output/${terminalId}`,
         (payload) => {
-          if (!cancelled) term.write(payload.data)
+          if (cancelled) return
+          term.write(payload.data)
+          onOutputRef.current?.(payload.data)
         }
       )
       if (cancelled) {
