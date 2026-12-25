@@ -80,6 +80,10 @@ async fn run_once(
     if preferences.checked_recently(CHECK_INTERVAL_SECS) && !reminder_expired {
         return next_success_delay(&preferences);
     }
+    crate::commands::update_center::background::schedule(app);
+    if !crate::commands::update_center::app_update_supported() {
+        return next_success_delay(&preferences);
+    }
     if let Err(error) = crate::commands::app_update::check_desktop_update_core(
         app,
         conn,

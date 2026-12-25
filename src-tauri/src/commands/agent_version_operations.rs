@@ -241,7 +241,7 @@ async fn validate_local_runtime(
         .ok_or_else(|| AppCommandError::invalid_input("Agent runtime is missing"))
 }
 
-async fn resolve(
+pub(crate) async fn resolve(
     conn: &DatabaseConnection,
     agent_type: AgentType,
     version: &str,

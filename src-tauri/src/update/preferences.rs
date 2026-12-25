@@ -31,6 +31,7 @@ pub struct UpdatePreferences {
     pub channel_source: String,
     pub promoted_release_id: Option<String>,
     pub auto_check: bool,
+    pub auto_download: bool,
     pub silent_auto_update: bool,
     pub channel: UpdateChannel,
     pub installation_id: String,
@@ -49,6 +50,7 @@ impl Default for UpdatePreferences {
             channel_source: "installer".to_string(),
             promoted_release_id: None,
             auto_check: true,
+            auto_download: true,
             silent_auto_update: true,
             channel: if crate::brand::release_id().is_empty() {
                 UpdateChannel::Stable
@@ -71,6 +73,7 @@ impl Default for UpdatePreferences {
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePreferencesPatch {
     pub auto_check: Option<bool>,
+    pub auto_download: Option<bool>,
     pub silent_auto_update: Option<bool>,
     pub channel: Option<UpdateChannel>,
 }
@@ -231,8 +234,17 @@ pub async fn patch(
         if let Some(value) = update.auto_check {
             preferences.auto_check = value;
         }
+        if let Some(value) = update.auto_download {
+            preferences.auto_download = value;
+            if !value {
+                preferences.silent_auto_update = false;
+            }
+        }
         if let Some(value) = update.silent_auto_update {
             preferences.silent_auto_update = value;
+            if value {
+                preferences.auto_download = true;
+            }
             tracing::info!(
                 enabled = value,
                 "[app-update] silent auto-update preference saved"

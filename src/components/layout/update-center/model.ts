@@ -1,0 +1,165 @@
+import type { UpdateContextValue } from "@/components/providers/update-provider"
+import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
+import { APP_NAME } from "@/lib/brand"
+import { isAgentType } from "@/lib/types"
+import {
+  getVisibleUpdate,
+  type UpdateDialogState,
+} from "../title-bar-update-model"
+
+export const sections = [
+  "agents",
+  "environment",
+  "market",
+  "connectors",
+] as const
+export type Section = (typeof sections)[number]
+export const tabs = [
+  "overview",
+  "agent",
+  "environment",
+  "component",
+  "skill",
+  "connector",
+  "plugin",
+  "history",
+] as const
+export type Tab = (typeof tabs)[number]
+export type Kind = Exclude<Tab, "overview" | "history"> | "app"
+export type Group = "system" | "extensions"
+export type Mode = "auto" | "download" | "manual"
+export type Preferences = Record<Group, Mode>
+export interface Device {
+  os: string
+  arch: string
+  systemVersion?: string | null
+  managed: boolean
+  appUpdate: boolean
+}
+export interface Entry {
+  kind: Kind
+  id: string
+  installed: string
+  version: string
+  name: string
+  slug?: string
+  status:
+    | "ready"
+    | "current"
+    | "available"
+    | "downloaded"
+    | "pending"
+    | "repair"
+    | "optional"
+    | "incompatible"
+    | "unknown"
+    | "unavailable"
+    | "review"
+    | "pinned"
+    | "checking"
+    | "downloading"
+    | "restart"
+    | "waiting"
+    | "installing"
+    | "failed"
+    | "external"
+  canDownload?: boolean
+  note?: string | null
+  releaseId?: string
+}
+export type Inventory = {
+  items: Entry[]
+  incomplete: boolean
+  device?: Device | null
+}
+export type CenterProps = {
+  update: UpdateContextValue
+  dialog: UpdateDialogState
+  open: boolean
+}
+export const groupFor = (kind: Kind): Group =>
+  kind === "skill" || kind === "connector" || kind === "plugin"
+    ? "extensions"
+    : "system"
+export const canUpdate = (row: Entry) =>
+  row.status === "available" || row.status === "downloaded"
+export const keyFor = (row: Entry) =>
+  JSON.stringify([row.kind, row.id, row.installed, row.version, row.releaseId])
+export function rowName(row: Entry) {
+  if (row.kind === "app") return APP_NAME
+  if (row.kind === "agent" && isAgentType(row.id))
+    return getAgentDisplayName(row.id)
+  return row.name || row.id
+}
+export function deviceLabel(device?: Device | null) {
+  if (!device) return ""
+  const { os, arch, systemVersion } = device
+  const platform =
+    {
+      darwin: "macOS",
+      windows: "Windows",
+      windows7: "Windows 7",
+      linux: "Linux",
+    }[os] ?? os
+  const cpu =
+    os === "darwin"
+      ? arch === "aarch64"
+        ? "Apple Silicon"
+        : "Intel"
+      : ({ x86_64: "x64", aarch64: "ARM64", i686: "x86" }[arch] ?? arch)
+  return [platform, systemVersion].filter(Boolean).join(" ") + " · " + cpu
+}
+function appStatus(
+  { update, dialog }: CenterProps,
+  device?: Device | null
+): Entry["status"] {
+  const { status } = update.state
+  if (device?.appUpdate === false) return "external"
+  if (status === "ready_to_restart") return "restart"
+  if (status === "waiting_for_tasks") return "waiting"
+  if (status === "verifying" || status === "downloading") return "downloading"
+  if (
+    update.isRestarting ||
+    ["restarting", "preparing_restart", "installing"].includes(status)
+  )
+    return "installing"
+  if (dialog.checking || status === "checking" || !dialog.details.loaded)
+    return "checking"
+  if (dialog.checkErrorKind || status === "error") return "failed"
+  if (!getVisibleUpdate(update.state, dialog.details))
+    return dialog.details.checked || update.state.lastCheckedAt
+      ? "current"
+      : "unknown"
+  if (!dialog.details.canInstall) return "external"
+  return status === "ready_to_install" ? "downloaded" : "available"
+}
+export function appRow(props: CenterProps, device?: Device | null): Entry {
+  const { update, dialog } = props
+  const offer = getVisibleUpdate(update.state, dialog.details)
+  return {
+    kind: "app",
+    id: "app",
+    installed: dialog.details.currentVersion,
+    version: offer?.version ?? "",
+    name: APP_NAME,
+    status: appStatus(props, device),
+    note: offer?.body,
+    releaseId: offer?.releaseId,
+  }
+}
+export const versionText = (version: string) =>
+  !version || version === "unknown" ? "—" : "v" + version.replace(/^v/i, "")
+export function sorted(rows: Entry[]) {
+  const priority = [
+    "environment",
+    "component",
+    "agent",
+    "skill",
+    "connector",
+    "plugin",
+    "app",
+  ]
+  return [...rows].sort(
+    (a, b) => priority.indexOf(a.kind) - priority.indexOf(b.kind)
+  )
+}

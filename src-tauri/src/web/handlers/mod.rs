@@ -7,6 +7,7 @@ pub mod agent_concurrency;
 pub mod agent_input;
 pub mod agent_storage;
 pub mod agent_version_center;
+pub mod update_center;
 pub mod app_update;
 pub mod automation;
 pub mod bot_groups;

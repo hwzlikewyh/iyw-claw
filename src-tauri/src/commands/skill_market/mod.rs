@@ -1,4 +1,6 @@
 mod auto_update;
+pub(crate) mod updates;
+mod update_cache;
 mod availability;
 mod availability_snapshot;
 pub(crate) mod client;

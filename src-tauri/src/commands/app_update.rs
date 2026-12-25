@@ -57,6 +57,9 @@ pub(crate) async fn check_desktop_update_core(
     state: &AppUpdateStateHandle,
     reason: CheckReason,
 ) -> Result<AppUpdateCheckResult, AppCommandError> {
+    if !super::update_center::app_update_supported() {
+        return Err(AppCommandError::configuration_invalid("请通过安装原助理的系统包管理器检查更新"));
+    }
     let preferences = preferences::load(conn).await?;
     let preferences = crate::update::promotion::synchronize(conn, preferences).await;
     let checked_channel = preferences.channel;
@@ -88,11 +91,13 @@ pub(crate) async fn check_desktop_update_core(
         update_state::set_error(state, &emitter, error.to_string());
     }
     if let Some(checked) = update.filter(|_| result.as_ref().is_ok_and(|r| r.update.is_some())) {
-        desktop::prefetch(
-            desktop::Task::new(app, conn, state),
-            checked,
-            preferences.silent_auto_update,
-        );
+        match preferences::load(conn).await {
+            Ok(latest) if latest.auto_download && latest.channel == checked_channel => {
+                desktop::prefetch(desktop::Task::new(app, conn, state), checked, latest.silent_auto_update);
+            }
+            Err(error) => tracing::warn!(code = ?error.code, "[app-update] cannot confirm download preference"),
+            _ => {}
+        }
     }
     result
 }

@@ -23,6 +23,14 @@ pub async fn install_core(
     version: String,
     agent_types: Vec<AgentType>,
 ) -> Result<(), AppCommandError> {
+    install_checked(conn, (id, version, agent_types), None).await
+}
+
+pub(super) async fn install_checked(
+    conn: &DatabaseConnection,
+    (id, version, agent_types): (String, String, Vec<AgentType>),
+    expected: Option<&crate::commands::update_center::Target>,
+) -> Result<(), AppCommandError> {
     let _storage = crate::acp::agent_storage_work::begin_agent_storage_read().await;
     let account_scope = crate::commands::mcp_cli_config::account_scope(conn).await?;
     let requested_id = parse_id(&id)?;
@@ -33,6 +41,9 @@ pub async fn install_core(
         .to_string();
     let mut plan = request_install_plan(conn, requested_id, &requested_version).await?;
     validate_install_plan(&plan, requested_id, &requested_version)?;
+    if let Some(target) = expected {
+        super::updates::validate_update(conn, target, &plan).await?;
+    }
     for item in &plan.items {
         if let Some(plugin) = &item.plugin {
             super::plugin_platforms::require_current(&plugin.platforms)?;
@@ -109,19 +120,20 @@ pub async fn install_core(
         }
     }
     progress.installing();
-    super::plugin_install::install_market_plan(MarketInstallPlanExecution {
+    let execution = MarketInstallPlanExecution {
         conn,
         account_scope,
         agent_types: &agent_types,
         root_skill_id: requested_id,
         skill_installs: installs,
         plugins,
-    })
-    .await
-    .map_err(|error| {
-        tracing::error!(skill_id = %id, version = %requested_version, agent_types = ?agent_types, error = %error, "[skill-market] local installation failed");
-        error
-    })?;
+    };
+    super::updates::commit(execution, expected)
+        .await
+        .map_err(|error| {
+            tracing::error!(skill_id = %id, version = %requested_version, agent_types = ?agent_types, error = %error, "[skill-market] local installation failed");
+            error
+        })?;
     tracing::info!(
         skill_id = %id,
         slug = %root_slug,
@@ -252,7 +264,7 @@ pub async fn revalidate_artifact_core(
     Ok(())
 }
 
-fn validate_downloaded_package(
+pub(super) fn validate_downloaded_package(
     bytes: &[u8],
     item: &SkillInstallPlanItem,
 ) -> Result<
@@ -303,7 +315,7 @@ pub(super) fn map_local_install_error(error: crate::acp::error::AcpError) -> App
     result.with_detail(detail)
 }
 
-async fn request_install_plan(
+pub(super) async fn request_install_plan(
     conn: &DatabaseConnection,
     id: i64,
     version: &str,

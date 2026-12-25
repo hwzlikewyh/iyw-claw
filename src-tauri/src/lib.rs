@@ -1699,6 +1699,8 @@ mod tauri_app {
                 crate::brand::policy::current_brand_policy,
                 app_update_commands::report_update_display,
                 app_update_commands::app_update_state,
+                crate::commands::update_center::update_center_inventory,
+                crate::commands::update_center::update_center_operation,
                 app_update_commands::report_app_update_safety,
                 app_update_commands::check_app_update,
                 app_update_commands::get_app_release_history,

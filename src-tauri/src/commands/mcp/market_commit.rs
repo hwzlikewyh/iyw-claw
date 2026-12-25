@@ -5,7 +5,7 @@ use crate::app_error::AppCommandError;
 use crate::commands::mcp_catalog::{self, ManagedMcpCatalog, ManagedMcpCatalogEntry};
 
 pub(super) struct Slot {
-    previous: Option<ManagedMcpCatalogEntry>,
+    pub(super) previous: Option<ManagedMcpCatalogEntry>,
     tombstone: bool,
     account_scope: String,
 }

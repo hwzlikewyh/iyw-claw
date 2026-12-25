@@ -11,6 +11,7 @@ mod agent_storage_profile;
 #[cfg(feature = "tauri-runtime")]
 mod agent_storage_tauri;
 pub mod agent_version_center;
+pub mod update_center;
 #[cfg(feature = "tauri-runtime")]
 pub mod agent_version_center_tauri;
 pub(crate) mod agent_version_operations;

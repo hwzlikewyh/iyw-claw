@@ -13,6 +13,7 @@ import {
   type AppReleaseHistoryItem,
 } from "@/lib/app-release-history"
 import { getAppUpdatePreferences, type AppUpdateInfo } from "@/lib/updater"
+import { isDesktop, isRemoteDesktopMode } from "@/lib/transport"
 
 type ReleaseHistoryState =
   | { status: "loading" }
@@ -29,7 +30,11 @@ function useReleaseHistory() {
 
   useEffect(() => {
     let cancelled = false
-    void getAppUpdatePreferences()
+    const channel =
+      isDesktop() && !isRemoteDesktopMode()
+        ? getAppUpdatePreferences()
+        : Promise.resolve({ channel: "stable" as const })
+    void channel
       .then((preferences) => getAppReleaseHistory(preferences.channel))
       .then(({ items }) => {
         if (!cancelled) setHistory({ status: "ready", items })

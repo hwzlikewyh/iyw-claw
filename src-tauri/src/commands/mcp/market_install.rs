@@ -13,6 +13,14 @@ pub(super) async fn install(
     selection: &InstallSelection,
 ) -> Result<Value, AppCommandError> {
     let plan = progress::cancellable(request(conn, "install-plan", json!({"id":id}))).await?;
+    install_plan(conn, (id, selection), &plan).await
+}
+
+pub(super) async fn install_plan(
+    conn: &DatabaseConnection,
+    (id, selection): (&str, &InstallSelection),
+    plan: &Value,
+) -> Result<Value, AppCommandError> {
     let doc: Document = serde_json::from_value(plan["connector"].clone())
         .map_err(|_| AppCommandError::network("连接器安装计划无效"))?;
     if doc.server_id != id {

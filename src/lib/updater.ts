@@ -28,6 +28,7 @@ export type AppUpdateChannel = "stable" | "beta"
 
 export interface AppUpdatePreferences {
   autoCheck: boolean
+  autoDownload?: boolean
   silentAutoUpdate: boolean
   channel: AppUpdateChannel
   installationId: string
@@ -239,6 +240,7 @@ export function getAppUpdatePreferences(): Promise<AppUpdatePreferences> {
 
 export function updateAppUpdatePreferences(patch: {
   autoCheck?: boolean
+  autoDownload?: boolean
   silentAutoUpdate?: boolean
   channel?: AppUpdateChannel
 }): Promise<AppUpdatePreferences> {

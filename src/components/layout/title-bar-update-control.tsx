@@ -28,6 +28,7 @@ import {
   usesTauriUpdater,
 } from "@/lib/updater"
 import { useBrandVisibility } from "@/lib/brand-visibility"
+import { onTransportChange } from "@/lib/transport"
 import { cn } from "@/lib/utils"
 import { OPEN_APP_UPDATE_EVENT } from "./sidebar-update-event"
 
@@ -228,7 +229,9 @@ function UpdateTriggerIcon({
 
 function TitleBarUpdateControlInner({ update, mobile }: ControlProps) {
   const t = useTranslations("SystemSettings")
+  const center = useTranslations("UpdateCenter")
   const [open, setOpen] = useState(false)
+  useEffect(() => onTransportChange(() => setOpen(false)), [])
   useEffect(() => {
     const handleOpen = () => setOpen(true)
     window.addEventListener(OPEN_APP_UPDATE_EVENT, handleOpen)
@@ -256,7 +259,7 @@ function TitleBarUpdateControlInner({ update, mobile }: ControlProps) {
     : null
   const label = targetVersion
     ? t("foundUpdate", { version: targetVersion })
-    : t("versionTitle")
+    : center("title")
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -281,7 +284,12 @@ function TitleBarUpdateControlInner({ update, mobile }: ControlProps) {
           ) : null}
         </Button>
       </DialogTrigger>
-      <TitleBarUpdateDialog update={update} dialog={dialog} />
+      <TitleBarUpdateDialog
+        update={update}
+        dialog={dialog}
+        open={open}
+        close={() => setOpen(false)}
+      />
     </Dialog>
   )
 }
