@@ -38,6 +38,10 @@ pub(super) async fn download_archive(
 ) -> Result<DownloadTicket, AgentDownloadError> {
     let mut ticket =
         request_ticket(conn, offer, current_version, channel, allow_policy_missing).await?;
+    // 已授权的同一制品优先复用预下载。断点下载器仍会复核长度和摘要。
+    if !archive.exists() {
+        crate::commands::update_center::cache::restore(&ticket.sha256, archive, ticket.size as u64).await;
+    }
     on_progress("Downloading Agent artifact from version center");
     for refreshes in 0..=MAX_TICKET_REFRESHES {
         let result = download_agent_resumable(
@@ -68,6 +72,19 @@ pub(super) async fn download_archive(
     Err(AgentDownloadError::Rejected(AcpError::DownloadFailed(
         "Agent download ticket refresh limit reached".into(),
     )))
+}
+
+pub(crate) async fn prepare_update(
+    conn: &DatabaseConnection,
+    offer: &AgentOffer,
+    current: &str,
+) -> Result<(), AppCommandError> {
+    let staging = crate::commands::update_center::cache::staging()?;
+    let path = staging.path().join("agent.archive");
+    let ticket = download_archive(conn, offer, Some(current), &offer.channel, &path, &|_| {}, false)
+        .await.map_err(|e| AppCommandError::task_execution_failed(e.into_error().to_string()))?;
+    super::signature::verify_agent_file_signature(&path, &ticket.signature)?;
+    crate::commands::update_center::cache::publish(&ticket.sha256, &path).await
 }
 
 async fn request_ticket(

@@ -1471,6 +1471,8 @@ pub fn build_router(
             "/update_skill_auto_update_settings",
             post(handlers::system_settings::update_skill_auto_update_settings),
         )
+        .route("/update_center_inventory", post(handlers::update_center::inventory))
+        .route("/update_center_operation", post(handlers::update_center::operation))
         // ─── Skill market ───
         .route("/skill_market_list", post(handlers::skill_market::list))
         .route(

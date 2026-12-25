@@ -27,12 +27,7 @@ import {
   type UpdateDialogState,
 } from "@/components/layout/title-bar-update-model"
 import { Button } from "@/components/ui/button"
-import {
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { UpdateCenter } from "./update-center/center"
 import { openUrl } from "@/lib/platform"
 import { usesTauriUpdater, type AppUpdateState } from "@/lib/updater"
 import {
@@ -263,19 +258,18 @@ function AvailableUpdateAction({ update, dialog }: UpdateDialogProps) {
   )
 }
 
-export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
-  const t = useTranslations("SystemSettings")
-  const visibleUpdate = dialog.checkErrorKind
-    ? null
-    : getVisibleUpdate(update.state, dialog.details)
+export function TitleBarUpdateDialog({
+  update,
+  dialog,
+  open,
+  close,
+}: UpdateDialogProps & { open: boolean; close: () => void }) {
   const desktop = usesTauriUpdater()
   const value = useDesktopUpdateProgress(update.state, desktop)
-  if (
-    desktop &&
-    ["downloading", "verifying", "installing", "ready_to_restart"].includes(
-      update.state.status
-    )
-  ) {
+  const installing = ["installing", "ready_to_restart"].includes(
+    update.state.status
+  )
+  if (desktop && installing) {
     return (
       <DesktopUpdateProgress
         value={value}
@@ -283,41 +277,34 @@ export function TitleBarUpdateDialog({ update, dialog }: UpdateDialogProps) {
       />
     )
   }
+  const details = (
+    <>
+      <UpdateStatus update={update} dialog={dialog} />
+      <TitleBarUpdateReleaseDetails
+        update={getVisibleUpdate(update.state, dialog.details)}
+        details={dialog.details}
+      />
+      <UpdateTaskActions update={update} />
+      {update.state.status !== "waiting_for_tasks" && (
+        <UpdateAction update={update} dialog={dialog} />
+      )}
+    </>
+  )
+  const progress = (
+    <>
+      <UpdateProgress state={update.state} />
+      {hasUpdateTaskStatus(update) && <UpdateTaskStatus update={update} />}
+      <UpdateRecoveryNotice update={update} />
+    </>
+  )
   return (
-    <DialogContent className="flex max-h-[min(85dvh,48rem)] w-[calc(100vw-2rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-lg p-5 sm:p-6">
-      <DialogHeader className="shrink-0">
-        <DialogTitle className="flex items-center gap-2">
-          <ArrowUpCircle
-            aria-hidden="true"
-            className="size-5 text-primary-text"
-          />
-          {t("versionTitle")}
-        </DialogTitle>
-        <DialogDescription>{t("updateDescription")}</DialogDescription>
-      </DialogHeader>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden border-y py-4">
-        <div className="flex shrink-0 items-center justify-between gap-4 text-sm">
-          <span className="text-muted-foreground">{t("currentVersion")}</span>
-          <span className="font-mono">
-            {dialog.details.currentVersion
-              ? `v${dialog.details.currentVersion}`
-              : "-"}
-          </span>
-        </div>
-        <UpdateStatus update={update} dialog={dialog} />
-        <UpdateProgress state={update.state} />
-        <UpdateRecoveryNotice update={update} />
-        <TitleBarUpdateReleaseDetails
-          update={visibleUpdate}
-          details={dialog.details}
-        />
-      </div>
-      <div className="mt-4 flex shrink-0 flex-col items-end gap-3 border-t pt-4 [&_button]:w-full [&_button]:min-w-36 [&_button]:justify-center sm:[&_button]:w-auto">
-        <UpdateTaskActions update={update} />
-        {update.state.status !== "waiting_for_tasks" && (
-          <UpdateAction update={update} dialog={dialog} />
-        )}
-      </div>
-    </DialogContent>
+    <UpdateCenter
+      update={update}
+      dialog={dialog}
+      open={open}
+      close={close}
+      appDetails={details}
+      appProgress={progress}
+    />
   )
 }

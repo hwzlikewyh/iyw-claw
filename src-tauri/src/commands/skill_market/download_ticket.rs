@@ -45,6 +45,12 @@ pub(super) async fn download_package(
     for attempt in 1..=DOWNLOAD_ATTEMPTS {
         let ticket = request_ticket(conn, item).await?;
         let size = validate_ticket(item, &ticket)?;
+        if attempt == 1 && expected.artifact_size > 0 {
+            if let Some(bytes) = super::update_cache::read(item, size).await {
+                progress(size, size);
+                return Ok(bytes);
+            }
+        }
         progress(0, size);
         match download_once(&ticket.url, size, &mut progress).await {
             Ok(bytes) => return Ok(bytes),

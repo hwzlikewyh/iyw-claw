@@ -3,6 +3,7 @@ mod agent_activation;
 mod agent_archive;
 mod agent_archive_install;
 mod agent_download;
+pub(crate) use agent_download::prepare_update;
 mod agent_pending;
 mod agents;
 mod archive;

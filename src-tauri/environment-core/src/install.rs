@@ -13,6 +13,8 @@ use crate::paths::{platform, Layout};
 
 #[path = "install_preparation.rs"]
 mod preparation;
+#[path = "install_updates.rs"]
+pub mod updates;
 
 pub fn prepare(app_version: &str) -> Result<String> {
     prepare_selected(app_version, PrepareOptions::default())
@@ -104,18 +106,11 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
         && current.as_ref().is_none_or(|value| {
             value.pc_version != app_version || value.target != target || value.arch != arch
         });
-    let request = ResolveRequest {
-        os_version: crate::system_compatibility::current_version().map_err(anyhow::Error::msg)?,
-        schema_version: 1,
-        installation_id: installation_id(&layout)?,
-        client_version: app_version.to_string(),
-        pc_version: app_version.to_string(),
-        channel: "stable",
-        runtime: "desktop",
-        target: target.clone(),
-        arch: arch.clone(),
-        inventory: options.inventory(&layout, current.as_ref(), restore_all),
-    };
+    let request = updates::request(
+        &layout,
+        app_version,
+        options.inventory(&layout, current.as_ref(), restore_all),
+    )?;
     let client = FusionClient::new()?;
     let mut plan = client.resolve(&request)?;
     plan.actions.retain(|action| {
@@ -214,6 +209,10 @@ pub fn commit(transaction: Option<&str>) -> Result<()> {
     let layout = Layout::resolve()?;
     layout.ensure()?;
     let _lock = environment_lock(&layout)?;
+    commit_locked(layout, transaction)
+}
+
+fn commit_locked(layout: Layout, transaction: Option<&str>) -> Result<()> {
     let transaction = transaction.map(str::to_string).unwrap_or_else(|| {
         fs::read_to_string(layout.pending_transaction())
             .unwrap_or_default()

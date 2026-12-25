@@ -25,6 +25,7 @@ mod market_artifact;
 mod market_artifact_ticket;
 mod market_cache;
 mod market_install;
+pub(crate) mod updates;
 mod market_commit;
 mod market_types;
 pub(crate) mod market_user;
