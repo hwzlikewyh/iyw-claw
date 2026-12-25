@@ -80,6 +80,7 @@ impl ClaudeTailAccumulator {
         match record_type {
             "assistant" => self.feed_assistant(&value),
             "user" => self.feed_user(&value),
+            "queue-operation" | "attachment" => self.lifecycle.observe_notification(&value),
             "system" => self.feed_system(&value),
             "tool_use" => self.feed_top_level_tool_use(&value),
             "tool_result" => self.feed_top_level_tool_result(&value),

@@ -21,12 +21,15 @@ impl TaskAccounting {
             }
         }
         self.currently_prompting = prompting;
-        self.uncertain_ids.extend(self.tasks.keys().cloned());
+        // 历史启动记录不能证明进程属于当前连接。保留身份等待迟到的终态，
+        // 本次连接收到 running 证据时，register 会将该任务重新计入活动数。
+        self.uncertain_ids
+            .extend(self.tasks.drain().map(|(id, _)| id));
         tracing::debug!(
-            outstanding = self.tasks.len(),
+            unconfirmed = self.uncertain_ids.len(),
             "[bg-watch] restored unresolved tasks as unconfirmed"
         );
-        !self.tasks.is_empty()
+        self.uncertain()
     }
     pub(super) fn remember_launch_tool(
         &mut self,
@@ -73,7 +76,7 @@ impl TaskAccounting {
                 );
                 continue;
             }
-            settled.push(self.settle(&id, "stopped"));
+            settled.extend(self.settle(&id, "stopped"));
         }
         settled
     }

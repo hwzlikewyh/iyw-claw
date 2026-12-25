@@ -33,6 +33,42 @@ pub(crate) struct TaskNotification {
 }
 
 impl TaskNotification {
+    /// 新版远山把同一条任务通知写入命令队列，再以结构化附件交付。
+    pub(crate) fn from_queue_record(
+        value: &serde_json::Value,
+        matches_launch: impl FnOnce(&str, &str) -> bool,
+    ) -> Option<Self> {
+        let kind = value.get("type")?.as_str()?;
+        let raw = match kind {
+            "queue-operation"
+                if matches!(value["operation"].as_str(), Some("enqueue" | "remove")) =>
+            {
+                value["content"].as_str()?
+            }
+            "attachment" => {
+                let attachment = &value["attachment"];
+                if attachment["type"] != "queued_command"
+                    || (attachment["origin"]["kind"] != "task-notification"
+                        && attachment["commandMode"] != "task-notification")
+                {
+                    return None;
+                }
+                attachment["prompt"].as_str()?
+            }
+            _ => return None,
+        };
+        let notice = Self::parse(raw.trim_start())?;
+        if notice.task_id.is_empty() || !is_terminal_task_status(&notice.status) {
+            return None;
+        }
+        // 普通排队输入也能包含 XML，只有匹配启动回执才可作为终态。
+        match notice.tool_use_id.as_deref() {
+            Some(call) if !matches_launch(&notice.task_id, call) => None,
+            None if kind == "queue-operation" => None,
+            _ => Some(notice),
+        }
+    }
+
     pub(crate) fn parse_all(text: &str) -> Vec<Self> {
         text.match_indices("<task-notification>")
             .filter_map(|(offset, _)| Self::parse(&text[offset..]))
@@ -77,6 +113,14 @@ impl BackgroundLifecycle {
     }
 
     pub(crate) fn observe_notification(&mut self, value: &serde_json::Value) {
+        if let Some(notice) = TaskNotification::from_queue_record(value, |id, call| {
+            self.acknowledgements
+                .get(call)
+                .is_some_and(|task| task == id)
+        }) {
+            self.notifications.insert(notice.task_id.clone(), notice);
+            return;
+        }
         let Some(content) = value
             .get("message")
             .and_then(|message| message.get("content"))
