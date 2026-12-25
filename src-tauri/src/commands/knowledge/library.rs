@@ -74,6 +74,41 @@ pub async fn folders(
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderCreate {
+    pub scope: String,
+    pub category: u8,
+    pub parent_id: String,
+    pub folder_name: String,
+}
+
+pub async fn create_folder(
+    conn: &DatabaseConnection,
+    input: FolderCreate,
+) -> Result<models::Folder, AppCommandError> {
+    models::validate_category(input.category)?;
+    if !models::valid_id(&input.parent_id) {
+        return Err(AppCommandError::invalid_input("父目录无效"));
+    }
+    let name = input.folder_name.trim();
+    if name.is_empty() || name.chars().count() > 100 || name.chars().any(|ch| ch.is_control())
+    {
+        return Err(AppCommandError::invalid_input("文件夹名称无效或过长"));
+    }
+    let client = scoped_client(conn, &input.scope).await?;
+    if input.parent_id != "0"
+        && !contains_folder(&client.folders(input.category).await?, &input.parent_id)
+    {
+        return Err(AppCommandError::not_found("父目录不存在"));
+    }
+    let folder = client
+        .create_folder(input.category, &input.parent_id, name)
+        .await?;
+    require_scope(conn, &input.scope).await?;
+    Ok(folder)
+}
+
 pub async fn files(
     conn: &DatabaseConnection,
     input: LibraryQuery,

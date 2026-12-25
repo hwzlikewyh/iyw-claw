@@ -1748,6 +1748,7 @@ mod tauri_app {
                 crate::commands::knowledge::knowledge_selection_get,
                 crate::commands::knowledge::knowledge_selection_set,
                 crate::commands::knowledge::library_commands::knowledge_library_folders,
+                crate::commands::knowledge::library_commands::knowledge_library_folder_create,
                 crate::commands::knowledge::library_commands::knowledge_library_files,
                 crate::commands::knowledge::library_commands::knowledge_library_download,
                 crate::commands::knowledge::library_commands::knowledge_library_refresh,
