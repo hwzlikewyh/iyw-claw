@@ -122,6 +122,7 @@ pub(crate) fn project(
     environment: &mut BTreeMap<String, String>,
     native: &str,
     catalog: &std::path::Path,
+    disabled_skill_ids: &[String],
 ) -> Result<(), AcpError> {
     let base = super::provider_overlay::model_gateway_base_url_for(AgentType::Codex);
     let raw =
@@ -130,6 +131,7 @@ pub(crate) fn project(
         .map_err(|_| AcpError::protocol("Invalid managed Xinghe configuration"))?;
     super::codex_multi_agent::patch_toml(&mut config).map_err(AcpError::protocol)?;
     apply_skill_catalog_budget(&mut config)?;
+    apply_disabled_skills(&mut config, disabled_skill_ids)?;
     apply_managed_provider(&mut config)?;
     let mut values: serde_json::Map<String, serde_json::Value> = serde_json::to_value(config)
         .map_err(|_| AcpError::protocol("Invalid Xinghe configuration values"))?
@@ -160,6 +162,38 @@ fn apply_skill_catalog_budget(config: &mut toml::Table) -> Result<(), AcpError> 
     skills
         .entry("max_context_tokens")
         .or_insert(SKILL_CATALOG_TOKEN_BUDGET.into());
+    Ok(())
+}
+
+fn apply_disabled_skills(
+    config: &mut toml::Table,
+    disabled_skill_ids: &[String],
+) -> Result<(), AcpError> {
+    if disabled_skill_ids.is_empty() {
+        return Ok(());
+    }
+    let skills = config
+        .entry("skills")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| AcpError::protocol("Xinghe skills configuration must be a table"))?;
+    let entries = skills
+        .entry("config")
+        .or_insert_with(|| toml::Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or_else(|| AcpError::protocol("Xinghe skills.config must be an array"))?;
+    let central = crate::commands::experts::central_experts_dir();
+    for skill_id in disabled_skill_ids {
+        let skill_md = central.join(skill_id).join("SKILL.md");
+        let path = std::fs::canonicalize(&skill_md).unwrap_or(skill_md);
+        let mut entry = toml::Table::new();
+        entry.insert(
+            "path".into(),
+            toml::Value::String(path.to_string_lossy().into_owned()),
+        );
+        entry.insert("enabled".into(), toml::Value::Boolean(false));
+        entries.push(toml::Value::Table(entry));
+    }
     Ok(())
 }
 

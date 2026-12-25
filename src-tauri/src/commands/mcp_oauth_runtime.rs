@@ -32,6 +32,7 @@ pub(crate) fn start_args(id: &str, spec: &Value) -> Result<UpstreamStartArgs, Ap
         codex_home: home.clone(),
         cwd: home.clone(),
         workspace_roots: vec![home],
+        extra_skill_roots: Vec::new(),
         helper_executable: helper.clone(),
         linux_sandbox_executable: cfg!(target_os = "linux").then_some(helper),
         main_execve_wrapper_executable: None,

@@ -873,6 +873,9 @@ impl ThreadManager {
             config.bundled_skills_enabled(),
             restriction_product,
         ));
+        if !config.extra_skill_roots.is_empty() {
+            skills_service.set_extra_roots(config.extra_skill_roots.clone());
+        }
         let plugins_manager = Arc::new(PluginsManager::new_with_options(
             codex_home.to_path_buf(),
             restriction_product,
