@@ -157,14 +157,40 @@ impl UpstreamClient {
         self.start_configured_thread(owner, request, ThreadLaunchOptions::new(capabilities)).await
     }
 
+    /// 创建不写入会话历史的临时线程，仅供连接器连接检查使用。
+    pub async fn start_ephemeral_thread(
+        &self,
+        owner: SessionOwner,
+        capabilities: CapabilitySet,
+    ) -> Result<Value, UpstreamError> {
+        self.start_configured_thread_inner(
+            owner,
+            json!({"method": "thread/start", "params": {"ephemeral": true}}),
+            ThreadLaunchOptions::new(capabilities),
+            true,
+        )
+        .await
+    }
+
     pub(crate) async fn start_configured_thread(
+        &self,
+        owner: SessionOwner,
+        request: Value,
+        options: ThreadLaunchOptions,
+    ) -> Result<Value, UpstreamError> {
+        self.start_configured_thread_inner(owner, request, options, false)
+            .await
+    }
+
+    async fn start_configured_thread_inner(
         &self,
         owner: SessionOwner,
         mut request: Value,
         options: ThreadLaunchOptions,
+        allow_ephemeral: bool,
     ) -> Result<Value, UpstreamError> {
         ensure_method(&request, "thread/start")?;
-        reject_unmanaged_thread_overrides(&request)?;
+        reject_unmanaged_thread_overrides_with(&request, allow_ephemeral)?;
         let capabilities = options.capabilities;
         owner
             .validate()
@@ -751,44 +777,55 @@ fn ensure_method(value: &Value, expected: &str) -> Result<(), UpstreamError> {
     }
 }
 
+const UNMANAGED_THREAD_OVERRIDES: &[&str] = &[
+    "model",
+    "modelProvider",
+    "model_provider",
+    "serviceTier",
+    "service_tier",
+    "cwd",
+    "runtimeWorkspaceRoots",
+    "runtime_workspace_roots",
+    "approvalPolicy",
+    "approval_policy",
+    "approvalsReviewer",
+    "approvals_reviewer",
+    "sandbox",
+    "permissions",
+    "config",
+    "baseInstructions",
+    "base_instructions",
+    "developerInstructions",
+    "developer_instructions",
+    "personality",
+    "serviceName",
+    "service_name",
+    "environments",
+    "dynamicTools",
+    "dynamic_tools",
+    "selectedCapabilityRoots",
+    "selected_capability_roots",
+    "ephemeral",
+    "history",
+    "path",
+    "experimentalRawEvents",
+    "experimental_raw_events",
+];
+
 fn reject_unmanaged_thread_overrides(request: &Value) -> Result<(), UpstreamError> {
-    reject_unmanaged_params(
-        request,
-        &[
-            "model",
-            "modelProvider",
-            "model_provider",
-            "serviceTier",
-            "service_tier",
-            "cwd",
-            "runtimeWorkspaceRoots",
-            "runtime_workspace_roots",
-            "approvalPolicy",
-            "approval_policy",
-            "approvalsReviewer",
-            "approvals_reviewer",
-            "sandbox",
-            "permissions",
-            "config",
-            "baseInstructions",
-            "base_instructions",
-            "developerInstructions",
-            "developer_instructions",
-            "personality",
-            "serviceName",
-            "service_name",
-            "environments",
-            "dynamicTools",
-            "dynamic_tools",
-            "selectedCapabilityRoots",
-            "selected_capability_roots",
-            "ephemeral",
-            "history",
-            "path",
-            "experimentalRawEvents",
-            "experimental_raw_events",
-        ],
-    )
+    reject_unmanaged_thread_overrides_with(request, false)
+}
+
+fn reject_unmanaged_thread_overrides_with(
+    request: &Value,
+    allow_ephemeral: bool,
+) -> Result<(), UpstreamError> {
+    let fields: Vec<&str> = UNMANAGED_THREAD_OVERRIDES
+        .iter()
+        .copied()
+        .filter(|field| !(allow_ephemeral && *field == "ephemeral"))
+        .collect();
+    reject_unmanaged_params(request, &fields)
 }
 
 fn reject_unmanaged_turn_overrides(request: &Value) -> Result<(), UpstreamError> {

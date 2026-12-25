@@ -142,11 +142,7 @@ async fn probe(client: &UpstreamClient, id: &str) -> Result<ConnectorCheck, AppC
     )
     .map_err(|_| AppCommandError::configuration_invalid("连接检查会话无效"))?;
     let started = client
-        .start_thread(
-            owner,
-            json!({"method":"thread/start", "params":{"ephemeral":true}}),
-            iyw_codex_harness::desktop_xinghe_capabilities(),
-        )
+        .start_ephemeral_thread(owner, iyw_codex_harness::desktop_xinghe_capabilities())
         .await
         .map_err(|_| AppCommandError::task_execution_failed("无法建立临时连接检查会话"))?;
     let thread = started["thread"]["id"]
