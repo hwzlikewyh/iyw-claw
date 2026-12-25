@@ -15,8 +15,7 @@ struct TaskEntry {
 
 pub(super) struct TaskAccounting {
     tasks: HashMap<String, TaskEntry>,
-    /// Heartbeat expiry is not proof that an external task stopped. Keep such
-    /// tasks protected until a terminal record or explicit stop is observed.
+    /// 历史未决任务只记在这里。当前连接启动后心跳过期的任务仍保留在 tasks 中。
     uncertain_ids: HashSet<String>,
     settled_ids: HashSet<String>,
     held_turn_ids: HashSet<String>,
@@ -83,6 +82,18 @@ impl TaskAccounting {
     pub(super) fn observe(&mut self, value: &serde_json::Value) -> Vec<BackgroundSettledInfo> {
         match value.get("type").and_then(|kind| kind.as_str()) {
             Some("user") => self.observe_user(value),
+            Some("queue-operation" | "attachment") => {
+                TaskNotification::from_queue_record(value, |id, call| {
+                    self.launch_tools.get(id).is_some_and(|tool| tool == call)
+                })
+                .filter(|notice| {
+                    self.tasks.contains_key(&notice.task_id)
+                        || self.uncertain_ids.contains(&notice.task_id)
+                })
+                .and_then(|notice| self.settle_notification(notice))
+                .into_iter()
+                .collect()
+            }
             Some("assistant") => {
                 self.observe_assistant(value);
                 Vec::new()
@@ -101,17 +112,23 @@ impl TaskAccounting {
         let Some(text) = user_record_text(value) else {
             return settled;
         };
-        for notification in TaskNotification::parse_all(&text)
-            .into_iter()
-            .filter(|n| is_terminal_task_status(&n.status))
-        {
-            let mut outcome = self.settle(&notification.task_id, &notification.status);
-            outcome.summary = notification.summary;
-            outcome.tool_use_id = notification.tool_use_id.or(outcome.tool_use_id);
-            outcome.result = notification.result;
-            settled.push(outcome);
-        }
+        settled.extend(
+            TaskNotification::parse_all(&text)
+                .into_iter()
+                .filter_map(|notice| self.settle_notification(notice)),
+        );
         settled
+    }
+
+    fn settle_notification(&mut self, notice: TaskNotification) -> Option<BackgroundSettledInfo> {
+        if !is_terminal_task_status(&notice.status) {
+            return None;
+        }
+        let mut outcome = self.settle(&notice.task_id, &notice.status)?;
+        outcome.summary = notice.summary;
+        outcome.tool_use_id = notice.tool_use_id.or(outcome.tool_use_id);
+        outcome.result = notice.result;
+        Some(outcome)
     }
 
     fn observe_launch(&mut self, result: &serde_json::Value) {
@@ -141,9 +158,6 @@ impl TaskAccounting {
             .and_then(|value| value.as_str())
             .unwrap_or("");
         if is_terminal_task_status(status) {
-            if self.settled_ids.contains(id) {
-                return None;
-            }
             let status = if status == "completed"
                 && task
                     .get("exit_code")
@@ -154,7 +168,7 @@ impl TaskAccounting {
             } else {
                 status
             };
-            let mut outcome = self.settle(id, status);
+            let mut outcome = self.settle(id, status)?;
             outcome.result = task.get("output").and_then(|v| v.as_str()).map(|output| {
                 crate::parsers::truncate_str(
                     output,
@@ -217,7 +231,7 @@ impl TaskAccounting {
     }
 
     fn observe_resume(&mut self, id: &str) {
-        if self.settled_ids.remove(id) {
+        if self.settled_ids.remove(id) || self.uncertain_ids.contains(id) {
             self.register(id, "agent");
             if self.currently_prompting {
                 self.held_turn_ids.insert(id.to_string());
@@ -225,25 +239,27 @@ impl TaskAccounting {
         }
     }
 
-    fn settle(&mut self, id: &str, status: &str) -> BackgroundSettledInfo {
+    fn settle(&mut self, id: &str, status: &str) -> Option<BackgroundSettledInfo> {
+        // 同一终态可经任务通知、工具结果和停止回执重复到达。
+        if !self.settled_ids.insert(id.to_string()) {
+            return None;
+        }
         self.tasks.remove(id);
         self.uncertain_ids.remove(id);
-        if self.settled_ids.insert(id.to_string()) {
-            tracing::info!(
-                task_id = id,
-                status,
-                outstanding = self.tasks.len(),
-                "[bg-watch] background task settled"
-            );
-        }
-        BackgroundSettledInfo {
+        tracing::info!(
+            task_id = id,
+            status,
+            outstanding = self.tasks.len(),
+            "[bg-watch] background task settled"
+        );
+        Some(BackgroundSettledInfo {
             task_id: id.to_string(),
             status: status.to_string(),
             summary: None,
             result: None,
             tool_use_id: self.launch_tools.get(id).cloned(),
             wire_visible: self.currently_prompting || self.held_turn_ids.contains(id),
-        }
+        })
     }
 
     fn register(&mut self, id: &str, kind: &'static str) {

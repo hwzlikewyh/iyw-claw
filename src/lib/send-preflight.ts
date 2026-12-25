@@ -4,6 +4,7 @@ const DEADLINE_MS = {
   connect_timeout: 150_000,
   mode_timeout: 30_000,
   context_timeout: 150_000,
+  queue_stalled: 30_000,
 } as const
 
 export class SendPreflightTimeout extends Error {}

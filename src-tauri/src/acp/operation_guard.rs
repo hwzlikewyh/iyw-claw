@@ -7,6 +7,17 @@ pub(crate) fn active_operation_reason(
     state: &SessionState,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<&'static str> {
+    operation_reason(state, state.has_active_background_work(now))
+}
+
+/// 配置替换只等待当前连接的活动。更新、空闲回收仍对未确认的历史任务保守处理。
+pub(crate) fn replacement_operation_reason(state: &SessionState) -> Option<&'static str> {
+    let background = state.background_outstanding > 0
+        || state.runtime_tasks.background_activity().outstanding > 0;
+    operation_reason(state, background)
+}
+
+fn operation_reason(state: &SessionState, background: bool) -> Option<&'static str> {
     if !matches!(
         state.status,
         ConnectionStatus::Connected | ConnectionStatus::Disconnected | ConnectionStatus::Error
@@ -26,7 +37,7 @@ pub(crate) fn active_operation_reason(
     if state.native_background_turn.is_some()
         || !state.active_tool_calls.is_empty()
         || !state.active_delegations.is_empty()
-        || state.has_active_background_work(now)
+        || background
         || state.active_terminal_count.load(Ordering::Acquire) > 0
     {
         return Some("background_work_active");

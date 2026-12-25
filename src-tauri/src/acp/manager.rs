@@ -28,7 +28,7 @@ use crate::acp::feedback::{
 };
 use crate::acp::operation_gate::AgentOperationGate;
 pub(crate) use crate::acp::operation_gate::RelaunchClaim;
-use crate::acp::operation_guard::active_operation_reason;
+use crate::acp::operation_guard::{active_operation_reason, replacement_operation_reason};
 use crate::acp::prompt_stall::{assess_prompt_stall, PromptStallAssessment, PromptStallInput};
 use crate::acp::question::{
     build_outcome, QuestionAnswer, QuestionOutcome, QuestionSpec, RegisteredQuestion,
@@ -3373,7 +3373,7 @@ impl ConnectionManager {
         let state = state
             .try_read()
             .map_err(|_| ReplacementReason::StateUnavailable)?;
-        if active_operation_reason(&state, chrono::Utc::now()).is_some() {
+        if replacement_operation_reason(&state).is_some() {
             return Err(ReplacementReason::ActiveOperation);
         }
         drop(state);
