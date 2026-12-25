@@ -26,6 +26,8 @@ pub struct UpstreamStartArgs {
     pub codex_home: PathBuf,
     pub cwd: PathBuf,
     pub workspace_roots: Vec<PathBuf>,
+    /// Additional Skill roots exposed to the model as user-scope Skill roots.
+    pub extra_skill_roots: Vec<PathBuf>,
     pub helper_executable: PathBuf,
     pub linux_sandbox_executable: Option<PathBuf>,
     pub main_execve_wrapper_executable: Option<PathBuf>,
@@ -170,6 +172,11 @@ async fn build_config(
         codex_linux_sandbox_exe: arg0_paths.codex_linux_sandbox_exe.clone(),
         main_execve_wrapper_exe: arg0_paths.main_execve_wrapper_exe.clone(),
         workspace_roots: Some(workspace_roots),
+        extra_skill_roots: args
+            .extra_skill_roots
+            .iter()
+            .filter_map(|path| AbsolutePathBuf::from_absolute_path_checked(path).ok())
+            .collect(),
         ..Default::default()
     };
     ConfigBuilder::default()

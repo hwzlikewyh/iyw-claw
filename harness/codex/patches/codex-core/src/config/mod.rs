@@ -1047,6 +1047,8 @@ pub struct Config {
     /// Directory containing all Codex state (defaults to `~/.codex` but can be
     /// overridden by the `CODEX_HOME` environment variable).
     pub codex_home: AbsolutePathBuf,
+    /// Host-supplied additional Skill roots layered as user-scope Skill roots.
+    pub extra_skill_roots: Vec<AbsolutePathBuf>,
 
     /// Resolved configuration shared by all Codex SQLite databases.
     pub sqlite: codex_state::SqliteConfig,
@@ -2924,6 +2926,8 @@ pub struct ConfigOverrides {
     /// Explicit absolute runtime workspace roots for this session. When set,
     /// this is the full runtime root list rather than an additive override.
     pub workspace_roots: Option<Vec<AbsolutePathBuf>>,
+    /// Additional host Skill roots to expose as user-scope Skill roots.
+    pub extra_skill_roots: Vec<AbsolutePathBuf>,
 }
 
 fn dedupe_absolute_paths(paths: &mut Vec<AbsolutePathBuf>) {
@@ -3727,6 +3731,7 @@ impl Config {
             bypass_hook_trust,
             additional_writable_roots,
             workspace_roots: workspace_roots_override,
+            extra_skill_roots,
         } = overrides;
         let bypass_hook_trust = bypass_hook_trust.unwrap_or_default();
 
@@ -4987,6 +4992,7 @@ impl Config {
             memories: memories_config,
             agent_interrupt_message_enabled,
             codex_home,
+            extra_skill_roots,
             sqlite,
             log_dir,
             config_layer_stack,

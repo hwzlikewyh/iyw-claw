@@ -1369,6 +1369,7 @@ fn build_internal_xinghe_worker_agent(
         codex_home,
         cwd: cwd.to_path_buf(),
         workspace_roots: vec![cwd.to_path_buf()],
+        extra_skill_roots: vec![crate::commands::experts::central_experts_dir()],
         helper_executable: helper,
         linux_sandbox_executable: cfg!(target_os = "linux")
             .then(|| crate::internal_xinghe_worker::resolve_helper_path())
