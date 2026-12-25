@@ -34,7 +34,12 @@ import {
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
-import { useAcpActions, useAcpEvent } from "@/contexts/acp-connections-context"
+import {
+  isCurrentPromptReceipt,
+  useAcpActions,
+  useAcpEvent,
+  useConnectionStore,
+} from "@/contexts/acp-connections-context"
 import { useActiveFolder } from "@/contexts/active-folder-context"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import {
@@ -522,6 +527,7 @@ const ConversationTabView = memo(function ConversationTabView({
     setSyncState,
   } = useConversationRuntimeActions()
   const acpActions = useAcpActions()
+  const connectionStore = useConnectionStore()
 
   // Stable runtime session key — set once at mount, never changes.
   // For new conversations this is a virtual (negative) ID; for existing
@@ -1180,8 +1186,13 @@ const ConversationTabView = memo(function ConversationTabView({
     ])
   }, [])
   const forgetAcceptedAgentInput = useCallback((id: string) => {
+    if (pendingInputAckIdsRef.current.has(id)) {
+      settledInputBeforeAckRef.current.add(id)
+    }
     setLocallyAcceptedInputs((current) =>
-      current.filter((item) => item.id !== id)
+      current.some((item) => item.id === id)
+        ? current.filter((item) => item.id !== id)
+        : current
     )
   }, [])
   const connStatusRef = useRef(connStatus)
@@ -2437,80 +2448,53 @@ const ConversationTabView = memo(function ConversationTabView({
     )
   }, [acpActions, tabId, effectiveConversationId, setLiveMessage])
 
-  // Cross-client VIEWER (Bug 2): mirror the connection's in-flight user prompt
-  // (from a snapshot's `pending_user_message`, captured when we attach
-  // mid-turn) into the runtime as a synthesized user turn. The reducer
-  // sender-guards + dedups by id, so this is a no-op on the sender and
-  // idempotent against the live `user_message` event below. This branch covers
-  // the prompt that was sent BEFORE we attached; the live handler covers
-  // prompts sent AFTER.
+  // 快照补齐挂载前的消息。实时事件逐条处理，避免同一批次的多条消息或短回合被漏掉。
+  const receiveUserMessage = useCallback(
+    (messageId: string, blocks: UserMessageBlock[]) => {
+      forgetAcceptedAgentInput(messageId)
+      appendViewerUserTurn(
+        effectiveConversationId,
+        buildUserTurnFromMessageBlocks(messageId, blocks)
+      )
+    },
+    [appendViewerUserTurn, effectiveConversationId, forgetAcceptedAgentInput]
+  )
   useEffect(() => {
     const pending = conn.pendingUserMessage
-    if (!pending) return
-    forgetAcceptedAgentInput(pending.messageId)
-    if (pendingInputAckIdsRef.current.has(pending.messageId)) {
-      settledInputBeforeAckRef.current.add(pending.messageId)
-    }
-    appendViewerUserTurn(
-      effectiveConversationId,
-      buildUserTurnFromMessageBlocks(pending.messageId, pending.blocks)
-    )
-  }, [
-    conn.pendingUserMessage,
-    effectiveConversationId,
-    appendViewerUserTurn,
-    forgetAcceptedAgentInput,
-    pendingInputAckIdsRef,
-    settledInputBeforeAckRef,
-  ])
+    if (pending) receiveUserMessage(pending.messageId, pending.blocks)
+  }, [conn.pendingUserMessage, receiveUserMessage])
 
-  // Cross-client VIEWER (Bug 2): a `user_message` event for THIS connection
-  // that arrives while we're attached. The owner added its user turn
-  // optimistically; a viewer only receives the assistant stream, so without
-  // this the reply would render with no user message above it. Sender-guarded +
-  // idempotent in the reducer (the sender's own echo is a no-op).
   useAcpEvent(
     useCallback(
       (envelope: EventEnvelope) => {
-        if (envelope.connection_id !== conn.connectionId) return
-        if (envelope.type === "agent_input_changed") {
-          const item = envelope.item
-          if (
-            item.status === "deleted" ||
-            (item.status === "consumed" && item.strategy === "deferred_next")
-          ) {
-            forgetAcceptedAgentInput(item.id)
-            if (pendingInputAckIdsRef.current.has(item.id)) {
-              settledInputBeforeAckRef.current.add(item.id)
-            }
-          } else {
-            syncLocalAcceptedInput(item)
-            if (item.status === "consumed") {
-              forgetAcceptedAgentInput(item.id)
-              if (pendingInputAckIdsRef.current.has(item.id)) {
-                settledInputBeforeAckRef.current.add(item.id)
-              }
-            }
-          }
+        if (
+          envelope.type !== "user_message" &&
+          envelope.type !== "agent_input_changed"
+        )
+          return
+        // 同一批事件可能先于 React 渲染，读取本次事件处理后的连接状态。
+        const current = connectionStore.getConnection(tabId)
+        if (!current || envelope.connection_id !== current.connectionId) return
+        if (envelope.type === "user_message") {
+          receiveUserMessage(envelope.message_id, envelope.blocks)
           return
         }
-        if (envelope.type !== "user_message") return
-        forgetAcceptedAgentInput(envelope.message_id)
-        if (pendingInputAckIdsRef.current.has(envelope.message_id)) {
-          settledInputBeforeAckRef.current.add(envelope.message_id)
+        const item = envelope.item
+        if (
+          item.status === "deleted" ||
+          item.status === "consumed" ||
+          isCurrentPromptReceipt(item, current.pendingUserMessage)
+        ) {
+          forgetAcceptedAgentInput(item.id)
+        } else {
+          syncLocalAcceptedInput(item)
         }
-        appendViewerUserTurn(
-          effectiveConversationId,
-          buildUserTurnFromMessageBlocks(envelope.message_id, envelope.blocks)
-        )
       },
       [
-        conn.connectionId,
-        effectiveConversationId,
-        appendViewerUserTurn,
+        connectionStore,
+        tabId,
         forgetAcceptedAgentInput,
-        pendingInputAckIdsRef,
-        settledInputBeforeAckRef,
+        receiveUserMessage,
         syncLocalAcceptedInput,
       ]
     )
