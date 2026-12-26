@@ -2,7 +2,12 @@
 
 import { ModelBehaviorMenu } from "@/components/chat/model-behavior-menu"
 import { ModelPriceMultiplier } from "@/components/chat/model-price-multiplier"
-import { ChannelSelectorRow } from "@/components/chat/route-group-picker"
+import {
+  ChannelSelectorRow,
+  statusDot,
+  statusLabel,
+  type Translate,
+} from "@/components/chat/route-group-picker"
 import { useModelPanePosition } from "@/components/chat/use-model-pane-position"
 import { useTranslations } from "next-intl"
 import { getCachedGatewayModels } from "@/lib/gateway-model-catalog"
@@ -12,6 +17,8 @@ import {
 } from "@/lib/model-context-window"
 import {
   effectiveMultiplier,
+  modelHealth,
+  selectedChannelOption,
   type ChannelOptionModel,
   type RouteSelection,
 } from "@/lib/route-groups"
@@ -57,16 +64,33 @@ function ModelDetailSummary({
     (item) => item.id === model.value
   )
   const maximum = catalogModel?.contextWindow
+  const channel = selectedChannelOption(
+    model.value,
+    channelOptions,
+    routeSelection
+  )
   const channelMultiplier = effectiveMultiplier(
     model.value,
     channelOptions,
     routeSelection
   )
   const multiplier = channelMultiplier ?? model.priceMultiplier
+  const health = modelHealth(model.value, channelOptions)
+  const translate = t as unknown as Translate
   return (
     <>
       <div className="space-y-1 border-b border-primary/10 px-2 pt-1 pb-3">
-        <div className="text-sm font-medium break-words">{model.name}</div>
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium break-words">{model.name}</span>
+          {channelOptions.length > 0 ? (
+            <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+              <span
+                className={cn("size-1.5 rounded-full", statusDot[health])}
+              />
+              {statusLabel(health, translate)}
+            </span>
+          ) : null}
+        </div>
         {model.description ? (
           <p className="text-xs leading-5 text-muted-foreground break-words">
             {model.description}
@@ -75,8 +99,16 @@ function ModelDetailSummary({
       </div>
       {multiplier != null ? (
         <div className="flex items-center justify-between gap-2 px-2 py-2.5 text-sm">
-          <span>{t("consumption")}</span>
-          <ModelPriceMultiplier value={multiplier} />
+          <span>
+            {channel
+              ? t("consumptionWithChannel", { channel: channel.name })
+              : t("consumption")}
+          </span>
+          <ModelPriceMultiplier
+            value={multiplier}
+            decimals={6}
+            className={cn(channel && "text-amber-600")}
+          />
         </div>
       ) : null}
       {maximum &&
