@@ -82,39 +82,76 @@ async function hashFile(path) {
   return hash.digest("hex")
 }
 
+function githubJson(path) {
+  const args = [
+    "--proxy",
+    "http://127.0.0.1:7890",
+    "--silent",
+    "--show-error",
+    "--fail-with-body",
+    "--connect-timeout",
+    "30",
+    "--max-time",
+    "90",
+    "--header",
+    "Authorization: Bearer " + process.env.GH_TOKEN,
+    "--header",
+    "Accept: application/vnd.github+json",
+    "https://api.github.com" + path,
+  ]
+  return JSON.parse(run("curl.exe", args))
+}
+
+async function downloadGithubAsset(asset, path) {
+  if (!asset || !/^sha256:[a-f0-9]{64}$/.test(asset.digest || ""))
+    throw new Error("GitHub asset digest is missing")
+  const args = [
+    "--proxy",
+    "http://127.0.0.1:7890",
+    "--silent",
+    "--show-error",
+    "--fail",
+    "--location",
+    "--retry",
+    "5",
+    "--retry-all-errors",
+    "--continue-at",
+    "-",
+    "--connect-timeout",
+    "30",
+    "--max-time",
+    "1800",
+    "--speed-limit",
+    "1024",
+    "--speed-time",
+    "60",
+    "--header",
+    "Authorization: Bearer " + process.env.GH_TOKEN,
+    "--header",
+    "Accept: application/octet-stream",
+    "--output",
+    path,
+    "https://api.github.com/repos/" + REPO + "/releases/assets/" + asset.id,
+  ]
+  run("curl.exe", args, { timeout: 31 * 60 * 1000, stdio: "inherit" })
+  if (statSync(path).size !== asset.size || "sha256:" + await hashFile(path) !== asset.digest)
+    throw new Error("Downloaded GitHub asset failed digest verification: " + asset.name)
+}
+
 async function downloadSource() {
   const dir = join(process.env.RUNNER_TEMP, "fusion-" + VERSION)
   mkdirSync(dir, { recursive: true })
-  run("gh", [
-    "release",
-    "download",
-    TAG,
-    "--repo",
-    REPO,
-    "--dir",
-    dir,
-    "--pattern",
-    "iyw-claw_" + VERSION + "_x64-setup.exe",
-    "--pattern",
-    "iyw-claw_" + VERSION + "_x64-setup.exe.sig",
-    "--clobber",
-  ], { timeout: 20 * 60 * 1000, stdio: "inherit" })
+  const release = githubJson("/repos/" + REPO + "/releases/tags/" + TAG)
   const fileName = "iyw-claw_" + VERSION + "_x64-setup.exe"
   const path = join(dir, fileName)
   const signaturePath = path + ".sig"
-  const release = JSON.parse(run("gh", [
-    "release",
-    "view",
-    TAG,
-    "--repo",
-    REPO,
-    "--json",
-    "tagName,isDraft,isPrerelease,assets",
-  ]))
   const assets = release.assets.filter((asset) => asset.name === fileName)
-  if (release.tagName !== TAG || release.isDraft || release.isPrerelease || assets.length !== 1)
+  const signatures = release.assets.filter((asset) => asset.name === fileName + ".sig")
+  if (release.tag_name !== TAG || release.draft || release.prerelease || assets.length !== 1 || signatures.length !== 1)
     throw new Error("Expected published stable GitHub release and unique installer")
   const asset = assets[0]
+  await downloadGithubAsset(asset, path)
+  await downloadGithubAsset(signatures[0], signaturePath)
   const signature = readFileSync(signaturePath, "utf8").trim()
   const decodedSignature = signature.startsWith("untrusted comment:")
     ? signature
