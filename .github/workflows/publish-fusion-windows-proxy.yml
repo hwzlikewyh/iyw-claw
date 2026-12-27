@@ -1,0 +1,46 @@
+name: Publish Fusion Windows x64 Through Signing Runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable release version without v
+        required: true
+        type: string
+      release_id:
+        description: Fusion draft release ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: [self-hosted, Windows, X64, iyw-signing]
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FUSION_ACCESS_TOKEN: ${{ secrets.FUSION_ACCESS_TOKEN }}
+      FUSION_ADMIN_TOKEN: ${{ secrets.FUSION_ADMIN_TOKEN }}
+      FUSION_RELEASE_TOKEN: ${{ secrets.FUSION_RELEASE_TOKEN }}
+      FUSION_VERSION: ${{ inputs.version }}
+      FUSION_RELEASE_ID: ${{ inputs.release_id }}
+      HTTPS_PROXY: http://127.0.0.1:7890
+      HTTP_PROXY: http://127.0.0.1:7890
+      NO_PROXY: localhost,127.0.0.1,api.github.com,uploads.github.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          clean: false
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Publish verified Windows x64 artifact
+        shell: pwsh
+        run: node .github/scripts/release/publish-fusion-windows-proxy.mjs
+
