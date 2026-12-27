@@ -116,9 +116,12 @@ async function downloadSource() {
     throw new Error("Expected published stable GitHub release and unique installer")
   const asset = assets[0]
   const signature = readFileSync(signaturePath, "utf8").trim()
+  const decodedSignature = signature.startsWith("untrusted comment:")
+    ? signature
+    : Buffer.from(signature, "base64").toString("utf8").trim()
   if (statSync(path).size !== asset.size || "sha256:" + await hashFile(path) !== asset.digest)
     throw new Error("Downloaded Windows installer failed GitHub digest verification")
-  if (!signature.startsWith("untrusted comment:"))
+  if (!decodedSignature.startsWith("untrusted comment:"))
     throw new Error("Windows updater signature is invalid")
   return { path, fileName, signature, size: asset.size, sha256: asset.digest.slice(7) }
 }
