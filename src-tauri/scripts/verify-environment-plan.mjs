@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+import { validateDriver } from "./computer-driver-release.mjs"
 
 const version =
   process.argv.slice(2).find((argument) => !argument.startsWith("--")) ||
@@ -32,7 +33,7 @@ const endpoint = new URL(
 assert.equal(endpoint.protocol, "https:")
 assert.ok(!endpoint.username && !endpoint.password)
 
-function validatePlan(plan, target, arch) {
+function validatePlan(plan, { target, arch }, inventory) {
   assert.equal(plan.pcVersion, version)
   assert.equal(plan.target, target)
   assert.equal(plan.arch, arch)
@@ -47,7 +48,10 @@ function validatePlan(plan, target, arch) {
     )
     assert.ok(!seen.has(action.componentId), "duplicate environment component")
     seen.add(action.componentId)
-    assert.equal(action.action, "install")
+    const installed = inventory.some(
+      (item) => item.componentKey === action.componentId
+    )
+    assert.equal(action.action, installed ? "update" : "install")
     assert.ok(typeof action.version === "string" && action.version.length > 0)
     assert.ok(action.artifact.size > 0)
     assert.match(action.artifact.sha256, /^[a-f0-9]{64}$/)
@@ -88,7 +92,7 @@ function validateMacOS(plan, osVersion) {
 const cancellation = new AbortController()
 const planTimeout = 30_000
 
-async function verifyPlatform(target, arch, osVersion) {
+async function resolvePlan(platform, inventory) {
   const response = await fetch(endpoint, {
     method: "POST",
     redirect: "error",
@@ -104,10 +108,8 @@ async function verifyPlatform(target, arch, osVersion) {
       pcVersion: version,
       channel: "stable",
       runtime: "desktop",
-      target,
-      arch,
-      ...(osVersion ? { osVersion } : {}),
-      inventory: [],
+      ...platform,
+      inventory,
     }),
   })
   if (!response.ok) throw new Error(`Fusion HTTP ${response.status}`)
@@ -119,8 +121,28 @@ async function verifyPlatform(target, arch, osVersion) {
         "Fusion environment plan unavailable"
     )
   }
-  if (osVersion) validateMacOS(envelope.data, osVersion)
-  return validatePlan(envelope.data, target, arch)
+  return envelope.data
+}
+
+async function verifyPlatform(target, arch, osVersion) {
+  const platform = { target, arch, osVersion }
+  const initial = await resolvePlan(platform, [])
+  const components = validatePlan(initial, platform, [])
+  if (osVersion) validateMacOS(initial, osVersion)
+  if (
+    target === "windows7" ||
+    initial.actions.some((a) => a.componentId === "cua-driver")
+  ) {
+    validateDriver(initial, osVersion)
+  } else {
+    // 关闭自动安装时，仍须确认已装驱动能获得正确的升级计划。
+    const inventory = [{ componentKey: "cua-driver" }]
+    const upgrade = await resolvePlan(platform, inventory)
+    validatePlan(upgrade, platform, inventory)
+    if (osVersion) validateMacOS(upgrade, osVersion)
+    validateDriver(upgrade, osVersion)
+  }
+  return components
 }
 
 async function verifyTarget([target, arch]) {
@@ -128,7 +150,7 @@ async function verifyTarget([target, arch]) {
   try {
     const components = await verifyPlatform(target, arch)
     if (target === "darwin") {
-      for (baseline of ["11.0", "13.5"]) {
+      for (baseline of ["11.0", "13.5", "14.4"]) {
         await verifyPlatform(target, arch, baseline)
       }
     }

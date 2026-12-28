@@ -1,5 +1,6 @@
 use super::{stale, Device, Host, Inventory, Item, Kind, Target};
 use crate::app_error::AppCommandError;
+use crate::computer::driver::{DRIVER_COMMAND as DRIVER, DRIVER_VERSION};
 use crate::managed_environment::{
     self as managed,
     updates::{self, Binding},
@@ -7,7 +8,6 @@ use crate::managed_environment::{
 
 const BASIC: [&str; 3] = ["node", "git", "uv"];
 const BROWSER: [&str; 2] = ["chromix", "agent-browser"];
-const DRIVER: &str = "cua-driver";
 
 fn device() -> Device {
     let os = crate::distribution_platform::TARGET;
@@ -43,6 +43,9 @@ async fn report() -> Result<managed::ManagedEnvironmentStatusReport, AppCommandE
 }
 
 fn component(target: Target, healthy: bool, binding: Option<&Binding>) -> Item {
+    if target.id == DRIVER {
+        return driver_item(target, healthy, binding);
+    }
     let mut item = Item::new(
         target,
         String::new(),
@@ -51,20 +54,38 @@ fn component(target: Target, healthy: bool, binding: Option<&Binding>) -> Item {
     let Some(binding) = binding else {
         return item;
     };
-    if binding.id == DRIVER && binding.version != crate::computer::driver::DRIVER_VERSION {
-        item.status = "incompatible";
-        item.note = Some(crate::computer::driver::DRIVER_VERSION.to_string());
-        return item;
-    }
     if healthy && binding.update && super::newer(&item.target.installed, &binding.version) {
         item.status = "available";
         item.can_download = true;
-    } else if binding.id == DRIVER
-        && !healthy
-        && binding.optional
-        && item.target.installed.is_empty()
-    {
+    }
+    item
+}
+
+fn driver_item(mut target: Target, healthy: bool, binding: Option<&Binding>) -> Item {
+    // 健康的旧文件可作为升级起点，只有本应用认可的版本可以启动。
+    if healthy && target.installed == DRIVER_VERSION {
+        target.version.clear();
+        return Item::new(target, String::new(), "ready");
+    }
+    let mut item = Item::new(target, String::new(), "unavailable");
+    let Some(binding) = binding else {
+        return item;
+    };
+    if binding.version != DRIVER_VERSION {
+        item.status = "incompatible";
+        item.note = Some(DRIVER_VERSION.to_owned());
+        return item;
+    }
+    if !binding.compatible {
+        return item;
+    }
+    if healthy && binding.update && super::newer(&item.target.installed, DRIVER_VERSION) {
+        item.status = "available";
+        item.can_download = true;
+    } else if !healthy && binding.install && binding.optional {
         item.status = "optional";
+    } else if !healthy {
+        item.status = "repair";
     }
     item
 }
@@ -117,11 +138,9 @@ pub(super) async fn inventory() -> Result<Inventory, AppCommandError> {
             installed,
             version,
         };
-        let mut item = component(target, local.active && local.installed, binding);
-        if item.target.id == DRIVER && binding.is_none() && !local.active {
-            item.status = "unavailable";
-        }
-        result.items.push(item);
+        result
+            .items
+            .push(component(target, local.active && local.installed, binding));
     }
     Ok(result)
 }
@@ -134,7 +153,7 @@ pub(super) async fn operate(
     if !device().managed || kind(&target.id) != Some(target.kind) || target.id == "environment" {
         return Err(stale());
     }
-    if target.id == DRIVER && target.version != crate::computer::driver::DRIVER_VERSION {
+    if target.id == DRIVER && target.version != DRIVER_VERSION {
         return Err(stale());
     }
     if !super::newer(&target.installed, &target.version) {

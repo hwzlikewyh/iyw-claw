@@ -13,6 +13,11 @@ pub(crate) struct Binding {
     pub version: String,
     pub update: bool,
     pub optional: bool,
+    // 旧助手没有核对驱动归档，不能据此开放安装或预下载。
+    #[serde(default)]
+    pub compatible: bool,
+    #[serde(default)]
+    pub install: bool,
 }
 
 pub(super) fn command(helper: PathBuf, command: &str) -> Result<Command, String> {
