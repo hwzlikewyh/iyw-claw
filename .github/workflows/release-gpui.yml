@@ -53,37 +53,76 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/release-frontend
 
+  wizard:
+    name: Build GPUI installer wizard
+    needs: frontend
+    runs-on: windows-2022
+    timeout-minutes: 50
+    env:
+      PYTHONIOENCODING: utf-8
+      IYW_GPUI_VERSION: ${{ needs.frontend.outputs.version }}
+      IYW_GPUI_SOURCE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: hwzlikewyh/iyw-claw-installer
+          ref: 0a83d9b162bfcd84b874ae834386796cd3e6579e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.3.0
+      - run: python scripts/prepare-ci-brand.py iyw
+      - run: python scripts/fetch-deps.py
+      - run: ./scripts/build.ps1 -WxSource .cache/wxWidgets-3.2.12
+      - name: Check installer version and source binding
+        run: |
+          $file = Get-Item -LiteralPath "build-Win32/bin/$($env:IYW_BRAND_NAME)安装向导.exe"
+          $info = (& $file.FullName --capabilities | Out-String) | ConvertFrom-Json
+          if ($LASTEXITCODE -or $info.gpui_source -ne $env:GITHUB_SHA -or $info.gpui_version -ne $env:IYW_GPUI_VERSION -or $info.gpui_update_parent -ne 1) {
+            throw 'GPUI installer is not bound to the current workbench'
+          }
+          Copy-Item -LiteralPath $file.FullName -Destination gpui-installer.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-wizard
+          path: gpui-installer.exe
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+
   binaries:
     name: Compile Windows x64 workbench
     runs-on: windows-2022
     timeout-minutes: 360
     env:
       CARGO_HOME: C:\c
+      CARGO_TARGET_DIR: ${{ github.workspace }}\g
       CARGO_NET_GIT_FETCH_WITH_CLI: "true"
       RUST_MIN_STACK: "33554432"
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
-      SCCACHE_GHA_ENABLED: "true"
     steps:
       - run: git config --global core.longpaths true
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-      - uses: ./.github/actions/setup-sccache
+      # 直接由 Cargo 为长 rustc 参数生成响应文件，避免 sccache 启动进程时报 206。
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop-gpui -> target
+          workspaces: desktop-gpui -> ../g
           shared-key: gpui-windows-x64
           cache-workspace-crates: false
+          cache-on-failure: true
       - name: Build GPUI and computer helper together
         run: cargo --config 'profile.release.package.iyw-claw.codegen-units=128' build --locked --release --manifest-path desktop-gpui/Cargo.toml -j 2
       - uses: actions/upload-artifact@v4
         with:
           name: gpui-desktop
           path: |
-            desktop-gpui/target/release/iyw-gpui-desktop.exe
-            desktop-gpui/target/release/iyw-computer-helper.exe
+            g/release/iyw-gpui-desktop.exe
+            g/release/iyw-computer-helper.exe
           if-no-files-found: error
           retention-days: 2
           overwrite: true
@@ -112,7 +151,7 @@ jobs:
     secrets: inherit
 
   package:
-    needs: [frontend, binaries, candidate]
+    needs: [frontend, binaries, wizard, candidate]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4

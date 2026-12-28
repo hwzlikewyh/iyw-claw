@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 import { requireDraft, sha256, uploadDraftFile } from "./github-assets.mjs"
 import releaseContext from "./release-context.cjs"
@@ -36,7 +37,12 @@ for (const name of [...windows, ...unix]) {
   checksums.set(name, digest)
 }
 
-for (const name of unix) await uploadDraftFile(context, `dist/${name}`)
+// 统一向导按同目录查找签名载荷，提供一个可直接解压的独立下载项。
+const wizard = `iyw-claw-gpui_${version}_windows-x64.zip`
+const files = windows.filter((name) => !name.includes("-setup.exe"))
+execFileSync("zip", ["-0", "-q", wizard, ...files], { cwd: "dist" })
+checksums.set(wizard, await sha256(`dist/${wizard}`))
+for (const name of [wizard, ...unix]) await uploadDraftFile(context, `dist/${name}`)
 const manifest = "SHA256SUMS.txt"
 const lines = [...checksums].map(([name, digest]) => `${digest}  ${name}`)
 writeFileSync(`dist/${manifest}`, lines.join("\n") + "\n")
@@ -44,7 +50,10 @@ await uploadDraftFile(context, `dist/${manifest}`)
 checksums.set(manifest, await sha256(`dist/${manifest}`))
 
 const assets = requireDraft(context).assets
-const summary = [`## [GPUI ${version}](${draft.html_url})`, "", `Source \`${source}\``, ""]
+const summary = [
+  `## [GPUI ${version}](${draft.html_url})`, "", `Source \`${source}\``, "",
+  `Windows 用户请解压 \`${wizard}\`，运行其中的 \`-bootstrapper.exe\`。应用包及其签名需与向导放在同一目录。`, "",
+]
 for (const [name, digest] of checksums) {
   const asset = assets.find((item) => item.name === name)
   if (asset?.state !== "uploaded" || asset.digest !== `sha256:${digest}`)

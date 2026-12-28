@@ -31,6 +31,12 @@ function Read-Identity([string]$File,[string]$Argument){
     }finally{$child.Dispose()}
 }
 $capabilities=Read-Identity $Installer '--capabilities'
+if($env:IYW_CLAW_GPUI_PACKAGE -eq '1'){
+    $version=(Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+    if($capabilities.gpui_source -ne $env:SOURCE_REF -or $capabilities.gpui_version -ne $version -or $capabilities.gpui_update_parent -ne 1){
+        throw 'Signed GPUI wizard and desktop release mismatch'
+    }
+}
 if($capabilities.protocol -ne 2 -or $capabilities.payload -ne 'app_payload_zip' -or $capabilities.target -ne 'windows' -or $capabilities.arch -ne 'x86_64'){
     throw 'Installer does not implement Windows x64 direct deployment protocol 2'
 }

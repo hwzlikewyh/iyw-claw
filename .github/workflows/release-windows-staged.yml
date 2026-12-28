@@ -253,9 +253,17 @@ jobs:
             pnpm exec tauri build --target $env:TAURI_TARGET_TRIPLE --features tauri-runtime --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.compile-only.conf.json --no-bundle --no-sign -- --timings
           }
           if ($LASTEXITCODE -ne 0) { throw 'Windows compilation failed' }
-      - name: Wait for the matching native GPUI workbench
+      - name: Wait for the matching native GPUI workbench and wizard
         if: inputs.gpui_package
-        run: node .release-tools/.github/scripts/release/wait-release-input.mjs 'Compile Windows x64 workbench'
+        run: |
+          node .release-tools/.github/scripts/release/wait-release-input.mjs 'Build GPUI installer wizard'
+          if ($LASTEXITCODE) { throw 'GPUI installer build failed' }
+          node .release-tools/.github/scripts/release/wait-release-input.mjs 'Compile Windows x64 workbench'
+      - uses: actions/download-artifact@v4
+        if: inputs.gpui_package
+        with:
+          name: gpui-wizard
+          path: src-tauri/binaries/gpui
       - uses: actions/download-artifact@v4
         if: inputs.gpui_package
         with:
@@ -397,17 +405,15 @@ jobs:
           ARCHIVE: ${{ steps.download.outputs.archive }}
         run: Expand-Archive -LiteralPath $env:ARCHIVE -DestinationPath $env:IYW_CLAW_STAGING_DIR
       - name: Prepare signed unified installer
-        if: inputs.installer_run_id == ''
+        if: ${{ !inputs.gpui_package && inputs.installer_run_id == '' }}
         env:
           GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
-        run: |
-          if ($env:IYW_CLAW_GPUI_PACKAGE -eq '1') {
-            ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.23 -Gpui
-          } else {
-            ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.11
-          }
+        run: ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.11
+      - name: Use the GPUI wizard from verified signing inputs
+        if: inputs.gpui_package
+        run: '"IYW_UNIFIED_INSTALLER=$env:GITHUB_WORKSPACE/src-tauri/binaries/gpui/gpui-installer.exe" >> $env:GITHUB_ENV'
       - name: Download signed common candidate installer
-        if: inputs.installer_run_id != ''
+        if: ${{ !inputs.gpui_package && inputs.installer_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
           name: signed-installer-windows-iyw
@@ -415,7 +421,7 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/brand-candidate-installer-${{ github.run_id }}
       - name: Verify common candidate installer
-        if: inputs.installer_run_id != ''
+        if: ${{ !inputs.gpui_package && inputs.installer_run_id != '' }}
         shell: pwsh
         env:
           CANDIDATE_INSTALLER_DIRECTORY: ${{ runner.temp }}/brand-candidate-installer-${{ github.run_id }}

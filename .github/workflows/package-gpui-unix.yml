@@ -64,14 +64,19 @@ jobs:
             desktop-file-utils xvfb xauth x11-utils mesa-vulkan-drivers xdg-utils
           bash .github/scripts/release/prepare-linux-memory.sh
           echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+          if [[ "$BUILD_TARGET" = aarch64-unknown-linux-gnu ]]; then
+            echo 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=gcc' >> "$GITHUB_ENV"
+            echo 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_AR=ar' >> "$GITHUB_ENV"
+          fi
       - name: Verify Metal compiler
         if: runner.os == 'macOS'
-        run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+        run: xcrun --sdk macosx -f metal || xcodebuild -downloadComponent MetalToolchain
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop-gpui -> target
           shared-key: gpui-${{ matrix.target }}
           cache-workspace-crates: false
+          cache-on-failure: true
       - uses: actions/download-artifact@v4
         with:
           name: ${{ inputs.frontend_artifact }}

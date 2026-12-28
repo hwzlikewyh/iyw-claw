@@ -339,7 +339,7 @@ function main() {
   preflightToken()
   signEnvironmentHelper()
   if (process.env.IYW_CLAW_GPUI_PACKAGE === "1") {
-    for (const name of ["iyw-gpui-desktop.exe", "iyw-computer-helper.exe"]) {
+    for (const name of ["iyw-gpui-desktop.exe", "iyw-computer-helper.exe", "gpui-installer.exe"]) {
       execFileSync(process.execPath, [
         join(TOOL_ROOT, "src-tauri/scripts/sign-staged-windows.mjs"),
         join(ROOT, "src-tauri/binaries/gpui", name),

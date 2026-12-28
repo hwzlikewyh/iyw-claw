@@ -42,6 +42,21 @@ function Assert-Payload($archive) {
 
 Assert-Publisher $wizard.FullName
 Assert-Publisher $setup[0].FullName
+$verification = [Diagnostics.ProcessStartInfo]::new($wizard.FullName, '--verify-gpui-package')
+$verification.UseShellExecute = $false
+$verification.CreateNoWindow = $true
+$verification.RedirectStandardOutput = $true
+$verification.RedirectStandardError = $true
+$process = [Diagnostics.Process]::Start($verification)
+try {
+    if (!$process.WaitForExit(300000)) {
+        $process.Kill()
+        throw 'Timed out verifying the GPUI application with the signed wizard'
+    }
+    if ($process.ExitCode -ne 0 -or $process.StandardOutput.ReadToEnd().Trim() -ne $env:GITHUB_SHA) {
+        throw "GPUI installer rejected the local application: $($process.StandardError.ReadToEnd())"
+    }
+} finally { $process.Dispose() }
 $archive = [IO.Compression.ZipFile]::OpenRead($payload.FullName)
 try { Assert-Payload $archive } finally { $archive.Dispose() }
 Expand-Archive -LiteralPath $payload.FullName -DestinationPath verified
@@ -54,7 +69,7 @@ if ($LASTEXITCODE -or $runtime.mode -ne 'in-process' -or $runtime.helpers -ne 's
 }
 New-Item -ItemType Directory -Path dist | Out-Null
 foreach ($item in $wizard,$payload,$setup[0]) {
-    $output = if ($item -eq $setup[0]) { "$name-setup.exe" } else { $item.Name }
+    $output = if ($item.FullName -eq $setup[0].FullName) { "$name-setup.exe" } else { $item.Name }
     Copy-Item -LiteralPath $item.FullName -Destination "dist/$output"
     Copy-Item -LiteralPath ($item.FullName + '.sig') -Destination "dist/$output.sig"
 }

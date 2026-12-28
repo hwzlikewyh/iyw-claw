@@ -8,6 +8,7 @@ const limits = new Map([
   ["prepare-frontend", 30],
   ["check-desktop", 65],
   ["Compile Windows x64 workbench", 180],
+  ["Build GPUI installer wizard", 60],
 ])
 if (!limits.has(required)) throw new Error("Invalid release input")
 const timeout = limits.get(required) * 60_000
