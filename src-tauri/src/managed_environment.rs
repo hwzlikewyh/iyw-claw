@@ -72,6 +72,8 @@ struct Snapshot {
 struct ManagedComponent {
     #[serde(default)]
     min_os_version: String,
+    #[serde(default)]
+    artifact_sha256: String,
     component_id: String,
     component_kind: String,
     version: String,

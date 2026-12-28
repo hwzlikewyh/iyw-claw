@@ -21,43 +21,25 @@ pub fn prepare(app_version: &str) -> Result<String> {
 }
 
 pub fn prepare_defaults(app_version: &str) -> Result<String> {
-    prepare_selected(
-        app_version,
-        PrepareOptions {
-            initialize_defaults: true,
-            ..Default::default()
-        },
-    )
+    let options = PrepareOptions {
+        initialize_defaults: true,
+        ..Default::default()
+    };
+    prepare_selected(app_version, options)
 }
 
 pub fn prepare_repair(app_version: &str, components: Option<&[String]>) -> Result<String> {
-    prepare_selected(
-        app_version,
-        PrepareOptions {
-            full_check: true,
-            repair: true,
-            repair_components: components,
-            ..Default::default()
-        },
-    )
-}
-
-pub fn prepare_computer_driver(app_version: &str) -> Result<String> {
-    prepare_selected(
-        app_version,
-        PrepareOptions {
-            full_check: true,
-            computer_driver: true,
-            ..Default::default()
-        },
-    )
+    let options = PrepareOptions {
+        repair: true,
+        repair_components: components,
+        ..Default::default()
+    };
+    prepare_selected(app_version, options)
 }
 
 #[derive(Default)]
 struct PrepareOptions<'a> {
     initialize_defaults: bool,
-    full_check: bool,
-    computer_driver: bool,
     repair: bool,
     repair_components: Option<&'a [String]>,
 }
@@ -70,23 +52,9 @@ impl PrepareOptions<'_> {
         restore_all: bool,
     ) -> Vec<crate::model::InventoryEntry> {
         match self.repair_components.filter(|_| !restore_all) {
-            Some(components) => {
-                inventory::selected_installation_inventory(layout, current, components)
-            }
-            None => inventory::installation_inventory(layout, current, self.full_check),
+            Some(ids) => inventory::selected_installation_inventory(layout, current, ids),
+            None => inventory::installation_inventory(layout, current, self.repair),
         }
-    }
-
-    fn validate_driver(&self, plan: &crate::model::EnvironmentPlan) -> Result<()> {
-        if self.computer_driver
-            && !plan
-                .actions
-                .iter()
-                .any(|action| action.component_id == "cua-driver")
-        {
-            bail!("Fusion 当前应用版本尚未发布 cua-driver 组件，请更新环境分发绑定")
-        }
-        Ok(())
     }
 }
 
@@ -124,9 +92,8 @@ fn prepare_selected(app_version: &str, options: PrepareOptions<'_>) -> Result<St
             options.repair_components,
         )?;
     }
-    options.validate_driver(&plan)?;
     crate::progress::phase("planning");
-    validate_plan(&plan, app_version, &target, &arch)?;
+    validate_plan(&plan, &request)?;
     crate::progress::plan(&plan.actions);
     let transaction = uuid::Uuid::new_v4().simple().to_string();
     let context = preparation::Context {
@@ -161,44 +128,26 @@ fn validate_action(action: &EnvironmentAction) -> Result<()> {
     ) {
         bail!("unsupported environment package kind")
     }
-    if action
-        .artifact
-        .version_id
-        .parse::<u64>()
-        .unwrap_or_default()
-        == 0
-        || action
-            .artifact
-            .artifact_id
-            .parse::<u64>()
-            .unwrap_or_default()
-            == 0
-        || action.artifact.size_bytes == 0
-        || action.artifact.sha256.len() != 64
-        || action.artifact.sha256 != action.artifact.sha256.to_ascii_lowercase()
-        || !action
-            .artifact
-            .sha256
-            .bytes()
-            .all(|value| value.is_ascii_hexdigit())
+    let artifact = &action.artifact;
+    if artifact.version_id.parse::<u64>().unwrap_or_default() == 0
+        || artifact.artifact_id.parse::<u64>().unwrap_or_default() == 0
+        || artifact.size_bytes == 0
+        || artifact.sha256.len() != 64
+        || artifact.sha256 != artifact.sha256.to_ascii_lowercase()
+        || !artifact.sha256.bytes().all(|b| b.is_ascii_hexdigit())
     {
         bail!("environment artifact integrity metadata is invalid")
     }
     Ok(())
 }
 
-fn validate_plan(
-    plan: &crate::model::EnvironmentPlan,
-    app_version: &str,
-    target: &str,
-    arch: &str,
-) -> Result<()> {
+fn validate_plan(plan: &crate::model::EnvironmentPlan, request: &ResolveRequest) -> Result<()> {
     if plan.plan_id.parse::<u64>().unwrap_or_default() == 0
         || plan.catalog_revision == 0
         || plan.binding_revision == 0
-        || plan.pc_version != app_version
-        || plan.target != target
-        || plan.arch != arch
+        || plan.pc_version != request.pc_version
+        || plan.target != request.target
+        || plan.arch != request.arch
     {
         bail!("Fusion environment plan does not match this installation")
     }
@@ -228,6 +177,13 @@ fn commit_locked(layout: Layout, transaction: Option<&str>) -> Result<()> {
     if state.transaction_id != transaction {
         bail!("prepared environment transaction identity does not match")
     }
+    for entry in &state.components {
+        crate::computer_driver::validate_record(&entry.component, entry.staged)?;
+        crate::system_compatibility::require_component(&entry.component.component_id, &entry.component.version, &entry.component.min_os_version).map_err(anyhow::Error::msg)?;
+        crate::system_compatibility::require_git_profile(&entry.component.component_id, entry.component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT)).map_err(anyhow::Error::msg)?;
+    }
+    let components: Vec<_> = state.components.iter().map(|e| e.component.clone()).collect();
+    let selected = components.iter().map(|c| c.component_id.clone()).collect();
     let snapshot = EnvironmentSnapshot {
         schema_version: 1,
         generation: state.transaction_id.clone(),
@@ -237,23 +193,9 @@ fn commit_locked(layout: Layout, transaction: Option<&str>) -> Result<()> {
         target: state.target.clone(),
         arch: state.arch.clone(),
         created_at: Utc::now().to_rfc3339(),
-        selected_components: Some(
-            state
-                .components
-                .iter()
-                .map(|value| value.component.component_id.clone())
-                .collect(),
-        ),
-        components: state
-            .components
-            .iter()
-            .map(|value| value.component.clone())
-            .collect(),
+        selected_components: Some(selected),
+        components,
     };
-    for entry in &state.components {
-        crate::system_compatibility::require_component(&entry.component.component_id, &entry.component.version, &entry.component.min_os_version).map_err(anyhow::Error::msg)?;
-        crate::system_compatibility::require_git_profile(&entry.component.component_id, entry.component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT)).map_err(anyhow::Error::msg)?;
-    }
     crate::maintenance::install(&layout, &state)?;
     activation::commit(&layout, &state, &snapshot)?;
     if let Err(error) = prepare_shared_python(&layout, &snapshot) {

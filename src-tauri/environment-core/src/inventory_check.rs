@@ -37,6 +37,7 @@ pub(super) fn component(
         bail!("component directory or installation record is missing")
     }
     super::validate_entrypoints(&component.component_id, &component.entrypoints)?;
+    crate::computer_driver::validate_record(component, false)?;
     if full_check {
         for record in super::cache::immutable_records(&component.component_id, &component.files) {
             check_file(&root, record, true)?;

@@ -1,5 +1,6 @@
 //! 更新检查和预下载不创建激活事务。安装只能使用当前应用、系统和架构的绑定。
 use super::{inventory, platform, FusionClient, Layout, ResolveRequest};
+use crate::computer_driver;
 use crate::model::{EnvironmentAction, EnvironmentPlan, EnvironmentSnapshot, InventoryEntry};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -32,11 +33,16 @@ pub fn run(
     let layout = Layout::resolve()?;
     layout.ensure()?;
     let _lock = super::environment_lock(&layout)?;
-    if command == "apply-update" {
+    if matches!(command, "apply-update" | "install-computer-driver") {
         crate::activation_journal::recover(&layout, None)?;
     }
     let current = inventory::load_current(&layout)?.context("请先修复运行环境")?;
-    let inventory = inventory::installation_inventory(&layout, Some(&current), false);
+    let inventory = if command == "install-computer-driver" {
+        let selected = [computer_driver::ID.to_owned()];
+        inventory::selected_installation_inventory(&layout, Some(&current), &selected)
+    } else {
+        inventory::installation_inventory(&layout, Some(&current), false)
+    };
     let request = request(&layout, version, inventory)?;
     if current.target != request.target
         || current.arch != request.arch
@@ -46,7 +52,7 @@ pub fn run(
     }
     let client = FusionClient::new()?;
     let mut plan = client.resolve(&request)?;
-    super::validate_plan(&plan, version, &request.target, &request.arch)?;
+    super::validate_plan(&plan, &request)?;
     plan.actions
         .retain(|a| !matches!(a.component_id.as_str(), "agent-reach" | "opencli"));
     crate::browser_selection::apply(&mut plan, &layout, Some(&current), None)?;
@@ -56,20 +62,10 @@ pub fn run(
         request: &request,
         current: &current,
     };
-    if command == "check-updates" {
-        return check.report(&plan);
+    if let Some(transaction) = check.execute(plan, command, selection)? {
+        super::commit_locked(layout, Some(&transaction))?;
     }
-    let id = selection.0.as_deref().context("component is required")?;
-    let expected = selection.1.context("expected version is required")?;
-    let action = check.selected(&plan, (id, &expected))?;
-    if command == "cache-update" {
-        return check.cache(action);
-    }
-    if layout.pending_transaction().exists() {
-        bail!("已有安装事务等待完成，请稍后重试")
-    }
-    let transaction = check.prepare(plan, id)?;
-    super::commit_locked(layout, Some(&transaction))
+    Ok(())
 }
 
 struct Check<'a> {
@@ -80,6 +76,54 @@ struct Check<'a> {
 }
 
 impl Check<'_> {
+    fn execute(
+        &self,
+        plan: EnvironmentPlan,
+        command: &str,
+        selection: (Option<String>, Option<String>),
+    ) -> Result<Option<String>> {
+        if command == "check-updates" {
+            self.report(&plan)?;
+            return Ok(None);
+        }
+        let id = if command == "install-computer-driver" {
+            if self.driver_ready(&plan)? {
+                return Ok(None);
+            }
+            computer_driver::ID
+        } else {
+            let id = selection.0.as_deref().context("component is required")?;
+            let expected = selection.1.context("expected version is required")?;
+            let action = self.selected(&plan, (id, &expected))?;
+            if command == "cache-update" {
+                self.cache(action)?;
+                return Ok(None);
+            }
+            id
+        };
+        if self.layout.pending_transaction().exists() {
+            bail!("已有安装事务等待完成，请稍后重试")
+        }
+        self.prepare(plan, id).map(Some)
+    }
+
+    fn driver_ready(&self, plan: &EnvironmentPlan) -> Result<bool> {
+        let action = plan
+            .actions
+            .iter()
+            .find(|item| item.component_id == computer_driver::ID)
+            .context("当前应用尚未绑定电脑操作驱动，请检查应用更新")?;
+        super::validate_action(action)?;
+        computer_driver::validate(action)?;
+        Ok(self.request.inventory.iter().any(|entry| {
+            entry.component_key == computer_driver::ID
+                && entry.active
+                && entry.healthy
+                && entry.current_version == action.version
+                && entry.sha256 == action.artifact.sha256
+        }))
+    }
+
     fn selected<'a>(
         &self,
         plan: &'a EnvironmentPlan,
@@ -99,6 +143,7 @@ impl Check<'_> {
 
     fn updatable(&self, action: &EnvironmentAction) -> bool {
         action.action == "update"
+            && computer_driver::compatible(action)
             && self.request.inventory.iter().any(|item| {
                 item.component_key == action.component_id
                     && item.active
@@ -115,6 +160,8 @@ impl Check<'_> {
             items.push(json!({
                 "id": action.component_id, "version": action.version,
                 "update": self.updatable(action), "optional": action.optional,
+                "install": action.action == "install",
+                "compatible": computer_driver::compatible(action),
             }));
         }
         println!("IYW_UPDATES={}", serde_json::to_string(&items)?);
@@ -135,8 +182,9 @@ impl Check<'_> {
     fn prepare(&self, mut plan: EnvironmentPlan, id: &str) -> Result<String> {
         // 单项更新不得悄悄丢弃其他已安装组件，也不补装未选择的可选项。
         let local = &self.current.components;
-        plan.actions
-            .retain(|a| local.iter().any(|item| item.component_id == a.component_id));
+        plan.actions.retain(|a| {
+            a.component_id == id || local.iter().any(|item| item.component_id == a.component_id)
+        });
         if local.iter().any(|item| {
             !plan
                 .actions
@@ -157,8 +205,11 @@ impl Check<'_> {
             inventory: &self.request.inventory,
             repair_components: Some(&selected),
         };
+        crate::progress::plan(&plan.actions);
+        let installing = !local.iter().any(|item| item.component_id == id);
+        let expected_count = local.len() + usize::from(installing);
         let state = context.prepare(plan)?;
-        if state.components.len() != local.len()
+        if state.components.len() != expected_count
             || !state
                 .components
                 .iter()

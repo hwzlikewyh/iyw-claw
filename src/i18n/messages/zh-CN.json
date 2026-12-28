@@ -1372,7 +1372,7 @@
       "pending": "下次连接生效",
       "repair": "需修复",
       "optional": "未安装",
-      "incompatible": "版本不兼容",
+      "incompatible": "缺少匹配版本",
       "unknown": "待检查",
       "unavailable": "暂无适用版本",
       "review": "需确认",
@@ -1428,7 +1428,8 @@
     "reviewConnector": "更新后可能需要重新登录。",
     "reviewApp": "应用将在最后更新，重启后生效。",
     "reviewAgent": "智能体将在下次连接时使用新版本。",
-    "blockedDriver": "当前应用要求驱动 v{required}，发布版本为 v{version}，已跳过。",
+    "driverRequired": "应用所需版本",
+    "blockedDriver": "当前提供的驱动是 v{version}，原助理需要 v{required}。修复运行环境无法解决版本不匹配。请检查原助理更新，或等待匹配的驱动发布。",
     "settings": "更新设置",
     "mode": {
       "auto": "自动更新",
