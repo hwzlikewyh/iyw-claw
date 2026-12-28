@@ -1,25 +1,24 @@
 # 电商视频：生成、导演与任务管理
 
-视频生成优先走本 Skill 的 `generate_iyw_image` / `fetch_iyw_url`。本篇覆盖产品演绎、参考视频复刻、自动导演、生成进度和历史管理；无需搜索或注册视频 capability_id。商品图片系列见 [商品套图](iyw-api-product-kits.md)。
+视频生成优先走本 Skill 的 `generate_iyw_image` / `fetch_iyw_url`。本篇覆盖内部模型图转视频、产品演绎、参考视频复刻、自动导演、生成进度和历史管理。无需搜索或注册视频 capability_id。商品图片系列见 [商品套图](iyw-api-product-kits.md)。
 
-来源：用户提供的《AI工作台接口梳理（电商视频 / 商品套图）》；证据为 `ai.iyw.cn/#/ecommerceVideo` 前端 `js/9750.23baca11.js`，以及原采集者对 `getCommerceTasks` 的真实抓包。其余生成接口为源码调用点证据，不表示本次已执行或端到端验证。
+内部模型依据用户提供的 2026-12-28 `videoGenerator` 请求和创建成功回包，仅确认任务受理。产品演绎、复刻和导演依据《AI工作台接口梳理（电商视频 / 商品套图）》中 `ai.iyw.cn/#/ecommerceVideo` 的 `js/9750.23baca11.js` 调用点，历史查询依据 `getCommerceTasks` 抓包。
 
 ## 先选调用路径
 
 | 任务 | 现有入口 | 选择依据 |
 | --- | --- | --- |
-| 已符合旧工具契约的单图视频 | `generate_iyw_image`，`type:video` | 单图 + prompt，ratio、4-15 秒整数 duration、mode=normal/hd；主机上传图片并等待任务 |
-| 指定爱原物内部视频通道，或电商产品演绎、视频复刻、多图或 1-3 秒视频 | `fetch_iyw_url` -> `videoGenerator` | 按下方页面完整请求体；现有 video 封装只自动取 images 第一张，强制 mode 和 4-15 秒，不能直接表达这组页面契约 |
+| 指定“爱原物内部视频通道”或“内部模型” | `fetch_iyw_url` -> `videoGenerator` | 优先匹配内部模型示例。单图、15 秒也走此路径，使用 `modelChannel=5` 和 `videoModel=agent` |
+| 电商产品演绎、视频复刻、多图或 1-3 秒视频 | `fetch_iyw_url` -> `videoGenerator` | 按下方电商页面请求体传 `modelChannel=4` 和 `scene`，保留全部参考素材 |
+| 符合旧工具契约的普通单图视频 | `generate_iyw_image`，`type:video` | 单图 + prompt，ratio、4-15 秒整数 duration、mode=normal/hd。主机上传图片并等待任务 |
 | 自动导演、智能复刻提示词 | `fetch_iyw_url` -> `videoAutoDirector` / `videoRemakeDirector` | 返回脚本；页面用 userHint，现有同名图片工具类型仍强制 prompt，未做 prompt -> userHint 映射 |
 | 查询进度、视频历史、删除任务 | `fetch_iyw_url` | 保留真实 taskId；删除需属于用户当前授权 |
 
 上述 fetch 路径是已知页面契约的现有网关入口，参数不匹配可在提交前判断，无需先制造工具失败。不要为通过旧校验补虚构 mode、丢参考图或改变时长。仅在用户指定其他服务，或适用的爱原物路径有明确不支持、不可用或失败证据时考虑其他路线；超时/未知结果不构成重新生成的依据。
 
-用户说“爱原物内部视频通道”或“内部模型”时，按页面契约使用 `modelChannel: 4`，并保留 `channelName: 电商视频` 与 `toolName: video`。旧 `generate_iyw_image(type=video)` 的 `mode` 参数不代表该页面通道，也不能替代 `modelChannel`。
-
 不先查 `list_iyw_image_models`，它只提供图片模型。不要将视频页内部通道编号说成模型名称，也不要将“返回脚本”或“任务创建成功”描述为“视频已生成”。
 
-用户要求按其偏好定风格时，先使用当前对话中已明确的偏好；需要补充历史偏好时，按记忆工作流读取可用记录，再将偏好落实到 `productStyle` 和最终提示词。没有可用偏好且风格会影响成片时，提交生成前询问一次。
+用户要求按其偏好定风格时，先使用当前对话中已明确的偏好。需要补充历史偏好时，按记忆工作流读取可用记录，将偏好写入最终提示词。仅产品演绎另设 `productStyle`。没有可用偏好且风格会影响成片时，提交生成前询问一次。
 
 ## 请求约定与输入
 
@@ -32,7 +31,41 @@
 
 ## 视频生成
 
-操作：`videoGenerator`。返回业务 `data.taskId` 后查询原任务。
+`videoGenerator` 只创建任务。`fetch_iyw_url` 返回 `ok=true`、`body.code=1` 且 `body.data.taskId` 为非空字符串时，原样保留 ID 并用 `getCommerceTaskDetail` 查询，不转成数字。业务失败时保留 `body.message`，结果不明时按下文核对历史，避免重复提交。
+
+### 内部模型图转视频
+
+用 `fetch_iyw_url` 提交，将 `reference` 换成实际单图 URL，`prompt` 填入本次提示词。按用户要求填写秒数 `duration` 和画幅 `ratio`，示例中的 15 秒和 `9:16` 来自抓包。用 `headers` 覆盖工具默认的来源页，登录凭证由主机注入。
+
+```json
+{
+  "description": "使用内部模型生成视频",
+  "url": "https://gateway.iyw.cn/ai-application/api/commerce/videoGenerator",
+  "method": "POST",
+  "headers": {
+    "origin": "https://ai.iyw.cn",
+    "referer": "https://ai.iyw.cn/"
+  },
+  "body": {
+    "duration": 15,
+    "ratio": "9:16",
+    "reference": "https://example.com/reference.png",
+    "prompt": "小狗吃饭",
+    "channelName": "视频生成",
+    "toolName": "video",
+    "modelChannel": 5,
+    "videoModel": "agent"
+  }
+}
+```
+
+请求体只传上述八个字段。省略 `mode`、`scene`、`productStyle` 和复刻视频字段。若用户同时指定内部模型和多图或复刻，先核对该组合的支持情况，不截取首图或自行切换通道。
+
+创建回包中 `data.prompt` 可能为空字符串，保留提交时的提示词，不因此重发。`data.referenceImage` 是输入图，`data.commerceType="video"` 和 `data.createTime` 可用于核对任务。成片地址从详情中获取。
+
+### 电商页面的产品演绎与视频复刻
+
+仅此路径使用 `channelName=电商视频` 和 `modelChannel=4`，不传 `videoModel`。
 
 | body 字段 | 页面类型与约束 |
 | --- | --- |
@@ -42,7 +75,7 @@
 | `prompt` | string，最终提示词最多 4000 字；product 场景包含成片风格说明 |
 | `channelName` | 固定 `电商视频` |
 | `toolName` | 固定 `video` |
-| `modelChannel` | number，固定 `4`；仅为内部参数 |
+| `modelChannel` | number，产品演绎和复刻固定 `4` |
 | `scene` | `product`（默认，产品演绎）或 `remake`（复刻视频） |
 | `productStyle` | 仅 product：`talk` 口播带货 / `showcase` 展示型 / `dance` 跳舞种草 / `interact` 互动使用 |
 | `reference_videos` | 仅 remake：参考视频 URL 字符串 |
@@ -80,7 +113,7 @@
 
 自动导演的 platform 示例为 `tiktok/taobao/xiaohongshu/amazon/1688/temu`；language 按页面传中文名称：`中文/英文/日语/韩语/西班牙语/俄语`，不能混用套图的 en/zh 等编码。自动导演 userHint 的长度上限未在来源单独确认，不借用其他操作的限制。
 
-只需脚本时交付 script；用户要求成片时，将脚本与用户要求整理为最多 4000 字的 prompt，再按目标 scene 提交一次 videoGenerator。导演调用本身不会完成视频生成，也不为已有完整提示词自动增加一轮导演调用。
+只需脚本时交付 script。用户要求成片时，将脚本与用户要求整理为最终 prompt，按所选生成路径提交一次 videoGenerator。电商页面的 prompt 最多 4000 字。导演调用本身不会完成视频生成，也不为已有完整提示词自动增加一轮导演调用。
 
 ## 进度、历史与删除
 
@@ -110,6 +143,6 @@
 
 手动查询可间隔约 5 秒，等待窗口参考页面 600 秒倒计时；这是本工作流的轮询建议，来源未确认视频页的精确轮询间隔。窗口结束仍处理中时交付任务状态与 ID，可通过历史继续查询，不自动再提交。
 
-HTTP timeout_seconds（默认 60 秒）是单次请求上限，页面 600 秒倒计时是异步等待窗口，两者不同。网络异常、取消或响应不完整可能发生在提交之后；先查已有 taskId，缺失 ID 时按历史关键词/时间筛选核对，无法唯一确认就保留未知，不能换工具或服务重复生成。页面历史默认过滤不包含排队 1 和失败 30，列表缺失不证明任务不存在。
+HTTP timeout_seconds（默认 60 秒）是单次请求上限，页面 600 秒倒计时是异步等待窗口。网络异常、取消或响应不完整可能发生在提交之后。先查已有 taskId，缺失 ID 时按时间筛选历史并核对参考图。内部模型可能返回空 prompt，避免仅按关键词查找。无法唯一确认就保留未知，不能换工具或服务重复生成。页面历史默认过滤不包含排队 1 和失败 30，列表缺失不证明任务不存在。
 
 成功后用 `present_task_files` 交付已确认的视频 URL；保留原地址及所需查询参数。旧 video 工具没有完整 metadata.result，必要时用 fetch 重查详情获取原始视频 URL；不把非图片媒体声明为图片预览成功，也不通过 fetch 下载大视频（响应上限 2 MiB）。
