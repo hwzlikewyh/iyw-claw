@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useMemo, type ReactNode } from "react"
 import { useTranslations } from "next-intl"
 import type {
   AgentType,
@@ -21,6 +21,7 @@ import type {
   PendingQuestion,
 } from "@/contexts/acp-connections-context"
 import type { QueuedMessage } from "@/hooks/use-message-queue"
+import type { QueueActivity } from "@/hooks/use-queue-setup"
 import type { MessageQueueBehavior } from "@/hooks/use-message-queue-preference"
 import { Play, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -145,7 +146,8 @@ interface ConversationShellProps {
    *  active tab only). Threaded straight through to the composer. */
   showActiveFlow?: boolean
   queue?: QueuedMessage[]
-  queueActivity?: "preparing" | "retry"
+  submittingInput?: QueuedMessage | null
+  queueActivity?: QueueActivity
   onEnqueue?: (
     draft: PromptDraft,
     modeId: string | null,
@@ -178,6 +180,12 @@ interface ConversationShellProps {
 }
 
 export function ConversationShell(props: ConversationShellProps) {
+  // 等回执期间保留同一条气泡，但已出队的消息不能再编辑或重排。
+  const { queue, submittingInput } = props
+  const localQueue = useMemo(
+    () => (submittingInput ? [submittingInput, ...(queue ?? [])] : queue),
+    [queue, submittingInput]
+  )
   const awaitingInput = Boolean(
     props.pendingPermission ||
     props.pendingQuestion ||
@@ -188,7 +196,7 @@ export function ConversationShell(props: ConversationShellProps) {
     <AgentInputDeliveryProvider
       key={props.activityContextKey ?? props.conversationId}
       items={props.agentInputs}
-      localQueue={props.queue}
+      localQueue={localQueue}
       status={props.status}
       onDelete={props.onDeleteAgentInput}
       onRetry={props.onRetryAgentInput}
