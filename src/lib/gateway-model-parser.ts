@@ -290,3 +290,24 @@ export function parseGatewayModels(payload: unknown): GatewayModel[] {
     return [model]
   })
 }
+
+/**
+ * 模型目录响应里随 `data` 一起下发的账号路由数据（`route_groups` / `channel_options`）。
+ * 字段缺失或结构不符时返回 null，表示这份目录不带路由数据。
+ */
+export interface GatewayRoutePayload {
+  routeGroups: unknown
+  channelOptions: unknown
+}
+
+export function parseGatewayRoutePayload(
+  payload: unknown
+): GatewayRoutePayload | null {
+  if (!payload || typeof payload !== "object") return null
+  const raw = payload as Record<string, unknown>
+  const routeGroups = raw.route_groups
+  const channelOptions = raw.channel_options
+  if (!Array.isArray(routeGroups)) return null
+  if (!channelOptions || typeof channelOptions !== "object") return null
+  return { routeGroups, channelOptions }
+}

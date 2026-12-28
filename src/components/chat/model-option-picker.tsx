@@ -15,10 +15,12 @@ import { ModelIcon } from "@/components/chat/model-icon"
 import { useScrollbarSafeDismiss } from "@/hooks/use-scrollbar-safe-dismiss"
 import {
   getRouteSelection,
-  listChannelOptions,
-  listRouteGroups,
   setRouteSelection as setRouteSelectionPreference,
 } from "@/lib/api"
+import {
+  getCachedGatewayRoutePayload,
+  refreshGatewayModels,
+} from "@/lib/gateway-model-catalog"
 import { openUrl } from "@/lib/platform"
 import {
   groupCoversModel,
@@ -74,30 +76,17 @@ export function ModelOptionPicker({
   const { contentRef, onPointerDownOutside, onFocusOutside } =
     useScrollbarSafeDismiss()
 
-  const loadRouteData = useCallback(async () => {
-    const [groupsResult, channelsResult] = await Promise.allSettled([
-      listRouteGroups(),
-      listChannelOptions(),
-    ])
-    if (groupsResult.status === "fulfilled") {
-      setRouteGroups(parseRouteGroups(groupsResult.value))
-    } else {
-      console.warn(
-        "[ModelOptionPicker] route groups unavailable",
-        groupsResult.reason
-      )
-      setRouteGroups([])
-    }
-    if (channelsResult.status === "fulfilled") {
-      setChannelOptions(parseChannelOptions(channelsResult.value))
-    } else {
-      console.warn(
-        "[ModelOptionPicker] channel options unavailable",
-        channelsResult.reason
-      )
-      setChannelOptions([])
-    }
-  }, [])
+  /**
+   * 路由组与渠道选项随模型目录接口一并下发，这里只读目录缓存，不再单独请求。
+   * 目录不带路由数据（旧服务端）时清空，选择器退化为纯模型列表。
+   */
+  const syncRouteData = useCallback(() => {
+    const payload = getCachedGatewayRoutePayload(agentType ?? undefined)
+    setRouteGroups(payload ? parseRouteGroups(payload.routeGroups) : [])
+    setChannelOptions(
+      payload ? parseChannelOptions(payload.channelOptions) : []
+    )
+  }, [agentType])
 
   // 后端保存的选择是权威值；为空时继续沿用本机 localStorage 中的选择。
   const reconcileSelection = useCallback(async () => {
@@ -230,11 +219,12 @@ export function ModelOptionPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
-        if (next) {
-          onOpen?.()
-          void loadRouteData()
-          void reconcileSelection()
-        }
+        if (!next) return
+        onOpen?.()
+        syncRouteData()
+        void reconcileSelection()
+        // 目录刷新带回路由数据，刷新完成后再读一次，避免展示上次登录的旧路由组。
+        void refreshGatewayModels(agentType ?? undefined).then(syncRouteData)
       }}
     >
       <PopoverTrigger asChild>

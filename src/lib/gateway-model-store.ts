@@ -1,6 +1,8 @@
 import {
   parseGatewayModels,
+  parseGatewayRoutePayload,
   type GatewayModel,
+  type GatewayRoutePayload,
 } from "@/lib/gateway-model-parser"
 import { toErrorMessage } from "@/lib/app-error"
 
@@ -17,6 +19,8 @@ interface GatewayModelCatalogOptions {
 
 export interface GatewayModelCatalog {
   getCached: () => GatewayModel[]
+  /** 随目录一起下发的账号路由数据；目录响应不带该字段时为 null。 */
+  getCachedRoutePayload: () => GatewayRoutePayload | null
   hasAuthoritativeData: () => boolean
   load: () => Promise<GatewayModel[]>
   refresh: () => Promise<GatewayModel[]>
@@ -69,6 +73,9 @@ export function createGatewayModelCatalog({
   const persistedPayload = cache.read()
   const persistedData = modelPayloadData(persistedPayload)
   let cached = parseGatewayModels(persistedPayload)
+  // 目录已持久化时路由数据一并恢复：账号级的路由组与渠道可能已变化，
+  // 过期数据在下次在线刷新时覆盖，刷新失败时至少不会完全没有。
+  let cachedRoutePayload = parseGatewayRoutePayload(persistedPayload)
   let authoritative =
     persistedData !== null && (persistedData.length === 0 || cached.length > 0)
   let loaded = false
@@ -79,6 +86,7 @@ export function createGatewayModelCatalog({
     pending = fetchModels()
       .then((payload) => {
         cached = onlineModels(payload, replaceWithEmpty)
+        cachedRoutePayload = parseGatewayRoutePayload(payload)
         authoritative = true
         cache.write(payload)
         loaded = true
@@ -102,6 +110,7 @@ export function createGatewayModelCatalog({
 
   return {
     getCached: () => [...cached],
+    getCachedRoutePayload: () => cachedRoutePayload,
     hasAuthoritativeData: () => authoritative,
     load: async () => {
       // 等待早于登录或 SDK 目录就绪的请求结束，失败后重新拉取。
