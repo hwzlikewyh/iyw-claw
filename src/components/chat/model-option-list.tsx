@@ -334,14 +334,12 @@ export function ModelOptionList({
         )}
       </div>
       {activeGroup ? (
-        <div className="z-10 w-[15.5rem] max-w-full px-1">
-          <RouteGroupSummaryPanel
-            group={activeGroup}
-            channelOptions={channelOptions}
-            onEdit={onEditRouteGroups}
-            currentModel={currentValue}
-          />
-        </div>
+        <RouteGroupSummaryPanel
+          group={activeGroup}
+          channelOptions={channelOptions}
+          onEdit={onEditRouteGroups}
+          currentModel={currentValue}
+        />
       ) : activeModel ? (
         <ModelBehaviorPreviewPanel
           key={behaviorModelValue}

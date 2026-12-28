@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { Check, ChevronRight, ExternalLink } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { useModelPanePosition } from "@/components/chat/use-model-pane-position"
 import { cn } from "@/lib/utils"
 import {
   channelOptionsForModel,
@@ -191,8 +192,8 @@ function SummaryRow({
   )
 }
 
-/** 选中路由组时的详情面板：路由方式、消耗倍率、条件规则、会话粘性与去编辑入口。 */
-export function RouteGroupSummaryPanel({
+/** 路由组详情卡片：路由方式、消耗倍率、条件规则、会话粘性与去编辑入口。 */
+function RouteGroupSummaryCard({
   group,
   channelOptions,
   onEdit,
@@ -275,6 +276,26 @@ export function RouteGroupSummaryPanel({
           </div>
         </>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * 选中路由组时的详情面板。与模型详情面板共用同一个定位逻辑：贴着列表右侧浮出，
+ * 空间不够时翻到左侧或落到列表下方，不再挤在列表底部。
+ */
+export function RouteGroupSummaryPanel(
+  props: Parameters<typeof RouteGroupSummaryCard>[0]
+) {
+  const { paneRef, style } = useModelPanePosition(false)
+  return (
+    <div
+      data-model-pane
+      ref={paneRef}
+      style={style}
+      className="z-10 w-[15.5rem] max-w-full px-1"
+    >
+      <RouteGroupSummaryCard {...props} />
     </div>
   )
 }
