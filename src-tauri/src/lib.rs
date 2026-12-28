@@ -1742,8 +1742,6 @@ mod tauri_app {
                 iyw_account_commands::iyw_account_get_profile,
                 iyw_account_commands::iyw_account_list_models,
                 iyw_account_commands::iyw_account_logout,
-                route_groups_commands::iyw_route_groups_list,
-                route_groups_commands::iyw_channel_options_list,
                 route_groups_commands::iyw_route_selection_get,
                 route_groups_commands::iyw_route_selection_set,
                 announcement_commands::iyw_announcements_list,
