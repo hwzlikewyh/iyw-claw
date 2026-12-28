@@ -4,20 +4,22 @@ import { useCallback, type PointerEvent } from "react"
 import { Reorder, useDragControls } from "motion/react"
 import {
   ArrowUp,
+  Clock3,
   GripVertical,
-  Loader2,
   Pencil,
   RotateCcw,
   X,
 } from "lucide-react"
-import { useTranslations } from "next-intl"
+import { useNow, useTranslations } from "next-intl"
 import { cn } from "@/lib/utils"
 import type { QueuedMessage } from "@/hooks/use-message-queue"
+import type { QueueActivity } from "@/hooks/use-queue-setup"
+import { formatElapsedLabel } from "@/lib/format-elapsed"
 import { isQueuedInputDraft } from "@/lib/queued-input-drafts"
 
 interface MessageQueueDisplayProps {
   queue: QueuedMessage[]
-  activity?: "preparing" | "retry"
+  activity?: QueueActivity
   onReorder: (items: QueuedMessage[]) => void
   onEdit: (id: string) => void
   onDelete: (id: string) => void
@@ -29,12 +31,41 @@ interface MessageQueueDisplayProps {
 interface QueueItemProps {
   item: QueuedMessage
   index: number
-  activity?: "preparing" | "retry"
+  activity?: QueueActivity
   isEditing: boolean
   onEdit: (id: string) => void
   onDelete: (id: string) => void
   onRetry: (id: string) => void
   onSendNow?: (id: string) => void
+}
+
+const TICK_MS = 1_000
+
+function QueueProgress({
+  activity,
+  queuedAt,
+}: {
+  activity: QueueActivity
+  queuedAt: number
+}) {
+  const t = useTranslations("Folder.chat.messageQueue")
+  const tTime = useTranslations("Folder.chat.liveTurnStats")
+  const elapsed = useNow({ updateInterval: TICK_MS }).getTime() - queuedAt
+  return (
+    <span
+      role="status"
+      title={t(activity.stage)}
+      className="flex max-w-[50%] shrink-0 items-center gap-1 text-muted-foreground"
+    >
+      <Clock3 aria-hidden="true" className="size-3 shrink-0" />
+      <span className="truncate">{t(activity.stage)}</span>
+      {elapsed >= TICK_MS && (
+        <span aria-hidden="true" className="shrink-0 tabular-nums">
+          {formatElapsedLabel(elapsed, tTime)}
+        </span>
+      )}
+    </span>
+  )
 }
 
 function QueueItem({
@@ -84,27 +115,17 @@ function QueueItem({
       <span className="min-w-0 flex-1 truncate text-[10px] text-foreground/80">
         {item.draft.displayText}
       </span>
-      {activity === "preparing" && (
-        <span role="status" className="shrink-0 text-muted-foreground">
-          {t("preparing")}
-        </span>
+      {activity && (
+        <QueueProgress activity={activity} queuedAt={item.queuedAt} />
       )}
-      {onSendNow && !item.blocked && activity !== "retry" ? (
+      {onSendNow && !item.blocked && !activity ? (
         <button
           type="button"
-          aria-busy={activity === "preparing"}
           onClick={() => onSendNow(item.id)}
           className="flex shrink-0 items-center gap-0.5 rounded-sm px-1 py-0.5 text-[10px] text-primary hover:bg-primary/10 disabled:opacity-40"
           title={t("sendNow")}
         >
-          {activity === "preparing" ? (
-            <Loader2
-              aria-hidden="true"
-              className="size-3 motion-safe:animate-spin"
-            />
-          ) : (
-            <ArrowUp className="size-3" />
-          )}
+          <ArrowUp className="size-3" />
           {t("sendNow")}
         </button>
       ) : null}
@@ -116,7 +137,7 @@ function QueueItem({
       >
         <Pencil className="h-2.5 w-2.5" />
       </button>
-      {!isEditing && (item.blocked || activity === "retry") ? (
+      {!isEditing && (item.blocked || activity?.canRetry) ? (
         <button
           type="button"
           onClick={() => onRetry(item.id)}
@@ -158,10 +179,6 @@ export function MessageQueueDisplay({
       {queue[0].blocked && isQueuedInputDraft(queue[0].id) ? (
         <p role="status" className="px-1 pb-1 text-xs text-muted-foreground">
           {t("savedForRetry")}
-        </p>
-      ) : activity === "retry" ? (
-        <p role="status" className="px-1 pb-1 text-xs text-muted-foreground">
-          {t("waitingForSetup")}
         </p>
       ) : null}
       <Reorder.Group

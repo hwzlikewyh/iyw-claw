@@ -23,11 +23,15 @@ pub(crate) const SKILL_AUTO_UPDATE_SETTINGS_KEY: &str = "skill_auto_update_setti
 #[serde(default, rename_all = "camelCase")]
 pub struct SkillAutoUpdateSettings {
     pub enabled: bool,
+    pub download_only: bool,
 }
 
 impl Default for SkillAutoUpdateSettings {
     fn default() -> Self {
-        Self { enabled: true }
+        Self {
+            enabled: true,
+            download_only: false,
+        }
     }
 }
 

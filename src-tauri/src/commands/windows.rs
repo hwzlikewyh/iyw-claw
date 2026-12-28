@@ -18,6 +18,8 @@ mod tray_menu_icons;
 mod settings_window;
 pub mod conversation_window;
 pub mod plugin_window;
+#[cfg(target_os = "windows")]
+pub(crate) mod workspace;
 
 #[cfg(feature = "tauri-runtime")]
 static TRAY_LOCALE_ZH_CN: AtomicBool = AtomicBool::new(false);
@@ -281,6 +283,10 @@ fn ensure_windows_undecorated(_window: &tauri::WebviewWindow) {}
 /// Apply platform-specific post-creation setup.
 pub(crate) fn post_window_setup(window: &tauri::WebviewWindow) {
     ensure_windows_undecorated(window);
+    #[cfg(target_os = "windows")]
+    if window.label() == "main" {
+        workspace::observe_size(window);
+    }
 }
 
 impl SettingsWindowState {
@@ -499,8 +505,13 @@ pub async fn open_folder_window(
 
     // Bring the main window to focus if it exists
     if let Some(main) = app.get_webview_window("main") {
-        let _ = main.unminimize();
-        let _ = main.set_focus();
+        #[cfg(target_os = "windows")]
+        restore_main_window(&main);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
     }
 
     Ok(folder)
@@ -1082,6 +1093,10 @@ pub fn consume_pending_main_window_show(app: &AppHandle) {
 #[cfg(feature = "tauri-runtime")]
 fn restore_main_window(main: &tauri::WebviewWindow) {
     crate::webview_memory::resume_before_show(main);
+    #[cfg(target_os = "windows")]
+    if main.label() == "main" {
+        return workspace::activate(main);
+    }
     for (operation, result) in [
         ("unminimize", main.unminimize()),
         ("show", main.show()),

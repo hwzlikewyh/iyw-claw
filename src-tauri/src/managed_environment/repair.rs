@@ -198,9 +198,7 @@ async fn run(
 fn spawn_helper(command: &str, components: Option<&str>) -> Result<tokio::process::Child, String> {
     let helper = super::environment_helper()
         .ok_or_else(|| "安装目录缺少环境修复程序，请重新安装应用".to_string())?;
-    let mut process = crate::process::tokio_command(helper);
-    let version = super::location::version()?;
-    process.args([command, "--app-version", &version, "--json"]);
+    let mut process = super::updates::command(helper, command)?;
     if let Some(components) = components {
         process.args(["--components", components]);
     }

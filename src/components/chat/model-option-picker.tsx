@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react"
 import { Box, ChevronDown } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
@@ -20,6 +21,8 @@ import {
 } from "@/lib/api"
 import { openUrl } from "@/lib/platform"
 import {
+  groupCoversModel,
+  groupMemberModels,
   isSameSelection,
   normalizeRouteSelection,
   parseChannelOptions,
@@ -124,27 +127,6 @@ export function ModelOptionPicker({
     })
   }, [])
 
-  const handleRouteGroupSelect = useCallback(
-    (groupId: string) => {
-      applySelection({
-        routeGroup: routeSelection.routeGroup === groupId ? null : groupId,
-        channel: null,
-      })
-    },
-    [applySelection, routeSelection.routeGroup]
-  )
-
-  const handleChannelSelect = useCallback(
-    (channelId: string | null) => {
-      applySelection({ routeGroup: null, channel: channelId })
-    },
-    [applySelection]
-  )
-
-  const handleEditRouteGroups = useCallback(() => {
-    void openUrl(ROUTE_GROUPS_EDIT_URL)
-  }, [])
-
   const kind = option.kind.type === "select" ? option.kind : null
   const currentValue = kind?.current_value ?? ""
   const currentOption = useMemo(() => {
@@ -155,6 +137,15 @@ export function ModelOptionPicker({
     }
     return null
   }, [groups, currentValue])
+  const optionLabels = useMemo(() => {
+    const labels = new Map<string, string>()
+    for (const group of groups) {
+      for (const opt of group.options) {
+        if (!labels.has(opt.value)) labels.set(opt.value, opt.name || opt.value)
+      }
+    }
+    return labels
+  }, [groups])
   const selectedGroup = routeSelection.routeGroup
     ? (routeGroups.find((group) => group.id === routeSelection.routeGroup) ??
       null)
@@ -165,6 +156,72 @@ export function ModelOptionPicker({
     (currentValue
       ? t("modelPicker.unavailable", { model: currentValue })
       : t("noModels"))
+
+  const handleRouteGroupSelect = useCallback(
+    (groupId: string) => {
+      if (routeSelection.routeGroup === groupId) {
+        applySelection({ routeGroup: null, channel: null })
+        return
+      }
+      const group = routeGroups.find((item) => item.id === groupId)
+      if (!group) return
+      applySelection({ routeGroup: groupId, channel: null })
+      // Fusion 只对「请求模型命中成员模型」的请求应用路由组：
+      // 当前模型不在组内时切到组内模型，否则请求仍走后端默认路由。
+      if (groupCoversModel(group, currentValue)) return
+      const target = groupMemberModels(group).find((model) =>
+        optionLabels.has(model)
+      )
+      if (!target) return
+      onSelect(option.id, target)
+      toast(
+        t("modelPicker.routeGroupModelSwitched", {
+          model: optionLabels.get(target) ?? target,
+        })
+      )
+    },
+    [
+      applySelection,
+      currentValue,
+      onSelect,
+      option.id,
+      optionLabels,
+      routeGroups,
+      routeSelection.routeGroup,
+      t,
+    ]
+  )
+
+  const handleChannelSelect = useCallback(
+    (channelId: string | null) => {
+      applySelection({ routeGroup: null, channel: channelId })
+    },
+    [applySelection]
+  )
+
+  /**
+   * 切换模型时退出路由组与渠道选择：路由组和模型在列表里是同一个单选位，
+   * 选中组时会自动切到组内模型，所以换模型后一律回到后端默认路由。
+   * 只调整当前模型的行为（思考等级等）不算换模型，路由组保持生效。
+   */
+  const handleModelChange = useCallback(
+    (modelValue: string) => {
+      if (modelValue === currentValue) return
+      if (selectedGroup) {
+        applySelection({ routeGroup: null, channel: null })
+        toast(t("modelPicker.routeGroupLeft", { name: selectedGroup.name }))
+        return
+      }
+      if (routeSelection.channel) {
+        applySelection({ routeGroup: null, channel: null })
+      }
+    },
+    [applySelection, currentValue, routeSelection.channel, selectedGroup, t]
+  )
+
+  const handleEditRouteGroups = useCallback(() => {
+    void openUrl(ROUTE_GROUPS_EDIT_URL)
+  }, [])
 
   if (!kind) return null
 
@@ -217,12 +274,7 @@ export function ModelOptionPicker({
           agentType={agentType}
           currentValue={currentValue}
           onSelect={(value) => {
-            if (
-              routeSelection.routeGroup ||
-              (routeSelection.channel && value !== currentValue)
-            ) {
-              applySelection({ routeGroup: null, channel: null })
-            }
+            handleModelChange(value)
             onSelect(option.id, value)
             setOpen(false)
           }}
@@ -232,12 +284,7 @@ export function ModelOptionPicker({
           emptyLabel={t("noModels")}
           behaviorOptions={behaviorOptions}
           onBehaviorSelect={(modelValue, configId, valueId) => {
-            if (
-              routeSelection.routeGroup ||
-              (routeSelection.channel && modelValue !== currentValue)
-            ) {
-              applySelection({ routeGroup: null, channel: null })
-            }
+            handleModelChange(modelValue)
             if (modelValue !== currentValue) {
               onSelect(option.id, modelValue)
             }

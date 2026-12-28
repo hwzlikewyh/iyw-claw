@@ -6,6 +6,7 @@ use serde::Deserialize;
 mod file_stamp;
 mod location;
 mod repair;
+pub(crate) mod updates;
 mod snapshot;
 mod status;
 mod verification;

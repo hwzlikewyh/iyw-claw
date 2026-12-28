@@ -38,7 +38,11 @@ function ModelOptionContent({
       ) : null}
       <ModelPriceMultiplier
         value={displayMultiplier ?? option.priceMultiplier}
-        className="w-12 text-[11px]"
+        decimals={6}
+        className={cn(
+          "w-20 text-[11px]",
+          selected && "font-semibold text-amber-600"
+        )}
       />
       <span className="flex size-3.5 shrink-0 items-center">
         {selected ? <Check className="size-3.5 text-primary" /> : null}

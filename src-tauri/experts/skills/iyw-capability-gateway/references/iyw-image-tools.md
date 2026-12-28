@@ -82,7 +82,7 @@
 | `convert` | `commerce/convert` | 单图；`inputFormat/outputFormat`，现有支持 png/jpg/jpeg/webp/gif/bmp |
 | `line-extraction` | `commerce/lineExtraction` | 单图；model 为 realistic/canny，正整数 batch_size，stats.reference |
 | `color-transfer` | `commerce/g_tools_generate_image` | 两图；productImg/styleImg，resolution 为 2K/4K |
-| `video` | `commerce/videoGenerator` | 现有封装：单图 + prompt；必填 ratio、duration 整数 4-15 秒、mode normal/hd。新页面多图、1-3 秒、product/remake 契约见 [电商视频](iyw-api-ecommerce-video.md)，不可把多图放入 images 后只取首图 |
+| `video` | `commerce/videoGenerator` | 普通单图 + prompt，必填 ratio、duration 整数 4-15 秒、mode normal/hd。指定内部模型时单图也走 `fetch_iyw_url`。内部模型与多图、1-3 秒、product/remake 的不同请求体见 [电商视频](iyw-api-ecommerce-video.md)，不可只取首图 |
 | `model-scene` / `background` | `commerce/modelScene` | 1-10 图 + prompt；size 比例、resolution standard/4K |
 | `modify` | `commerce/imageModification` | 图片 + prompt；可传非负 strength |
 | `seed-edit` | `commerce/SeedEdit` | 图片 + prompt，融合创款/指令编辑 |

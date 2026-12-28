@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest"
 import {
   effectiveMultiplier,
+  formatMultiplier,
   formatMultiplierRange,
+  groupCoversModel,
   groupHealth,
+  groupMemberModels,
   groupMultiplierRange,
+  modelHealth,
   normalizeRouteSelection,
   parseChannelOptions,
   parseRouteGroups,
@@ -215,13 +219,65 @@ describe("multiplication helpers", () => {
     expect(groupHealth({ ...group, members: [] }, channelOptions)).toBe("off")
   })
 
-  it("formats equal and ranged multipliers", () => {
+  it("formats equal and ranged multipliers with six decimals", () => {
+    expect(formatMultiplier(0.128333)).toBe("0.128333x")
+    expect(formatMultiplier(0.11)).toBe("0.110000x")
+    expect(formatMultiplier(1)).toBe("1.000000x")
     expect(formatMultiplierRange({ min: 0.128333, max: 0.128333 })).toBe(
       "0.128333x"
     )
     expect(formatMultiplierRange({ min: 0.11, max: 0.128333 })).toBe(
-      "0.11x ~ 0.128333x"
+      "0.110000x ~ 0.128333x"
     )
+  })
+})
+
+describe("model coverage", () => {
+  const multiModel: RouteGroup = {
+    ...group,
+    members: [
+      { model: "claude-opus", channel: "ch-a" },
+      { model: "claude-opus", channel: "ch-c" },
+      { model: "claude-sonnet", channel: "ch-b" },
+      { model: "claude-haiku", channel: "ch-e", off: true },
+      { model: "gpt-5", channel: "ch-f", invalid: true },
+    ],
+  }
+
+  it("lists enabled member models once, in member order", () => {
+    expect(groupMemberModels(multiModel)).toEqual([
+      "claude-opus",
+      "claude-sonnet",
+    ])
+    expect(groupMemberModels({ ...group, members: [] })).toEqual([])
+  })
+
+  it("reports whether the group covers the requested model", () => {
+    expect(groupCoversModel(multiModel, "claude-opus")).toBe(true)
+    expect(groupCoversModel(multiModel, "claude-sonnet")).toBe(true)
+    expect(groupCoversModel(multiModel, "claude-haiku")).toBe(false)
+    expect(groupCoversModel(multiModel, "gpt-5")).toBe(false)
+    expect(groupCoversModel(group, "claude-opus")).toBe(true)
+  })
+
+  it("reports model health by best channel status", () => {
+    expect(modelHealth("claude-opus", channelOptions)).toBe("ok")
+    const warnOnly: ChannelOptionModel[] = [
+      {
+        ...channelOptions[0],
+        channels: [channelOptions[0].channels[1]],
+      },
+    ]
+    expect(modelHealth("claude-opus", warnOnly)).toBe("warn")
+    const badOnly: ChannelOptionModel[] = [
+      {
+        ...channelOptions[0],
+        channels: [channelOptions[0].channels[2]],
+      },
+    ]
+    expect(modelHealth("claude-opus", badOnly)).toBe("bad")
+    expect(modelHealth("unknown-model", channelOptions)).toBe("off")
+    expect(modelHealth("claude-opus", [])).toBe("off")
   })
 })
 

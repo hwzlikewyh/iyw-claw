@@ -14,6 +14,7 @@ import type {
   AvailableCommandInfo,
 } from "@/lib/types"
 import type { QueuedMessage } from "@/hooks/use-message-queue"
+import type { QueueActivity } from "@/hooks/use-queue-setup"
 import type { MessageQueueBehavior } from "@/hooks/use-message-queue-preference"
 import {
   MessageInput,
@@ -61,7 +62,7 @@ interface ChatInputProps {
    *  tab when tiled across multiple sessions; passed through to MessageInput. */
   showActiveFlow?: boolean
   queue?: QueuedMessage[]
-  queueActivity?: "preparing" | "retry"
+  queueActivity?: QueueActivity
   onEnqueue?: (
     draft: PromptDraft,
     modeId: string | null,

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{check_updates_core, install_core, SkillUpdateCheckItem, SkillUpdateCheckResult};
+use super::{check_updates_core, SkillUpdateCheckItem, SkillUpdateCheckResult};
 use crate::commands::system_settings::load_skill_auto_update_settings;
 use crate::db::AppDatabase;
 
@@ -11,7 +11,7 @@ const BATCH_SIZE: usize = 256;
 pub async fn task(db: AppDatabase) {
     tokio::time::sleep(INITIAL_DELAY).await;
     loop {
-        run_pass(&db).await;
+        tokio::join!(run_pass(&db), super::super::mcp::updates::prepare_background(&db.conn));
         tokio::time::sleep(INTERVAL).await;
     }
 }
@@ -22,6 +22,9 @@ async fn run_pass(db: &AppDatabase) {
         return;
     };
     if !settings.enabled {
+        if settings.download_only {
+            super::updates::prepare_background(&db.conn).await;
+        }
         tracing::debug!("[skill-market] automatic Skill updates disabled");
         return;
     }
@@ -75,7 +78,7 @@ async fn run_pass(db: &AppDatabase) {
     );
 }
 
-fn pinned_by_installed_skill(skill_id: i64, version: &str) -> bool {
+pub(super) fn pinned_by_installed_skill(skill_id: i64, version: &str) -> bool {
     use crate::commands::acp::{read_market_skill_marker, shared_skills_dir};
 
     let Ok(entries) = std::fs::read_dir(shared_skills_dir()) else {
@@ -104,7 +107,7 @@ async fn apply_candidates(db: &AppDatabase, result: SkillUpdateCheckResult) -> P
         }
         if candidate.package_type == Some(super::SkillPackageType::Plugin) {
             counts.skipped_plugins += 1;
-            tracing::info!(skill_id = %candidate.id, version = ?candidate.current_version, "[skill-market] plugin update left for manual confirmation");
+            super::updates::prepare_plugin(&db.conn, &candidate).await;
             continue;
         }
         let Ok(skill_id) = candidate.id.parse::<i64>() else {
@@ -130,15 +133,25 @@ async fn apply_candidates(db: &AppDatabase, result: SkillUpdateCheckResult) -> P
             tracing::debug!(skill_id, %version, "[skill-market] automatic update deferred by dependency pin");
             continue;
         }
-        match install_core(
-            &db.conn,
-            candidate.id.clone(),
-            version.clone(),
-            targets.clone(),
-        )
-        .await
-        {
-            Ok(()) => counts.updated += 1,
+        let Some(installed) = candidate.installed_version.clone() else {
+            counts.deferred += 1;
+            continue;
+        };
+        let target = crate::commands::update_center::Target {
+            kind: crate::commands::update_center::Kind::Skill,
+            id: candidate.id.clone(),
+            installed,
+            version: version.clone(),
+        };
+        if !load_skill_auto_update_settings(&db.conn).await.is_ok_and(|s| s.enabled) {
+            break;
+        }
+        let Ok(_guard) = crate::commands::update_center::MUTATION.try_lock() else {
+            counts.deferred += 1;
+            continue;
+        };
+        match super::updates::operate(&db.conn, &target, false).await {
+            Ok(_) => counts.updated += 1,
             Err(error) => {
                 counts.failed += 1;
                 tracing::warn!(skill_id = %candidate.id, old_version = ?candidate.installed_version, new_version = %version, agent_types = ?targets, error = %error, "[skill-market] automatic Skill update failed");

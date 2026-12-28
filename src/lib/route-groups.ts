@@ -291,6 +291,36 @@ export function groupActiveMemberCount(group: RouteGroup): number {
   return group.members.filter((member) => !member.off && !member.invalid).length
 }
 
+/**
+ * 路由组里启用成员覆盖的模型（去重，保持成员顺序）。
+ * Fusion 只对「请求模型命中成员模型」的请求应用路由组，模型选择器据此提示或切换模型。
+ */
+export function groupMemberModels(group: RouteGroup): string[] {
+  const models: string[] = []
+  for (const member of group.members) {
+    if (member.off || member.invalid) continue
+    if (!models.includes(member.model)) models.push(member.model)
+  }
+  return models
+}
+
+/** 该路由组是否覆盖某个模型；不覆盖时请求会走后端默认路由。 */
+export function groupCoversModel(group: RouteGroup, model: string): boolean {
+  return groupMemberModels(group).includes(model)
+}
+
+/** 模型开放渠道的整体健康：有 ok 就 ok，否则 warn / bad / off。 */
+export function modelHealth(
+  model: string,
+  options: ChannelOptionModel[]
+): RouteHealthStatus {
+  const channels = channelOptionsForModel(model, options)?.channels ?? []
+  if (channels.length === 0) return "off"
+  if (channels.some((channel) => channel.status === "ok")) return "ok"
+  if (channels.some((channel) => channel.status === "warn")) return "warn"
+  return "bad"
+}
+
 export function channelOptionsForModel(
   model: string,
   options: ChannelOptionModel[]
@@ -322,12 +352,16 @@ export function effectiveMultiplier(
   return channelOptionsForModel(model, options)?.defaultMultiplier ?? null
 }
 
+/** 倍率展示与原型一致：固定 6 位小数，如 0.128333x。 */
+export function formatMultiplier(value: number): string {
+  return `${value.toFixed(6)}x`
+}
+
 export function formatMultiplierRange(range: {
   min: number
   max: number
 }): string {
-  const format = (value: number) => `${Number(value.toFixed(6))}x`
   return range.min === range.max
-    ? format(range.min)
-    : `${format(range.min)} ~ ${format(range.max)}`
+    ? formatMultiplier(range.min)
+    : `${formatMultiplier(range.min)} ~ ${formatMultiplier(range.max)}`
 }

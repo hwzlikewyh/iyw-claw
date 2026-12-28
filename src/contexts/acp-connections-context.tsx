@@ -1542,7 +1542,8 @@ function connectionsReducer(
         // 可能只收到握手最后的配置事件。仅允许同连接、同序号、已就绪的
         // 快照补齐握手，不覆盖其他会话、运行中的回合或终止状态。
         const completeHandshake =
-          current.agentType === "codex" &&
+          (current.agentType === "codex" ||
+            current.agentType === "claude_code") &&
           action.patch.eventSeq === current.lastAppliedSeq &&
           action.patch.status === "connected" &&
           action.patch.selectorsReady &&
@@ -2485,6 +2486,8 @@ function connectionsReducer(
       const next = new Map(state)
       next.set(action.contextKey, {
         ...conn,
+        // 与宿主一致，建会话事件本身即可补齐漏收的连接就绪事件。重放不打断正在运行的回合。
+        status: conn.status === "connecting" ? "connected" : conn.status,
         sessionId: action.sessionId,
         ...(conn.sessionId !== action.sessionId
           ? {
@@ -3379,6 +3382,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       // 只使用 reducer 接受的新连接状态，旧连接的快照不能结束替换。
       if (
         action.type === "STATUS_CHANGED" ||
+        action.type === "SESSION_STARTED" ||
         action.type === "HYDRATE_FROM_SNAPSHOT"
       ) {
         const { contextKey } = action

@@ -203,6 +203,7 @@ export function ModelOptionList({
             channelOptions={channelOptions}
             selection={routeSelection}
             onSelect={onRouteGroupSelect}
+            onEdit={onEditRouteGroups}
           />
         ) : null}
         <div className="flex items-center gap-2 border-b border-primary/10 px-3 py-2">
@@ -333,13 +334,12 @@ export function ModelOptionList({
         )}
       </div>
       {activeGroup ? (
-        <div className="z-10 w-[15.5rem] max-w-full px-1">
-          <RouteGroupSummaryPanel
-            group={activeGroup}
-            channelOptions={channelOptions}
-            onEdit={onEditRouteGroups}
-          />
-        </div>
+        <RouteGroupSummaryPanel
+          group={activeGroup}
+          channelOptions={channelOptions}
+          onEdit={onEditRouteGroups}
+          currentModel={currentValue}
+        />
       ) : activeModel ? (
         <ModelBehaviorPreviewPanel
           key={behaviorModelValue}
