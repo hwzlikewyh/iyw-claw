@@ -67,6 +67,7 @@ import { useDocumentVisibility } from "@/hooks/use-document-visibility"
 import { useInactiveConversationHistory } from "@/hooks/use-inactive-conversation-history"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useMessageQueue, type QueuedMessage } from "@/hooks/use-message-queue"
+import { useQueueSetup, type QueueActivity } from "@/hooks/use-queue-setup"
 import { useQueuedInputSubmission } from "@/hooks/use-queued-input-submission"
 import {
   isQueuedInputDraft,
@@ -455,9 +456,6 @@ function closeTabAfterDraftOpened(tabId: string) {
   if (active?.conversationId === null) state.closeTab(tabId)
 }
 
-const QUEUE_SNAPSHOT_DELAY_MS = 150
-const QUEUE_SETUP_RETRY_MS = 3_000
-
 const ConversationTabView = memo(function ConversationTabView({
   tabId,
   conversationId,
@@ -547,8 +545,11 @@ const ConversationTabView = memo(function ConversationTabView({
     number | null
   >(null)
   const dbConversationId = conversationId ?? createdConversationId
-  const { sortedTypes: usableAgentTypes, fresh: agentsLoaded } =
-    useSortedAvailableAgents()
+  const {
+    sortedTypes: usableAgentTypes,
+    fresh: agentsLoaded,
+    refresh: refreshAgents,
+  } = useSortedAvailableAgents()
   const [draftAgentType, setDraftAgentType] = useState<AgentType>(agentType)
   const selectedAgent =
     conversationId != null
@@ -877,6 +878,7 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const {
     conn,
+    autoConnectError,
     ensureConnected: ensureLifecycleConnected,
     reconnect,
     handleFocus: handleLifecycleFocus,
@@ -971,15 +973,12 @@ const ConversationTabView = memo(function ConversationTabView({
     )
       return
     const isChat = ownTab?.isChat || folder?.kind === "chat"
-    const target = isChat
-      ? { agentType: selectedAgent, preferredConfigValues: draftConfigValues }
-      : {
-          agentType: selectedAgent,
-          workingDir: workingDirForConnection,
-          preferredConfigValues: draftConfigValues,
-        }
-    if (!target.workingDir && !isChat) return
-    return scheduleAcpPreparation(target)
+    if (!isChat && !workingDirForConnection) return
+    // 预热的是下一张草稿。与领取工作目录和首次连接共用新会话偏好，避免带入本轮模型。
+    return scheduleAcpPreparation({
+      agentType: selectedAgent,
+      workingDir: isChat ? undefined : workingDirForConnection,
+    })
   }, [
     isActive,
     isDocumentVisible,
@@ -988,6 +987,7 @@ const ConversationTabView = memo(function ConversationTabView({
     runtimeSyncState,
     conn.isViewer,
     selectedAgent,
+    modeId,
     draftConfigValues,
     workingDirForConnection,
     ownTab?.isChat,
@@ -1101,6 +1101,11 @@ const ConversationTabView = memo(function ConversationTabView({
   const { behavior: queueBehavior, setBehavior: setQueueBehavior } =
     useMessageQueuePreference()
 
+  const showSubmittedMessage = useCallback(() => {
+    setHasSentMessage(true)
+    setSendSignal((prev) => prev + 1)
+  }, [])
+
   const queueBeforeReady = useCallback(
     (draft: PromptDraft, modeId: string | null) => {
       if (
@@ -1109,22 +1114,24 @@ const ConversationTabView = memo(function ConversationTabView({
         usePluginComposerContext.getState().entries[tabId]?.deferred
       ) {
         mqEnqueue(draft, modeId)
-        return true
+      } else {
+        try {
+          // 等配置生效后才交给原会话的发件箱，避免旧连接提前取走消息。
+          mqEnqueueAgentInput(newQueuedInputId(), draft, modeId, "queue")
+        } catch {
+          reportDraftStorageError()
+          return false
+        }
       }
-      try {
-        // 等配置生效后才交给原会话的发件箱，避免旧连接提前取走消息。
-        mqEnqueueAgentInput(newQueuedInputId(), draft, modeId, "queue")
-        return true
-      } catch {
-        reportDraftStorageError()
-        return false
-      }
+      showSubmittedMessage()
+      return true
     },
     [
       mqEnqueue,
       mqEnqueueAgentInput,
       pendingDraftKey,
       reportDraftStorageError,
+      showSubmittedMessage,
       tabId,
     ]
   )
@@ -1187,8 +1194,11 @@ const ConversationTabView = memo(function ConversationTabView({
 
   useAcpEvent(handlePromptRecoveryEvent)
   const msgQueueLength = msgQueue.length
+  const msgQueueHeadId = msgQueue[0]?.id
   const msgQueueHeadBlocked = msgQueue[0]?.blocked
-  const stagedHead = Boolean(msgQueue[0] && isQueuedInputDraft(msgQueue[0].id))
+  const stagedHead = Boolean(
+    msgQueueHeadId && isQueuedInputDraft(msgQueueHeadId)
+  )
   const {
     pending: outboxFlushPending,
     confirm: confirmQueuedInput,
@@ -2136,49 +2146,68 @@ const ConversationTabView = memo(function ConversationTabView({
     failedModel === draftConfigValues.model &&
     !selectedModelReady
   )
-  const [stalledItemId, setStalledItemId] = useState<string | null>(null)
   const waitingItemId =
     isActive &&
+    isDocumentVisible &&
+    accountStatus === "authenticated" &&
+    !requestsBlocked &&
+    !outboxFlushPending &&
     !msgQueueHeadBlocked &&
     !modelSelectionFailed &&
+    !contextFailed &&
     mqEditingItemId == null &&
     connStatus !== "prompting" &&
     (!promptConnectionReady || !selectedModelReady)
-      ? msgQueue[0]?.id
+      ? msgQueueHeadId
       : undefined
-  // 已有连接若错过就绪事件，主动核对一次后端快照，避免在本地等到保活周期。
-  const queuedConnectionId =
-    waitingItemId &&
-    (selectedAgent === "codex" || selectedAgent === "claude_code") &&
+  const needsAgentList = !hasPersistedConversation && !canStartDraft
+  const needsModelList =
+    hasManagedGatewayModelProjection(selectedAgent) &&
+    (!canReconcileModelConfig || draftModelUnavailable)
+  const canRecoverConnection =
     canAutoConnect &&
-    isDocumentVisible &&
+    !conn.loadError &&
+    (!hasPersistedConversation || !!externalId)
+  const queuedConnectionId =
+    canRecoverConnection &&
+    (selectedAgent === "codex" || selectedAgent === "claude_code") &&
+    conn.agentType === selectedAgent &&
+    conn.connectedWorkingDir === workingDirForConnection &&
     (connStatus === "connecting" ||
       (connStatus === "connected" && !conn.replacementPending))
       ? conn.connectionId
       : null
-  useEffect(() => {
-    if (!queuedConnectionId) return
-    const timer = setTimeout(() => {
-      void reconnect().catch(() => {
-        reportSendEvent("queue_stalled", dbConversationId ?? undefined)
-      })
-    }, QUEUE_SNAPSHOT_DELAY_MS)
-    return () => clearTimeout(timer)
-  }, [queuedConnectionId, waitingItemId, reconnect, dbConversationId])
-  // 不弹等待提示。准备超时后只给队首显示重试操作，迟到的成功仍可自动发送。
-  useEffect(() => {
-    if (!waitingItemId || stalledItemId === waitingItemId) return
-    const timer = setTimeout(() => {
-      reportSendEvent("queue_stalled", dbConversationId ?? undefined)
-      setStalledItemId(waitingItemId)
-    }, QUEUE_SETUP_RETRY_MS)
-    return () => clearTimeout(timer)
-  }, [waitingItemId, stalledItemId, dbConversationId])
-  const queueActivity = !waitingItemId
-    ? undefined
-    : waitingItemId === stalledItemId
-      ? "retry"
-      : "preparing"
+  function queueSetupStage(): QueueActivity["stage"] {
+    if (needsAgentList && agentsLoaded) return "agentUnavailable"
+    if (draftModelUnavailable) return "modelUnavailable"
+    if (connStatus === "error" || autoConnectError || detailError)
+      return "connectionFailed"
+    if (!workingDirForConnection || !canAutoConnect) return "preparing"
+    if (contextWindowPending || conn.replacementPending)
+      return "applyingSettings"
+    if (!promptConnectionReady || (stagedHead && connSessionId !== externalId))
+      return "connecting"
+    return "confirmingModel"
+  }
+  const { activity: queueActivity, reset: resetQueueWait } = useQueueSetup({
+    itemId: waitingItemId,
+    conversationId: dbConversationId,
+    snapshotId: queuedConnectionId,
+    stage: queueSetupStage(),
+    recover(immediate) {
+      if (acpLoadError || !waitingItemId || !mqContains(waitingItemId)) return
+      if (needsAgentList) {
+        // 首次加载已有共享请求，避免每次提前提交都再扫描一次。
+        if (immediate && !agentsLoaded) return
+        return refreshAgents()
+      }
+      if (needsModelList) handleModelListOpen()
+      if (queuedConnectionId) return reconnect()
+      // 提交时已经触发连接，后续复查避免重启正在替换的连接。
+      if (immediate || !canRecoverConnection || conn.replacementPending) return
+      return ensureConnected()
+    },
+  })
   const queueForDisplay = useMemo(() => {
     if (!modelSelectionFailed || !msgQueue.length || msgQueue[0].blocked)
       return msgQueue
@@ -2374,6 +2403,20 @@ const ConversationTabView = memo(function ConversationTabView({
   }, [reconnect])
 
   const retryQueueSetup = useCallback(() => {
+    if (requestsBlocked || accountStatus !== "authenticated") return true
+    if (connStatus === "prompting") return false
+    if (retryChatDirectory()) return true
+    if (needsAgentList) {
+      void refreshAgents()
+      return true
+    }
+    if (needsModelList) handleModelListOpen()
+    if (!canRecoverConnection) {
+      if (dbConvIdRef.current && !detailLoading && !acpLoadError) {
+        refetchDetail(effectiveConversationId, { preserveLive: true })
+      }
+      return true
+    }
     if (conn.replacementPending) {
       void acpActions
         .reapplyConfig(
@@ -2386,17 +2429,30 @@ const ConversationTabView = memo(function ConversationTabView({
       return true
     }
     retryContextWindow()
-    if (!canResumeOffline && !queuedConnectionId) return false
+    if (promptConnectionReady && selectedModelReady) return false
     reconnectQueue()
     return true
   }, [
+    accountStatus,
     acpActions,
-    canResumeOffline,
+    acpLoadError,
+    canRecoverConnection,
     conn.replacementPending,
+    connStatus,
+    detailLoading,
     draftConfigValues,
-    queuedConnectionId,
+    effectiveConversationId,
+    handleModelListOpen,
+    needsAgentList,
+    needsModelList,
+    promptConnectionReady,
     reconnectQueue,
+    refetchDetail,
+    refreshAgents,
+    requestsBlocked,
+    retryChatDirectory,
     retryContextWindow,
+    selectedModelReady,
     tabId,
   ])
 
@@ -2487,6 +2543,7 @@ const ConversationTabView = memo(function ConversationTabView({
 
   useEffect(() => {
     if (
+      accountStatus !== "authenticated" ||
       requestsBlocked ||
       !promptConnectionReady ||
       !selectedModelReady ||
@@ -2496,31 +2553,58 @@ const ConversationTabView = memo(function ConversationTabView({
     if (forkPending) return
     if (runtimeSyncState === "awaiting_persist") return
     if (outboxFlushPending) return
-    if (msgQueueLength === 0) return
+    if (!msgQueueHeadId) return
     if (msgQueueHeadBlocked) return
-    // setTimeout (not microtask) so a COMPLETE_TURN commit settles first AND so
-    // a just-bounced retry waits out the backoff window before re-sending.
-    const wait = flushRetryDelayMs(Date.now(), lastFlushBounceAtRef.current)
-    const timer = setTimeout(() => {
+    // 本次提交已同步完成上一轮并更新发送回调后，立即取队首。只有被退回的消息需要退避。
+    let cancelled = false
+    const flush = () => {
+      const current = connectionStore.getConnection(tabId)
+      const requested = requestedModelRef.current
+      const currentModel = current?.configOptions?.find(isModelConfigOption)
       if (
+        cancelled ||
+        current?.connectionId !== conn.connectionId ||
+        current?.status !== "connected" ||
+        current.sessionId !== connSessionId ||
+        connectionStore.isReplacing(tabId) ||
+        (requested && currentModel?.kind.current_value !== requested) ||
+        getRuntimeSession(effectiveConversationId)?.syncState ===
+          "awaiting_persist" ||
         !promptConnectionReadyRef.current ||
         !selectedModelReadyRef.current ||
-        forkPendingRef.current
+        forkPendingRef.current ||
+        !mqContains(msgQueueHeadId)
       )
         return
       const next = autoSendQueueRef.current()
-      if (next?.blocked) mqRequeueItemFront(next)
-      else if (next) sendQueuedMessage(next)
-    }, wait)
-    return () => clearTimeout(timer)
+      if (!next) return
+      if (next.blocked || next.id !== msgQueueHeadId) mqRequeueItemFront(next)
+      else sendQueuedMessage(next)
+    }
+    const wait = flushRetryDelayMs(Date.now(), lastFlushBounceAtRef.current)
+    if (wait > 0) {
+      const timer = setTimeout(flush, wait)
+      return () => clearTimeout(timer)
+    }
+    queueMicrotask(flush)
+    return () => {
+      cancelled = true
+    }
   }, [
+    accountStatus,
+    conn.connectionId,
+    connSessionId,
+    connectionStore,
+    effectiveConversationId,
+    tabId,
     requestsBlocked,
     promptConnectionReady,
     selectedModelReady,
     forkPending,
     forkPendingRef,
     runtimeSyncState,
-    msgQueueLength,
+    mqContains,
+    msgQueueHeadId,
     msgQueueHeadBlocked,
     mqEditingItemId,
     mqRequeueItemFront,
@@ -2848,9 +2932,9 @@ const ConversationTabView = memo(function ConversationTabView({
       }
       if (!fromQueueFlush && canResumeOffline) {
         if (!queueBeforeReady(draft, selectedModeIdArg ?? null)) return false
-        setHasSentMessage(true)
         reportSendEvent("offline", dbConvIdRef.current ?? undefined)
-        reconnectQueue()
+        // 已登记的连接由队首在本次提交后立即核对，避免发起两次重连。
+        if (!queuedConnectionId) reconnectQueue()
         return true
       }
       if (!ensureSelectedModelReady()) {
@@ -2861,7 +2945,6 @@ const ConversationTabView = memo(function ConversationTabView({
         } else if (!modelFailed) {
           // 配置准备期间先接收草稿，确认完成后由现有 FIFO 队列自动发送。
           if (!queueBeforeReady(draft, selectedModeIdArg ?? null)) return false
-          setHasSentMessage(true)
           void ensureConnected().catch((error) => {
             console.error(
               "[ConversationTabView] connect while config pending",
@@ -2939,7 +3022,7 @@ const ConversationTabView = memo(function ConversationTabView({
           dbConvIdRef.current != null
             ? enqueueAgentDraft(draft, selectedModeIdArg ?? null, "queue")
             : mqEnqueue(draft, selectedModeIdArg ?? null)
-        setHasSentMessage(true)
+        showSubmittedMessage()
         void ensureConnected().catch((error) => {
           console.error("[ConversationTabView] restore before send:", error)
         })
@@ -3200,7 +3283,8 @@ const ConversationTabView = memo(function ConversationTabView({
           const { id: newConversationId, folderId: sendFolderId } = saved
           const confirmedModel = conn.configOptions?.find(isModelConfigOption)
           if (confirmedModel?.kind.type === "select") {
-            await persistConfirmedModel(
+            // 发送使用会话已确认的模型，历史记录的串行写入不阻塞首条消息。
+            void persistConfirmedModel(
               confirmedModel.kind.current_value,
               newConversationId
             ).catch((error) => {
@@ -3269,6 +3353,7 @@ const ConversationTabView = memo(function ConversationTabView({
       outboxFlushPending,
       submitQueuedInput,
       queueBeforeReady,
+      showSubmittedMessage,
       recordLocalAcceptedInputs,
       enqueueAgentDraft,
       queueBehavior,
@@ -3280,6 +3365,7 @@ const ConversationTabView = memo(function ConversationTabView({
       promptConnectionReady,
       effectiveConversationId,
       canResumeOffline,
+      queuedConnectionId,
       reconnectQueue,
       ensureConnected,
       ensureSelectedModelReady,
@@ -3424,14 +3510,11 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const handleQueueRetry = useCallback(
     (messageId: string) => {
+      if (requestsBlocked || accountStatus !== "authenticated") return
       const item = msgQueue.find((candidate) => candidate.id === messageId)
       if (!item || !mqContains(messageId)) return
-      if (messageId === stalledItemId) setStalledItemId(null)
-      if (
-        modelSelectionFailed &&
-        failedModel &&
-        msgQueue[0]?.id === messageId
-      ) {
+      if (msgQueueHeadId === messageId) resetQueueWait()
+      if (modelSelectionFailed && failedModel && msgQueueHeadId === messageId) {
         setFailedModel(null)
         updateRequestedModel(failedModel)
       }
@@ -3439,13 +3522,16 @@ const ConversationTabView = memo(function ConversationTabView({
       if (item.blocked) mqUpdateItem(messageId, item.draft)
     },
     [
+      accountStatus,
       failedModel,
       modelSelectionFailed,
       mqContains,
       mqUpdateItem,
       msgQueue,
+      msgQueueHeadId,
+      requestsBlocked,
+      resetQueueWait,
       retryQueueSetup,
-      stalledItemId,
       updateRequestedModel,
     ]
   )
@@ -4257,6 +4343,7 @@ const ConversationTabView = memo(function ConversationTabView({
       isActive={isActive}
       showActiveFlow={showActiveFlow}
       queue={queueForDisplay}
+      submittingInput={outboxFlushPending}
       queueActivity={queueActivity}
       onEnqueue={handlePromptingSubmit}
       onQueueReorder={mqReorder}

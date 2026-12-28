@@ -5013,7 +5013,13 @@
         "smartBehavior": "Choose automatically",
         "interruptBehavior": "Interrupt current response",
         "queueBehavior": "Queue after current response",
-        "preparing": "Preparing to send",
+        "preparing": "Preparing session",
+        "connecting": "Connecting to send",
+        "connectionFailed": "Connection failed",
+        "confirmingModel": "Confirming model",
+        "applyingSettings": "Applying settings",
+        "modelUnavailable": "Choose an available model",
+        "agentUnavailable": "Enable an available agent",
         "sendNow": "Send now",
         "saveEdit": "Save",
         "cancelEdit": "Cancel edit",
@@ -5022,7 +5028,6 @@
         "retryItem": "Retry"
       },
       "agentInput": {
-        "waitingForSetup": "Your message is queued. Check the connection and the selected model in this conversation.",
         "savedForRetry": "Saved on this device. Check the selected model, then choose Retry to send.",
         "localDraftFailed": "Could not access queued messages on this device. Keep a copy of your message and check available storage.",
         "waiting": "Waiting",
