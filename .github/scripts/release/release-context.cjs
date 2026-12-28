@@ -98,8 +98,11 @@ async function assertDraftContext({
   return release
 }
 
-function releaseTag(version, gpuiPackage = false) {
-  return `${gpuiPackage ? "test-" : "v"}${version}`
+function releaseTag(version, gpuiPackage = false, sourceRef) {
+  if (!gpuiPackage) return `v${version}`
+  if (!sourceRef) return `test-${version}`
+  if (!/^[a-f0-9]{40}$/.test(sourceRef)) throw new Error("Invalid GPUI source")
+  return `test-${version}-gpui-${sourceRef.slice(0, 12)}`
 }
 
 async function assertBuildContext(input) {
@@ -112,7 +115,7 @@ async function assertBuildContext(input) {
       `Build checkout mismatch: expected=${input.sourceRef}, actual=${actual}`
     )
   const { version } = JSON.parse(readFileSync("package.json", "utf8"))
-  if (input.tag !== releaseTag(version, input.gpuiPackage))
+  if (input.tag !== releaseTag(version, input.gpuiPackage, actual))
     throw new Error(
       `Release version mismatch: ${input.tag}, package=${version}`
     )

@@ -58,7 +58,7 @@ function node(script, args = [], environment = process.env) {
 
 function verifySource() {
   if (source() !== process.env.SOURCE_REF ||
-      releaseContext.releaseTag(version(), process.env.IYW_CLAW_GPUI_PACKAGE === "1") !== context.tag)
+      releaseContext.releaseTag(version(), process.env.IYW_CLAW_GPUI_PACKAGE === "1", process.env.SOURCE_REF) !== context.tag)
     throw new Error("build source or version mismatch")
 }
 

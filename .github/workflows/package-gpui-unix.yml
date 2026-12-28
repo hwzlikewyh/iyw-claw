@@ -1,0 +1,95 @@
+name: GPUI macOS and Linux packages
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      frontend_artifact:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: GPUI ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    env:
+      RUST_MIN_STACK: "33554432"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      BUILD_TARGET: ${{ matrix.target }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Verify native runner and source version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$BUILD_TARGET"
+          test "$(node -p "require('./package.json').version")" = "$VERSION"
+      - name: Install X11 and WebKitGTK build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev libfontconfig-dev \
+            libxkbcommon-x11-dev libx11-xcb-dev libxcb-xkb-dev libxcb-xinerama0-dev \
+            libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libx11-dev \
+            libwayland-dev libvulkan-dev libasound2-dev libclang-dev lld \
+            libxcb-xinput-dev libxdo-dev libxkbcommon-dev libegl-dev libdbus-1-dev \
+            desktop-file-utils xvfb xauth x11-utils mesa-vulkan-drivers xdg-utils
+          bash .github/scripts/release/prepare-linux-memory.sh
+          echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+      - name: Verify Metal compiler
+        if: runner.os == 'macOS'
+        run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-gpui -> target
+          shared-key: gpui-${{ matrix.target }}
+          cache-workspace-crates: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.frontend_artifact }}
+          path: out
+      - name: Build runtime and required helpers
+        shell: bash
+        run: |
+          set -euo pipefail
+          node src-tauri/scripts/prepare-environment-helper.mjs "$BUILD_TARGET"
+          cargo --config 'profile.release.package.iyw-claw.codegen-units=128' build --release --locked -j 2 --manifest-path desktop-gpui/Cargo.toml
+      - name: Package and verify the native workbench
+        shell: bash
+        run: bash desktop-gpui/package-unix.sh "$BUILD_TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-${{ matrix.target }}-${{ github.sha }}
+          path: desktop-gpui/target/packages/${{ matrix.target }}/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true

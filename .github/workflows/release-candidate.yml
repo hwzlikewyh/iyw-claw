@@ -1,6 +1,11 @@
 name: Signed Desktop Candidate
 on:
   workflow_call:
+    outputs:
+      release_id:
+        value: ${{ jobs.draft.outputs.release_id }}
+      release_tag:
+        value: ${{ jobs.draft.outputs.release_tag }}
     inputs:
       version:
         required: true
@@ -73,7 +78,7 @@ jobs:
             if (JSON.parse(fs.readFileSync('package.json')).version !== version) throw new Error('Source version mismatch');
             if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('Use the final version so verified bytes can be promoted unchanged');
             const { releaseTag } = require('./.github/scripts/release/release-context.cjs');
-            const tag = releaseTag(version, process.env.GPUI_PACKAGE === 'true');
+            const tag = releaseTag(version, process.env.GPUI_PACKAGE === 'true', process.env.SOURCE);
             const releases = await github.paginate(github.rest.repos.listReleases, {...context.repo, per_page:100});
             const matches = releases.filter(release => release.tag_name === tag);
             if (matches.length > 1 || matches.some(release => !release.draft || release.target_commitish !== process.env.SOURCE)) throw new Error('Existing candidate has a different source or is published');

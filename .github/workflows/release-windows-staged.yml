@@ -68,7 +68,7 @@ jobs:
   build:
     if: inputs.staging_name == ''
     runs-on: windows-2022
-    timeout-minutes: ${{ github.workflow == 'Release' && inputs.parallel_worker && 300 || 150 }}
+    timeout-minutes: ${{ (inputs.gpui_package || (github.workflow == 'Release' && inputs.parallel_worker)) && 300 || 150 }}
     permissions:
       contents: write
       actions: read
@@ -179,24 +179,6 @@ jobs:
       - name: Stage sidecars for legacy sources
         if: ${{ !inputs.parallel_worker || inputs.target != 'x86_64-pc-windows-msvc' || hashFiles('.github/actions/stage-sidecars/action.yml') == '' }}
         run: pnpm tauri:prepare-sidecars --target $env:TAURI_TARGET_TRIPLE
-      - uses: actions/download-artifact@v4
-        if: inputs.gpui_package
-        with:
-          name: gpui-desktop
-          path: src-tauri/binaries/gpui
-      - name: Prepare GPUI launch scripts for Windows PowerShell
-        if: inputs.gpui_package
-        shell: pwsh
-        run: |
-          foreach ($name in 'start-workspace.ps1','workspace-secret.ps1') {
-            $script = [IO.File]::ReadAllText((Join-Path 'desktop-gpui' $name))
-            [IO.File]::WriteAllText((Join-Path 'src-tauri/binaries/gpui' $name), $script, [Text.UTF8Encoding]::new($true))
-          }
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $actual = (& ./src-tauri/binaries/gpui/iyw-gpui-desktop.exe --version | Out-String).Trim()
-          if ($LASTEXITCODE -or $actual -ne $version) { throw 'GPUI runtime version mismatch' }
-          $helper = (& ./src-tauri/binaries/gpui/iyw-computer-helper.exe --identity | Out-String) | ConvertFrom-Json
-          if ($LASTEXITCODE -or $helper.version -ne $version -or $helper.target -ne $env:TAURI_TARGET_TRIPLE) { throw 'GPUI helper mismatch' }
       - name: Stage verified WebView2 Runtime
         if: contains(inputs.target, '-win7-')
         run: |
@@ -271,6 +253,27 @@ jobs:
             pnpm exec tauri build --target $env:TAURI_TARGET_TRIPLE --features tauri-runtime --config src-tauri/tauri.ci.conf.json --config src-tauri/tauri.compile-only.conf.json --no-bundle --no-sign -- --timings
           }
           if ($LASTEXITCODE -ne 0) { throw 'Windows compilation failed' }
+      - name: Wait for the matching native GPUI workbench
+        if: inputs.gpui_package
+        run: node .release-tools/.github/scripts/release/wait-release-input.mjs 'Compile Windows x64 workbench'
+      - uses: actions/download-artifact@v4
+        if: inputs.gpui_package
+        with:
+          name: gpui-desktop
+          path: src-tauri/binaries/gpui
+      - name: Prepare GPUI launch scripts for Windows PowerShell
+        if: inputs.gpui_package
+        shell: pwsh
+        run: |
+          foreach ($name in 'start-workspace.ps1','workspace-secret.ps1') {
+            $script = [IO.File]::ReadAllText((Join-Path 'desktop-gpui' $name))
+            [IO.File]::WriteAllText((Join-Path 'src-tauri/binaries/gpui' $name), $script, [Text.UTF8Encoding]::new($true))
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $actual = (& ./src-tauri/binaries/gpui/iyw-gpui-desktop.exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -or $actual -ne $version) { throw 'GPUI runtime version mismatch' }
+          $helper = (& ./src-tauri/binaries/gpui/iyw-computer-helper.exe --identity | Out-String) | ConvertFrom-Json
+          if ($LASTEXITCODE -or $helper.version -ne $version -or $helper.target -ne $env:TAURI_TARGET_TRIPLE) { throw 'GPUI helper mismatch' }
       - name: Require Rust validation before signing handoff
         if: github.workflow == 'Release'
         run: node .release-tools/.github/scripts/release/wait-release-input.mjs check-desktop
@@ -354,7 +357,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:IYW_CLAW_SAFENET_PIN)) { throw 'Signing requires IYW_CLAW_SAFENET_PIN; interactive login is disabled in CI' }
           if (($env:IYW_CLAW_SIGN_THUMBPRINT -replace '[\s:]', '') -notmatch '^[a-fA-F0-9]{40}$') { throw 'Signing requires a valid WINDOWS_SIGN_THUMBPRINT' }
           "IYW_CLAW_STAGING_DIR=$env:RUNNER_TEMP/sign-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$env:TAURI_TARGET_TRIPLE" >> $env:GITHUB_ENV
-          "RELEASE_VERSION=$($env:RELEASE_TAG -replace '^(test-|v)', '')" >> $env:GITHUB_ENV
+          "RELEASE_VERSION=$($env:RELEASE_TAG -replace '^(test-|v)', '' -replace '-gpui-[a-f0-9]{12}$', '')" >> $env:GITHUB_ENV
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}
@@ -397,7 +400,12 @@ jobs:
         if: inputs.installer_run_id == ''
         env:
           GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
-        run: ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.11
+        run: |
+          if ($env:IYW_CLAW_GPUI_PACKAGE -eq '1') {
+            ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.23 -Gpui
+          } else {
+            ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.11
+          }
       - name: Download signed common candidate installer
         if: inputs.installer_run_id != ''
         uses: actions/download-artifact@v4
@@ -454,6 +462,7 @@ jobs:
           path: |
             src-tauri/target/${{ inputs.target }}/release/iyw-claw.exe
             src-tauri/target/${{ inputs.target }}/release/bundle/nsis/*_${{ env.RELEASE_VERSION }}_${{ startsWith(inputs.target, 'i686-') && 'x86' || 'x64' }}-setup.exe
+            src-tauri/target/${{ inputs.target }}/release/bundle/nsis/*_${{ env.RELEASE_VERSION }}_${{ startsWith(inputs.target, 'i686-') && 'x86' || 'x64' }}-setup.exe.sig
             src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-app-payload.zip
             src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-app-payload.zip.sig
             src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-bootstrapper.exe

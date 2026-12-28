@@ -7,6 +7,7 @@ const limits = new Map([
   ["frontend", 20],
   ["prepare-frontend", 30],
   ["check-desktop", 65],
+  ["Compile Windows x64 workbench", 180],
 ])
 if (!limits.has(required)) throw new Error("Invalid release input")
 const timeout = limits.get(required) * 60_000
@@ -17,7 +18,9 @@ const started = Date.now()
 
 function lookup() {
   try {
-    const jobs = readJobs()
+    const jobs = readJobs().map((job) =>
+      job.name === `windows / ${required}` ? { ...job, name: required } : job
+    )
     lookupFailures = 0
     return jobs
   } catch {

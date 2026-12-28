@@ -1,0 +1,170 @@
+name: Release GPUI
+run-name: Release GPUI · ${{ github.ref_name }} · ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Expected package.json version (optional)
+        type: string
+      windows_only:
+        description: Only build the Windows x64 installer
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      windows_only:
+        type: boolean
+        default: false
+  push:
+    branches: [feat/gpui-desktop]
+    paths:
+      - .github/workflows/release-gpui.yml
+      - .github/workflows/package-gpui-*.yml
+      - .github/scripts/release/gpui-*
+      - desktop-gpui/package-unix.sh
+      - package.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gpui-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: metadata
+        name: Verify the release version and source
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -z "$EXPECTED_VERSION" || "$EXPECTED_VERSION" = "$version" ]]
+          grep -Fx "version = \"$version\"" src-tauri/Cargo.toml
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/release-frontend
+
+  binaries:
+    name: Compile Windows x64 workbench
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      CARGO_HOME: C:\c
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      RUST_MIN_STACK: "33554432"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: ./.github/actions/setup-sccache
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-gpui -> target
+          shared-key: gpui-windows-x64
+          cache-workspace-crates: false
+      - name: Build GPUI and computer helper together
+        run: cargo --config 'profile.release.package.iyw-claw.codegen-units=128' build --locked --release --manifest-path desktop-gpui/Cargo.toml -j 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-desktop
+          path: |
+            desktop-gpui/target/release/iyw-gpui-desktop.exe
+            desktop-gpui/target/release/iyw-computer-helper.exe
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+          compression-level: 0
+
+  unix:
+    if: ${{ !inputs.windows_only }}
+    needs: frontend
+    uses: ./.github/workflows/package-gpui-unix.yml
+    with:
+      version: ${{ needs.frontend.outputs.version }}
+      frontend_artifact: release-frontend-out
+
+  candidate:
+    needs: frontend
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-candidate.yml
+    with:
+      version: ${{ needs.frontend.outputs.version }}
+      source_ref: ${{ github.sha }}
+      frontend_artifact: release-frontend-out
+      gpui_package: true
+      windows_only: true
+    secrets: inherit
+
+  package:
+    needs: [frontend, binaries, candidate]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer-verification-x86_64-pc-windows-msvc
+          path: signed
+      - name: Verify the signed GPUI payload, wizard and installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.frontend.outputs.version }}
+          PUBLISHER: ${{ vars.WINDOWS_SIGN_THUMBPRINT }}
+        run: ./.github/scripts/release/gpui-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-windows-x64-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
+
+  collect:
+    needs: [frontend, unix, candidate, package]
+    if: >-
+      ${{ !cancelled() && needs.package.result == 'success' &&
+          (needs.unix.result == 'success' || inputs.windows_only) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gpui-*-${{ github.sha }}
+          path: dist
+          merge-multiple: true
+      - name: Collect verified packages in the same source draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.candidate.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.candidate.outputs.release_tag }}
+          WINDOWS_ONLY: ${{ inputs.windows_only }}
+        run: node .github/scripts/release/gpui-collect.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS-GPUI-${{ needs.frontend.outputs.version }}
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

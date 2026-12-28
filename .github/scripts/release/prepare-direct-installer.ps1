@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Tag)
+param([Parameter(Mandatory=$true)][string]$Tag, [switch]$Gpui)
 $ErrorActionPreference='Stop'
 if($Tag -notmatch '^v\d+\.\d+\.\d+$'){throw 'Invalid installer release tag'}
 $env:GH_FORCE_TTY='0';$env:CLICOLOR_FORCE='0';$env:TERM='dumb'
@@ -30,7 +30,11 @@ try{
     $info=$child.StandardOutput.ReadToEnd() | ConvertFrom-Json
 }finally{$child.Dispose()}
 if($info.protocol -ne 2 -or $info.payload -ne 'app_payload_zip' -or $info.target -ne 'windows' -or $info.arch -ne 'x86_64'){throw 'Installer lacks direct deployment support'}
-foreach($target in @('windows7/x86_64','windows7/i686')) {
-    if($target -notin $info.nsis_targets){throw "Installer lacks unified update support: $target"}
+if($Gpui) {
+    if($info.runtime_branding -ne 1 -or 'windows/x86_64' -notin $info.nsis_targets){throw 'Installer lacks Windows x64 runtime branding support'}
+} else {
+    foreach($target in @('windows7/x86_64','windows7/i686')) {
+        if($target -notin $info.nsis_targets){throw "Installer lacks unified update support: $target"}
+    }
 }
 "IYW_UNIFIED_INSTALLER=$file" >> $env:GITHUB_ENV
