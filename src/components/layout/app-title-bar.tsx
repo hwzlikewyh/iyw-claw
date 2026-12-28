@@ -67,7 +67,15 @@ export function AppTitleBar({
       >
         <div className="min-w-0 flex-1">{left}</div>
         {right ? (
-          <div className={cn("ml-auto shrink-0", usesRightControls && "mr-4")}>
+          <div
+            className={cn(
+              "ml-auto shrink-0",
+              // WebView2 会把按钮之间和上下的空隙也当成标题栏，整个工具区都要排除。
+              isWindows && hasDesktopWindowChrome
+                ? "flex items-center self-stretch pr-4 [-webkit-app-region:no-drag]"
+                : usesRightControls && "mr-4"
+            )}
+          >
             {right}
           </div>
         ) : null}

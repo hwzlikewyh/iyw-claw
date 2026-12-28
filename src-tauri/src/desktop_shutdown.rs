@@ -55,6 +55,11 @@ pub fn request_exit(app: &tauri::AppHandle) {
 
 pub fn shutdown_blocking(app: &tauri::AppHandle, reason: ShutdownReason) {
     QUITTING.store(true, Ordering::Release);
+    // 保存状态可能要等待 UI 线程，不能持有退出锁。
+    #[cfg(target_os = "windows")]
+    if matches!(reason, ShutdownReason::WindowsUpdate) && !is_shutdown_complete() {
+        crate::commands::windows::workspace::save_before_update(app);
+    }
     let _guard = SHUTDOWN_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
