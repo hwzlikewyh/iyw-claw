@@ -82,7 +82,7 @@ function ModelDetailSummary({
       <div className="space-y-1 border-b border-primary/10 px-2 pt-1 pb-3">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium break-words">{model.name}</span>
-          {channelOptions.length > 0 ? (
+          {channelOptions.length > 0 && health !== "off" ? (
             <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
               <span
                 className={cn("size-1.5 rounded-full", statusDot[health])}
