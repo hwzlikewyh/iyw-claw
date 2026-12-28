@@ -9,22 +9,42 @@ const MODES: [(&str, &str); 3] =
     [("selected", "指定 Bot"), ("all", "全体成员"), ("mention", "仅 @ 提及成员")];
 
 impl Form {
-    pub(super) fn check_fields(&self, (name, detail): (&str, &str), cx: &App) -> Result<(), String> {
+    fn field_problem(&self, name: &str, detail: &str) -> Option<(&Entity<InputState>, String)> {
         let profile = matches!(self.mode, Mode::Profile(_));
         let limit = if profile { BOT_LIMIT } else { GROUP_LIMIT };
-        if name.encode_utf16().count() > limit {
-            return Err(format!("名称不能超过 {limit} 个字符。"));
+        if name.is_empty() {
+            Some((&self.name, "请填写名称。".to_owned()))
+        } else if name.encode_utf16().count() > limit {
+            Some((&self.name, format!("名称不能超过 {limit} 个字符。")))
+        } else if profile && detail.encode_utf16().count() > DESCRIPTION_LIMIT {
+            Some((&self.detail, format!("描述不能超过 {DESCRIPTION_LIMIT} 个字符。")))
+        } else if self.mode == Mode::Group(None) && detail.is_empty() {
+            Some((&self.detail, "请填写首个话题。".to_owned()))
+        } else if self.mode == Mode::Group(None) && detail.encode_utf16().count() > GROUP_LIMIT {
+            Some((&self.detail, format!("首个话题不能超过 {GROUP_LIMIT} 个字符。")))
+        } else {
+            None
         }
-        if profile
-            && (detail.encode_utf16().count() > DESCRIPTION_LIMIT
-                || self.combined_role(cx).chars().count() > PERSONA_LIMIT)
-        {
-            return Err(format!("描述限 {DESCRIPTION_LIMIT} 字，角色说明和偏好合计限 {PERSONA_LIMIT} 字。"));
+    }
+
+    pub(super) fn checked_fields(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Option<(String, String)> {
+        let name = self.name.read(cx).value().trim().to_owned();
+        let detail = self.detail.read(cx).value().trim().to_owned();
+        let Some((field, message)) = self.field_problem(&name, &detail) else {
+            self.field_error = None;
+            return Some((name, detail));
+        };
+        let field = field.clone();
+        self.error = None;
+        self.field_error = Some((field.entity_id(), message));
+        if field.entity_id() == self.name.entity_id() {
+            self.fields_scroll.scroll_to_top_of_item(0);
+        } else if self.mode == Mode::Group(None) {
+            self.fields_scroll.scroll_to_bottom();
         }
-        if self.mode == Mode::Group(None) && detail.encode_utf16().count() > GROUP_LIMIT {
-            return Err(format!("首个话题不能超过 {GROUP_LIMIT} 个字符。"));
-        }
-        Ok(())
+        field.update(cx, |input, cx| input.focus(w, cx));
+        cx.notify();
+        None
     }
     pub(super) fn group_fields(&self, s: &Workspace, id: Option<i32>, cx: &Context<Self>) -> Div {
         let mut view =
@@ -139,7 +159,8 @@ impl Form {
     fn create_members(&self, s: &Workspace, cx: &Context<Self>) -> Div {
         let full = self.members.len() >= MAX_MEMBERS;
         let new_bot =
-            Button::new("add-bot").small().ghost().label("新建 Bot").disabled(full || self.saving).on_click(
+            Button::new("add-bot").small().ghost().h_8().px_3().rounded_full().text_sm()
+                .label("新建 Bot").disabled(full || self.saving).on_click(
                 cx.listener(|f, _, w, cx| {
                     let parent = cx.weak_entity();
                     let _ = f
@@ -147,16 +168,7 @@ impl Form {
                         .update(cx, |s, cx| s.open_bot_form((Mode::Profile(None), Some(parent)), w, cx));
                 }),
             );
-        let mut list = v_flex()
-            .id("new-group-members")
-            .w_full()
-            .gap_2()
-            .max_h(rems(10.))
-            .overflow_y_scroll()
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded_md()
-            .p_2();
+        let mut list = v_flex().w_full().gap_2();
         if !s.bots.profiles.iter().any(|b| b.enabled) {
             list = list.child(div().text_xs().text_color(cx.theme().muted_foreground).child("请先创建 Bot"));
         }
@@ -177,7 +189,10 @@ impl Form {
                     .on_click(cx.listener(move |f, _, _, cx| f.toggle_member(id, cx))),
             );
         }
-        v_flex().gap_2().child(h_flex().justify_between().child("成员").child(new_bot)).child(list)
+        let rows = div().id("new-group-members").p_2().pr_3().child(list);
+        let members = view::scroll_panel(&self.members_scroll, rows)
+            .max_h(rems(10.)).rounded_md().border_1().border_color(cx.theme().border);
+        v_flex().gap_2().child(h_flex().justify_between().child("成员").child(new_bot)).child(members)
     }
     fn settings_members(&self, s: &Workspace, group: &Group, cx: &Context<Self>) -> Div {
         let mut list = v_flex().gap_1().border_1().border_color(cx.theme().border).rounded_md().p_2();

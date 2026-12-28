@@ -3,6 +3,7 @@ use gpui_kit::{
     assets::IconName,
     base::Button,
     component::{h_flex, notification::Notification, tooltip::Tooltip, Icon, WindowExt},
+    prelude::FluentBuilder,
     *,
 };
 use serde_json::{json, Value};
@@ -49,8 +50,10 @@ impl Actions {
         cx: &App,
     ) -> Button {
         let colors = Colors::get(cx);
+        let show_hint = self.host.workspace.upgrade().is_none_or(|owner| owner.read(cx).dialog_count == 0);
         Button::new(key)
             .accessibility_label(label)
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             .size(px(24.))
             .flex_shrink_0()
             .flex()
@@ -62,7 +65,7 @@ impl Actions {
             .group_hover("user-message", |s| s.opacity(1.))
             .focus_visible(|s| s.opacity(1.))
             .hover(move |s| s.bg(colors.muted))
-            .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+            .when(show_hint, |button| button.tooltip(move |w, cx| Tooltip::new(label).build(w, cx)))
             .styles(|s| s.disabled(|s| s.opacity(0.5)))
             .child(Icon::from(icon).size(px(12.)))
     }
@@ -163,6 +166,7 @@ impl Actions {
             let _ = s.host.workspace.update(cx, |work, cx| {
                 work.edit_sent_message((target, s.source.clone()), w, cx);
             });
+            cx.notify();
         })))
     }
 }

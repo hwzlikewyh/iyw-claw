@@ -8,4 +8,6 @@ pub(super) struct Slot {
     /// Closed while computer use is switched off: no helper is started, so a
     /// read that was admitted just before the switch cannot bring one back.
     pub(in crate::computer::local) open: bool,
+    #[cfg(all(windows, feature = "server-runtime"))]
+    pub(in crate::computer::local) last_used: std::time::Instant,
 }

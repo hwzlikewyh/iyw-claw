@@ -10,9 +10,21 @@ impl FileDialog {
                 && self.name.read(cx).value().chars().count() <= TITLE_LIMIT
                 && self.question.read(cx).value().chars().count() <= QUESTION_LIMIT;
         }
-        self.action != "重命名"
-            || (!self.name.read(cx).value().trim().is_empty()
-                && self.name.read(cx).value().chars().count() <= NAME_LIMIT)
+        match self.action {
+            CREATE_FOLDER => {
+                let name = self.name.read(cx).value();
+                !name.trim().is_empty() && name.chars().count() <= FOLDER_NAME_LIMIT
+                    && !name.chars().any(char::is_control)
+            }
+            "重命名" => {
+                let name = self.name.read(cx).value();
+                !name.trim().is_empty() && name.trim() != field(&self.file, "fileName")
+                    && name.chars().count() <= NAME_LIMIT
+            }
+            "移动到" => self.destination != field(&self.file, "folderId")
+                && self.folders.iter().any(|(id, _)| id == &self.destination),
+            _ => true,
+        }
     }
     pub(super) fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.can_submit(cx) {
@@ -20,6 +32,11 @@ impl FileDialog {
         }
         let mut input = self.input();
         let cmd = match self.action {
+            CREATE_FOLDER => {
+                input = json!({"scope":self.scope, "category":self.category,
+                    "parentId":self.destination, "folderName":self.name.read(cx).value().trim()});
+                "knowledge_library_folder_create"
+            }
             "重命名" => {
                 let name = self.name.read(cx).value().trim().to_owned();
                 if name == field(&self.file, "fileName") {
@@ -72,16 +89,7 @@ impl FileDialog {
                         s.point = None;
                         s.load_points(cx);
                     }
-                    Ok(_) => {
-                        let _ = s.owner.update(cx, |library, cx| {
-                            if library.category == s.category
-                                && library.tree.as_ref().is_some_and(|t| t.scope == s.scope)
-                            {
-                                library.load_tree(cx);
-                            }
-                        });
-                        s.dismiss(w, cx);
-                    }
+                    Ok(value) => s.finish_change(value, w, cx),
                     Err(error) => {
                         eprintln!("知识库操作失败，command={cmd}，error={error}");
                         s.error = error;
@@ -92,5 +100,23 @@ impl FileDialog {
         })
         .detach();
         cx.notify();
+    }
+    fn finish_change(&mut self, value: Value, w: &mut Window, cx: &mut Context<Self>) {
+        let folder = field(&value, "folderId");
+        if self.action == CREATE_FOLDER && folder.is_empty() {
+            self.error = "未收到新文件夹编号，请刷新目录后确认。".into();
+            return;
+        }
+        let _ = self.owner.update(cx, |library, cx| {
+            if library.category != self.category || !library.tree.as_ref().is_some_and(|t| t.scope == self.scope) {
+                return;
+            }
+            if self.action == CREATE_FOLDER {
+                library.created_folder(folder.to_owned(), w, cx);
+            } else {
+                library.load_tree(cx);
+            }
+        });
+        self.dismiss(w, cx);
     }
 }

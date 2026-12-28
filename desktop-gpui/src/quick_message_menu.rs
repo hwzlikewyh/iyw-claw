@@ -70,6 +70,9 @@ impl Workspace {
         let api = self.api.clone();
         let disabled = self.pending || self.busy || self.uploading;
         let menu = w.use_keyed_state(key.clone(), cx, move |w, cx| Menu::new((scope, owner, api), w, cx));
+        if self.shown_task(cx).is_some() && menu.read(cx).needs_task_skills() {
+            menu.update(cx, |menu, cx| menu.load(Section::Skill, cx));
+        }
         let focus = menu.read(cx).focus.clone();
         let state = menu.clone();
         let muted = cx.theme().muted;
@@ -94,20 +97,7 @@ impl Workspace {
             .overlay_closable(false)
             .trigger(trigger)
             .on_open_change(move |open, w, cx| {
-                state.update(cx, |s, cx| {
-                    s.branch = None;
-                    s.cursor = None;
-                    s.confirmation = None;
-                    s.child_bounds.set(None);
-                    s.selected = Section::File;
-                    s.keyboard = w.last_input_was_keyboard();
-                    if *open {
-                        s.load(Section::Quick, cx);
-                    } else {
-                        s.hover_generation += 1;
-                    }
-                    w.refresh();
-                })
+                state.update(cx, |s, cx| s.open_changed(*open, w, cx));
             })
             .content(move |_, _, cx| {
                 let popup = cx.weak_entity();
@@ -119,6 +109,24 @@ impl Workspace {
 }
 
 impl Menu {
+    fn open_changed(&mut self, open: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.branch = None;
+        self.cursor = None;
+        self.confirmation = None;
+        self.child_bounds.set(None);
+        self.selected = Section::File;
+        self.keyboard = w.last_input_was_keyboard();
+        if open {
+            self.load(Section::Quick, cx);
+            if self.needs_task_skills() {
+                self.load(Section::Skill, cx);
+            }
+        } else {
+            self.hover_generation += 1;
+        }
+        w.refresh();
+    }
+
     fn new(
         (scope, owner, api): (Scope, WeakEntity<Workspace>, Option<Service>),
         w: &mut Window,
@@ -133,7 +141,7 @@ impl Menu {
             }
         })
         .detach();
-        let mut state = Self {
+        Self {
             scope,
             owner,
             api,
@@ -157,12 +165,12 @@ impl Menu {
             hover_generation: 0,
             previous_pointer: None,
             keyboard: false,
-        };
-        if !state.scope.agent.is_empty() {
-            state.load(Section::Skill, cx);
-            state.load_icons(cx);
         }
-        state
+    }
+
+    fn needs_task_skills(&self) -> bool {
+        !self.scope.agent.is_empty() && !self.skills.loading
+            && self.skills.rows.is_none() && self.skills.error.is_none()
     }
 
     fn entries(&mut self, section: Section) -> &mut Items {
@@ -236,6 +244,9 @@ impl Menu {
             q.set_placeholder(section.placeholder(), w, cx);
         });
         if matches!(section, Section::Skill | Section::Plugin | Section::Connector) {
+            if matches!(section, Section::Skill | Section::Plugin) {
+                self.load_icons(cx);
+            }
             self.load(section, cx);
             let query = self.query.clone();
             w.defer(cx, move |w, cx| query.update(cx, |q, cx| q.focus(w, cx)));

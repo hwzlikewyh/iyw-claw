@@ -27,6 +27,8 @@ pub(super) struct WindowState {
     home: Option<Peer>,
     peers: Registry,
     pub window: AnyWindowHandle,
+    #[cfg(windows)]
+    pub page_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     pub relays: HashMap<String, super::transfer::Relay>,
     pub incoming: Option<transfer::Stage>,
     pub outgoing: Option<Peer>,
@@ -59,6 +61,8 @@ impl WindowState {
             home,
             peers,
             window,
+            #[cfg(windows)]
+            page_bounds: Default::default(),
             waiting,
             relays: HashMap::new(),
             incoming: None,

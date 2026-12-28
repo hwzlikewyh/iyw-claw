@@ -65,14 +65,18 @@ fn retry(activity: &Value) -> (String, String, String) {
     (label, detail.into(), String::new())
 }
 pub(super) fn elapsed(duration: Duration) -> String {
+    format!("本轮耗时 {}", elapsed_label(duration))
+}
+
+pub(crate) fn elapsed_label(duration: Duration) -> String {
     let seconds = duration.as_secs();
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if h > 0 {
-        format!("本轮耗时 {h} 小时 {m} 分钟 {s} 秒")
+        format!("{h} 小时 {m} 分钟 {s} 秒")
     } else if m > 0 {
-        format!("本轮耗时 {m} 分钟 {s} 秒")
+        format!("{m} 分钟 {s} 秒")
     } else {
-        format!("本轮耗时 {s} 秒")
+        format!("{s} 秒")
     }
 }
 

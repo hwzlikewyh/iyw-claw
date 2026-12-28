@@ -46,6 +46,7 @@ mod inventory;
 #[path = "market_connector_tasks.rs"]
 mod connector_tasks;
 #[path = "market_connector_oauth.rs"] mod connector_oauth;
+#[path = "market_connector_setup.rs"] mod connector_setup;
 
 #[path = "market_item.rs"]
 mod item;

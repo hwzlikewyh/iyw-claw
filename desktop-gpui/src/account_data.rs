@@ -95,6 +95,9 @@ impl Service {
             json!({"request":{"action":action,"data":data}}),
         )
     }
+    pub(crate) fn catalog_icon(&self, url: &str) -> Result<Arc<Image>, String> {
+        self.account_image(url).map(crate::market_thumbnail::contained)
+    }
     pub fn account_image(&self, url: &str) -> Result<Arc<Image>, String> {
         let bytes = if url.starts_with("data:image/") {
             let (prefix, data) = url.split_once(',').ok_or("图片数据无效")?;

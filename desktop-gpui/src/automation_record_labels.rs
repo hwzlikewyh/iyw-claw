@@ -81,3 +81,25 @@ pub(super) fn notification(run: &Value) -> Option<String> {
     });
     notification
 }
+
+pub(super) fn run_error(message: &str) -> String {
+    let labels = &crate::native_language::active_catalog()["Automations"];
+    let lower = message.to_ascii_lowercase();
+    let prefix = "selected model '";
+    let suffix = "' is unavailable or was not confirmed by the agent.";
+    if let Some(start) = lower.find(prefix).map(|at| at + prefix.len()) {
+        if let Some(end) = lower[start..].find(suffix) {
+            let model = &message[start..start + end];
+            if !model.is_empty() && !model.contains(['\'', '\r', '\n']) {
+                return labels["modelUnavailable"].as_str().unwrap_or(message).replace("{model}", model);
+            }
+        }
+    }
+    let key = match message {
+        "interrupted by restart" => "runInterruptedByRestart",
+        "agent cancelled or refused" | "connection closed before turn completion" => "runEndedWithoutReason",
+        _ if message.contains("agent process exited unexpectedly") => "agentStartFailed",
+        _ => return message.to_owned(),
+    };
+    labels[key].as_str().unwrap_or(message).to_owned()
+}

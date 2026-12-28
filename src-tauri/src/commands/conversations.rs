@@ -1087,10 +1087,10 @@ pub async fn get_folder_conversation_page_core(
             elapsed_ms = started_at.elapsed().as_millis(),
             "[conversation-history] transcript parsed"
         );
-        let mut page = crate::commands::conversation_history_cache::page(&parsed, before);
+        let mut page = crate::commands::conversation_history_cache::page(&mut parsed, before);
         page.history_stale = !force_refresh
             && before.is_none()
-            && super::conversation_points::missing(&parsed);
+            && super::conversation_points::missing(&page);
         crate::commands::conversation_history_cache::schedule(
             conversation_id,
             cache_revision,

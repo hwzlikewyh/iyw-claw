@@ -18,6 +18,8 @@ use crate::db::service::app_metadata_service;
 use crate::db::AppDatabase;
 
 const STATE_KEY: &str = "iyw_announcements_state";
+// 自动提醒和公告列表可从不同窗口同时关闭，串行合并写入防止覆盖另一边的已读状态。
+static STATE_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,7 +131,7 @@ pub async fn iyw_announcements_list_core(
     decode_announcements(payload)
 }
 
-fn decode_announcements(payload: Value) -> Result<Vec<AnnouncementItem>, AppCommandError> {
+fn decode_announcements(mut payload: Value) -> Result<Vec<AnnouncementItem>, AppCommandError> {
     const FUSION_SUCCESS: i64 = 1;
     if payload
         .get("code")
@@ -145,11 +147,12 @@ fn decode_announcements(payload: Value) -> Result<Vec<AnnouncementItem>, AppComm
         return Err(AppCommandError::network("Announcement request failed"));
     }
     // Fusion 返回 data.items，同时兼容直接返回 items 的旧响应。
-    let items_value = payload
-        .get("data")
-        .and_then(|data| data.get("items"))
-        .or_else(|| payload.get("items"))
-        .cloned()
+    let items_value = if payload.pointer("/data/items").is_some() {
+        payload.pointer_mut("/data/items")
+    } else {
+        payload.get_mut("items")
+    }
+        .map(Value::take)
         .ok_or_else(|| AppCommandError::network("Announcement response is missing items"))?;
     serde_json::from_value(items_value).map_err(|e| {
         AppCommandError::network("Announcement payload decode failed").with_detail(e.to_string())
@@ -167,6 +170,7 @@ pub async fn iyw_announcements_mark_read_core(
     conn: &DatabaseConnection,
     ids: Vec<String>,
 ) -> Result<(), AppCommandError> {
+    let _writer = STATE_WRITE.lock().await;
     let mut state = load_state(conn).await?;
     let now = chrono::Utc::now().timestamp();
     for id in ids {
@@ -187,6 +191,7 @@ pub async fn iyw_announcements_dismiss_today_core(
     if id.is_empty() {
         return Err(AppCommandError::invalid_input("announcement id is required"));
     }
+    let _writer = STATE_WRITE.lock().await;
     let mut state = load_state(conn).await?;
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
     state.dismissed.insert(id.to_string(), today);

@@ -5,7 +5,7 @@ struct PromptDelivery {
     message_id: String,
     draft: PromptDraft,
     binding: String,
-    baseline: Option<Value>,
+    queued: bool,
     latest: Option<Value>,
     result: Result<Value, String>,
 }
@@ -20,7 +20,7 @@ impl PromptDelivery {
             PromptDraft,
             String,
         ),
-        baseline: Option<Value>,
+        queued: bool,
     ) -> Self {
         let result = draft
             .prepared_blocks(&api, (item.id, &item.agent_type, &folder.path))
@@ -36,7 +36,7 @@ impl PromptDelivery {
             message_id,
             draft,
             binding,
-            baseline,
+            queued,
             latest: None,
             result,
         };
@@ -76,38 +76,24 @@ fn prompt_timed_out(message: &str) -> bool {
 impl Workspace {
     pub(super) fn prompt(
         &mut self,
-        request: (Conversation, Project, String, PromptDraft, String),
+        request: (Conversation, Project, PromptConnection, PromptDraft, String),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (item, folder, conn, draft, message_id) = request;
+        let (item, folder, connection, draft, message_id) = request;
+        let PromptConnection { id: conn, baseline } = connection;
         self.busy = true;
         self.composer_activity.update(cx, |s, cx| s.submitting(cx));
         self.status.clear();
         self.connection = Some(conn.clone());
         let api = self.api.clone().expect("connected workspace");
+        let queued = baseline.as_ref().is_some_and(Self::has_queued_input);
+        self.observe_outgoing_prompt((item.id, &conn), baseline.as_ref(), cx);
         cx.spawn_in(window, async move |view, cx| {
-            let baseline = api
-                .read_async::<Option<Value>>(
-                    cx.background_executor(),
-                    "acp_get_session_snapshot",
-                    json!({"connectionId":conn}),
-                )
-                .await
-                .ok()
-                .flatten();
-            let watching = view
-                .update(cx, |s, cx| {
-                    s.observe_outgoing_prompt((item.id, &conn), baseline.as_ref(), cx)
-                })
-                .unwrap_or(false);
-            if !watching {
-                return;
-            }
             let delivery = cx
                 .background_executor()
                 .spawn(async move {
-                    PromptDelivery::send(api, (item, folder, conn, draft, message_id), baseline)
+                    PromptDelivery::send(api, (item, folder, conn, draft, message_id), queued)
                 })
                 .await;
             let _ = view.update_in(cx, |this, window, cx| {
@@ -122,10 +108,7 @@ impl Workspace {
         (id, binding): (i32, &str),
         baseline: Option<&Value>,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.active(id) || self.connection.as_deref() != Some(binding) {
-            return false;
-        }
+    ) {
         if let Some(data) = baseline {
             self.failure.baseline(data);
             self.snapshot_after = data["event_seq"].as_u64();
@@ -133,7 +116,6 @@ impl Workspace {
         self.failure.accepted(binding, baseline);
         // 请求回执可能晚于实际输出，先订阅并用发送前游标隔离上一轮快照。
         self.observe(id, binding.to_owned(), cx);
-        true
     }
 
     pub(super) fn restore_failed_draft(
@@ -192,11 +174,7 @@ impl Workspace {
     }
 
     fn accept_prompt(&mut self, delivery: PromptDelivery, cx: &mut Context<Self>) {
-        let queued = delivery
-            .baseline
-            .as_ref()
-            .is_some_and(Self::has_queued_input);
-        let task = (!queued)
+        let task = (!delivery.queued)
             .then(|| crate::composer_task::Mode::draft(delivery.draft.content.tokens()))
             .flatten();
         self.tasks.accept(delivery.id, &delivery.binding, task);

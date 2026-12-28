@@ -20,7 +20,12 @@ impl FileDialog {
             let _ = view.update(cx, |s, cx| {
                 s.loading = false;
                 match result {
-                    Ok(v) => s.points = v["list"].as_array().cloned().unwrap_or_default(),
+                    Ok(mut v) => {
+                        s.points = match v.get_mut("list").map(Value::take) {
+                            Some(Value::Array(rows)) => rows,
+                            _ => Vec::new(),
+                        };
+                    }
                     Err(e) => {
                         eprintln!("读取知识库切片失败：{e}");
                         s.error = e;

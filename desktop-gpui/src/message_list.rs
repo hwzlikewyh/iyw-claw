@@ -65,7 +65,7 @@ impl Workspace {
                             .min_w_0()
                             .child(row)
                             .child(turn.completion_notice(workspace, cx.weak_entity(), cx))
-                            .child(workspace.reply_artifact_cards(turn.artifact_references(), cx))
+                            .child(workspace.reply_artifact_cards(turn.artifact_references(), w, cx))
                             .child(turn.footer(workspace, target, w, cx))
                             .into_any_element()
                     } else {
@@ -216,7 +216,7 @@ impl Workspace {
             live.child(
                 self.reply_artifact_cards(
                     &crate::reply_artifacts::Registration::message(message),
-                    cx,
+                    w, cx,
                 ),
             )
         } else {

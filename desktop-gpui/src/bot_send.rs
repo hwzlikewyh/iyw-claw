@@ -98,13 +98,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api.clone() else { return };
-        if self.uploading || self.bots.saving || self.bots.outgoing.get(&topic).is_some_and(|o| o.pending) {
+        if self.dialog_count > 0 || self.uploading || self.bots.saving || self.bots.outgoing.get(&topic).is_some_and(|o| o.pending) {
             return;
         }
         let Some(input) = self.bot_input(topic) else {
             return;
         };
-        let draft = input.read(cx).content();
+        let field = input.read(cx);
+        if field.is_composing() || !field.is_editable() { return; }
+        let draft = field.content();
+        if self.displayed_topic() == Some(topic) && (!self.bots.room.ready || self.bots.room.running()
+            || draft.text().trim().is_empty() && draft.tokens().is_empty()) { return; }
         let rounds = self.bots.thread(topic).and_then(|t| t.rounds);
         let client = self
             .bots
@@ -126,8 +130,9 @@ impl Workspace {
         self.bots.error = None;
         let epoch = self.epoch;
         let chat = self.tab_id();
+        let account = self.home.account.chat_account();
         cx.spawn_in(w, async move |owner, cx| {
-            let result = cx.background_executor().spawn(async move { start(api, request) }).await;
+            let result = cx.background_executor().spawn(async move { start(api, request, account) }).await;
             let _ = owner.update_in(cx, |s, w, cx| {
                 s.finish_bot((topic, epoch, chat, result), w, cx);
                 cx.notify();
@@ -230,6 +235,7 @@ impl Workspace {
             }
         } else if let Some(id) = chat.filter(|_| !self.bots.inputs.contains_key(&topic)) {
             if self.drafts.get(&id) == Some(&out.draft) {
+                self.tabs.forget_position(Some(id));
                 self.drafts.remove(&id);
             }
         }
@@ -252,8 +258,8 @@ pub(super) fn plain(input: &InputContent) -> String {
     text.push_str(&input.text()[cursor..]);
     text
 }
-pub(super) fn start(api: Service, mut request: Value) -> Result<Value, String> {
-    api.require_account()?;
+pub(super) fn start(api: Service, mut request: Value, account: crate::account_sidebar::ChatAccount) -> Result<Value, String> {
+    account.verify(&api)?;
     // 旧服务反序列化时会忽略新增字段，必须在上传附件和创建运行前拦截。
     if !request["rounds"].is_null() || !request["replayFrom"].is_null() {
         let health: Value=api.call("health",json!({}))?;

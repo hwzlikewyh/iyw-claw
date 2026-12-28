@@ -73,3 +73,47 @@ pub fn verify_release_signature(data: &[u8], tauri_sig_b64: &str) -> Result<(), 
     let minisig_text = unwrap_base64(tauri_sig_b64)?;
     verify_minisign(&public_key, data, &minisig_text)
 }
+
+#[cfg(all(windows, any(feature = "tauri-runtime", feature = "server-runtime")))]
+pub(super) fn verify_file(
+    file: &mut std::fs::File,
+    artifact: &super::release::DirectArtifact,
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    const BUFFER_BYTES: usize = 128 * 1024;
+    if file.metadata().map_err(|e| e.to_string())?.len() != artifact.size {
+        return Err("更新文件大小不符".into());
+    }
+    let key = embedded_public_key()?;
+    let text = unwrap_base64(&artifact.signature)?;
+    let signature = Signature::decode(&text).map_err(|e| e.to_string())?;
+    let mut digest = Sha256::new();
+    match key.verify_stream(&signature) {
+        Ok(mut verifier) => {
+            let mut buf = vec![0; BUFFER_BYTES];
+            loop {
+                let count = file.read(&mut buf).map_err(|e| e.to_string())?;
+                if count == 0 {
+                    break;
+                }
+                digest.update(&buf[..count]);
+                verifier.update(&buf[..count]);
+            }
+            verifier.finalize().map_err(|e| e.to_string())?;
+        }
+        Err(minisign_verify::Error::UnsupportedLegacyMode) => {
+            // 旧版签名需要连续的消息缓冲。进入这里之前已核对文件长度和发布大小上限。
+            let mut bytes = vec![0; artifact.size as usize];
+            file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+            key.verify(&bytes, &signature, true)
+                .map_err(|e| e.to_string())?;
+            digest.update(bytes);
+        }
+        Err(error) => return Err(error.to_string()),
+    }
+    if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(&artifact.sha256) {
+        return Err("应用载荷摘要不匹配".into());
+    }
+    Ok(())
+}

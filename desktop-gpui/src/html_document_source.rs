@@ -18,20 +18,29 @@ pub(super) struct Source {
     pub(super) root: Option<PathBuf>,
     files: BTreeMap<String, Vec<u8>>,
     pub entries: Vec<String>,
-    reader_size: Option<u64>,
+    identity: Option<cache::Identity>,
 }
 
 impl Source {
-    pub fn load((path, root): (&Path, Option<&Path>), cancel: Arc<AtomicBool>) -> Result<Arc<Self>, String> {
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-        {
-            return cache::load(path, cancel);
-        }
+    pub fn load(
+        (path, root): (&Path, Option<&Path>),
+        cancel: Arc<AtomicBool>,
+        recent: Option<Arc<Self>>,
+    ) -> Result<Arc<Self>, String> {
+        let zip = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+        let input = path;
         let path = path.canonicalize().map_err(|e| e.to_string())?;
-        let directory = path.parent().ok_or("无法定位 HTML 所在文件夹")?.to_owned();
         let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        let identity = cache::Identity::new(&path, &metadata);
+        if zip {
+            if let Some(source) = recent.filter(|s| s.unchanged(&identity, None)) {
+                return Ok(source);
+            }
+            let mut bundle = Self::bundle(input, cancel)?;
+            bundle.identity = identity;
+            return Ok(Arc::new(bundle));
+        }
+        let directory = path.parent().ok_or("无法定位 HTML 所在文件夹")?.to_owned();
         if !metadata.is_file() || metadata.len() > MAX_HTML_BYTES {
             return Err("HTML 文件超过预览大小限制".into());
         }
@@ -39,16 +48,25 @@ impl Source {
             .and_then(|root| root.canonicalize().ok())
             .filter(|root| path.starts_with(root))
             .unwrap_or(directory);
+        if let Some(source) = recent.filter(|s| s.unchanged(&identity, Some(&root))) {
+            return Ok(source);
+        }
         let entry = path
             .strip_prefix(&root)
             .map_err(|_| "HTML 文件不在预览范围内")?
             .to_string_lossy()
             .replace('\\', "/");
+        // 两种模式共用同一份入口内容，关联的样式、脚本和图片仍按需读取。
+        let mut files = BTreeMap::new();
+        if metadata.len() <= super::reader::READING_LIMIT {
+            let bytes = read(&path, super::reader::READING_LIMIT)?;
+            files.insert(entry.clone(), bytes);
+        }
         Ok(Arc::new(Self {
             root: Some(root),
-            files: BTreeMap::new(),
+            identity,
+            files,
             entries: vec![entry],
-            reader_size: Some(metadata.len()),
         }))
     }
 
@@ -97,15 +115,11 @@ impl Source {
                 name.len(),
             )
         });
-        let reader_size = match entries.as_slice() {
-            [entry] => files.get(entry).map(|bytes| bytes.len() as u64),
-            _ => None,
-        };
         Ok(Self {
             root: None,
+            identity: None,
             files,
             entries,
-            reader_size,
         })
     }
 
@@ -118,31 +132,22 @@ impl Source {
     }
 
     pub(super) fn reader_available(&self, limit: u64) -> bool {
-        self.reader_size.is_some_and(|size| size <= limit)
+        self.reader_bytes(limit).is_some()
     }
 
-    pub(super) fn reader_bytes(&self, limit: u64) -> Result<Option<std::borrow::Cow<'_, [u8]>>, String> {
-        if !self.reader_available(limit) {
-            return Ok(None);
-        }
-        let [entry] = self.entries.as_slice() else { return Ok(None) };
-        let Some(root) = &self.root else {
-            return Ok(self.files.get(entry).map(|bytes| std::borrow::Cow::Borrowed(bytes.as_slice())));
-        };
-        let target = root.join(entry).canonicalize().map_err(|e| e.to_string())?;
-        if !target.starts_with(root) {
-            return Err("资源超出 HTML 所在文件夹".into());
-        }
-        if target.metadata().map_err(|e| e.to_string())?.len() > limit {
-            return Ok(None);
-        }
-        read(&target, limit).map(|bytes| Some(std::borrow::Cow::Owned(bytes)))
+    pub(super) fn reader_bytes(&self, limit: u64) -> Option<&[u8]> {
+        let [entry] = self.entries.as_slice() else { return None };
+        let bytes = self.files.get(entry)?;
+        (bytes.len() as u64 <= limit).then_some(bytes.as_slice())
     }
 
     pub fn resource(&self, uri: &str) -> Result<(Vec<u8>, &'static str), String> {
         let url = url::Url::parse(uri).map_err(|_| "预览资源地址无效")?;
         let path = decode_path(url.path())?;
         let mime = mime(&path);
+        if let Some(bytes) = self.files.get(&path) {
+            return Ok((bytes.clone(), mime));
+        }
         let bytes = match &self.root {
             Some(root) => {
                 let target = root.join(&path).canonicalize().map_err(|e| e.to_string())?;
@@ -158,7 +163,7 @@ impl Source {
                     },
                 )?
             }
-            None => self.files.get(&path).ok_or("压缩包中未找到资源")?.clone(),
+            None => return Err("压缩包中未找到资源".into()),
         };
         Ok((bytes, mime))
     }
@@ -226,6 +231,9 @@ fn mime(name: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "json" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "wasm" => "application/wasm",
+        "bmp" => "image/bmp",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -237,8 +245,13 @@ fn mime(name: &str) -> &'static str {
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
+        "eot" => "application/vnd.ms-fontobject",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
+        "ogv" => "video/ogg",
+        "vtt" => "text/vtt; charset=utf-8",
+        "ogg" | "oga" => "audio/ogg",
+        "m4a" => "audio/mp4",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         _ => "application/octet-stream",

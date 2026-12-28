@@ -19,13 +19,17 @@ pub(crate) struct Variable {
     pub required: bool,
     #[serde(default = "enabled")]
     pub allow_custom: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "placeholder")]
     pub placeholder: String,
     #[serde(default)]
     pub custom: bool,
     #[serde(default)]
     pub instance: String,
 }
+fn placeholder<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(input)?.unwrap_or_default())
+}
+
 fn enabled() -> bool {
     true
 }

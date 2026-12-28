@@ -4,16 +4,24 @@ use serde_json::{json, Value};
 use std::{io::Read, sync::Arc, time::Duration};
 use std::{collections::HashMap, sync::Mutex};
 
+#[path = "service_library.rs"]
+mod library;
+#[path = "service_policy.rs"]
+mod policy;
+#[path = "service_local.rs"]
+pub(crate) mod local;
+
 const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
 #[path="service_backup.rs"] mod backup_transfer;
 
 #[derive(Clone)]
 pub struct Service {
     client: ureq::Agent,
+    host: Option<Arc<iyw_claw_lib::server_runtime::Desktop>>,
     pub origin: String,
     token: Arc<str>,
     owned_connections: Arc<Mutex<HashMap<i32, String>>>,
-    pub(super) confirmed_model: Arc<Mutex<Option<(String, String)>>>,
+    pub(super) confirmed_model: Arc<Mutex<std::collections::VecDeque<(String, String)>>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -117,6 +125,11 @@ impl Service {
         Ok(format!("if(window===window.top && location.origin==={origin} && (location.pathname==='/workspace'||location.pathname==='/workspace/panel'||location.pathname==='/plugin-window'||location.pathname==='/native-market'||location.pathname.startsWith('/settings/')))localStorage.setItem('iyw-claw_token',{token});"))
     }
     pub fn local() -> Result<Self, String> {
+        if let Some(host) = local::current() {
+            let mut service = Self::connection(host.port, host.token.clone());
+            service.host = Some(host);
+            return Ok(service);
+        }
         let port = std::env::var("IYW_GPUI_SERVICE_PORT")
             .ok()
             .and_then(|value| value.parse::<u16>().ok())
@@ -126,19 +139,24 @@ impl Service {
             .ok()
             .filter(|value| !value.trim().is_empty())
             .ok_or("缺少本地服务凭据")?;
+        Ok(Self::connection(port, token.into()))
+    }
+
+    fn connection(port: u16, token: Arc<str>) -> Self {
         let config = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(45)))
+            .timeout_global(Some(policy::DEFAULT_TIMEOUT))
             .build();
-        Ok(Self {
+        Self {
             client: config.into(),
+            host: None,
             origin: format!("http://127.0.0.1:{port}"),
-            token: token.into(),
+            token,
             owned_connections: Default::default(),
             confirmed_model: Default::default(),
-        })
+        }
     }
 
     pub fn call<T: DeserializeOwned>(
@@ -146,6 +164,10 @@ impl Service {
         command: &'static str,
         data: Value,
     ) -> Result<T, String> {
+        if let Some(result) = self.host.as_ref().and_then(|host| local::read(host, command, &data)) {
+            return serde_json::from_value(result?)
+                .map_err(|_| format!("{command}：后端返回了无法读取的数据"));
+        }
         let bytes = self.request_bytes(command, data)?;
         serde_json::from_slice(&bytes).map_err(|_| format!("{command}：后端返回了无法读取的数据"))
     }
@@ -157,31 +179,34 @@ impl Service {
     ) -> Result<Vec<u8>, String> {
         let (status, bytes) = self.response_bytes(command, data)?;
         if !(200..300).contains(&status) {
-            let error = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
-            if matches!(command, "get_user_memory_settings" | "account_memory")
-                && error["i18n_key"] == "reconcile.restore_required"
-            {
-                return Err(crate::workspace_settings::MEMORY_RESTORE_REQUIRED.into());
-            }
-            if command == "acp_prompt" && status == 409 && error["code"] == "turn_in_progress" {
-                return Err("turn_in_progress".into());
-            }
-            let message = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("服务请求失败");
-            if let Some(code)=crate::fusion_error::code(&error){
-                return Err(format!("{code}\n{}",message.chars().take(250).collect::<String>()));
-            }
-            if command.starts_with("iyw_account_") {
-                return Err(message.chars().take(250).collect());
-            }
-            return Err(format!(
-                "{command} · {status} · {}",
-                message.chars().take(250).collect::<String>()
-            ));
+            return Err(Self::response_error(command, status, &bytes));
         }
         Ok(bytes)
+    }
+
+    fn response_error(command: &str, status: u16, bytes: &[u8]) -> String {
+        let error = serde_json::from_slice::<Value>(bytes).unwrap_or(Value::Null);
+        if matches!(command, "get_user_memory_settings" | "account_memory")
+            && error["i18n_key"] == "reconcile.restore_required"
+        {
+            return crate::workspace_settings::MEMORY_RESTORE_REQUIRED.into();
+        }
+        if command == "acp_prompt" && status == 409 && error["code"] == "turn_in_progress" {
+            return "turn_in_progress".into();
+        }
+        let message: String = error["message"]
+            .as_str()
+            .unwrap_or("服务请求失败")
+            .chars()
+            .take(250)
+            .collect();
+        if let Some(code) = crate::fusion_error::code(&error) {
+            return format!("{code}\n{message}");
+        }
+        if command.starts_with("iyw_account_") {
+            return message;
+        }
+        format!("{command} · {status} · {message}")
     }
 
     pub(crate) fn response_bytes(
@@ -189,63 +214,30 @@ impl Service {
         command: &'static str,
         data: Value,
     ) -> Result<(u16, Vec<u8>), String> {
-        let request = self
+        let timeout = policy::timeout(command, &data);
+        let payload = serde_json::to_vec(&data).map_err(|_| format!("{command}：参数编码失败"))?;
+        drop(data);
+        if let Some(host) = &self.host {
+            return local::route(host, command, (payload, timeout));
+        }
+        let mut response = self
             .client
             .post(format!("{}/api/{}", self.origin, command))
-            .header("Authorization", format!("Bearer {}", self.token));
-        let request = match command {
-            "acp_prompt" | "acp_fork" => request.config()
-                .timeout_global(Some(Duration::from_secs(60))).build(),
-            "send_artifact_to_channels" => request.config().timeout_global(Some(Duration::from_secs(300))).build(),
-            "mcp_connector_check" => request.config().timeout_global(Some(Duration::from_secs(80))).build(),
-            "health" => request.config().timeout_global(Some(Duration::from_secs(4))).build(),
-            "inspect_request_host" => request.config()
-                .timeout_global(Some(Duration::from_secs(10))).build(),
-            "acp_side_question" => request.config().timeout_global(Some(Duration::from_secs(
-                if data["request"]["action"] == "ask" { 210 } else { 20 }
-            ))).build(),
-            "acp_prepare_session"
-            | "acp_reserve_prepared_workspace"
-            | "acp_cancel_prepared_session" => request
-                .config()
-                .timeout_global(Some(Duration::from_secs(3)))
-                .build(),
-            "bootstrap_init_status" => request
-                .config()
-                .timeout_global(Some(Duration::from_secs(120)))
-                .build(),
-            "backup_create_ticket" | "backup_inspect" | "backup_restore_stage" | "backup_scan_external_conflicts" => request
-                .config().timeout_global(Some(Duration::from_secs(3600))).build(),
-            "submit_log_report" => request.config().timeout_global(Some(Duration::from_secs(780))).build(),
-            "update_chat_channel" | "connect_chat_channel" | "wecom_start_auth" => request.config().timeout_global(Some(Duration::from_secs(420))).build(),
-            "poll_chat_channel_qr" => request.config().timeout_global(Some(Duration::from_secs(120))).build(),
-            "full_loop_chat_channel" => request.config().timeout_global(Some(Duration::from_secs(180))).build(),
-            "acp_download_agent_binary" | "acp_prepare_npx_agent" | "acp_install_uv_tool" |
-            "officecli_install" | "internet_tool_install" | "internet_tools_install_channels" => request
-                .config().timeout_global(Some(Duration::from_secs(630))).build(),
-            "internet_tools_agent_reach_doctor" | "internet_tools_opencli_doctor" | "internet_tools_import_browser" => request
-                .config().timeout_global(Some(Duration::from_secs(150))).build(),
-            "agent_version_center_install_agent" | "agent_version_center_install_tool" | "acp_uninstall_agent" => request
-                .config().timeout_global(Some(Duration::from_secs(900))).build(),
-            "browser_install_full_engine" => request.config().timeout_global(Some(Duration::from_secs(31 * 60))).build(),
-            "bootstrap_initialize" | "skill_market_install" => request
-                .config()
-                .timeout_global(Some(Duration::from_secs(1800)))
-                .build(),
-            _ => request,
-        };
-        let mut response = request
-            .send_json(&data)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json; charset=utf-8")
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
+            .send(payload)
             .map_err(|e| format!("{command}：{e}"))?;
         let status = response.status().as_u16();
-        let limit = match command {
-            "prepare_chat_image" | "read_file_base64" => {
-                crate::attachment::MAX_IMAGE_BYTES.div_ceil(3) * 4 + 65_536
-            }
-            "read_display_asset" => 20 * 1024 * 1024,
-            _ => MAX_RESPONSE,
-        };
-        let mut bytes = Vec::new();
+        let limit = policy::response_limit(command);
+        // 已知长度的本机响应按需一次分配；分块响应仍逐段读取，并检查实际字节数。
+        let capacity = response.body().content_length()
+            .filter(|&size| size <= limit)
+            .and_then(|size| usize::try_from(size).ok())
+            .unwrap_or(0);
+        let mut bytes = Vec::with_capacity(capacity);
         response
             .body_mut()
             .as_reader()
@@ -287,6 +279,9 @@ impl Service {
         id: i32,
         page: (Option<usize>, bool),
     ) -> Result<(Value, usize), String> {
+        if let Some(host) = &self.host {
+            return local::history(host, (id, page.0, page.1), local::HistoryContent::Messages);
+        }
         let bytes = self.request_bytes(
             "get_folder_conversation",
             json!({"conversationId":id,"before":page.0,"forceRefresh":page.1}),
@@ -294,6 +289,15 @@ impl Service {
         serde_json::from_slice(&bytes)
             .map(|data| (data, bytes.len()))
             .map_err(|_| "get_folder_conversation：后端返回了无法读取的数据".into())
+    }
+
+    pub(crate) fn snapshot(&self, binding: String) -> Result<Option<Value>, String> {
+        let command = "acp_get_session_snapshot";
+        let params = json!({"connectionId":binding});
+        if let Some(result) = self.host.as_ref().and_then(|host| local::read(host, command, &params)) {
+            return result.map(|value| (!value.is_null()).then_some(value));
+        }
+        self.call(command, params)
     }
 
     pub fn find(&self, conversation: &Conversation) -> Result<Option<String>, String> {
@@ -408,5 +412,6 @@ impl Service {
 
 #[path = "service_events.rs"]
 mod events;
+pub(crate) use events::Notifications;
 #[path = "service_upload.rs"]
 mod upload;

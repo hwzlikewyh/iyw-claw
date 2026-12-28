@@ -11,7 +11,7 @@ mod desktop;
 mod windows;
 #[cfg(feature = "tauri-runtime")]
 pub use desktop::{configure, plugin};
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 #[path = "brand_policy.rs"]
 pub mod policy;
 

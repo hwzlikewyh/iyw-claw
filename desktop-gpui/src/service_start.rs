@@ -5,6 +5,13 @@ use crate::{
     session_preparation::Lease,
 };
 
+pub(crate) struct PromptConnection {
+    pub id: String,
+    pub baseline: Option<serde_json::Value>,
+}
+
+pub(crate) type StartedConversation = (Result<PromptConnection, String>, Conversation, Project);
+
 pub(crate) struct StartRequest {
     pub stale_binding: Option<String>,
     pub project: Option<Project>,
@@ -21,7 +28,7 @@ impl Service {
         &self,
         request: StartRequest,
         prepared: Option<Lease>,
-    ) -> Result<(Result<String, String>, Conversation, Project), String> {
+    ) -> Result<StartedConversation, String> {
         let StartRequest {
             stale_binding,
             project,
@@ -42,7 +49,9 @@ impl Service {
         let shared = draft_directory.is_some();
         let directory = match draft_directory {
             Some(draft) if independent => Some(draft.resolve(self)?),
-            _ => independent.then(|| prepared.as_ref()?.reserve_workspace()).flatten(),
+            _ => independent
+                .then(|| prepared.as_ref()?.reserve_workspace())
+                .flatten(),
         };
         let reusable = !shared && prepared.is_some() && (directory.is_some() || !independent);
         let (project, item) = self.prepare_conversation((project, directory), session, agent)?;
@@ -55,49 +64,86 @@ impl Service {
             None => self.connect((&project, &item, reusable), &selection),
         });
         drop(prepared);
-        let binding = binding.and_then(|connection| {
-            if item.agent_type == "claude_code" {
+        let binding = binding.and_then(|id| {
+            // 远山的模型回读与发送前游标必须取自同一份新快照，不跨轮缓存。
+            let baseline = if item.agent_type == "claude_code" {
                 let model = selected_model(&selection).ok_or(MODEL_NOT_CONFIRMED)?;
-                self.confirm_prompt_model(&connection, model)?;
-            }
-            Ok(connection)
+                Some(self.confirm_prompt_model(&id, model)?)
+            } else {
+                self.prompt_baseline(&id).ok().flatten()
+            };
+            Ok(PromptConnection { id, baseline })
         });
         Ok((binding, item, project))
     }
 
-    fn confirm_prompt_model(&self, connection: &str, model: &str) -> Result<(), String> {
-        let key = (connection.to_owned(), model.to_owned());
-        let confirmed = self
-            .confirmed_model
-            .lock()
-            .is_ok_and(|last| last.as_ref() == Some(&key));
-        if confirmed && self.model_matches(connection, model)? {
-            return Ok(());
-        }
-        if let Ok(mut last) = self.confirmed_model.lock() {
-            *last = None;
+    pub(crate) fn confirm_prompt_model(
+        &self,
+        connection: &str,
+        model: &str,
+    ) -> Result<serde_json::Value, String> {
+        let confirmed = self.confirmed_model.lock().is_ok_and(|entries| {
+            entries
+                .iter()
+                .any(|(id, current)| id == connection && current == model)
+        });
+        if confirmed {
+            let snapshot = self.prompt_model_snapshot(connection)?;
+            if matches_model(&snapshot, connection, model) {
+                return Ok(snapshot);
+            }
         }
         // 旧服务的初始选中值可能只来自进程环境。首次发送仍需远山实际执行模型切换。
         self.write_selector(connection, ("model", model))
             .map_err(model_confirmation_error)?;
-        if !self.model_matches(connection, model)? {
+        let snapshot = self.prompt_model_snapshot(connection)?;
+        if !self.confirm_model_write(&snapshot, (connection, "claude_code"), model) {
             eprintln!("远山发送前模型回读不一致，已阻止发送");
             return Err(MODEL_NOT_CONFIRMED.into());
         }
-        if let Ok(mut last) = self.confirmed_model.lock() {
-            *last = Some(key);
-        }
-        Ok(())
+        Ok(snapshot)
     }
 
-    fn model_matches(&self, connection: &str, model: &str) -> Result<bool, String> {
-        let snapshot = self
-            .selector_snapshot(connection)
-            .map_err(model_confirmation_error)?;
-        let option = crate::selector_compat::live_option(&snapshot["config_options"], "model");
-        Ok(snapshot["config_stale"] != true
-            && option.is_some_and(|opt| opt["kind"]["current_value"] == model))
+    fn prompt_model_snapshot(&self, connection: &str) -> Result<serde_json::Value, String> {
+        self.prompt_baseline(connection)
+            .map_err(model_confirmation_error)?
+            .ok_or_else(|| "会话已断开，请重新连接后设置".into())
     }
+
+    // 仅记录已写入且成功回读的模型。交替会话时不重复写入，下一轮仍要取新快照核对。
+    pub(crate) fn confirm_model_write(
+        &self,
+        snapshot: &serde_json::Value,
+        (connection, agent): (&str, &str),
+        model: &str,
+    ) -> bool {
+        const RECENT_CONNECTIONS: usize = 4;
+        if !matches_model(snapshot, connection, model) {
+            return false;
+        }
+        if agent == "claude_code" {
+            if let Ok(mut entries) = self.confirmed_model.lock() {
+                entries.retain(|(id, _)| id != connection);
+                entries.push_front((connection.to_owned(), model.to_owned()));
+                entries.truncate(RECENT_CONNECTIONS);
+            }
+        }
+        true
+    }
+
+    pub(crate) fn forget_model(&self, connection: Option<&str>) {
+        if let Ok(mut entries) = self.confirmed_model.lock() {
+            entries.retain(|(id, _)| connection.is_some_and(|current| current != id));
+        }
+    }
+}
+
+fn matches_model(snapshot: &serde_json::Value, connection: &str, model: &str) -> bool {
+    snapshot["config_stale"] != true
+        && snapshot["connection_id"]
+            .as_str()
+            .is_none_or(|id| id == connection)
+        && crate::selector_compat::current(&snapshot["config_options"], ("model", model))
 }
 
 fn selected_model(selection: &Selection) -> Option<&str> {

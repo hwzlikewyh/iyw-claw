@@ -1,7 +1,7 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::base::motion::Easing;
+use gpui_kit::base::{motion::Easing, Button};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
     h_flex, v_flex, ActiveTheme, Icon,
 };
 use gpui_kit::*;
@@ -123,9 +123,11 @@ fn card_content(
     } else {
         icon.into_any_element()
     };
-    let header = h_flex().gap(px(size.vh(2., 8., 16.))).child(icon).child(
+    let header = h_flex().min_w_0().flex_shrink_0().gap(px(size.vh(2., 8., 16.))).child(icon).child(
         div()
             .min_w_0()
+            .flex_1()
+            .whitespace_normal()
             .line_height(relative(1.2))
             .font_weight(FontWeight::BOLD)
             .text_size(px(size.vh(2.3, 12., 15.)))
@@ -138,11 +140,16 @@ fn card_content(
     };
     v_flex()
         .w_full()
-        .h_full()
+        .min_w_0()
+        .flex_grow_1()
         .gap(px(size.vh(1., 4., 8.)))
         .child(header)
         .child(
             div()
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .flex_shrink_0()
                 .text_color(summary)
                 .text_size(px(size.vh(1.8, 10., 12.)))
                 .line_height(relative(1.2))
@@ -153,6 +160,7 @@ fn card_content(
         .child(
             div()
                 .mt_auto()
+                .flex_shrink_0()
                 .h(px(3.))
                 .rounded_full()
                 .bg(accent(&item["tone"])),
@@ -186,9 +194,17 @@ pub fn card(
     let shadow = BoxShadow::new(px(0.), px(2. + mix), black().opacity(0.04 + 0.02 * mix))
         .blur_radius(px(8. + 2. * mix));
     let background = cx.theme().background;
+    let primary = cx.theme().primary;
+    let name = item["displayName"].as_str().unwrap_or_default();
+    let label = item["skillPackageSlug"].as_str().filter(|s| !s.is_empty())
+        .map_or_else(|| name.to_owned(), |slug| format!("{name}，使用 {slug}"));
     Button::new(SharedString::from(format!("scenario:{id}")))
-        .ghost()
-        .accessibility_label(item["displayName"].as_str().unwrap_or_default().to_owned())
+        .accessibility_label(label)
+        .flex_col()
+        .items_stretch()
+        .min_w_0()
+        .cursor_pointer()
+        .focus_visible(move |s| s.border_color(primary))
         .w_full()
         .h_auto()
         .min_h(px(size.vh(14., 80., 103.)))
@@ -200,6 +216,32 @@ pub fn card(
         .shadow(vec![shadow])
         .child(card_content((item, image), size, cx))
         .on_hover(move |over, _, cx| hover.update(cx, |state, cx| state.set(*over, cx)))
+}
+
+pub fn category(
+    (index, category, active): (usize, &Value, bool),
+    size: WelcomeSize,
+    cx: &App,
+) -> Button {
+    let c = crate::appearance::Colors::get(cx);
+    let label = category["displayName"].as_str().unwrap_or_default().to_owned();
+    Button::new(("scenario-category", index))
+        .accessibility_label(label.clone())
+        .flex_shrink_0().cursor_pointer().border_1().rounded_md()
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(size.vh(2., 12., 14.)))
+        .px(px((size.width * 0.015).clamp(6., 12.)))
+        .gap(px(size.vh(1., 4., 8.)))
+        .h(px(size.vh(5., 28., 36.)))
+        .border_color(if active { c.primary } else { c.border })
+        .bg(if active { c.primary } else { c.muted.opacity(0.45) })
+        .text_color(if active { cx.theme().primary_foreground } else { c.muted_fg })
+        .when(!active, |b| b.hover(move |s| s.bg(c.muted)))
+        .focus_visible(move |s| s.shadow(vec![BoxShadow::new(px(0.),px(0.),c.primary.opacity(0.4)).spread_radius(px(2.))]))
+        .when(category["icon"].as_str().is_some_and(|s| !s.is_empty()), |b| {
+            b.child(scenario_icon(&category["icon"]))
+        })
+        .child(label)
 }
 
 pub fn loading(window: &Window, cx: &App) -> AnyElement {

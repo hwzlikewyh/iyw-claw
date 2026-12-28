@@ -15,53 +15,32 @@ impl ModelPicker {
         workspace.controls.behavior(&self.scope, model, &choice)
     }
 
-    pub(super) fn details(&self, model: &Model, cx: &mut Context<Self>) -> Div {
+    fn model_summary(&self, model: &Model, cx: &Context<Self>) -> Div {
         let colors = Colors::get(cx);
-        let settings = self.model_settings(model, cx);
-        let mut card = surface(colors)
-            .w(rems(15.))
-            .p_2()
-            .child(
-                v_flex()
-                    .px_2()
-                    .pt_1()
-                    .pb_3()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(colors.primary.opacity(0.1))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(model.name.clone()),
-                    )
-                    .when(!model.description.is_empty(), |s| {
-                        s.child(
-                            div()
-                                .text_xs()
-                                .line_height(px(20.))
-                                .text_color(colors.muted_fg)
-                                .child(model.description.clone()),
-                        )
-                    }),
-            )
-            .when_some(model.multiplier, |s, n| {
-                s.child(
-                    h_flex()
-                        .px_2()
-                        .py(px(10.))
-                        .justify_between()
-                        .text_sm()
-                        .child("消耗倍率")
-                        .child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_xs()
-                                .text_color(colors.muted_fg)
-                                .child(crate::model_picker_format::multiplier(n)),
-                        ),
-                )
+        let (health, channel) = self.channel_info(model, cx).unwrap_or((routes::Health::Off, None));
+        let heading = h_flex().gap_2().justify_between()
+            .child(div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM).child(model.name.clone()))
+            .when(health != routes::Health::Off, |v| v.child(route_groups::status_badge(health, colors)));
+        let intro = v_flex().px_2().pt_1().pb_3().gap_1()
+            .border_b_1().border_color(colors.primary.opacity(0.1))
+            .child(heading)
+            .when(!model.description.is_empty(), |v| {
+                v.child(div().text_xs().line_height(px(20.)).text_color(colors.muted_fg).child(model.description.clone()))
             });
+        surface(colors).rounded(px(16.)).w(rems(15.)).p_2().child(intro)
+            .when_some(self.price(model, true, cx).filter(|n| *n >= 0.), |v, n| {
+                let title = channel.as_ref().map_or_else(|| "消耗倍率".into(), |name| format!("消耗倍率（{name}）"));
+                let price = div().flex_shrink_0().whitespace_nowrap().text_xs()
+                    .text_color(if channel.is_some() { amber(colors) } else { colors.muted_fg })
+                    .child(crate::model_picker_format::multiplier(n));
+                v.child(h_flex().px_2().py(px(10.)).gap_2().justify_between().text_sm()
+                    .child(div().min_w_0().child(title)).child(price))
+            })
+    }
+
+    pub(super) fn details(&self, model: &Model, cx: &mut Context<Self>) -> Div {
+        let settings = self.model_settings(model, cx);
+        let mut card = self.model_summary(model, cx);
         if !settings.iter().any(|s| s.id == "context_window") {
             if let Some(max) = model.limits["context_window"].as_u64() {
                 card = card.child(
@@ -75,55 +54,45 @@ impl ModelPicker {
                 );
             }
         }
+        card = card.children(self.channel_selector(model, cx));
         for setting in settings {
-            let key = setting.id.clone();
-            let hovered = key.clone();
-            let active = self.behavior.as_ref() == Some(&key);
-            let value = setting
-                .options
-                .iter()
-                .find(|o| o.id == setting.current)
-                .map(|o| o.name.as_str())
-                .unwrap_or(&setting.current);
-            card = card.child(
-                Button::new(SharedString::from(format!("behavior:{key}")))
-                    .accessibility_label(setting.label.clone())
-                    .flex()
-                    .items_center()
-                    .w_full()
-                    .gap_2()
-                    .px_2()
-                    .py_2()
-                    .rounded(px(8.))
-                    .text_sm()
-                    .disabled(setting.options.len() < 2)
-                    .when(active, |s| s.bg(colors.muted))
-                    .child(div().min_w_0().flex_1().child(setting.label))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.muted_fg)
-                            .child(value.to_owned()),
-                    )
-                    .when(setting.options.len() > 1, |s| {
-                        s.child(Icon::new(IconName::ChevronRight).size(rems(0.875)))
-                    })
-                    .on_hover(cx.listener(move |s, over, _, cx| {
-                        if *over && s.behavior.as_ref() != Some(&hovered) {
-                            s.behavior = Some(hovered.clone());
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.behavior = Some(key.clone());
-                        cx.notify();
-                    })),
-            );
+            card = card.child(self.setting_row(setting, cx));
         }
         card
     }
 
+    fn setting_row(&self, setting: Setting, cx: &Context<Self>) -> Button {
+        let colors = Colors::get(cx);
+        let key = setting.id;
+        let hovered = key.clone();
+        let active = self.behavior.as_ref() == Some(&key);
+        let value = setting.options.iter().find(|o| o.id == setting.current)
+            .map(|o| o.name.as_str()).unwrap_or(&setting.current);
+        Button::new(SharedString::from(format!("behavior:{key}")))
+            .accessibility_label(setting.label.clone())
+            .flex().items_center().w_full().gap_2().px_2().py_2().rounded(px(8.)).text_sm()
+            .disabled(setting.options.len() < 2)
+            .when(active, |s| s.bg(colors.muted))
+            .child(div().min_w_0().flex_1().child(setting.label))
+            .child(div().text_xs().text_color(colors.muted_fg).child(value.to_owned()))
+            .when(setting.options.len() > 1, |s| {
+                s.child(Icon::new(IconName::ChevronRight).size(rems(0.875)))
+            })
+            .on_hover(cx.listener(move |s, over, w, cx| {
+                if *over && !w.last_input_was_keyboard() && s.behavior.as_ref() != Some(&hovered) {
+                    s.behavior = Some(hovered.clone());
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.behavior = Some(key.clone());
+                s.stack_scroll.scroll_to_bottom();
+                cx.notify();
+            }))
+    }
+
     pub(super) fn values(&self, model: &Model, cx: &mut Context<Self>) -> Option<Div> {
+        if self.channels_open() { return self.channel_choices(model, cx); }
         let setting = self
             .model_settings(model, cx)
             .into_iter()

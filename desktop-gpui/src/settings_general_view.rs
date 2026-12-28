@@ -7,6 +7,7 @@ impl Render for General {
             .gap_5()
             .child(self.question_settings.clone())
             .child(self.basic(cx))
+            .when(update::available(), |v| v.child(self.update_section(cx)))
             .child(self.browser(cx))
             .child(self.delegation_view(cx));
         if !self.message.is_empty() {

@@ -3,12 +3,12 @@ use gpui_kit::*;
 use serde_json::Value;
 use std::{collections::HashMap, time::Duration};
 
-// 与服务端每页 120 条对齐。高水位触发后留两页缓冲，避免刚翻页又反复读盘。
+// 与服务端每页 120 条对齐。回到底部后留最新页和半页缓冲，始终按完整回合回收。
 pub(super) const PAGE: usize = 120;
-const HIGH_WATER: usize = PAGE * 3;
-const KEEP: usize = PAGE * 2;
-const EXTRA_BYTES: usize = 12 * 1024 * 1024;
-const COOL_DOWN: Duration = Duration::from_secs(8);
+const HIGH_WATER: usize = PAGE * 2;
+const KEEP: usize = PAGE + PAGE / 2;
+const EXTRA_BYTES: usize = 6 * 1024 * 1024;
+const COOL_DOWN: Duration = Duration::from_millis(1500);
 const SAVED_CHOICES: usize = PAGE;
 
 #[derive(Default)]
@@ -68,7 +68,7 @@ impl History {
             }
         }
         if keep_from > 0 {
-            // 某些星河回合含上千条工具记录。两页里没有用户行时，退到上一个完整回合。
+            // 某些星河回合含上千条工具记录。保留区没有用户行时，退到上一个完整回合。
             plan.cut = (keep_from..=prefix)
                 .chain((1..keep_from.min(prefix + 1)).rev())
                 .find(|&i| self.records[i].role == "user")

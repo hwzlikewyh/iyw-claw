@@ -19,6 +19,17 @@ pub(crate) fn memory_target(view: &WebView, active: bool) {
     #[cfg(not(windows))]
     let _ = (view, active);
 }
+#[cfg(windows)]
+pub(crate) fn set_viewport(view: &WebView, bounds: Bounds<Pixels>) -> wry::Result<()> {
+    use wry::dpi::{LogicalPosition, LogicalSize};
+    let origin = bounds.origin;
+    let size = bounds.size;
+    view.set_bounds(wry::Rect {
+        position: LogicalPosition::new(f64::from(origin.x), f64::from(origin.y)).into(),
+        size: LogicalSize::new(f64::from(size.width), f64::from(size.height)).into(),
+    })
+}
+
 pub fn browser(
     (profile, configure): (
         std::path::PathBuf,
@@ -77,11 +88,5 @@ pub fn mount(
     cx: &App,
     ready: impl FnOnce(ResultView, &mut Window, &mut App) + 'static,
 ) {
-    w.spawn(cx, async move |cx| {
-        let _ = cx.update(|w, cx| {
-            let result = WebView::build(builder, w, cx).map_err(|err| err.to_string());
-            ready(result, w, cx);
-        });
-    })
-    .detach();
+    preview(builder, (w, cx), ready).detach();
 }

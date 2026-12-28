@@ -11,6 +11,8 @@ mod points;
 pub(in crate::library_page) mod view;
 
 const NAME_LIMIT: usize = 180;
+const FOLDER_NAME_LIMIT: usize = 100;
+const CREATE_FOLDER: &str = "新建文件夹";
 const TITLE_LIMIT: usize = 200;
 const CONTENT_LIMIT: usize = 5000;
 const QUESTION_LIMIT: usize = 1000;
@@ -36,7 +38,7 @@ struct FileDialog {
     read: Option<Task<()>>,
 }
 
-pub(super) fn open(
+pub(in crate::library_page) fn open(
     library: &Library,
     (action, file): (&'static str, Value),
     w: &mut Window,
@@ -50,7 +52,7 @@ pub(super) fn open(
         cx.weak_entity(),
         tree.scope.clone(),
         library.category,
-        flatten(&tree.folders),
+        if action == CREATE_FOLDER { Vec::new() } else { flatten(&tree.folders) },
     );
     let form = cx.new(|cx| FileDialog::new((action, file), data, w, cx));
     let body = form.clone();
@@ -72,7 +74,7 @@ pub(super) fn open(
         if action == "切片管理" {
             s.load_points(cx);
         }
-        if action == "重命名" {
+        if matches!(action, "重命名" | CREATE_FOLDER) {
             s.name.update(cx, |input, cx| {
                 input.focus(w, cx);
                 input.set_selected_range(0..input.value().len(), cx);
@@ -113,7 +115,9 @@ impl FileDialog {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(w, cx).default_value(field(&file, "fileName")));
+        let name = cx.new(|cx| InputState::new(w, cx)
+            .placeholder(if action == CREATE_FOLDER { "文件夹名称" } else { "" })
+            .default_value(field(&file, "fileName")));
         let question = cx.new(|cx| InputState::new(w, cx));
         let content = cx.new(|cx| TextareaState::new(w, cx));
         for (is_name, input) in [(true, &name), (false, &question)] {
@@ -121,8 +125,15 @@ impl FileDialog {
                 input,
                 w,
                 move |s: &mut Self, input, event: &InputEvent, w, cx| {
+                    if is_name && s.action == CREATE_FOLDER && matches!(event, InputEvent::PressEnter { .. })
+                        && input.update(cx, |i, cx| i.marked_text_range(w, cx).is_none())
+                    {
+                        return s.submit(w, cx);
+                    }
                     let limit = if !is_name {
                         QUESTION_LIMIT
+                    } else if s.action == CREATE_FOLDER {
+                        FOLDER_NAME_LIMIT
                     } else if s.action == "重命名" {
                         NAME_LIMIT
                     } else {

@@ -10,6 +10,7 @@ import { NativeArtworkPreview } from "@/components/files/native-artwork-preview"
 import { NativeWorkspacePreview } from "@/components/files/native-workspace-preview"
 import { NativeConversationTools } from "@/components/layout/native-conversation-tools"
 
+import { NativeConnectorTerminal } from "@/components/terminal/native-connector-terminal"
 import { NativeArtifactPreview } from "@/components/files/native-artifact-preview"
 import { NativeSessionManager } from "@/components/conversations/native-session-manager"
 import { NativeSessionAction } from "@/components/conversations/native-session-action"
@@ -21,6 +22,11 @@ function WorkbenchPanel() {
   const params = useSearchParams()
   const section = params.get("section")
   switch (section) {
+    case "connector-terminal": {
+      const view = params.get("view")
+      if (!view || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(view)) return null
+      return <NativeConnectorTerminal key={view} view={view} />
+    }
     case "artwork":
       return <NativeArtworkPreview />
     case "conversation-share":

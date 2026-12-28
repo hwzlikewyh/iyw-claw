@@ -221,7 +221,26 @@ impl Market {
                 match result {
                     Ok(Ready::Migrate(data)) => m.ask_migration((item, scope, data), w, cx),
                     Ok(action) => {
-                        m.reference.error = owner.update(cx, |s, cx| insert(s, (item, action), w, cx)).err()
+                        // 市场退出后等输入框重新挂载，期间切换会话或账号则丢弃旧操作。
+                        let draft = current.draft.entity_id();
+                        owner.update(cx, |s, cx| {
+                            s.page_request.take();
+                            s.page_view.take();
+                            cx.notify();
+                        });
+                        w.on_next_frame(move |w, cx| {
+                            owner.update(cx, |s, cx| {
+                                if s.controls.epoch != account || Scope::of(s) != scope
+                                    || s.draft.entity_id() != draft || s.page_view.is_some()
+                                {
+                                    return;
+                                }
+                                if let Err(error) = insert(s, (item, action), w, cx) {
+                                    use gpui_kit::component::{notification::Notification, WindowExt};
+                                    w.push_notification(Notification::error(error), cx);
+                                }
+                            });
+                        });
                     }
                     Err(error) => m.reference.error = Some(error),
                 }
@@ -241,7 +260,13 @@ fn insert(
         return Err("对话正在提交，请稍后重试。".into());
     }
     match ready {
-        Ready::Insert(choice) => choice.insert(s, w, cx)?,
+        Ready::Insert(choice) => {
+            s.draft.update(cx, |field, cx| {
+                let end = field.content().text().len();
+                field.set_selected_range(end..end, cx);
+            });
+            choice.insert(s, w, cx)?;
+        }
         Ready::Connector(folder, chat, saved) => {
             let result = saved?;
             if !result["selected"].as_array().is_some_and(|ids| ids.iter().any(|v| v == item.id.as_str())) {
@@ -264,8 +289,6 @@ fn insert(
         }
         Ready::Migrate(_) => return Err("连接器仍需确认迁移。".into()),
     }
-    s.page_request.take();
-    s.page_view.take();
     cx.notify();
     Ok(())
 }

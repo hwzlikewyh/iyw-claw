@@ -140,8 +140,7 @@ fn network_error(error: reqwest::Error) -> AppCommandError {
     AppCommandError::network("文件下载中断，请检查网络后重试")
 }
 
-#[cfg(feature = "tauri-runtime")]
-pub(super) async fn stage(
+pub async fn stage(
     input: &Download,
     target: &std::path::Path,
 ) -> Result<tempfile::TempPath, AppCommandError> {

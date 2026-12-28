@@ -15,6 +15,11 @@ fn path() -> PathBuf {
     crate::system_skills::data_dir_from_env().join("inventory/update-task-recovery.json")
 }
 
+#[cfg(feature = "server-runtime")]
+pub(super) fn pending() -> Result<bool, String> {
+    path().try_exists().map_err(|e|e.to_string())
+}
+
 pub(super) fn load() -> Result<Recovery, String> {
     match std::fs::read(path()) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),

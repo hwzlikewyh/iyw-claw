@@ -1,7 +1,6 @@
 use sea_orm::EntityTrait;
-use tauri::Manager;
 
-use super::desktop::Task;
+use super::task_recovery::RecoveryTask;
 use crate::acp::manager::ConnectionManager;
 use crate::acp::types::PromptInputBlock;
 use crate::acp::update_tasks::UpdateTask;
@@ -12,26 +11,26 @@ use crate::db::AppDatabase;
 
 const CONTINUE_TASK: &str = "应用刚因用户要求更新而暂停并重启。请在当前会话中继续更新前尚未完成的任务，沿用之前的目标、约束和授权。先核对会话记录、工具结果和实际产物；不要从头重复执行，已完成的步骤不要重做。中断时结果未知的外部操作先核实，不要盲目重发。仍需用户确认的操作继续等待确认。";
 
-pub(super) async fn resume(task: &Task, entry: &UpdateTask) -> Result<(), String> {
+pub(super) async fn resume(task: &RecoveryTask<'_>, entry: &UpdateTask) -> Result<(), String> {
     if !entry.armed {
         return Ok(());
     }
-    let db = task.app.state::<AppDatabase>();
-    if !eligible(&db, entry).await? {
+    let db = task.db;
+    if !eligible(db, entry).await? {
         return Ok(());
     }
-    let manager = task.app.state::<ConnectionManager>();
+    let manager = task.manager;
     let connection = connect(task, entry).await?;
-    verify_connection(&manager, &connection, entry).await?;
+    verify_connection(manager, &connection, entry).await?;
     if entry.resume_turn {
         submit_continuation(task, entry, &connection).await?;
     }
     manager
-        .resume_agent_input_connection(&db, &connection, entry.conversation_id)
+        .resume_agent_input_connection(db, &connection, entry.conversation_id)
         .await
         .map_err(|error| error.to_string())?;
     if entry.resume_turn {
-        wait_consumed(&db, &entry.input_id).await?;
+        wait_consumed(db, &entry.input_id).await?;
     }
     tracing::info!(conversation_id = entry.conversation_id, input_id = %entry.input_id,
         "[app-update] task continuation accepted in original session");
@@ -100,12 +99,12 @@ async fn eligible(db: &AppDatabase, entry: &UpdateTask) -> Result<bool, String> 
     Ok(true)
 }
 
-async fn connect(task: &Task, entry: &UpdateTask) -> Result<String, String> {
-    let manager = task.app.state::<ConnectionManager>();
-    let db = task.app.state::<AppDatabase>();
+async fn connect(task: &RecoveryTask<'_>, entry: &UpdateTask) -> Result<String, String> {
+    let manager = task.manager;
+    let db = task.db;
     let data_dir = crate::system_skills::data_dir_from_env();
     let environment = crate::commands::acp::build_session_runtime_env(
-        &db,
+        db,
         entry.agent_type,
         Some(&entry.session_id),
         &data_dir,
@@ -127,7 +126,7 @@ async fn connect(task: &Task, entry: &UpdateTask) -> Result<String, String> {
             Some(entry.conversation_id),
             environment,
             "main".into(),
-            task.emitter(),
+            task.emitter.clone(),
             entry.mode.clone(),
             entry.config.clone(),
             false,
@@ -140,15 +139,15 @@ async fn connect(task: &Task, entry: &UpdateTask) -> Result<String, String> {
 }
 
 async fn submit_continuation(
-    task: &Task,
+    task: &RecoveryTask<'_>,
     entry: &UpdateTask,
     connection: &str,
 ) -> Result<(), String> {
-    let db = task.app.state::<AppDatabase>();
-    let manager = task.app.state::<ConnectionManager>();
+    let db = task.db;
+    let manager = task.manager;
     let item = manager
         .submit_agent_input(
-            &db,
+            db,
             connection,
             entry.conversation_id,
             entry.input_id.clone(),

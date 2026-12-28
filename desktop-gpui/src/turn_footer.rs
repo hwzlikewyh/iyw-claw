@@ -33,7 +33,7 @@ impl Stats {
                 models.push(name.clone());
             }
         }
-        let usage = Usage::merged(assistants.clone().filter_map(|r| r.usage.as_ref()));
+        let usage = Usage::merged(assistants.clone().filter_map(|r| r.usage.borrow().clone()));
         let rate = usage
             .as_ref()
             .and_then(|u| {
@@ -162,13 +162,8 @@ impl Turn {
         if let Some(ms)=self.first_response_ms {
             metrics=metrics.child(div().text_size(px(11.)).child(format!("首字响应 {:.2} s",ms as f64/1000.)));
         }
-        if let Some((usage, points)) = self
-            .stats
-            .usage
-            .as_ref()
-            .and_then(|u| Some((u, u.points()?)))
-        {
-            metrics = metrics.child(usage_button(usage.clone(), points, theme));
+        if let Some(usage) = self.stats.usage.as_ref() {
+            metrics = metrics.child(usage_button(usage.clone(), theme));
         }
         metrics
     }

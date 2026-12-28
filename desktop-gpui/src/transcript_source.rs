@@ -32,11 +32,11 @@ pub(super) struct Record {
     pub timestamp_ms: Option<i64>,
     pub completed_at: String,
     pub model: Option<String>,
-    pub usage: Option<crate::turn_usage::Usage>,
+    pub usage: std::cell::RefCell<Option<crate::turn_usage::Usage>>,
 }
 
 impl Record {
-    pub fn read(raw: &Value, offset: usize, page: &Value) -> Self {
+    pub fn read(raw: &Value, offset: usize, page: &mut Value) -> Self {
         let key = raw["id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -81,7 +81,7 @@ impl Record {
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
                 .map(str::to_owned),
-            usage: crate::turn_usage::Usage::read(raw, page),
+            usage: crate::turn_usage::Usage::read(raw, page).into(),
             timestamp: raw["timestamp"].as_str().unwrap_or_default().to_owned(),
             timestamp_ms: crate::turn_completion::millis(&raw["timestamp"]),
         }

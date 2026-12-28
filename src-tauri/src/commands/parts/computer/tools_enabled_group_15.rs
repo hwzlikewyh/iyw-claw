@@ -134,6 +134,8 @@ impl ComputerService {
                     break;
                 };
                 service.sweep().await;
+                #[cfg(all(windows, feature = "server-runtime"))]
+                service.release_unused_helper().await;
             }
         });
         service
@@ -234,5 +236,26 @@ impl ComputerService {
             return desktop.stop_key.status();
         }
         StopKeyStatus::default()
+    }
+}
+
+#[cfg(all(windows, feature = "server-runtime"))]
+impl ComputerService {
+    // 复用已有的授权过期检查，不新增轮询。任何一种共享或仍有效的剪贴板操作都会保留驱动。
+    async fn release_unused_helper(&self) {
+        let shutdown = {
+            let Ok(_turn) = self.turn.try_lock() else { return };
+            let Ok(_gate) = self.grant_gate.try_lock() else { return };
+            let shares = self.shared_state();
+            if !shares.shared.is_empty() || !shares.apps.is_empty()
+                || shares.screen.is_some() || self.owned_clipboard().is_some()
+            {
+                return;
+            }
+            self.backend.take_idle_helper()
+        };
+        if let Some(shutdown) = shutdown {
+            shutdown.await;
+        }
     }
 }

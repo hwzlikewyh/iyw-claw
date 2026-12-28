@@ -46,6 +46,17 @@ impl Target {
         }
     }
 
+    #[cfg(not(windows))]
+    async fn call(
+        &self,
+        _method: &'static str,
+        _params: Value,
+        _cx: &mut AsyncApp,
+    ) -> Result<Value, String> {
+        Err("当前系统的轻量浏览器不支持此操作，请在浏览器设置中切换到完整内核。".into())
+    }
+
+    #[cfg(windows)]
     async fn call(
         &self,
         method: &'static str,

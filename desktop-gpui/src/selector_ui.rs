@@ -45,33 +45,32 @@ impl Workspace {
     fn model_selector(&self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.member_model_selector((self.selector_scope(), None),cx)
     }
-    pub(crate) fn member_model_selector(&self,(scope,member):(Scope,Option<crate::model_picker::Member>),cx:&Context<Self>)->impl IntoElement{
-        let choice = self.picker_selection(member,&scope);
+    fn model_trigger(&self, (scope, member): (&Scope, Option<crate::model_picker::Member>), cx: &Context<Self>) -> Button {
+        let choice = self.picker_selection(member, scope);
         let catalog = self.controls.catalogs.get(&scope.0);
-        let requested = self.controls.requested_model.as_ref().filter(|_|member.is_none());
-        let selected = requested.or_else(||choice.values.get("model"));
+        let requested = self.controls.requested_model.as_ref().filter(|_| member.is_none());
+        let failed = self.controls.failed_model.as_ref().filter(|_| member.is_none());
+        let selected = requested.or_else(|| choice.values.get("model"));
         let model = catalog.and_then(|c| c.models.iter().find(|m| Some(&m.id) == selected));
-        let label = model.map(|m| m.name.clone()).unwrap_or_else(|| {
-            selected
-                .map(|id| {
-                    if catalog.is_some_and(|c| !c.loading && c.error.is_none() && c.revision > 0) {
-                        format!("{id}（不可用）")
-                    } else {
-                        id.clone()
-                    }
-                })
-                .unwrap_or_else(|| {
-                    if catalog.is_some_and(|c| c.loading) {
-                        "模型加载中…".into()
-                    } else {
-                        "选择模型".into()
-                    }
-                })
-        });
-        let owner = cx.weak_entity();
-        let picker_owner = owner.clone();
+        let group = self.controls.group_name(&scope.0).filter(|_| requested.is_none() && failed.is_none());
+        let current = model.map(|m| m.name.clone()).unwrap_or_else(|| missing_model(catalog, selected));
+        let hint = if requested.is_some() {
+            format!("正在切换到 {current}")
+        } else if let Some(id) = failed {
+            let target = catalog.and_then(|c| c.models.iter().find(|m| &m.id == id));
+            format!("切换到 {} 失败，当前模型为 {current}，请重新选择", target.map_or(id, |m| &m.name))
+        } else if let Some(group) = &group {
+            if selected.is_some_and(|id| self.controls.group_covers(&scope.0, id)) {
+                format!("路由组 {group} · 请求模型 {current}")
+            } else {
+                format!("路由组 {group} 未覆盖 {current}，请求使用默认路由")
+            }
+        } else {
+            format!("选择模型 · {current}")
+        };
+        let label = group.unwrap_or(current);
         let c = Colors::get(cx);
-        let trigger = Button::new("model-selector")
+        Button::new("model-selector")
             .ghost()
             .xsmall()
             .h(px(24.))
@@ -80,31 +79,31 @@ impl Workspace {
             .bg(c.primary.opacity(0.1))
             .text_size(px(12.))
             .accessibility_label(format!("模型：{label}"))
-            .tooltip(if requested.is_some() {
-                format!("正在切换到 {label}")
-            } else {
-                format!("选择模型 · {label}")
-            })
-            .disabled(self.pending || self.busy)
+            .tooltip(hint)
+            .disabled(self.pending || self.busy || self.delivery.dispatching(self.tab_id()))
             .children(requested.map(|_|gpui_kit::component::spinner::Spinner::new().with_size(px(12.))))
-            .child(
-                model
-                    .and_then(|m| m.icon.as_ref())
-                    .and_then(|url| self.controls.icons.get(url))
-                    .and_then(Clone::clone)
-                    .map(|image| img(image).size(rems(0.875)).into_any_element())
-                    .unwrap_or_else(|| {
-                        gpui_kit::component::Icon::from(gpui_kit::assets::IconName::Box)
-                            .size(rems(0.875))
-                            .into_any_element()
-                    }),
-            )
+            .child(self.selector_icon(model))
             .child(div().max_w(rems(10.)).truncate().child(label))
             .child(
                 gpui_kit::component::Icon::from(gpui_kit::assets::IconName::ChevronDown)
                     .size(rems(0.75))
                     .text_color(c.muted_fg),
-            );
+            )
+    }
+
+    fn selector_icon(&self, model: Option<&crate::selector_data::Model>) -> AnyElement {
+        let image = model.and_then(|m| m.icon.as_ref())
+            .and_then(|url| self.controls.icons.get(url)).and_then(Clone::clone);
+        match image {
+            Some(image) => img(image).size(rems(0.875)).into_any_element(),
+            None => Icon::from(IconName::Box).size(rems(0.875)).into_any_element(),
+        }
+    }
+
+    pub(crate) fn member_model_selector(&self, (scope, member): (Scope, Option<crate::model_picker::Member>), cx: &Context<Self>) -> impl IntoElement {
+        let owner = cx.weak_entity();
+        let picker_owner = owner.clone();
+        let trigger = self.model_trigger((&scope, member), cx);
         let agent = scope.0.clone();
         Popover::new("model-picker")
             .overlay_closable(false)
@@ -114,7 +113,10 @@ impl Workspace {
             .p_0()
             .on_open_change(move |open, _, cx| {
                 if *open {
-                    let _ = owner.update(cx, |s, cx| s.load_agent_models((agent.clone(),true), cx));
+                    let _ = owner.update(cx, |s, cx| {
+                        s.refresh_routes(cx);
+                        s.load_agent_models((agent.clone(),true), cx);
+                    });
                 }
             })
             .content(move |_, w, cx| {
@@ -123,6 +125,18 @@ impl Workspace {
             })
     }
 }
+
+fn missing_model(catalog: Option<&crate::selector_state::Catalog>, selected: Option<&String>) -> String {
+    match selected {
+        Some(id) if catalog.is_some_and(|c| !c.loading && c.error.is_none() && c.revision > 0) => {
+            format!("{id}（不可用）")
+        }
+        Some(id) => id.clone(),
+        None if catalog.is_some_and(|c| c.loading) => "模型加载中…".into(),
+        None => "选择模型".into(),
+    }
+}
+
 fn session_setting(
     setting: Setting,
     (owner, scope): (WeakEntity<Workspace>, Scope),

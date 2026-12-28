@@ -18,10 +18,13 @@ use std::{collections::HashSet, time::Duration};
 
 #[path = "library_file_actions.rs"]
 mod actions;
+pub(crate) use actions::case_preview;
 #[path = "library_file_rows.rs"]
 mod file_rows;
 #[path = "library_folders.rs"]
 mod folders;
+#[path = "library_folder_actions.rs"]
+mod folder_actions;
 #[path = "library_status.rs"]
 mod status;
 #[path = "library_upload.rs"]
@@ -47,16 +50,20 @@ struct Library {
     category: u8,
     folder: String,
     collapsed: HashSet<String>,
-    folder_picker: bool,
+    folder_picker: Option<WeakEntity<crate::native_dialog::NativeDialog>>,
     folder_scroll: ScrollHandle,
-    width: Pixels,
+    layout: view::LibraryLayout,
     files: Files,
     page: usize,
     search: Entity<InputState>,
     request: u64,
     pending: Option<Task<()>>,
     status_poll: Option<Task<()>>,
+    poll_offset: usize,
+    visible: bool,
     status_error: String,
+    dialog_open: bool,
+    downloads: HashSet<String>,
     busy: bool,
     loading: bool,
     error: String,
@@ -88,7 +95,7 @@ impl Library {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(w, cx).placeholder("搜索当前目录的文件名"));
         cx.subscribe(&search, |s: &mut Self, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
+            if matches!(event, InputEvent::Change) && s.tree.is_some() {
                 s.page = 1;
                 s.load_files(Duration::from_millis(250), cx);
             }
@@ -102,22 +109,43 @@ impl Library {
             tree: None,
             folder: String::new(),
             collapsed: Default::default(),
-            folder_picker: false,
+            folder_picker: None,
             folder_scroll: ScrollHandle::new(),
-            width: px(0.),
+            layout: view::LibraryLayout::for_width(w.viewport_size().width),
             files: Default::default(),
             page: 1,
             request: 0,
             pending: None,
             status_poll: None,
+            poll_offset: 0,
+            visible: w.is_visible(),
             status_error: String::new(),
+            dialog_open: false,
+            downloads: Default::default(),
             busy: false,
             loading: false,
             error: String::new(),
         };
+        cx.observe_window_visibility(w, |s: &mut Self, visibility, _, cx| {
+            s.visible = visibility.is_visible();
+            s.poll_processing(cx);
+        }).detach();
+        s.observe_dialog(cx);
         s.load_tree(cx);
         s
     }
+
+    fn observe_dialog(&self, cx: &mut Context<Self>) {
+        let Some(owner) = self.owner.upgrade() else { return };
+        // 弹窗接管输入后，列表的提示和装饰动效都应退出。
+        cx.observe(&owner, |library, workspace, cx| {
+            let open = workspace.read(cx).dialog_count > 0;
+            if std::mem::replace(&mut library.dialog_open, open) != open {
+                cx.notify();
+            }
+        }).detach();
+    }
+
     fn load_tree(&mut self, cx: &mut Context<Self>) {
         self.request += 1;
         self.status_poll = None;
@@ -196,6 +224,12 @@ impl Library {
                 s.loading = false;
                 match result {
                     Ok(files) => {
+                        let last = files.total.div_ceil(PAGE_SIZE).max(1);
+                        if s.page > last {
+                            s.page = last;
+                            return s.load_files(Duration::ZERO, cx);
+                        }
+                        s.poll_offset = 0;
                         s.files = files;
                         s.poll_processing(cx);
                     }
@@ -212,7 +246,7 @@ impl Library {
     fn select_folder(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
         self.folder = id;
         self.page = 1;
-        self.folder_picker = false;
+        self.dismiss_folder_picker(w, cx);
         self.files = Files::default();
         self.search.update(cx, |i, cx| i.set_value("", w, cx));
         self.load_files(Duration::ZERO, cx);

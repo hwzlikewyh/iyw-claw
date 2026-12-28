@@ -13,26 +13,66 @@ use gpui_kit::{
 use serde_json::json;
 #[path = "composer_queue_view.rs"]
 mod view;
+#[path = "composer_queue_local.rs"]
+mod local;
+#[path = "composer_queue_progress.rs"]
+mod progress;
 
 #[derive(Default)]
 pub(super) struct Queue {
     items: Vec<Item>,
+    current_prompt: Option<String>,
     busy: Option<uuid::Uuid>,
     editor: Option<Edit>,
     error: Option<String>,
 }
+impl crate::workspace::Workspace {
+    pub(crate) fn queue_blocks_update(&self) -> bool {
+        let queue = &self.delivery.queue;
+        queue.editor.is_some() || queue.busy.is_some() || queue.items.iter().any(|item| !item.failed)
+            || self.delivery.staged.values().any(|batch| !batch.items.is_empty())
+    }
+    pub(super) fn queue_pending(&self) -> bool {
+        self.delivery.queue.items.iter().any(|item| !item.failed)
+    }
+    pub(super) fn queue_editing(&self) -> bool {
+        self.delivery.queue.editor.is_some()
+    }
+}
+
 struct Edit {
+    window: AnyWindowHandle,
     id: String,
+    local: bool,
     original: String,
     input: Entity<TextareaState>,
 }
 impl Edit {
+    fn can_save(&self, cx: &App) -> bool {
+        let value = self.input.read(cx).value();
+        !value.trim().is_empty() && value.as_str() != self.original
+            && (!self.local || crate::side_question::parse(&value).is_none())
+    }
+
+    fn restore_focus(self, draft: &Entity<TextareaState>, cx: &mut App) {
+        let editor = self.input.read(cx).focus_handle(cx);
+        let target = draft.read(cx).focus_handle(cx);
+        cx.defer(move |cx| {
+            let _ = self.window.update(cx, |_, w, cx| {
+                if editor.is_focused(w) && target.is_rendered(w) {
+                    w.focus(&target, cx);
+                }
+            });
+        });
+    }
     fn matches(&self, item: &Item) -> bool {
-        self.id == item.id && item.editable && !item.locked && self.original == item.text
+        self.id == item.id && self.local == item.local && item.editable && !item.locked && self.original == item.text
     }
 }
 struct Item {
     id: String,
+    local: bool,
+    progress: Option<progress::Progress>,
     text: String,
     locked: bool,
     failed: bool,
@@ -54,6 +94,8 @@ impl Item {
             .is_some_and(|b| b.len() == 1 && b[0]["type"] == "text" && b[0]["text"] == text);
         Some(Self {
             id: item["id"].as_str()?.into(),
+            local: false,
+            progress: None,
             text: text.into(),
             editable,
             locked: status == "dispatching" || !item["force_batch_id"].is_null(),
@@ -66,7 +108,11 @@ impl Queue {
         self.items.iter().filter(|v| !v.locked).map(|v| v.id.clone()).collect()
     }
     fn sync(&mut self, rows: &[Value], chat: i32) {
-        self.items = rows.iter().filter_map(|row| Item::parse(row, chat)).collect();
+        let current = self.current_prompt.as_deref();
+        self.items = rows.iter()
+            .filter(|row| !Workspace::current_prompt_receipt(row, current))
+            .filter_map(|row| Item::parse(row, chat))
+            .collect();
         if self.items.is_empty() && self.editor.is_none() {
             self.error = None;
         }
@@ -74,10 +120,32 @@ impl Queue {
 }
 
 impl Workspace {
-    pub(crate) fn sync_queue(&mut self, data: &Value) {
-        if let Some(chat) = self.tab_id() {
-            self.delivery.queue.sync(data["agent_inputs"].as_array().map(Vec::as_slice).unwrap_or_default(), chat);
+    pub(crate) fn current_prompt_receipt(item: &Value, current: Option<&str>) -> bool {
+        item["status"] == "dispatching"
+            && current.is_some_and(|id| item["id"] == id)
+            && (item["strategy"].is_null() || item["strategy"] == "deferred_next")
+    }
+
+    pub(crate) fn sync_queue(&mut self, data: &Value, cx: &mut Context<Self>) {
+        let Some(chat) = self.tab_id() else { return };
+        let current = data["pending_user_message"]["message_id"].as_str();
+        let rows = data["agent_inputs"].as_array().map(Vec::as_slice).unwrap_or_default();
+        self.sync_staged(data, rows, cx);
+        if let Some(attempt) = self.delivery.attempts.get(&chat) {
+            if current == Some(attempt.id.as_str()) {
+                self.settle_followup(&attempt.id, Receipt::Consumed, cx);
+            } else if let Some((id, receipt)) = rows.iter()
+                .find(|row| row["conversation_id"] == chat && row["id"] == attempt.id)
+                .and_then(Receipt::settled_item)
+            {
+                self.settle_followup(id, receipt, cx);
+            }
         }
+        let queue = &mut self.delivery.queue;
+        if queue.current_prompt.as_deref() != current {
+            queue.current_prompt = current.map(str::to_owned);
+        }
+        queue.sync(rows, chat);
     }
     fn queue_call(&mut self, command: &'static str, mut args: Value, cx: &mut Context<Self>) {
         let (Some(chat), Some(binding), Some(api)) = (self.tab_id(), self.connection.clone(), self.api.clone()) else {
@@ -126,11 +194,17 @@ impl Workspace {
                     return;
                 }
                 if result.is_ok() {
-                    q.editor = None;
+                    if let Some(edit) = q.editor.take() {
+                        edit.restore_focus(&s.draft, cx);
+                    }
                 }
                 q.error =
                     result.err().or_else(|| rows.as_ref().err().cloned()).map(|e| crate::request_error::sanitize(&e));
-                if let Ok(rows) = rows {
+                if let Ok(mut rows) = rows {
+                    // 操作后的列表可能在出队前已读取，当前回合的旧等待记录不能补回。
+                    if let Some(id) = q.current_prompt.as_deref() {
+                        rows.retain(|row| row["id"] != id || row["status"] != "waiting");
+                    }
                     q.sync(&rows, chat);
                 }
                 if !s.streaming && !s.busy && !s.pending {

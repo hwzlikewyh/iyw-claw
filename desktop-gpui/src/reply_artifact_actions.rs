@@ -2,6 +2,10 @@ use super::*;
 use crate::{dialog_controls::Metrics, motion::DialogLayout, native_dialog::NativeDialog};
 use gpui_kit::base::Button;
 use std::{path::PathBuf, rc::Rc};
+#[path = "reply_artifact_collection.rs"]
+mod collection;
+use collection::Collection;
+#[path="reply_artifact_image.rs"] mod photo;
 #[path = "reply_artifact_gallery.rs"]
 mod gallery;
 #[path = "reply_artifact_header.rs"]
@@ -54,6 +58,7 @@ impl FileContent {
             "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "glb" | "gltf" | "png" | "jpg" | "jpeg"
             | "gif" | "webp" | "bmp" | "ico" | "svg" | "mp4" | "webm" | "mov" | "m4v" | "ogv" | "mkv"
             | "mp3" | "wav" | "ogg" | "m4a" | "aac" | "flac" | "opus" | "7z" | "rar" => return None,
+            _ if super::operations::image_artifact(item) => return None,
             _ => {
                 let root = project.filter(|root| path.starts_with(root)).or(path.parent())?;
                 let relative = path.strip_prefix(root).ok()?;
@@ -64,7 +69,6 @@ impl FileContent {
                 ))
             }
         };
-        body.set_radius(crate::motion::ARTIFACT_RADIUS, cx);
         Some(body)
     }
 
@@ -105,20 +109,37 @@ struct Preview {
     body: Option<FileContent>,
     error: Option<String>,
     fullscreen: bool,
+    owns_fullscreen: bool,
     menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
     operations: Entity<super::ArtifactOperations>,
     images: Vec<Artifact>,
+    collection: Option<Collection>,
     resource: bool,
-    image_cache: Entity<RetainAllImageCache>,
+    workspace: WeakEntity<Workspace>,
+    photo: photo::Photo,
+    image_wheel: crate::gallery_wheel::GalleryWheel,
 }
 impl Workspace {
+    pub(super) fn select_reply_image(&mut self, (id, group): (i64, &[i64]), w: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.reply_artifacts.items.iter().find(|a|a.id==id).cloned() else { return };
+        let mut ids = group.iter().copied().peekable();
+        let images = self.reply_artifacts.items.iter()
+            .filter(|a|ids.next_if_eq(&a.id).is_some())
+            .cloned().collect();
+        self.present_artifact((item, None, images, false, false, None), w, cx);
+    }
+
+    pub(super) fn select_reply_artifact(&mut self, id: i64, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.reply_artifacts.items.iter().find(|item|item.id==id).cloned() else { return };
+        self.open_reply_artifact(item,w,cx);
+    }
     pub(super) fn open_reply_artifact(&mut self, item: Artifact, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.active(item.conversation_id) { return; }
+        if !self.reply_artifacts.contains(&item) { return; }
         if let Some(source) = design::source(&item).filter(|_| self.dialog_count == 0 && self.page_view.is_none()) {
             return self.show_design_file(source, w, cx);
         }
         let root = self.project.as_ref().map(|p| PathBuf::from(&p.path));
-        self.present_artifact((item, root, vec![], false, false), w, cx);
+        self.present_artifact((item, root, vec![], false, false, None), w, cx);
     }
     pub(crate) fn open_resource_artifact(
         &mut self,
@@ -131,23 +152,24 @@ impl Workspace {
             .iter()
             .find(|p| p.id == folder)
             .map(|p| PathBuf::from(&p.path));
-        self.present_artifact((item.into(), root, images, true, reader), w, cx);
+        self.present_artifact((item.into(), root, images, true, reader, None), w, cx);
     }
     fn present_artifact(
         &mut self,
-        (item, root, images, resource, reader): (Artifact, Option<PathBuf>, Vec<Artifact>, bool, bool),
+        (item, root, images, resource, reader, collection): (Artifact, Option<PathBuf>, Vec<Artifact>, bool, bool, Option<Collection>),
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(api) = self.api.clone() else { return };
         let owner = cx.weak_entity();
-        let operations = cx.new(|cx| super::ArtifactOperations::new(api.clone(), owner, cx));
+        let operations = cx.new(|cx| super::ArtifactOperations::new(api.clone(), owner.clone(), cx));
         let root = root.as_deref();
-        let body = FileContent::open((&item, self.api.as_ref(), root, reader), w, cx);
+        let body = if collection.as_ref().is_none_or(|list| list.showing) {
+            FileContent::open((&item, self.api.as_ref(), root, reader), w, cx)
+        } else { None };
         let view = cx.new(|cx| {
             cx.observe(&operations, |_, _, cx| cx.notify()).detach();
-            #[cfg(windows)]
-            if let Some(FileContent::Html(doc)) = &body { cx.observe(doc, |_,_,cx|cx.notify()).detach(); }
+            header::watch(&body, resource, w, cx);
             Preview {
                 api,
                 item,
@@ -155,28 +177,34 @@ impl Workspace {
                 body,
                 error: None,
                 fullscreen: false,
+                owns_fullscreen: false,
                 menu: None,
                 operations,
                 images,
+                collection,
                 resource,
-                image_cache: RetainAllImageCache::new(cx),
+                workspace:owner,
+                photo: Default::default(),
+                image_wheel: Default::default(),
             }
+        });
+        view.update(cx, |s,cx| {
+            cx.on_release(|s,cx|s.photo.clear(cx)).detach();
+            s.load_photo(cx);
         });
         self.show_artifact_dialog(view, w, cx);
     }
 
     fn show_artifact_dialog(&mut self, view: Entity<Preview>, w: &mut Window, cx: &mut Context<Self>) {
-        let resource = view.read(cx).resource;
+        let layout = view.read(cx).layout();
+        let title = if view.read(cx).collection.is_some() {
+            super::view::artifact_label("currentReplyTitle")
+        } else { "成果预览" };
         let body = view.clone();
         let guard = view.downgrade();
         let modal = self.open_native_dialog(
             (
-                if resource {
-                    DialogLayout::ConversationTools
-                } else {
-                    DialogLayout::Artifact
-                },
-                "成果预览",
+                layout, title,
                 Rc::new(move |_, _| body.clone().into_any_element()),
                 Rc::new(move |cx| {
                     guard
@@ -193,107 +221,5 @@ impl Workspace {
         });
     }
 }
-impl Preview {
-    fn open(&mut self, cx: &mut Context<Self>) {
-        let url = if self.item.path.starts_with("https://") || self.item.path.starts_with("http://") {
-            Ok(self.item.path.clone())
-        } else {
-            url::Url::from_file_path(&self.item.path)
-                .map(|u| u.to_string())
-                .map_err(|_| "文件地址无效".to_string())
-        };
-        match url {
-            Ok(url) => cx.open_url(&url),
-            Err(e) => self.error = Some(e),
-        }
-        cx.notify();
-    }
-    fn body(&self, height: Pixels) -> AnyElement {
-        if let Some(body) = &self.body {
-            return body.element();
-        }
-        if self.item.status == "available" && super::operations::image_artifact(&self.item) {
-            return self.image_body(height);
-        }
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .gap_3()
-            .child(text(self.item.display_name.clone()))
-            .child(div().text_sm().child(text(if self.item.status != "available" {
-                "文件不可用，请检查原文件位置。"
-            } else {
-                "可下载文件，或使用默认应用打开。"
-            })))
-            .into_any_element()
-    }
-
-    fn image_body(&self, height: Pixels) -> AnyElement {
-        let picture = if self.item.kind == "url" {
-            img(SharedString::from(self.item.path.clone()))
-        } else {
-            img(PathBuf::from(&self.item.path))
-        };
-        div()
-            .w_full()
-            .h(height)
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_4()
-            .overflow_hidden()
-            .child(
-                picture
-                    .image_cache(&self.image_cache)
-                    .id("artifact-preview-picture")
-                    .min_h_0()
-                    .min_w_0()
-                    .max_w_full()
-                    .h((height - px(32.)).max(px(1.)))
-                    .max_h((height - px(32.)).max(px(1.)))
-                    .object_fit(ObjectFit::Contain)
-                    .with_fallback(|| image_state("图片加载失败，请检查文件或链接"))
-                    .with_loading(|| image_state("正在加载图片…")),
-            )
-            .into_any_element()
-    }
-}
-
-fn image_state(message: &'static str) -> AnyElement {
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(message)
-        .into_any_element()
-}
-impl Render for Preview {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = Colors::get(cx);
-        let height=if self.fullscreen {w.viewport_size().height}
-            else {(w.viewport_size().height-px(32.)).min(px(if self.resource{768.}else{672.}))};
-        let navigation=self.image_navigation(cx);
-        let feedback=self.operations.read(cx).feedback(cx);
-        let content_height=(height-px(48.)-if navigation.is_some(){px(37.)}else{px(0.)}
-            -if feedback.is_some(){px(34.)}else{px(0.)}
-            -if self.error.is_some(){px(44.)}else{px(0.)}).max(px(1.));
-        v_flex()
-            .relative()
-            .h(height)
-            .w_full()
-            .rounded(px(if self.fullscreen { 0. } else { 26. }))
-            .bg(c.background)
-            .text_color(c.foreground)
-            .child(self.header(cx))
-            .when_some(self.error.clone(), |v, e| {
-                v.child(div().p_3().text_color(c.danger()).child(text(e)))
-            })
-            .children(feedback)
-            .children(navigation)
-            .child(div().relative().flex_1().min_h_0().overflow_hidden().child(self.body(content_height)))
-            .child(Metrics::new(1., cx).close().top(px(8.)).right(px(8.)))
-    }
-}
+#[path = "reply_artifact_body.rs"]
+mod body;

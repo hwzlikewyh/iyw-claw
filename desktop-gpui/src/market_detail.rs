@@ -219,6 +219,7 @@ impl Detail {
 impl Render for Detail {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.item.section == "connectors" {
+            if let Some(setup) = &self.connection.setup { return setup.clone().into_any_element(); }
             return self.connector_view(w, cx).into_any_element();
         }
         let height = (w.viewport_size().height - px(32.)).min(w.rem_size() * 52.);

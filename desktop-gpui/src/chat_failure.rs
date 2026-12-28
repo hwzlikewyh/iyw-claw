@@ -56,7 +56,7 @@ impl Workspace {
         let c = Colors::get(cx);
         let row = h_flex().mx_4().my_1().gap_1().min_w_0().px_1p5().py_1()
             .rounded(px(6.)).border_1().border_color(c.border.opacity(0.7)).bg(c.muted.opacity(0.4)).text_xs();
-        if self.delivery.submitting(chat) {
+        if self.delivery.submitting(chat) && !self.delivery.dispatching(chat) {
             return Some(row.text_color(c.muted_fg)
                 .child(Icon::from(IconName::LoaderCircle).size_3())
                 .child("正在提交追加消息…"));

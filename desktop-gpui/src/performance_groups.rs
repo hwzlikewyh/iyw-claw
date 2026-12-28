@@ -57,11 +57,12 @@ impl Performance {
         let c = Colors::get(cx);
         let open = self.expanded.contains(&group.id);
         let id = group.id.clone();
-        let duration = if w.is_visible() { Duration::from_millis(150) } else { Duration::ZERO };
+        const FOLD: Duration = Duration::from_millis(150);
+        let duration = if w.is_visible() && !cx.reduce_motion() { FOLD } else { Duration::ZERO };
         let motion = Transition::new(duration).ease(|t| Easing::EaseOut.sample(t));
         let frame = Presence::new(SharedString::from(format!("process:{id}")), open)
             .transition(motion).sample(w, cx);
-        let label = group_label(group, stats, frame.progress, c);
+        let label = group_label((group, stats), frame.progress, c);
         let values = group_metrics(group);
         let button = BaseButton::new(("process-group", index))
             .accessibility_label(group.name.clone()).aria_expanded(open)
@@ -147,7 +148,15 @@ impl Performance {
     }
 }
 
-fn group_label(group: &Group, stats: &Stats, progress: f32, c: Colors) -> Div {
+pub(super) fn fold_arrow(size: f32, progress: f32) -> gpui_kit::component::Icon {
+    const QUARTER_TURN: f32 = 0.25;
+    let angle = progress.clamp(0., 1.) * QUARTER_TURN;
+    crate::sidebar_controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), size)
+        .flex_shrink_0()
+        .transform(Transformation::rotate(percentage(angle)))
+}
+
+fn group_label((group, stats): (&Group, &Stats), progress: f32, c: Colors) -> Div {
     let count = group.embedded.map_or_else(
         || if group.processes.is_empty() {
             format!("{} 个会话", group.sessions.len())
@@ -158,8 +167,7 @@ fn group_label(group: &Group, stats: &Stats, progress: f32, c: Colors) -> Div {
     );
     let note = buffers::estimate(group, stats).map(|size| format!("缓冲约 {}", bytes(Some(size))));
     h_flex().gap_2().min_w_0()
-        .child(glyph("ChevronDown", 16.).flex_shrink_0()
-            .transform(Transformation::rotate(percentage((progress - 1.) * 0.25))))
+        .child(fold_arrow(16., progress))
         .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(text(group.name.clone())))
         .child(div().flex_shrink_0().text_xs().text_color(c.muted_fg).child(text(count)))
         .children(note.map(|n| div().text_xs().truncate().text_color(c.primary_text()).child(n)))
@@ -167,7 +175,8 @@ fn group_label(group: &Group, stats: &Stats, progress: f32, c: Colors) -> Div {
 
 fn group_metrics(group: &Group) -> [String; 3] {
     if group.embedded.is_some() {
-        return ["共享".into(), "共享".into(), "共享".into()];
+        let host = if group.root == std::process::id() { "主进程内" } else { "后台共享" };
+        return std::array::from_fn(|_| host.into());
     }
     if group.processes.is_empty() {
         return std::array::from_fn(|_| "—".into());

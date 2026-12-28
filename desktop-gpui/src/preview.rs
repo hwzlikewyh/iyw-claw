@@ -4,15 +4,22 @@ use gpui_kit::*;
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
+#[cfg(windows)]
+use crate::html_document::HtmlDocument;
+#[cfg(windows)]
+#[path = "html_reader_standalone.rs"]
+mod html;
+#[cfg(not(windows))]
 #[path = "preview_static_web.rs"]
 mod static_web;
+#[cfg(not(windows))]
 use static_web::{html_view, HtmlDocument};
 
 pub const MAX_BYTES: u64 = 512 * 1024;
 
 pub enum Document {
     #[cfg(windows)]
-    NativeHtml(String, crate::html_document::StaticContent),
+    Html(PathBuf),
     #[cfg(windows)]
     Gif(PathBuf),
     #[cfg(windows)]
@@ -33,6 +40,10 @@ impl Document {
             .unwrap_or_default()
             .to_ascii_lowercase();
         #[cfg(windows)]
+        if matches!(format.as_str(), "html" | "htm") {
+            return Ok(Self::Html(path));
+        }
+        #[cfg(windows)]
         if format == "gif" { return Ok(Self::Gif(path)); }
         #[cfg(windows)]
         if format == "pdf" {
@@ -45,31 +56,22 @@ impl Document {
             "md" | "markdown" | "txt" | "html" | "htm" | "csv" | "tsv"
         ) {
             let formats = if cfg!(windows) {
-                "PDF、GIF、Markdown、TXT、CSV、TSV 和静态 HTML"
+                "PDF、GIF、Markdown、TXT、CSV、TSV 和 HTML"
             } else {
                 "Markdown、TXT、CSV、TSV 和静态 HTML"
             };
             return Err(format!("此入口支持{formats}文件"));
         }
-        let source = read_source(&path, read_limit(&format))?;
+        let source = read_source(&path, MAX_BYTES)?;
         Self::from_text(path, format, source)
     }
 
-    fn from_text(path: PathBuf, format: String, source: String) -> Result<Self, String> {
+    pub(crate) fn from_text(path: PathBuf, format: String, source: String) -> Result<Self, String> {
         let name = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        #[cfg(windows)]
-        if matches!(format.as_str(), "html" | "htm") {
-            if let Some(mut content) = crate::html_document::StaticContent::static_html(&source) {
-                return Ok(Self::NativeHtml(content.title.take().unwrap_or(name), content));
-            }
-            if source.len() as u64 > MAX_BYTES {
-                return Err("此文件不适合原生阅读，请从工作台按原版预览。".into());
-            }
-        }
         let sheet = match format.as_str() {
             "csv" => Some(Sheet::read(&source, ',')),
             "tsv" => Some(Sheet::read(&source, '\t')),
@@ -86,9 +88,7 @@ impl Document {
     pub fn mount(self, window: &mut Window, cx: &mut App) -> Result<Preview, String> {
         let (name, format, source, sheet) = match self {
             #[cfg(windows)]
-            Self::NativeHtml(title, content) => {
-                return Ok(Preview { title, body: Body::Native(content.mount_static(cx)) });
-            }
+            Self::Html(path) => return Ok(Preview::html((path, None), window, cx)),
             #[cfg(windows)]
             Self::Gif(path) => {
                 let title = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -105,6 +105,7 @@ impl Document {
         };
         let body = match (sheet, format.as_str()) {
             (Some((sheet, clipped)), _) => Body::Sheet(cx.new(|cx| Table::new(sheet, cx)), clipped),
+            #[cfg(not(windows))]
             (_, "html" | "htm") => Body::Web(html_view(source, window, cx)),
             (_, "md" | "markdown") => {
                 Body::Markdown(cx.new(|cx| TextViewState::markdown(&source, cx)))
@@ -137,14 +138,6 @@ fn read_source(path: &std::path::Path, limit: u64) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "文件需要使用 UTF-8 编码".into())
 }
 
-fn read_limit(_format: &str) -> u64 {
-    #[cfg(windows)]
-    if matches!(_format, "html" | "htm") {
-        return crate::html_document::StaticContent::STATIC_LIMIT;
-    }
-    MAX_BYTES
-}
-
 enum Body {
     Native(AnyView),
     Design(Entity<crate::reply_artifacts::DesignPanel>),
@@ -165,17 +158,33 @@ pub struct Preview {
 
 impl Preview {
     pub(crate) fn heading(&self, cx: &App) -> Div {
+        self.document_heading(false, cx)
+    }
+
+    pub(crate) fn document_heading(&self, _expanded: bool, cx: &App) -> Div {
         let c = crate::appearance::Colors::get(cx);
+        #[cfg(windows)]
+        let title = self.document_title(cx);
+        #[cfg(not(windows))]
         let title = self.title.clone();
         let hint = title.clone();
-        div().flex_1().min_w_0().child(
-            div().id("preview-document-title")
-                .w_full().truncate().text_sm()
-                .text_color(c.foreground)
-                .font_weight(FontWeight::MEDIUM)
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
-                .child(crate::dialog_controls::text(title)),
-        )
+        let label = div().id("preview-document-title")
+            .role(Role::Heading).aria_label(title.clone())
+            .w_full().min_w_0().truncate().text_sm()
+            .text_color(c.foreground)
+            .font_weight(FontWeight::MEDIUM)
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
+            .child(crate::dialog_controls::text(title));
+        let heading = gpui_kit::component::h_flex()
+            .flex_1().min_w_0().gap_2()
+            .child(div().flex_1().min_w_0().overflow_hidden().child(label));
+        #[cfg(windows)]
+        let heading = if _expanded {
+            heading.children(self.html_document().and_then(|doc| HtmlDocument::mode_controls(doc, cx)))
+        } else {
+            heading.children(self.reader_action(cx))
+        };
+        heading
     }
 
     pub(crate) fn project_text(

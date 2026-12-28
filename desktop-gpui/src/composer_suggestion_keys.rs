@@ -7,11 +7,7 @@ impl ComposerField {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.suggestions.query.is_none()
-            || self
-                .input
-                .update(cx, |i, cx| i.marked_text_range(w, cx).is_some())
-        {
+        if self.suggestions.query.is_none() || self.input.read(cx).is_composing() {
             cx.propagate();
             return;
         }

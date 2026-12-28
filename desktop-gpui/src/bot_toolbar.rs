@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    appearance::Colors, model_picker::Member as Recipient, selector_data::Selection, selector_state::Scope,
+    model_picker::Member as Recipient, selector_data::Selection, selector_state::Scope,
 };
 use gpui_kit::component::menu::PopupMenu;
 
@@ -15,6 +15,12 @@ impl Workspace {
     pub(crate) fn picker_selection(&self, target: Option<Recipient>, scope: &Scope) -> Selection {
         let Some(pair) = target else { return self.selector_selection() };
         self.member_for_picker(pair, &scope.0).map(|bot| self.bot_selection(pair.0, bot)).unwrap_or_default()
+    }
+    pub(crate) fn picker_active(&self, target: Option<Recipient>, scope: &Scope) -> bool {
+        match target {
+            Some(pair) => self.bot_picker_active(pair) && self.member_for_picker(pair, &scope.0).is_some(),
+            None => self.selector_scope() == *scope && self.displayed_topic().is_none() && self.chat_recipient().is_none(),
+        }
     }
     pub(crate) fn set_bot_model(
         &mut self,
@@ -117,24 +123,19 @@ impl Workspace {
             .pb_2()
             .child(self.bot_add(topic, cx))
             .child(self.bot_selectors((topic, bot, compact), cx))
-            .child(div().flex_1().self_stretch().cursor_text().on_mouse_down(
-                MouseButton::Left,
-                move |_, w, cx| {
-                    if let Some(input) = &field {
-                        input.update(cx, |f, cx| f.focus(w, cx));
-                    }
-                },
-            ))
+            .child(div().flex_1().min_w_0().h_0())
             .child(self.bot_send_control(topic, disabled, cx));
-        div().w_full().min_w_0().child(bar).on_children_prepainted(move |children, w, cx| {
+        let field = field.filter(|_| !self.bots.outgoing.get(&topic).is_some_and(|out| out.pending));
+        let bar = bar.when_some(field, crate::composer_field::blank_toolbar);
+        div().w_full().min_w_0().child(bar).on_children_prepainted(move |children, w, _| {
             let Some(row) = children.first() else { return };
             let narrow = row.size.width < w.rem_size() * COMPACT_WIDTH;
             let stacked = row.size.width < w.rem_size() * TIGHT_WIDTH;
             if (compact, tight) == (narrow, stacked) { return; }
             let owner = owner.clone();
-            w.defer(cx, move |w, cx| {
+            w.on_next_frame(move |w, cx| {
                 let _ = owner.update(cx, |s, cx| {
-                    if s.displayed_topic() != Some(topic) { return; }
+                    if s.displayed_topic() != Some(topic) || (s.bots.compact, s.bots.tight) == (narrow, stacked) { return; }
                     s.bots.compact = narrow;
                     s.bots.tight = stacked;
                     s.update_topic_hint(topic, w, cx);
@@ -148,7 +149,6 @@ impl Workspace {
         let run = self.bots.room.runs.iter().find(|r| active(r)).and_then(|r| r["id"].as_i64());
         let action = if let Some(id) = run {
             Button::new("group-stop")
-                .primary()
                 .icon(crate::sidebar_controls::icon(include_bytes!("../assets/chat/Stop.svg"), 14.))
                 .tooltip("停止本轮")
                 .accessibility_label("停止本轮")
@@ -156,22 +156,15 @@ impl Workspace {
                 .on_click(cx.listener(move |s, _, _, cx| s.stop_bots((topic, id), cx)))
         } else {
             Button::new("group-send")
-                .primary()
                 .icon(crate::sidebar_controls::icon(include_bytes!("../assets/chat/Send.svg"), 16.))
-                .tooltip("发送")
+                .tooltip(crate::workspace_settings::shortcuts::send_hint("发送", cx))
                 .accessibility_label("发送")
                 .disabled(disabled)
                 .when(disabled, |v| v.opacity(0.5))
                 .on_click(cx.listener(move |s, _, w, cx| s.submit_bot((topic, vec![]), w, cx)))
         };
-        let color = Colors::get(cx).primary;
-        action
-            .size_8()
+        Self::send_style(action, run.is_some(), cx)
             .when(self.bots.tight, |b| b.size(px(32.)))
-            .rounded_full()
-            .bg(color)
-            .text_color(cx.theme().primary_foreground)
-            .hover(move |v| v.bg(color.opacity(0.8)))
     }
 }
 fn quick_choices(mut menu: PopupMenu, (parent, topic): (WeakEntity<Workspace>, i32), cx: &App) -> PopupMenu {

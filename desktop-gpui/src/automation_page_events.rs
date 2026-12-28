@@ -1,6 +1,6 @@
 use super::*;
 use std::time::Duration;
-use tungstenite::{Error, Message};
+use crate::service::Notifications;
 impl Workspace {
     pub(crate) fn automation_page_open(&self)->bool{
         self.page_view.as_ref().is_some_and(|(title,_)|title=="定时任务")
@@ -24,7 +24,7 @@ impl Automations {
                 let api = api.clone();
                 let (socket, changed) = cx
                     .background_executor()
-                    .spawn(async move { read_change(api, connection,"automation://changed") })
+                    .spawn(async move { read_change(api, connection,"automation://changed").await })
                     .await;
                 connection = socket;
                 if owner
@@ -45,35 +45,16 @@ impl Automations {
     }
 }
 
-type Socket = tungstenite::WebSocket<std::net::TcpStream>;
-pub(crate) fn read_change(api: Service, connection: Option<Socket>, channel: &str) -> (Option<Socket>, bool) {
-    let mut socket = match connection {
-        Some(socket) => socket,
-        None => match api.notification_socket() {
-            Ok(socket) => {
-                let _ = socket
-                    .get_ref()
-                    .set_read_timeout(Some(Duration::from_secs(1)));
-                socket
-            }
-            Err(_) => return (None, false),
-        },
+pub(crate) async fn read_change(
+    api: Service,
+    connection: Option<Notifications>,
+    channel: &str,
+) -> (Option<Notifications>, bool) {
+    let Some(mut socket) = connection.or_else(|| api.notifications().ok()) else {
+        return (None, false);
     };
-    let changed = match socket.read() {
-        Ok(Message::Text(text)) => serde_json::from_str::<Value>(&text).is_ok_and(|event| {
-            event["channel"] == channel || event["channel"] == "__ready__"
-        }),
-        Ok(Message::Close(_)) => return (None, false),
-        Ok(_) => false,
-        Err(Error::Io(e))
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ) =>
-        {
-            false
-        }
-        Err(_) => return (None, false),
-    };
-    (Some(socket), changed)
+    match socket.read(&[channel, "__ready__"]).await {
+        Ok(event) => (Some(socket), event.is_some()),
+        Err(()) => (None, false),
+    }
 }

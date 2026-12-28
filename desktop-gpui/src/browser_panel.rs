@@ -118,6 +118,7 @@ pub(crate) struct Browser {
     commands: async_channel::Sender<Value>,
     events: async_channel::Sender<Notice>,
     visible: bool,
+    window_visible: bool,
     error: Option<String>,
     disconnected: bool,
     downloads: crate::browser_downloads::Downloads,
@@ -135,8 +136,7 @@ impl Browser {
         origin: Option<window::Origin>,
         (w, cx): (&mut Window, &mut Context<Self>),
     ) -> Self {
-        cx.on_release(|s: &mut Browser, cx| s.tools.dismiss(cx))
-            .detach();
+        Self::watch_lifetime(w, cx);
         let address = Self::make_address(w, cx);
         let (events, rx) = async_channel::unbounded();
         let sender = Self::connect((api.clone(), origin.is_some()), events.clone(), cx);
@@ -173,12 +173,30 @@ impl Browser {
             commands: sender,
             events,
             visible: true,
+            window_visible: w.is_visible(),
             error: None,
             disconnected: false,
             downloads,
             download_items,
             download_polling: false,
         }
+    }
+
+    fn watch_lifetime(w: &mut Window, cx: &mut Context<Self>) {
+        cx.on_release(|s: &mut Self, cx| s.tools.dismiss(cx)).detach();
+        cx.observe_window_visibility(w, |s, state, _, cx| {
+            let visible = state.is_visible();
+            if s.window_visible == visible {
+                return;
+            }
+            s.window_visible = visible;
+            // 窗口收起时只调整本地网页资源，保留站点状态和后台任务。
+            if s.visible && !s.state.full {
+                s.set_tab_memory(s.state.active.as_ref(), visible, cx);
+                s.show_active(visible && s.can_show(cx), cx);
+            }
+        })
+        .detach();
     }
 
     fn make_address(w: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
@@ -244,17 +262,20 @@ impl Browser {
         let active = self.current().filter(|t| t.url != "about:blank");
         for (id, web) in &self.pages {
             let show = visible
+                && self.window_visible
                 && self.visible
                 && self.host.outgoing.is_none()
                 && self.host.incoming.is_none()
                 && !self.tools.covering()
                 && active.is_some_and(|tab| &tab.id == id);
-            web.update(cx, |page, _| if show { page.show() } else { page.hide() });
+            if show || web.read(cx).visible() {
+                web.update(cx, |page, _| if show { page.show() } else { page.hide() });
+            }
         }
     }
     fn set_tab_memory(&self, tab: Option<&String>, active: bool, cx: &App) {
         if let Some(web) = tab.and_then(|id| self.pages.get(id)) {
-            crate::web_mount::memory_target(web.read(cx), active);
+            crate::web_mount::memory_target(web.read(cx), active && self.window_visible);
         }
     }
     pub(crate) fn set_open(&mut self, open: bool, w: &mut Window, cx: &mut Context<Self>) {

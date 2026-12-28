@@ -32,16 +32,17 @@ impl Block {
                 ),
                 "completed",
             ))),
-            "tool_result" => Some(Self::Result {
-                images: Picture::tool_result(block),
-                id: id.map(|s| format!("tool:{s}")),
-                step: Step::new(
-                    index_key("result"),
-                    "工具结果",
-                    value("output_preview"),
-                    if block["is_error"] == true { "failed" } else { "completed" },
-                ),
-            }),
+            "tool_result" => {
+                let images = Picture::tool_result(block);
+                // 图像结果由 Picture 展示，不再为不会挂载的步骤复制一份完整输出。
+                let detail = if images.is_empty() { value("output_preview") } else { "" };
+                let status = if block["is_error"] == true { "failed" } else { "completed" };
+                Some(Self::Result {
+                    images,
+                    id: id.map(|s| format!("tool:{s}")),
+                    step: Step::new(index_key("result"), "工具结果", detail, status),
+                })
+            }
             _ => None,
         }
     }

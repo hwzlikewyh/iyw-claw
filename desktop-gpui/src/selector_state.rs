@@ -7,7 +7,9 @@ pub(crate) type Scope = (String, Option<i32>);
 #[derive(Default)]
 pub(crate) struct Catalog {
     pub revision: u64,
+    pub fetched_at: Option<std::time::Instant>,
     pub models: Vec<Model>,
+    pub routes: crate::model_picker::RouteCatalog,
     pub loading: bool,
     pub error: Option<String>,
 }
@@ -19,6 +21,7 @@ struct Preferences {
 }
 #[derive(Default)]
 pub(crate) struct Controls {
+    pub routes: crate::model_picker::Routes,
     pub drift: crate::workspace_ui::stale::Drift,
     pub compact: bool,
     pub compact_tab: Option<String>,
@@ -27,6 +30,7 @@ pub(crate) struct Controls {
     pub live_options: HashMap<Scope, serde_json::Value>,
     pub saving: Option<Scope>,
     pub requested_model: Option<String>,
+    pub failed_model: Option<String>,
     pub queued_model: Option<String>,
     pub error: Option<String>,
     pub icons: HashMap<String, Option<std::sync::Arc<gpui_kit::Image>>>,
@@ -47,6 +51,7 @@ impl Controls {
     }
     pub fn reset_account(&mut self) {
         self.epoch += 1;
+        self.routes = Default::default();
         self.catalogs.clear();
         self.drift=Default::default();
         self.icons.clear();
@@ -55,6 +60,7 @@ impl Controls {
         self.live_options.clear();
         self.saving = None;
         self.requested_model = None;
+        self.failed_model = None;
         self.queued_model = None;
         self.error = None;
     }
@@ -194,22 +200,44 @@ impl Controls {
         }));
         settings
     }
+    pub(crate) fn save_runtime(
+        &mut self,
+        (scope, mut selected): (&Scope, Selection),
+        (key, value): (String, String),
+        mut snapshot: serde_json::Value,
+    ) {
+        let options = &snapshot["config_options"];
+        if options.is_array() {
+            // 型号切换也可能重置快速模式和思考强度。只采纳与本次写入一致的快照。
+            let same_model = selected.values.get("model").is_some_and(|id| {
+                crate::selector_compat::current(options, ("model", id))
+            });
+            if same_model && snapshot["config_stale"] != true && crate::selector_compat::current(options, (&key, &value)) {
+                selected.read_options(options);
+            }
+            self.live_options.insert(scope.clone(), snapshot["config_options"].take());
+        }
+        selected.dirty = false;
+        self.save(scope, selected, &key);
+        self.awaiting.insert(scope.clone(), (key, value));
+    }
+
     pub fn save(&mut self, scope: &Scope, selected: Selection, changed: &str) {
+        // 型号由会话管理。单独切换型号不会更改偏好，避免同步重写同一份文件。
+        if changed == "model" {
+            self.selections.insert(scope.clone(), selected);
+            return;
+        }
         let pref = self.preferences.entry(scope.0.clone()).or_default();
         if changed == "mode" {
             pref.mode = selected.mode.clone();
-        } else if changed != "model" {
-            if let Some(value) = selected.values.get(changed) {
-                if model_setting(changed) {
-                    if let Some(model) = selected.values.get("model") {
-                        pref.models
-                            .entry(model.clone())
-                            .or_default()
-                            .insert(changed.into(), value.clone());
-                    }
-                } else {
-                    pref.values.insert(changed.into(), value.clone());
+        } else if let Some(value) = selected.values.get(changed) {
+            if model_setting(changed) {
+                if let Some(model) = selected.values.get("model") {
+                    pref.models.entry(model.clone()).or_default().insert(changed.into(), value.clone());
                 }
+            } else {
+                pref.values.insert(changed.into(), value.clone());
             }
         }
         self.selections.insert(scope.clone(), selected);
@@ -236,9 +264,5 @@ pub(crate) fn model_setting(id: &str) -> bool {
         || matches!(id, "context_window" | "compaction_threshold")
 }
 fn location() -> Option<PathBuf> {
-    Some(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join("iyw-claw-gpui-workspace")
-            .join("selector-prefs.json"),
-    )
+    crate::preferences_root().map(|root| root.join("selector-prefs.json"))
 }

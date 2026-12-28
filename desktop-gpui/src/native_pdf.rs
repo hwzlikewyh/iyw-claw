@@ -24,6 +24,7 @@ mod loading;
 mod pages_view;
 #[path = "pdf_render.rs"]
 mod render;
+pub(crate) use render::run_worker;
 #[path = "native_pdf_view.rs"]
 mod view;
 
@@ -48,6 +49,7 @@ pub(crate) struct Pdf {
     idle_release: Option<Task<()>>,
     identity: Option<cache::Identity>,
     loading: bool,
+    window_visible: bool,
     error: Option<String>,
     page_input: Entity<InputState>,
     password: Entity<InputState>,
@@ -82,6 +84,7 @@ impl Pdf {
                 idle_release: None,
                 identity: None,
                 loading: false,
+                window_visible: w.is_visible(),
                 error: None,
                 page_input,
                 password,
@@ -96,6 +99,9 @@ impl Pdf {
                 for image in std::mem::take(&mut pdf.images).into_values().flatten() {
                     image.remove_asset(cx);
                 }
+            }).detach();
+            cx.observe_window_visibility(w, |pdf, visibility, _, cx| {
+                pdf.set_window_visible(visibility.is_visible(), cx);
             }).detach();
             state.begin_document(cx);
             state
@@ -113,7 +119,7 @@ impl Pdf {
             item_ix: page,
             offset_in_item: px(0.),
         });
-        self.keep = page.saturating_sub(1)..(page + 3).min(self.pages);
+        self.keep = page.saturating_sub(1)..(page + 2).min(self.pages);
         self.fill_visible(cx);
         cx.notify();
     }

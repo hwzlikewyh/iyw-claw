@@ -1,27 +1,18 @@
 use super::*;
 
 impl Picture {
-    pub(crate) fn is_media(tool: &Value) -> bool {
-        generation(tool)
-            || tool["images"]
-                .as_array()
-                .is_some_and(|images| !images.is_empty())
-            || (metadata_marker(output(tool)) && metadata::metadata(output(tool).clone()).is_some())
-    }
-
     pub(crate) fn live(tool: &Value) -> Vec<Arc<Self>> {
-        if !Self::is_media(tool) {
-            return Vec::new();
-        }
         let output = output(tool);
-        if let Some(image) = metadata::metadata(output.clone()) {
+        if let Some(image) = metadata::metadata(output) {
             return vec![image];
         }
         let images = tool["images"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let delivered = generation(tool).then(|| delivery(output.clone())).flatten();
+        if images.is_empty() && !generation(tool) {
+            return Vec::new();
+        }
         let caption = tool["content"]
             .as_str()
             .unwrap_or_default()
@@ -30,6 +21,7 @@ impl Picture {
             .unwrap_or_else(|| tool["content"].as_str().unwrap_or_default())
             .trim();
         if images.is_empty() {
+            let delivered = delivery(output.clone());
             let pending = delivered.is_none()
                 && matches!(tool["status"].as_str(), Some("pending" | "in_progress"));
             return vec![Self::from_image(
@@ -141,13 +133,4 @@ fn image_ref(uri: &str) -> Value {
         _ => "image/png",
     };
     json!({"data":"", "uri":uri, "mime_type":mime})
-}
-
-fn metadata_marker(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.contains("iyw_claw_display_image"),
-        Value::Array(values) => values.iter().any(metadata_marker),
-        Value::Object(values) => values.values().any(metadata_marker),
-        _ => false,
-    }
 }

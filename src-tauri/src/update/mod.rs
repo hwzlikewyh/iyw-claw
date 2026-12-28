@@ -19,23 +19,29 @@ pub(crate) mod linux_extracted;
 pub mod manual;
 #[cfg(feature = "tauri-runtime")]
 mod manual_wait;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 pub(crate) mod task_recovery;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 mod recovery_store;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 mod recovery_resume;
 #[cfg(feature = "tauri-runtime")]
 mod desktop_cache;
-#[cfg(feature = "tauri-runtime")]
+#[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
 mod download_policy;
-#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+#[cfg(feature = "server-runtime")]
+pub mod native;
+#[cfg(all(windows, any(feature = "tauri-runtime", feature = "server-runtime")))]
 mod direct_payload;
 #[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
 mod direct_handoff;
-#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+#[cfg(all(windows, any(feature = "tauri-runtime", feature = "server-runtime")))]
+mod installer_protocol;
+#[cfg(all(windows, feature = "server-runtime"))]
+pub mod native_package;
+#[cfg(all(windows, any(feature = "tauri-runtime", feature = "server-runtime")))]
 mod direct_installer;
-#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+#[cfg(all(windows, any(feature = "tauri-runtime", feature = "server-runtime")))]
 mod direct_trust;
 pub mod digest;
 pub mod install;

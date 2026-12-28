@@ -19,8 +19,7 @@ impl Editor {
                     let agents =
                         api.call::<Vec<crate::service::Agent>>("acp_list_agents", json!({}))?;
                     let channels = api.call::<Vec<Value>>("list_chat_channels", json!({}))?;
-                    let data = api.call("iyw_account_list_models", json!({"agentType":agent}))?;
-                    let models = crate::selector_data::Model::parse(&data)?;
+                    let models = api.agent_models(&agent)?;
                     Ok::<_, String>((agents, channels, models))
                 })
                 .await;

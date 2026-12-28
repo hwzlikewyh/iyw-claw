@@ -99,7 +99,7 @@ impl Automations {
                         .pb_3()
                         .text_xs()
                         .text_color(c.danger())
-                        .child(text(e.to_owned())),
+                        .child(text(labels::run_error(e))),
                 )
             });
         }

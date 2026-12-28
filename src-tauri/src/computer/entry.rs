@@ -1,5 +1,7 @@
 //! 主程序内置电脑执行器；必须在 GUI、日志和数据库初始化前分流。
 
+pub const HELPER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const HELPER_TARGET: &str = env!("IYW_CLAW_TARGET_TRIPLE");
 pub const HELPER_ARG: &str = "--internal-computer-helper";
 
 pub fn dispatch_early() -> bool {
@@ -15,9 +17,9 @@ pub fn dispatch_early() -> bool {
                 "{}",
                 serde_json::json!({
                     "mode": "same-executable",
-                    "version": env!("CARGO_PKG_VERSION"),
+                    "version": HELPER_VERSION,
                     "source": super::protocol::SOURCE_FINGERPRINT,
-                    "target": env!("IYW_CLAW_TARGET_TRIPLE"),
+                    "target": HELPER_TARGET,
                 })
             );
             return true;

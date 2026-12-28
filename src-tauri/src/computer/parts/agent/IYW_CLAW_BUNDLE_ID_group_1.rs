@@ -14,6 +14,8 @@ pub const IYW_CLAW_BUNDLE_ID: &str = crate::brand::PACKAGE_IDENTIFIER;
 pub const IYW_CLAW_EXECUTABLES: &[&str] = &[
     "iyw-claw.exe",
     "iyw-claw",
+    "iyw-gpui-desktop.exe",
+    "iyw-gpui-desktop",
     "iyw-claw-server.exe",
     "iyw-claw-server",
     "iyw-computer-helper.exe",

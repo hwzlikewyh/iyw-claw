@@ -219,6 +219,9 @@ impl Workspace {
             self.bots.reload = false;
         }
         if !self.visible || self.api.is_none() || !self.home.account.profile.logged_in {
+            if self.bots.watch.is_some() {
+                self.tree.changes.needs_refresh = true;
+            }
             self.bots.watch = None;
             return;
         }

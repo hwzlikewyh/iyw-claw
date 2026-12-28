@@ -1,3 +1,8 @@
+//! 独立服务和原生工作台共用初始化、唯一的 AppState 与退出清理。
+use crate as iyw_claw_lib;
+#[path = "server_desktop.rs"]
+mod desktop;
+pub use desktop::{Desktop, OpenDesktop};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -31,10 +36,10 @@ fn configured_server_token() -> Option<String> {
     }
 }
 
-fn main() -> ExitCode {
-    if iyw_claw_lib::office_embedded::dispatch_early() { return ExitCode::SUCCESS; }
+pub fn dispatch_early() -> bool {
+    if iyw_claw_lib::office_embedded::dispatch_early() { return true; }
     if iyw_claw_lib::internal_xinghe_worker::dispatch_early() {
-        return ExitCode::SUCCESS;
+        return true;
     }
     // Capture our own executable path before anything can rename it (an
     // in-place upgrade swaps the binary mid-run; `current_exe()` would then
@@ -45,7 +50,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("{}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
+        return true;
     }
 
     // `--supervise`: run as the process supervisor that owns the worker's
@@ -69,9 +74,26 @@ fn main() -> ExitCode {
         // credential protocol channel.
         let _log_guard = iyw_claw_lib::logging::init::init_stderr_only();
         iyw_claw_lib::git_credential::run_credential_helper();
-        return ExitCode::SUCCESS;
+        return true;
     }
 
+    false
+}
+
+pub fn run() -> ExitCode {
+    if dispatch_early() {
+        return ExitCode::SUCCESS;
+    }
+    start(None)
+}
+
+/// 调用前须在创建窗口和线程之前执行 dispatch_early。
+pub fn run_desktop(open: OpenDesktop) -> ExitCode {
+    crate::update::runtime::mark_desktop_host();
+    start(Some(open))
+}
+
+fn start(open: Option<OpenDesktop>) -> ExitCode {
     // PATH initialisation MUST happen before the tokio runtime is created.
     // std::env::set_var is not thread-safe (unsafe in Rust edition 2024);
     // #[tokio::main] would spawn worker threads before we reach this point.
@@ -184,18 +206,25 @@ fn main() -> ExitCode {
 
     // `main` returns the worker's exit code so `_log_guard` drops here — after
     // the runtime finishes — flushing any buffered file logs on a clean exit.
-    tokio::runtime::Builder::new_multi_thread()
+    let mut builder = tokio::runtime::Builder::new_multi_thread();
+    if open.is_some() {
+        desktop::configure_workers(&mut builder);
+    }
+    let runtime = builder
         // The embedded Xinghe runtime builds a deep async configuration and
         // app-server startup future; server workers need the same stack budget
         // available to the desktop host thread.
         .thread_stack_size(16 * 1024 * 1024)
         .enable_all()
         .build()
-        .expect("Failed to build tokio runtime")
-        .block_on(async_main())
+        .expect("Failed to build tokio runtime");
+    match open {
+        Some(open) => desktop::serve(runtime, open),
+        None => runtime.block_on(async_main(None)),
+    }
 }
 
-async fn async_main() -> ExitCode {
+async fn async_main(desktop: Option<desktop::Startup>) -> ExitCode {
     // Sweep stale ACP binary cache trash (rename-aside fallback artifacts).
     // Detached OS thread: cannot block startup, panics are caught and dropped,
     // errors are silenced, no subprocesses spawned.
@@ -209,7 +238,11 @@ async fn async_main() -> ExitCode {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3080);
-    let host = std::env::var("IYW_CLAW_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let host = if desktop.is_some() {
+        "127.0.0.1".to_owned()
+    } else {
+        std::env::var("IYW_CLAW_HOST").unwrap_or_else(|_| "0.0.0.0".to_string())
+    };
     // IYW_CLAW_DATA_DIR was already resolved and absolutized in `main()` so
     // all path resolvers across the process see the same root. Read it
     // back rather than re-deriving the default.
@@ -303,7 +336,11 @@ async fn async_main() -> ExitCode {
     // Resolve the access token *after* the DB is up so a generated token can be
     // persisted and reused across restarts (a self-update restart must not
     // rotate it). An empty/whitespace IYW_CLAW_TOKEN is treated as unset.
-    let configured_token = configured_server_token();
+    let configured_token = if desktop.is_some() {
+        std::env::var("IYW_CLAW_TOKEN").ok()
+    } else {
+        configured_server_token()
+    };
     let persisted_token = persisted_server_token(&db.conn).await;
     let mut token_generated = false;
     let token =
@@ -313,7 +350,7 @@ async fn async_main() -> ExitCode {
         legacy_tokens.push(persisted);
     }
     iyw_claw_lib::keyring_store::initialize_legacy_server_channel_target_crypto(legacy_tokens);
-    if token_generated {
+    if token_generated && desktop.is_none() {
         // Operator-facing startup notice on stderr ONLY: the access token is a
         // bearer credential and must never enter the durable log files or the
         // in-app log viewer. `eprintln!` bypasses the tracing sinks (file +
@@ -832,15 +869,25 @@ async fn async_main() -> ExitCode {
 
     // Token on stderr ONLY (bearer credential — keep it out of the log files
     // and the in-app viewer); the bind addresses are safe to log normally.
-    eprintln!("[SERVER] Token: {}", token);
+    if desktop.is_none() {
+        eprintln!("[SERVER] Token: {}", token);
+    }
     tracing::info!("[SERVER] Listening on:");
     for addr in &addresses {
         tracing::info!("  {}", addr);
     }
 
+    let desktop = desktop.map(|startup| startup.ready(&state, &router, (actual_port, token)));
+    let is_desktop = desktop.is_some();
     let shutdown_mcp = builtin_mcp_service.clone();
     let shutdown = async move {
-        let result = server_shutdown_signal().await;
+        let result = match desktop {
+            Some(closed) => {
+                let _ = closed.await;
+                Ok(())
+            }
+            None => server_shutdown_signal().await,
+        };
         if let Some(service) = shutdown_mcp.as_ref() {
             service.quiesce();
         }
@@ -857,6 +904,9 @@ async fn async_main() -> ExitCode {
         }
     }
     let services_completed = shutdown_server_services(&state, builtin_mcp_service.as_ref()).await;
+    if is_desktop {
+        state.terminal_manager.kill_all();
+    }
     if serve_result.is_ok() && services_completed {
         ExitCode::SUCCESS
     } else {

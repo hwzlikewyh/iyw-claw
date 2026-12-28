@@ -65,7 +65,7 @@ required-features = ["tauri-runtime"]
 # Keep feature-gated binaries outside src/bin until tauri-apps/tauri#15325 is fixed.
 [[bin]]
 name = "iyw-claw-server"
-path = "src/bin_targets/iyw_claw_server.rs"
+path = "src/bin_targets/server_main.rs"
 required-features = ["server-runtime"]
 
 [[bin]]

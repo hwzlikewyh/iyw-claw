@@ -16,15 +16,20 @@ impl Workspace {
             .filter(|url| !self.home.scenario_images.contains_key(*url))
             .map(str::to_owned)
             .collect();
+        let epoch = self.controls.epoch;
         for url in urls {
             self.home.scenario_images.insert(url.clone(), None);
             let image_url = url.clone();
             self.run(
                 cx,
-                move |api| api.account_image(&image_url),
+                move |api| api.catalog_icon(&image_url),
                 move |s, result, _| {
-                    if let Ok(image) = result {
-                        s.home.scenario_images.insert(url, Some(image));
+                    if s.controls.epoch != epoch || !s.home.scenario_images.contains_key(&url) {
+                        return;
+                    }
+                    match result {
+                        Ok(image) => { s.home.scenario_images.insert(url, Some(image)); }
+                        Err(_) => { s.home.scenario_images.remove(&url); }
                     }
                 },
             );

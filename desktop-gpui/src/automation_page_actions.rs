@@ -124,10 +124,7 @@ impl Automations {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let detail: Value = api.call(
-                        "get_folder_conversation",
-                        json!({"conversationId":conversation}),
-                    )?;
+                    let detail = api.history(conversation, (None, false))?;
                     let chat: Conversation = serde_json::from_value(detail["summary"].clone())
                         .map_err(|e| e.to_string())?;
                     let command = if chat.kind == "chat" {

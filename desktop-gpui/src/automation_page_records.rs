@@ -117,10 +117,9 @@ impl Automations {
                 &run["started_at"]
             })))
             .child(text(duration(run)));
-        let message = run["error"]
-            .as_str()
-            .or(run["summary"].as_str())
-            .unwrap_or("");
+        let message = run["error"].as_str()
+            .map(labels::run_error)
+            .unwrap_or_else(|| s(run, "summary").to_owned());
         let notification = notification(run);
         v_flex()
             .id(("automation-run", id(run) as usize))
@@ -140,7 +139,7 @@ impl Automations {
                         } else {
                             c.muted_fg
                         })
-                        .child(text(message.to_owned())),
+                        .child(text(message)),
                 )
             })
             .when_some(notification, |v, n| v.child(text(n)))

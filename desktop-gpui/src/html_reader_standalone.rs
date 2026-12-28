@@ -1,37 +1,38 @@
 use super::*;
+use gpui_kit::base::Button;
 
-struct Standalone {
-    article: Option<Reading>,
-}
-
-impl Content {
-    pub(crate) const STATIC_LIMIT: u64 = READING_LIMIT;
-
-    pub(crate) fn static_html(html: &str) -> Option<Self> {
-        article(html, true)
+impl Preview {
+    pub(crate) fn html(
+        (path, root): (PathBuf, Option<PathBuf>),
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let title = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let document = HtmlDocument::open((path, root), w, cx);
+        Self {
+            title,
+            body: Body::Web(document),
+        }
     }
 
-    pub(crate) fn mount_static(self, cx: &mut App) -> AnyView {
-        cx.new(|cx| {
-            cx.on_release(|s: &mut Standalone, cx| {
-                if let Some(article) = s.article.take() {
-                    article.release(cx);
-                }
-            })
-            .detach();
-            Standalone {
-                article: Some(self.mount(cx)),
-            }
-        })
-        .into()
+    pub(crate) fn html_document(&self) -> Option<&Entity<HtmlDocument>> {
+        match &self.body {
+            Body::Web(doc) => Some(doc),
+            _ => None,
+        }
     }
-}
 
-impl Render for Standalone {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.article
-            .as_ref()
-            .map(|article| article.viewport(w, cx))
-            .unwrap_or_else(div)
+    pub(crate) fn document_title(&self, cx: &App) -> String {
+        self.html_document()
+            .and_then(|doc| doc.read(cx).title.clone())
+            .unwrap_or_else(|| self.title.clone())
+    }
+
+    pub(super) fn reader_action(&self, cx: &App) -> Option<Button> {
+        HtmlDocument::mode_action(self.html_document()?, cx)
     }
 }

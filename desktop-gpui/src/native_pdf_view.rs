@@ -124,6 +124,9 @@ impl Pdf {
 
 impl Render for Pdf {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.window_visible {
+            return div().size_full();
+        }
         let owner = cx.weak_entity();
         let measure = canvas(
             move |bounds, w, cx| {

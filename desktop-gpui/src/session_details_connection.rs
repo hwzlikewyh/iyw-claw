@@ -44,7 +44,7 @@ impl Details {
                 let batch = cx
                     .background_executor()
                     .spawn(async move {
-                        let frames = socket.read_batch()?;
+                        let frames = socket.read_batch().await?;
                         if frames.iter().any(|f| f["type"] == "detached") {
                             return Err("detached".into());
                         }

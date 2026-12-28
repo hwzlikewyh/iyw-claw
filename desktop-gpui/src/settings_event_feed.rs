@@ -1,8 +1,7 @@
 use super::*;
 use serde_json::Value;
-use tungstenite::{Error, Message};
+use crate::service::Notifications;
 
-pub(super) type Socket = tungstenite::WebSocket<std::net::TcpStream>;
 #[derive(Default)]
 pub(crate) struct Feed {
     pub value: Value,
@@ -14,7 +13,7 @@ pub(crate) struct Feed {
 impl Feed {
     pub(crate) async fn connect_progress(feed:&Entity<Self>, api:&Service,channel:String,cx:&mut AsyncApp) {
         let client=api.clone();
-        let socket=cx.background_executor().spawn(async move {client.notification_socket().ok()}).await;
+        let socket=cx.background_executor().spawn(async move {client.notifications().ok()}).await;
         let _=feed.update(cx,|s,cx|s.start_channel(socket,(channel,None),cx));
     }
     pub(super) async fn connect(
@@ -26,19 +25,19 @@ impl Feed {
         let api = api.clone();
         let socket = cx
             .background_executor()
-            .spawn(async move { api.notification_socket().ok() })
+            .spawn(async move { api.notifications().ok() })
             .await;
         let _ = feed.update(cx, |s, cx| s.start(socket, filter, cx));
     }
     pub(super) fn start(
         &mut self,
-        socket: Option<Socket>,
+        socket: Option<Notifications>,
         filter: (&'static str, Option<String>),
         cx: &mut Context<Self>,
     ) {
         self.start_channel(socket,(filter.0.to_owned(),filter.1),cx)
     }
-    fn start_channel(&mut self,socket:Option<Socket>,filter:(String,Option<String>),cx:&mut Context<Self>){
+    fn start_channel(&mut self,socket:Option<Notifications>,filter:(String,Option<String>),cx:&mut Context<Self>){
         if self.closed {
             return;
         }
@@ -47,15 +46,17 @@ impl Feed {
         self.logs.clear();
         self.percent = 0;
         let Some(mut socket) = socket else { return };
-        let _ = socket
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_secs(1)));
         let (channel, task) = filter;
         self.watch = Some(cx.spawn(async move |view, cx| loop {
             let name=channel.clone();
             let (next, event, alive) = cx
                 .background_executor()
-                .spawn(async move { read(socket, &name) })
+                .spawn(async move {
+                    let event = socket.read(&[&name]).await;
+                    let alive = event.is_ok();
+                    let value = event.ok().flatten().map(|e| std::sync::Arc::unwrap_or_clone(e.payload));
+                    (socket, value, alive)
+                })
                 .await;
             socket = next;
             if !alive {
@@ -113,27 +114,5 @@ impl Feed {
             _ => {}
         }
         self.value = value;
-    }
-}
-fn read(mut socket: Socket, channel: &str) -> (Socket, Option<Value>, bool) {
-    match socket.read() {
-        Ok(Message::Text(text)) => {
-            let value = serde_json::from_str::<Value>(&text)
-                .ok()
-                .filter(|v| v["channel"] == channel)
-                .map(|v| v["payload"].clone());
-            (socket, value, true)
-        }
-        Ok(Message::Close(_)) => (socket, None, false),
-        Ok(_) => (socket, None, true),
-        Err(Error::Io(e))
-            if matches!(
-                e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            ) =>
-        {
-            (socket, None, true)
-        }
-        Err(_) => (socket, None, false),
     }
 }

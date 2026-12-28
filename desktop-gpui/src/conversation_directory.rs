@@ -137,7 +137,7 @@ impl Directory {
                 let doc = crate::html_document::HtmlDocument::open(
                     (file.to_owned(), Some(root.to_owned())), w, cx,
                 );
-                cx.observe(&doc, |_, _, cx| cx.notify()).detach();
+                crate::html_document::HtmlDocument::observe_header(&doc,cx);
                 Preview::Html(doc)
             }
             kind if rich_format(kind) => return self.load_rich(path, w, cx),

@@ -1,5 +1,5 @@
 use crate::{
-    selector_data::{Model, Selection},
+    selector_data::Selection,
     selector_state::Scope,
     workspace::Workspace,
 };
@@ -29,20 +29,18 @@ impl Workspace {
             return;
         }
         let catalog = self.controls.catalogs.entry(agent.clone()).or_default();
-        if catalog.loading || (!retry && (!catalog.models.is_empty() || catalog.error.is_some())) {
+        if !catalog.should_load(retry) {
             return;
         }
         catalog.loading = true;
         catalog.error = None;
+        cx.notify();
         let epoch = self.controls.epoch;
         self.run(
             cx,
             {
                 let agent = agent.clone();
-                move |api| {
-                    let data = api.call("iyw_account_list_models", json!({"agentType":agent}))?;
-                    Model::parse(&data)
-                }
+                move |api| api.agent_model_catalog(&agent)
             },
             move |s, result, cx| {
                 if s.controls.epoch != epoch {
@@ -51,8 +49,12 @@ impl Workspace {
                 let catalog = s.controls.catalogs.entry(agent.clone()).or_default();
                 catalog.loading = false;
                 catalog.revision += 1;
+                catalog.fetched_at = Some(std::time::Instant::now());
                 match result {
-                    Ok(models) => catalog.models = models,
+                    Ok((models, routes)) => {
+                        catalog.models = models;
+                        catalog.routes = routes;
+                    }
                     Err(error) => catalog.error = Some(error),
                 }
                 let urls = catalog
@@ -62,12 +64,12 @@ impl Workspace {
                     .filter_map(|m| m.icon.clone())
                     .collect();
                 s.load_selector_icons(urls, cx);
-                if s.selector_scope().0 == agent { s.prepare_session(cx); }
+                if s.selector_scope().0 == agent && s.controls.catalogs[&agent].error.is_none() { s.prepare_session(cx); }
             },
         );
     }
     pub(crate) fn set_selector(&mut self, key: String, value: String, cx: &mut Context<Self>) {
-        if self.pending || self.busy { return; }
+        if self.pending || self.busy || self.delivery.dispatching(self.tab_id()) { return; }
         let scope = self.selector_scope();
         if self.controls.saving.is_some() {
             if key=="model" && self.controls.saving.as_ref()==Some(&scope)
@@ -79,6 +81,7 @@ impl Workspace {
             return;
         }
         let mut selected = self.selector_selection();
+        if key == "model" { self.controls.failed_model = None; }
         if key == "mode" {
             selected.mode = Some(value.clone());
         } else {
@@ -114,22 +117,15 @@ impl Workspace {
                 s.controls.saving = None;
                 s.controls.requested_model=None;
                 let queued=s.controls.queued_model.take();
-                if s.connection.as_deref() != Some(&connection) || s.selector_scope() != scope {
+                if s.selector_scope() != scope { return; }
+                if s.connection.as_deref() != Some(&connection) {
+                    if let Some(next) = queued.or_else(|| (key == "model").then_some(value)) {
+                        s.set_selector("model".into(), next, cx);
+                    }
                     return;
                 }
                 match result {
-                    Ok(snapshot) => {
-                        if snapshot["config_options"].is_array() {
-                            s.controls
-                                .live_options
-                                .insert(scope.clone(), snapshot["config_options"].clone());
-                        }
-                        selected.dirty = false;
-                        s.controls
-                            .awaiting
-                            .insert(scope.clone(), (key.clone(), value.clone()));
-                        s.controls.save(&scope, selected, &key);
-                    }
+                    Ok(snapshot) => s.controls.save_runtime((&scope, selected), (key, value), snapshot),
                     Err(error) => {
                         if crate::request_error::connection_error(&error).is_some() {
                             s.controls.queued_model = queued;
@@ -138,6 +134,7 @@ impl Workspace {
                         }
                         eprintln!("会话设置未确认，conversation={:?}, setting={key}：{error}",scope.1);
                         s.controls.error=Some(if key=="model" {
+                            s.controls.failed_model = Some(value);
                             "模型切换失败，运行时未确认所选模型。请重新选择后发送。".into()
                         }else{crate::request_error::setting_error(&error)});
                     }
@@ -157,7 +154,7 @@ impl Workspace {
             let image_url = url.clone();
             self.run(
                 cx,
-                move |api| api.account_image(&image_url),
+                move |api| api.catalog_icon(&image_url),
                 move |s, result, _| {
                     if s.controls.epoch == epoch {
                         s.controls.icons.insert(url, result.ok());
@@ -168,10 +165,9 @@ impl Workspace {
     }
     pub(super) fn sync_selectors(&mut self, data: &Value) {
         let scope = self.selector_scope();
-        if data["config_options"].is_array() {
-            self.controls
-                .live_options
-                .insert(scope.clone(), data["config_options"].clone());
+        let options = &data["config_options"];
+        if options.is_array() && self.controls.live_options.get(&scope) != Some(options) {
+            self.controls.live_options.insert(scope.clone(), options.clone());
         }
         if self.controls.saving.is_some()
             || self
@@ -186,7 +182,7 @@ impl Workspace {
             let confirmed = if id == "mode" {
                 data["current_mode"] == *expected || data["modes"]["current_mode_id"] == *expected
             } else {
-                crate::selector_compat::current(&data["config_options"], (id, expected))
+                crate::selector_compat::current(options, (id, expected))
             };
             if !confirmed {
                 return;
@@ -200,13 +196,7 @@ impl Workspace {
         {
             selected.mode = Some(mode.into());
         }
-        for item in data["config_options"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(value)) =
-                (item["id"].as_str(), item["kind"]["current_value"].as_str())
-            {
-                selected.values.insert(id.into(), value.into());
-            }
-        }
+        selected.read_options(options);
         self.controls.selections.insert(scope, selected);
     }
 }
@@ -228,16 +218,17 @@ impl crate::service::Service {
         }
         self.write_selector(conn, (&key, &value))?;
         let updated = self.selector_snapshot(conn)?;
-        if id == "model" && !crate::selector_compat::current(&updated["config_options"], (id, &value)) {
+        if id == "model" && !self.confirm_model_write(&updated, (conn, agent), &value) {
             return Err("运行时尚未确认所选模型，请重新选择后发送".into());
         }
         Ok(updated)
     }
     pub(super) fn selector_snapshot(&self, conn: &str) -> Result<Value, String> {
-        self.call::<Option<Value>>("acp_get_session_snapshot", json!({"connectionId":conn}))?
+        self.snapshot(conn.to_owned())?
             .ok_or_else(|| "会话已断开，请重新连接后设置".into())
     }
     pub(super) fn write_selector(&self, conn: &str, (id, value): (&str, &str)) -> Result<Value, String> {
+        if id == "model" { self.forget_model(Some(conn)); }
         if id == "mode" {
             self.call("acp_set_mode", json!({"connectionId":conn,"modeId":value}))
         } else {
@@ -261,7 +252,7 @@ impl crate::service::Service {
             if self.apply_config((conn, agent), ("model", model), &data)? {
                 // 仅模型实际切换后重新读取选项；其它配置复用同一份快照。
                 data = self.selector_snapshot(conn)?;
-                if !crate::selector_compat::current(&data["config_options"], ("model", model)) {
+                if !self.confirm_model_write(&data, (conn, agent), model) {
                     return Err("运行时尚未确认所选模型，草稿已保留".into());
                 }
             }

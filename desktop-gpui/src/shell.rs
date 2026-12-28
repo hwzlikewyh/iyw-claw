@@ -106,6 +106,8 @@ impl Shell {
                         if this.standalone {
                             window.set_window_title(&preview.title);
                         }
+                        #[cfg(windows)]
+                        this.watch_html(&preview, window, cx);
                         this.preview = Some(preview);
                         this.status.clear();
                     }

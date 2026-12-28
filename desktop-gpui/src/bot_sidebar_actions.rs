@@ -1,27 +1,28 @@
 use super::*;
 use crate::sidebar_controls::icon;
 
-pub(super) fn action(id: impl Into<ElementId>, (label, glyph): (&'static str, IconName), cx: &App) -> Bare {
-    let fg = cx.theme().foreground;
-    Bare::new(id)
-        .accessibility_label(label)
-        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
-        .size_6()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.))
-        .cursor_pointer()
-        .opacity(0.)
-        .text_color(cx.theme().muted_foreground.opacity(0.9))
-        .hover(move |v| v.text_color(fg))
-        .group_hover("bot-row", |v| v.opacity(1.))
-        .focus_visible(move |v| v.opacity(1.).text_color(fg))
-        .child(Icon::from(glyph).size(px(TREE_ICON)))
-}
-
 impl Workspace {
+    pub(super) fn bot_action(&self, id: impl Into<ElementId>, (label, glyph): (&'static str, IconName), cx: &App) -> Bare {
+        let fg = cx.theme().foreground;
+        Bare::new(id)
+            .accessibility_label(label)
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+            .when(self.dialog_count == 0, |button| button.tooltip(move |w, cx| Tooltip::new(label).build(w, cx)))
+            .size_6()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .opacity(0.)
+            .text_color(cx.theme().muted_foreground.opacity(0.9))
+            .hover(move |v| v.text_color(fg))
+            .group_hover("bot-row", |v| v.opacity(1.))
+            .focus_visible(move |v| v.opacity(1.).text_color(fg))
+            .child(Icon::from(glyph).size(px(TREE_ICON)))
+    }
+
     pub(super) fn bot_item_menu(&self, key: (&'static str, i32), name: &str, cx: &Context<Self>) -> impl IntoElement {
         let (kind, id) = key;
         let label = if kind == "group" {

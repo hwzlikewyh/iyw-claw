@@ -1,6 +1,6 @@
 use crate::choice_menu::ChoiceMenu;
 use super::*;
-use crate::selector_data::{Model, OptionItem, Selection, Setting};
+use crate::selector_data::{OptionItem, Selection, Setting};
 #[path="settings_delegation_reconcile.rs"] mod reconcile;
 
 impl General {
@@ -19,8 +19,7 @@ impl General {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let value = api.call("iyw_account_list_models", json!({"agentType":key}))?;
-                    Model::parse(&value)
+                    api.agent_models(&key)
                 })
                 .await;
             let _ = page.update(cx, |s, cx| {

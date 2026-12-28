@@ -116,8 +116,7 @@ impl Details {
             let name = cx
                 .background_executor()
                 .spawn(async move {
-                    let data = api.call("iyw_account_list_models", json!({"agentType":agent}))?;
-                    let models = crate::selector_data::Model::parse(&data)?;
+                    let models = api.agent_models(&agent)?;
                     Ok::<_, String>(model_name(&models, &model))
                 })
                 .await;
@@ -177,7 +176,7 @@ impl Workspace {
 }
 
 fn read_details(api: &Service, id: i32, refresh: bool) -> Result<(Value, Value, bool), String> {
-    let mut data = api.history(id, (None, refresh))?;
+    let mut data = api.session_header(id, (refresh, false))?;
     let mut summary = data["summary"].take();
     if summary["id"].as_i64() != Some(i64::from(id)) {
         return Err("会话详情与当前会话不匹配".into());

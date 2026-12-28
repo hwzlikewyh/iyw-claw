@@ -43,7 +43,7 @@ impl Memory {
                         if s.mode != mode && !s.editing_entry(cx) {
                             s.mode = mode;
                             if let Some(entries) = &s.entries {
-                                entries.update(cx, |e, cx| e.reset_graph(cx));
+                                entries.update(cx, |e, cx| e.reset_graph(mode == Mode::Map, cx));
                             }
                             cx.notify();
                         }

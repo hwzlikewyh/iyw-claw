@@ -7,12 +7,11 @@ use crate::{
     service::{Conversation, Project, Service},
 };
 use gpui_kit::{
-    assets::IconName,
     component::{
         button::{Button, ButtonVariants},
         h_flex,
         input::{InputEvent, Textarea, TextareaState},
-        v_flex, Disableable,
+        v_flex, Disableable, Sizable,
     },
     prelude::FluentBuilder,
     *,
@@ -90,8 +89,7 @@ impl Workspace {
             return;
         }
         let owner = cx.weak_entity();
-        let input = cx.new(|cx| TextareaState::new(w, cx));
-        input.update(cx, |field, cx| field.set_value(original.clone(), w, cx));
+        let input = cx.new(|cx| TextareaState::new(w, cx).default_value(original.clone()));
         let form = cx.new(|cx| {
             cx.subscribe(&input, |_: &mut Editor, _, _: &InputEvent, cx| cx.notify())
                 .detach();
@@ -119,7 +117,11 @@ impl Workspace {
             cx,
         );
         form.update(cx, |form, _| form.modal = Some(dialog.downgrade()));
-        input.update(cx, |field, cx| field.focus(w, cx));
+        input.update(cx, |field, cx| {
+            let end = field.text().len();
+            field.set_selected_range(end..end, cx);
+            field.focus(w, cx);
+        });
     }
 }
 
@@ -151,7 +153,7 @@ impl Editor {
 
     fn submit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
-        if self.saving || (text.trim().is_empty() && self.target.images == 0) {
+        if self.saving || self.input.read(cx).is_composing() || (text.trim().is_empty() && self.target.images == 0) {
             return;
         }
         let Some(api) = self.owner.upgrade().and_then(|s| s.read(cx).api.clone()) else {
@@ -198,6 +200,7 @@ impl Editor {
             .child(
                 Button::new("cancel-edit-message")
                     .ghost()
+                    .small().h_8().px_3().rounded_full().text_sm()
                     .label("取消")
                     .disabled(self.saving)
                     .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
@@ -205,6 +208,7 @@ impl Editor {
             .child(
                 Button::new("resend-edit-message")
                     .primary()
+                    .small().h_8().px_3().rounded_full().text_sm()
                     .label(TITLE)
                     .loading(self.saving)
                     .disabled(self.saving || empty)
@@ -253,6 +257,7 @@ impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::get(cx);
         v_flex()
+            .map(crate::native_dialog::form_navigation)
             .relative()
             .p_6()
             .gap_6()
@@ -265,18 +270,7 @@ impl Render for Editor {
                     .font_weight(FontWeight::MEDIUM)
                     .child(TITLE),
             )
-            .child(
-                Button::new("close-edit-message")
-                    .ghost()
-                    .absolute()
-                    .right_4()
-                    .top_4()
-                    .size_8()
-                    .icon(IconName::X)
-                    .accessibility_label("关闭")
-                    .disabled(self.saving)
-                    .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))),
-            )
+            .child(crate::dialog_controls::Metrics::new(1., cx).close())
             .child(
                 Textarea::new(&self.input)
                     .aria_label(TITLE)

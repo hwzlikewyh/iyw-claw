@@ -480,7 +480,7 @@ impl ConnectionManager {
         Ok(claim)
     }
 
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(crate) fn claim_update_pause(&self) -> Result<RelaunchClaim, AcpError> {
         self.operation_gate.claim_forced_relaunch()
     }
@@ -2859,9 +2859,11 @@ impl ConnectionManager {
                 .map_err(|_| AcpError::ProcessExited)?;
         }
         if let Some(cid) = conversation_id {
-            #[cfg(feature = "tauri-runtime")]
-            crate::update::task_recovery::discard_user_cancelled(db, cid)
-                .await.map_err(AcpError::protocol)?;
+            #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
+            if crate::update::runtime::desktop_host() {
+                crate::update::task_recovery::discard_user_cancelled(db, cid)
+                    .await.map_err(AcpError::protocol)?;
+            }
             // 星河由 TurnComplete 按代结算，避免迟到的取消写回覆盖新一轮 InProgress。
             if agent_type == AgentType::Codex {
                 return Ok(());

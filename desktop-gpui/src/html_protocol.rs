@@ -2,30 +2,46 @@ use super::*;
 
 // 同一窗口、相同规范化根目录和入口才可复用。压缩包以独立快照打开，不能沿用旧内容。
 pub(super) fn configured(
-    source: Arc<Source>,
-    (entry, key): (&str, &environment::Key),
+    entry: &str,
+    key: &environment::Key,
     cx: &App,
 ) -> wry::WebViewBuilder<'static> {
     let document = Source::url(entry);
     let key = key.clone();
-    let builder = builder(source, entry, cx.background_executor().clone());
-    environment::prepare(builder, cx).with_on_page_load_handler(move |event, url| {
-        if !matches!(event, wry::PageLoadEvent::Finished) {
-            return;
-        }
-        if url == document || url == key.url {
-            if let Some(ready) = key.ready.borrow_mut().take() {
-                let _ = ready.try_send(());
+    let builder = builder(&key, entry, cx.background_executor().clone());
+    let title = Rc::new(std::cell::RefCell::new(None));
+    let latest = title.clone();
+    environment::prepare(builder, cx)
+        .with_document_title_changed_handler(move |value| {
+            let value = value.trim();
+            if value.is_empty()
+                || value.starts_with("http://iywhtml.localhost/")
+                || value == "about:blank"
+            {
+                latest.borrow_mut().take();
+                return;
             }
-        }
-    })
+            *latest.borrow_mut() = Some(value.chars().take(256).collect::<String>());
+        })
+        .with_on_page_load_handler(move |event, url| {
+            if !matches!(event, wry::PageLoadEvent::Finished) {
+                return;
+            }
+            let base = url.split('#').next().unwrap_or_default();
+            if base == document || base == key.url {
+                if let Some(ready) = key.ready.borrow_mut().take() {
+                    let _ = ready.try_send(title.borrow_mut().take());
+                }
+            }
+        })
 }
 
 fn builder(
-    source: Arc<Source>,
+    key: &environment::Key,
     entry: &str,
     executor: BackgroundExecutor,
 ) -> wry::WebViewBuilder<'static> {
+    let source = key.source.clone();
     let url = Source::url(entry);
     let allowed = url.replace("iywhtml://localhost", "http://iywhtml.localhost");
     let navigation = url.clone();
@@ -34,7 +50,10 @@ fn builder(
         .with_devtools(false)
         .with_focused(false)
         .with_asynchronous_custom_protocol("iywhtml".into(), move |_, request, respond| {
-            let source = source.clone();
+            let Some(source) = source.lock().ok().and_then(|s| s.upgrade()) else {
+                respond.respond(response(None));
+                return;
+            };
             executor
                 .spawn(async move {
                     let result = (request.method() == wry::http::Method::GET)

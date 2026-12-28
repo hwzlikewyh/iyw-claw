@@ -5,7 +5,10 @@ use serde_json::Value;
 #[path = "composer_followup_request.rs"]
 mod request;
 #[path="composer_queue.rs"] mod queue;
-use request::{Followup, Receipt};
+#[path = "composer_staged_store.rs"] mod store;
+#[path = "composer_staged.rs"] mod staged;
+use request::Followup;
+pub(crate) use request::Receipt;
 use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -26,9 +29,7 @@ impl Behavior {
         }
     }
     fn path() -> Result<PathBuf, String> {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|p| p.join("iyw-claw-gpui-workspace/message-queue-behavior.json"))
+        crate::preferences_root().map(|p| p.join("message-queue-behavior.json"))
             .ok_or("无法定位工作台偏好目录".into())
     }
     fn load() -> Self {
@@ -53,10 +54,12 @@ pub(crate) struct Delivery {
     pub share_available: bool,
     queue: queue::Queue,
     attempts: HashMap<i32, Attempt>,
+    staged: HashMap<i32, store::Batch>,
 }
 
 struct Attempt {
     id: String,
+    window: AnyWindowHandle,
     content: InputContent,
     mode: Option<String>,
     behavior: Behavior,
@@ -78,9 +81,18 @@ impl Delivery {
     pub fn forget(&mut self, chat: i32) {
         self.attempts.remove(&chat);
     }
+    pub(crate) fn reset_account(&mut self) {
+        self.staged.clear();
+        self.attempts.clear();
+        self.reset();
+    }
+    pub(crate) fn close(&mut self, chat: i32) {
+        self.staged.remove(&chat);
+        self.forget(chat);
+    }
     pub fn submitting(&self, chat: Option<i32>) -> bool {
-        chat.and_then(|id| self.attempts.get(&id))
-            .is_some_and(|a| a.pending)
+        chat.and_then(|id| self.attempts.get(&id)).is_some_and(|a| a.pending)
+            || self.dispatching(chat)
     }
     pub fn retrying(&self, chat: Option<i32>, content: &InputContent) -> bool {
         chat.and_then(|id| self.attempts.get(&id))
@@ -104,7 +116,8 @@ impl Delivery {
 }
 impl Workspace {
     pub(crate) fn followup_blocked(&self) -> bool {
-        self.pending || self.uploading || self.controls.saving.is_some() || self.delivery.submitting(self.tab_id())
+        self.pending || self.uploading || self.controls.routes.saving || self.controls.saving.is_some()
+            || self.delivery.submitting(self.tab_id())
     }
 
     pub(crate) fn retry_followup(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
@@ -156,6 +169,7 @@ impl Workspace {
             .entry(chat.id)
             .or_insert_with(|| Attempt {
                 id: uuid::Uuid::new_v4().to_string(),
+                window: w.window_handle(),
                 content: draft.content.clone(),
                 mode,
                 behavior,
@@ -165,6 +179,7 @@ impl Workspace {
         attempt.pending = true;
         attempt.error = None;
         let request = Followup {
+            account: self.home.account.chat_account(),
             chat,
             binding: self.connection.clone(),
             folder: self.project.clone(),
@@ -188,6 +203,31 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    // 实时送达或删除可能早于请求回执。复用原草稿核对，迟到的同一回执会因尝试已移除而失效。
+    pub(crate) fn settle_followup(&self, id: &str, receipt: Receipt, cx: &mut Context<Self>) {
+        let Some(chat) = self.tab_id() else { return };
+        if id.starts_with(store::PREFIX) {
+            let id = id.to_owned();
+            let owner = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = owner.update(cx, |s, cx| s.ack_staged((chat, &id), receipt, cx));
+            });
+            return;
+        }
+        let Some(attempt) = self.delivery.attempts.get(&chat).filter(|a| a.id == id) else { return };
+        let window = attempt.window;
+        let owner = cx.weak_entity();
+        let message = attempt.id.clone();
+        let epoch = self.epoch;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, w, cx| {
+                let _ = owner.update(cx, |s, cx| {
+                    s.finish_followup((chat, &message, epoch), Ok((receipt, None)), (w, cx));
+                });
+            });
+        });
     }
 
     fn finish_followup(
@@ -227,6 +267,7 @@ impl Workspace {
                 self.load_history(false, cx);
             }
         } else if receipt.accepted() && self.drafts.get(&chat) == Some(&original) {
+            self.tabs.forget_position(Some(chat));
             self.drafts.insert(chat, crate::composer_plugin::retained(&original));
         }
         self.retain_attachment_payloads(cx);

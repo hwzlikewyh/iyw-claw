@@ -130,6 +130,8 @@ impl Browser {
 
     fn content(&self, cx: &Context<Self>) -> Div {
         let area = v_flex().flex_1().min_h_0().min_w_0();
+        #[cfg(windows)]
+        let area = self.track_page_bounds(area);
         if let Some(view) = self.staged_view(cx) {
             return area.child(view);
         }

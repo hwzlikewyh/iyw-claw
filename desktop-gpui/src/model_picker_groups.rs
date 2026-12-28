@@ -1,13 +1,43 @@
-use crate::selector_data::Model;
-use std::collections::HashMap;
+use super::routes::Group;
+use crate::{selector_data::Model, selector_state::Catalog};
+use std::{collections::HashMap, sync::Arc};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Key {
+    Group(String),
+    Model(String),
+}
+
 pub(super) enum Row {
     Header(String),
+    Group(Arc<Group>),
     Model(Model),
 }
 
-pub(super) fn rows(models: &[Model], query: &str) -> Vec<Row> {
+impl Row {
+    pub(super) fn matches(&self, key: &Key) -> bool {
+        match (self, key) {
+            (Self::Group(group), Key::Group(id)) => &group.id == id,
+            (Self::Model(model), Key::Model(id)) => &model.id == id,
+            _ => false,
+        }
+    }
+
+    pub(super) fn selectable(&self) -> bool {
+        !matches!(self, Self::Header(_))
+    }
+}
+
+pub(super) fn rows(catalog: &Catalog, query: &str) -> Vec<Row> {
+    let query = query.trim().to_lowercase();
+    let mut rows: Vec<_> = catalog.routes.groups.iter()
+        .filter(|g| query.is_empty() || g.name.to_lowercase().contains(&query))
+        .cloned().map(Row::Group).collect();
+    rows.extend(model_rows(&catalog.models, &query));
+    rows
+}
+
+fn model_rows(models: &[Model], query: &str) -> Vec<Row> {
     if models.iter().any(|model| model.display_group.is_some()) {
         return catalog_rows(models, query);
     }
@@ -28,50 +58,36 @@ pub(super) fn rows(models: &[Model], query: &str) -> Vec<Row> {
         buckets[index].1.push(model.clone());
     }
     let single = buckets[0].1.is_empty() && buckets.len() == 2;
-    let query = query.trim().to_lowercase();
     let mut result = Vec::new();
-    for (prefix, mut models) in buckets {
-        if models.is_empty() {
-            continue;
-        }
-        let shared = models[0]
-            .name
-            .split_once('/')
-            .map(|(a, _)| a.trim())
-            .filter(|a| prefix.is_some() && !a.is_empty())
-            .filter(|head| {
-                models.iter().all(|m| {
-                    m.name
-                        .split_once('/')
-                        .is_some_and(|(a, b)| a.trim() == *head && !b.trim().is_empty())
-                })
-            })
-            .filter(|head| models.len() > 1 || prefix.as_deref() == Some(*head))
-            .map(str::to_owned);
-        let header = if single && shared.is_none() {
-            None
-        } else {
-            shared.clone().or(prefix)
-        };
+    for (prefix, mut bucket) in buckets {
+        let shared = prefix.as_deref().and_then(|prefix| shared_name(&bucket, prefix));
         if shared.is_some() {
-            for model in &mut models {
-                model.name = model.name.split_once('/').unwrap().1.trim().into();
+            for model in &mut bucket {
+                if let Some((_, name)) = model.name.split_once('/') { model.name = name.trim().into(); }
             }
         }
-        models.retain(|m| {
-            query.is_empty()
-                || m.name.to_lowercase().contains(&query)
-                || m.id.to_lowercase().contains(&query)
-        });
-        if models.is_empty() {
-            continue;
-        }
-        if let Some(header) = header {
-            result.push(Row::Header(header));
-        }
-        result.extend(models.into_iter().map(Row::Model));
+        let header = shared.or_else(|| prefix.filter(|_| !single));
+        append_models(&mut result, (header, bucket), query);
     }
     result
+}
+
+fn shared_name(models: &[Model], prefix: &str) -> Option<String> {
+    let (head, _) = models.first()?.name.split_once('/')?;
+    let head = head.trim();
+    if head.is_empty() || models.len() == 1 && head != prefix { return None; }
+    let shared = models.iter().all(|m| m.name.split_once('/')
+        .is_some_and(|(a, b)| a.trim() == head && !b.trim().is_empty()));
+    shared.then(|| head.to_owned())
+}
+
+fn append_models(rows: &mut Vec<Row>, (header, mut models): (Option<String>, Vec<Model>), query: &str) {
+    if !query.is_empty() {
+        models.retain(|m| m.name.to_lowercase().contains(query) || m.id.to_lowercase().contains(query));
+    }
+    if models.is_empty() { return; }
+    if let Some(header) = header { rows.push(Row::Header(header)); }
+    rows.extend(models.into_iter().map(Row::Model));
 }
 
 fn catalog_rows(models: &[Model], query: &str) -> Vec<Row> {
@@ -91,13 +107,9 @@ fn catalog_rows(models: &[Model], query: &str) -> Vec<Row> {
         }
     }
     groups.push((String::new(), ungrouped));
-    let query = query.trim().to_lowercase();
     let mut rows = Vec::new();
-    for (name, mut models) in groups {
-        models.retain(|m| m.name.to_lowercase().contains(&query) || m.id.to_lowercase().contains(&query));
-        if models.is_empty() { continue; }
-        if !name.is_empty() { rows.push(Row::Header(name)); }
-        rows.extend(models.into_iter().map(Row::Model));
+    for (name, models) in groups {
+        append_models(&mut rows, ((!name.is_empty()).then_some(name), models), query);
     }
     rows
 }

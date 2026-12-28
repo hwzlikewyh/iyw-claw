@@ -7,6 +7,12 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 pub(super) type TabId = Option<i32>;
 
+struct DraftPosition {
+    selection: std::ops::Range<usize>,
+    reversed: bool,
+    scroll: Point<Pixels>,
+}
+
 pub(crate) struct Tabs {
     pub order: Vec<TabId>,
     pub(crate) recent: crate::transcript::Recent,
@@ -14,6 +20,7 @@ pub(crate) struct Tabs {
     pub failures: HashMap<TabId, crate::chat_failure::ChatFailure>,
     pub completions: HashMap<i32, Vec<crate::turn_completion::Completion>>,
     event_cursors: HashMap<i32, (String, Rc<Cell<Option<u64>>>)>,
+    positions: HashMap<TabId, DraftPosition>,
     pub draft: Option<DraftTab>,
     pub scroll: ScrollHandle,
 }
@@ -33,6 +40,7 @@ impl Default for Tabs {
             failures: HashMap::new(),
             completions: HashMap::new(),
             event_cursors: HashMap::new(),
+            positions: HashMap::new(),
             draft: None,
             scroll: ScrollHandle::new(),
         }
@@ -41,6 +49,10 @@ impl Default for Tabs {
 gpui_kit::actions!(conversation_tabs, [NextTab, PreviousTab, CloseTab]);
 
 impl Tabs {
+    pub(crate) fn forget_position(&mut self, id: TabId) {
+        self.positions.remove(&id);
+    }
+
     pub(crate) fn observed_connections(&self) -> impl Iterator<Item=(i32,&str)> {
         self.event_cursors.iter().map(|(chat,(connection,_))|(*chat,connection.as_str()))
     }
@@ -71,9 +83,23 @@ impl Workspace {
         true
     }
     pub(crate) fn stash_draft_tab(&mut self, cx: &App) {
-        if self.selected.is_none() && self.tabs.order.contains(&None) {
+        let id = self.tab_id();
+        if !self.tabs.order.contains(&id) {
+            return;
+        }
+        let input = self.draft.read(cx);
+        if input.text().len() > 0 {
+            self.tabs.positions.insert(id, DraftPosition {
+                selection: input.selected_range(),
+                reversed: input.is_selection_reversed(),
+                scroll: input.scroll_offset(),
+            });
+        } else {
+            self.tabs.forget_position(id);
+        }
+        if id.is_none() {
             self.tabs.draft = Some(DraftTab {
-                input: self.draft.read(cx).content(),
+                input: input.content(),
                 project: self.project.clone(),
                 independent: self.home.independent,
                 agent: self.agent.clone(),
@@ -86,6 +112,7 @@ impl Workspace {
                 *tab = Some(item.id);
             }
             self.tabs.draft = None;
+            self.tabs.forget_position(None);
         }
         self.tabs
             .contexts
@@ -111,8 +138,8 @@ impl Workspace {
             }
         } else {
             self.restore_draft(w, cx);
+            self.reveal_tab(cx);
         }
-        self.reveal_tab(cx);
     }
     pub(crate) fn reveal_tab(&self, _: &App) {
         if let Some(index) = self.tabs.order.iter().position(|id| *id == self.tab_id()) {
@@ -137,6 +164,25 @@ impl Workspace {
         self.restore_draft_in(None, w, cx);
     }
 
+    pub(crate) fn restore_tab_input(
+        &mut self,
+        (id, content): (TabId, InputContent),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_draft_content(content, w, cx);
+        if let Some(position) = self.tabs.positions.remove(&id) {
+            let resume = self.dialog_count == 0 && self.page_view.is_none();
+            self.draft.update(cx, |field, cx| {
+                field.set_selected_range_with_direction(position.selection, position.reversed, cx);
+                field.set_scroll_offset(position.scroll, cx);
+                if resume && field.is_editable() && !field.focus_handle(cx).is_focused(w) {
+                    field.focus(w, cx);
+                }
+            });
+        }
+    }
+
     pub(crate) fn restore_draft_in(
         &mut self,
         target: Option<(Option<Project>, String)>,
@@ -148,7 +194,7 @@ impl Workspace {
             self.project = tab.project;
             self.home.independent = tab.independent;
             self.agent = tab.agent;
-            self.set_draft_content(tab.input, w, cx);
+            self.restore_tab_input((None, tab.input), w, cx);
         }
         self.failure = self.tabs.failures.remove(&None).unwrap_or_default();
         if let Some((project, agent)) = target {
@@ -201,6 +247,7 @@ impl Workspace {
             return;
         };
         self.tabs.order.remove(index);
+        self.tabs.forget_position(id);
         self.tabs.failures.remove(&id);
         if let Some(chat) = id {
             self.tasks.forget(chat);
@@ -209,7 +256,7 @@ impl Workspace {
             self.tabs.contexts.remove(&chat);
             self.tabs.completions.remove(&chat);
             self.tabs.event_cursors.remove(&chat);
-            self.delivery.forget(chat);
+            self.delivery.close(chat);
             self.drafts.remove(&chat);
         } else {
             self.tabs.draft = None;

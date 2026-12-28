@@ -1,6 +1,7 @@
 use crate::choice_menu::ChoiceMenu;
 use super::*;
 use super::super::connector_tasks::Install;
+use super::super::connector_setup::{Action, Setup};
 
 #[derive(Default)]
 pub(super) struct Connection {
@@ -11,6 +12,7 @@ pub(super) struct Connection {
     pub(super) editing: bool,
     pub(super) error: Option<String>,
     submitted: Option<String>,
+    pub(super) setup: Option<Entity<Setup>>,
 }
 
 impl Detail {
@@ -30,28 +32,51 @@ impl Detail {
     }
 
     pub(super) fn continue_setup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(task) = self.connection.task.as_ref() else { return };
-        if task.phase != "completed" || self.connection.submitted.as_ref() != Some(&task.id) { return; }
-        if self.modal.as_ref().and_then(|v| v.upgrade()).is_none_or(|m| m.read(cx).is_closing()) { return; }
+        if self.connection.editing || self.connection.setup.is_some() || self.form_busy() { return; }
+        let Some(task) = self.connection.task.as_ref().filter(|task| task.phase == "completed") else { return };
+        let submitted = self.connection.submitted.as_ref() == Some(&task.id);
+        if !submitted && !self.installed { return; }
+        let Some(modal) = self.modal.as_ref().and_then(|modal| modal.upgrade()) else { return };
+        if modal.read(cx).is_closing() { return; }
+        let option = match &task.option_id {
+            Some(id) => self.options().iter().find(|option| option["id"] == *id),
+            None => self.option(),
+        };
+        let mode = option.and_then(|v| v["spec"]["iyw_install"]["auth_mode"].as_str());
+        let browser = match mode {
+            Some("oauth") => true,
+            Some("cli") => false,
+            _ => return,
+        };
+        let Some(market) = self.market.upgrade() else { return };
+        let Some(owner) = market.read(cx).owner.upgrade() else { return };
+        if !owner.read(cx).home.account.profile.logged_in { return; }
         self.connection.submitted = None;
         self.installed = true;
-        let mode = self.option().and_then(|v| v["spec"]["iyw_install"]["auth_mode"].as_str());
-        let browser = mode == Some("oauth");
-        if !browser && mode != Some("cli") { return; }
-        let id = self.item.id.clone();
-        let market = self.market.clone();
-        self.close(w, cx);
-        w.defer(cx, move |w, cx| {
-            let _ = market.update(cx, |s, cx| {
-                if browser {
-                    s.change_section("connectors", w, cx);
-                    s.open_inventory("installed", w, cx);
-                    s.authorize_connector(id, w, cx);
-                } else {
-                    s.navigate("section=connectors&action=installed", w, cx);
-                }
-            });
+        let request = (self.market.clone(), market.read(cx).api.clone(), modal.downgrade());
+        let config = (self.item.id.clone(), Some(self.item.name.clone()), browser);
+        let form = cx.new(|_| Setup::new(request, config));
+        cx.subscribe_in(&form, w, |s, _, action: &Action, w, cx| match action {
+            Action::Manage => s.proceed(false, w, cx),
+            Action::Configure => s.reconfigure(w, cx),
+        }).detach();
+        modal.update(cx, |s, cx| {
+            s.set_layout(DialogLayout::SkillInventory, cx);
+            s.focus(w, cx);
         });
+        form.update(cx, |s, cx| s.start((&owner, submitted), w, cx));
+        self.connection.setup = Some(form);
+        cx.notify();
+    }
+
+    fn reconfigure(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.connection.setup = None;
+        self.connection.editing = true;
+        if let Some(modal) = self.modal.as_ref().and_then(|modal| modal.upgrade()) {
+            modal.update(cx, |s, cx| s.set_layout(DialogLayout::Standard, cx));
+        }
+        self.focus.focus(w, cx);
+        cx.notify();
     }
 
     pub(super) fn options(&self) -> &[Value] {
@@ -77,6 +102,10 @@ impl Detail {
         let find = |id: &str| self.options().iter().position(|o| o["id"] == id);
         let index = preferred.and_then(find).or_else(|| default.and_then(find)).unwrap_or_default();
         self.choose_option(index, w, cx);
+        let view = cx.weak_entity();
+        w.defer(cx, move |w, cx| {
+            let _ = view.update(cx, |s, cx| s.continue_setup(w, cx));
+        });
     }
 
     fn choose_option(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {

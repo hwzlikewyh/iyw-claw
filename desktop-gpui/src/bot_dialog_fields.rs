@@ -1,6 +1,31 @@
 use super::*;
 use crate::selector_data::definitions;
 impl Form {
+    pub(super) fn bind_text_fields(&self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == Mode::Invite {
+            cx.subscribe(&self.name, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) { cx.notify(); }
+            }).detach();
+            return;
+        }
+        if !matches!(self.mode, Mode::Profile(_) | Mode::Group(_) | Mode::Topic(_)) {
+            return;
+        }
+        for input in [&self.name, &self.detail] {
+            cx.subscribe_in(input, w, |form, field, event: &InputEvent, w, cx| {
+                match event {
+                    InputEvent::PressEnter { secondary: false, shift: false }
+                        if !field.read(cx).is_composing() => form.save(w, cx),
+                    InputEvent::Change if form.field_error.as_ref().is_some_and(|(id, _)| *id == field.entity_id()) => {
+                        form.field_error = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            }).detach();
+        }
+    }
+
     pub(super) fn load_models(&mut self, api: Option<Service>, cx: &mut Context<Self>) {
         let Some(api) = api else { return };
         self.model_request += 1;
@@ -11,8 +36,7 @@ impl Form {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let data = api.call("iyw_account_list_models", json!({"agentType":agent}))?;
-                    Model::parse(&data)
+                    api.agent_models(&agent)
                 })
                 .await;
             let _ = form.update(cx, |f, cx| {

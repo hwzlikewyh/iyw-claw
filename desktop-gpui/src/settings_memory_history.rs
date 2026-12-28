@@ -98,7 +98,11 @@ impl History {
                             if let Some(panel)=memory.panels.get(&panels::Kind::Effectiveness){
                                 panel.update(cx,|p,cx|p.load(cx));
                             }
-                            if retired {memory.changed(cx);}
+                            if retired {
+                                memory.changed(cx);
+                            } else if let Some(entries) = memory.entries.as_ref() {
+                                entries.update(cx, |e, cx| e.refresh_evidence(cx));
+                            }
                         });
                         s.load(cx);
                     }
@@ -126,7 +130,7 @@ impl History {
                     .text_xs()
                     .text_color(c.muted_fg)
                     .child(format!("v{}", value(entry, "revision")))
-                    .child(value(entry, "recordedAt"))
+                    .child(local_date(entry, "recordedAt"))
                     .child(if translated.is_empty() {
                         state.into()
                     } else {
@@ -174,7 +178,7 @@ impl History {
             .flatten()
             .enumerate()
         {
-            if source["conversation"].is_object() {
+            if source["availability"] == "available" && source["conversation"].is_object() {
                 let conversation = source["conversation"].clone();
                 let title = conversation["title"]
                     .as_str()
@@ -231,10 +235,12 @@ impl History {
             .map(|item| value(item, "revision"))
             .collect::<Vec<_>>()
             .join(", ");
+        let verdict = receipt["feedback"].as_str().filter(|s| matches!(*s, "used" | "irrelevant" | "outdated"));
+        let verdict = verdict.map_or_else(|| label(&["authority", "delivered"]), |v| label(&["map", v]));
         let text = format!(
             "{} · {} · v{versions}{}",
-            value(receipt, "recordedAt"),
-            label(&["authority", "delivered"]),
+            local_date(receipt, "recordedAt"),
+            verdict,
             if receipt["turnNonce"].is_null() {
                 String::new()
             } else {
@@ -245,24 +251,20 @@ impl History {
                 )
             }
         );
-        let mut actions = h_flex().mt_1().gap_1();
+        let mut actions = h_flex().flex_wrap().mt_1().gap_1();
         let id = receipt["items"][0]["recordId"].clone();
-        for (verdict, icon) in [
-            ("used", IconName::Check),
-            ("irrelevant", IconName::X),
-            ("outdated", IconName::Clock3),
-        ] {
+        for verdict in ["used", "irrelevant", "outdated"] {
             let request = json!({"receiptId":receipt["id"],"recordId":id,"verdict":verdict});
             let active = receipt["feedback"] == verdict;
             actions = actions.child(
                 Button::new(SharedString::from(format!(
                     "memory-receipt-{index}-{verdict}"
                 )))
-                .size_9()
+                .h_8().px_3()
                 .rounded(px(26.))
-                .icon(icon)
-                .accessibility_label(label(&["authority", verdict]))
-                .tooltip(label(&["authority", verdict]))
+                .label(label(&["map", verdict]))
+                .accessibility_label(label(&["map", verdict]))
+                .tooltip(label(&["map", verdict]))
                     .toggled(active)
                 .when(active, |b| b.secondary())
                 .when(!active, |b| b.ghost())
@@ -284,4 +286,9 @@ fn value(data: &Value, key: &str) -> String {
         Value::Null => "—".into(),
         value => value.to_string(),
     }
+}
+
+fn local_date(data: &Value, key: &str) -> String {
+    data[key].as_str().and_then(|s| crate::relative_time::local_date_text(s, "%Y-%m-%d %H:%M"))
+        .unwrap_or_else(|| value(data, key))
 }

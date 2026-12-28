@@ -2,10 +2,7 @@ use super::*;
 impl ArtifactOperations {
     pub(super) fn save(&mut self, item: Artifact, w: &Window, cx: &mut Context<Self>) {
         let name = file_name(&item);
-        let directory = std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("Downloads");
+        let directory = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
         let picker = cx.prompt_for_new_path(&directory, Some(&name));
         self.busy = true;
         self.notice = None;

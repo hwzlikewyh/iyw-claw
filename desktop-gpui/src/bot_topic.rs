@@ -70,8 +70,12 @@ impl Workspace {
                         s.bots.suggestion_scroll.set_offset(Point::default());
                         cx.notify();
                     }
+                    if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                        cx.notify();
+                    }
                     if matches!(event, InputEvent::PressEnter { secondary: false, shift: false })
-                        && input.update(cx, |field, cx| field.marked_text_range(w, cx).is_none())
+                        && !input.read(cx).is_composing()
+                        && crate::workspace_settings::shortcuts::send_key(cx) == "enter"
                     {
                         if !s.choose_suggestion(None, w, cx) {
                             s.submit_bot((topic, vec![]), w, cx);

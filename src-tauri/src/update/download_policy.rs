@@ -44,6 +44,7 @@ pub(super) fn validate_release(ext: &ReleaseExtensions) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "tauri-runtime")]
 pub(super) async fn download(
     update: &tauri_plugin_updater::Update,
     progress: &super::state::ProgressEmitter,

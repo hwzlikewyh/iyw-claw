@@ -12,7 +12,7 @@ impl History {
         let id = format!("optimistic-{}", uuid::Uuid::new_v4());
         let blocks = draft.pending_display_blocks(attachments);
         let raw = json!({"role":"user","blocks":blocks});
-        let record = super::Record::read(&raw, 0, &Value::Null);
+        let record = super::Record::read(&raw, 0, &mut Value::default());
         self.pending = Some((
             id.clone(),
             Turn::pending_record(record, cx),

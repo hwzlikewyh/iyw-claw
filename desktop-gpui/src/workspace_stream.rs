@@ -8,6 +8,24 @@ const ACTIVE_SILENT_STREAM_REFRESH: Duration = Duration::from_secs(2);
 const SILENT_STREAM_REFRESH: Duration = Duration::from_secs(8);
 
 impl Workspace {
+    pub(crate) fn observe_existing(&self, chat: Conversation, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
+        let (epoch, id) = (self.epoch, chat.id);
+        let lookup = cx.background_executor().spawn(async move { api.find(&chat) });
+        cx.spawn(async move |view, cx| {
+            // 大多数历史会话没有实时连接，空查询无需再次重绘工作台。
+            let Ok(Some(binding)) = lookup.await else { return };
+            let _ = view.update(cx, |s, cx| {
+                if s.epoch != epoch || !s.active(id) || s.connection.is_some() || s.busy || s.pending {
+                    return;
+                }
+                s.observe(id, binding, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn observe(&mut self, id: i32, binding: String, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else { return };
         self.connection = Some(binding.clone());
@@ -46,7 +64,7 @@ impl Workspace {
                     let (socket, result) = cx
                         .background_executor()
                         .spawn(async move {
-                            let result = socket.read_for(frame_interval);
+                            let result = socket.read_for(frame_interval).await;
                             (socket, result)
                         })
                         .await;
@@ -79,20 +97,14 @@ impl Workspace {
                 if changed || refresh {
                     last_sync = std::time::Instant::now();
                 }
-                if turn_ended {
-                    let completed = std::mem::take(&mut events.completed);
-                    let _ = view.update(cx, |this, cx| {
-                        if this.active(id) && this.connection.as_deref() == Some(binding.as_str()) {
-                            this.history.record_completions(completed, cx);
-                            cx.notify();
-                        }
-                    });
+                if turn_ended || !events.settled.is_empty() {
+                    apply_receipts(&view, (id, &binding), &mut events, cx);
                 }
                 let mut active = !changed || apply_live(&view, (id, &binding), &events, cx);
                 if refresh {
                     let result = read_snapshot(&api, &binding, cx).await;
                     let terminal = !matches!(result, Ok(Some(_)));
-                    // HTTP 快照交给事件流持有，界面只借用，长回复不复制整棵 JSON。
+                    // 快照交给事件流持有，界面只借用，长回复不复制整棵 JSON。
                     let snapshot = match result {
                         Ok(Some(data)) => {
                             events.snapshot(data);
@@ -140,13 +152,33 @@ impl Workspace {
     }
 }
 
+fn apply_receipts(
+    view: &WeakEntity<Workspace>,
+    (id, binding): (i32, &str),
+    events: &mut LiveEvents,
+    cx: &mut AsyncApp,
+) {
+    let settled = events.settled.drain(..);
+    let completed = std::mem::take(&mut events.completed);
+    let _ = view.update(cx, |this, cx| {
+        if !this.active(id) || this.connection.as_deref() != Some(binding) {
+            return;
+        }
+        for (message, receipt) in settled {
+            this.settle_followup(&message, receipt, cx);
+        }
+        if !completed.is_empty() {
+            this.history.record_completions(completed, cx);
+            cx.notify();
+        }
+    });
+}
+
 async fn read_snapshot(api: &Service, binding: &str, cx: &AsyncApp) -> Result<Option<Value>, String> {
     let read = || {
         let api = api.clone();
         let binding = binding.to_owned();
-        cx.background_executor().spawn(async move {
-            api.call("acp_get_session_snapshot", json!({"connectionId": binding}))
-        })
+        cx.background_executor().spawn(async move { api.snapshot(binding) })
     };
     match read().await {
         Ok(snapshot) => Ok(snapshot),

@@ -92,7 +92,8 @@ impl Detail {
                             json!({"params":{"channelId":channel,"conversationId":id}}),
                         )
                     };
-                    let history = api.history(id as i32, (older.then_some(before), false));
+                    let history = api.history_sized(id as i32, (older.then_some(before), false))
+                        .map(|(data, bytes)| crate::transcript::PreparedPage::read(data, bytes, None));
                     (runtime, history)
                 })
                 .await;
@@ -110,10 +111,10 @@ impl Detail {
                     }
                 }
                 match result.1 {
-                    Ok(page) => {
-                        s.history.update(&page, older, cx);
+                    Ok(mut page) => {
+                        s.history.update(&mut page, older, cx);
                         s.history_error = None;
-                        s.sync_live(&page, cx);
+                        s.sync_live(&page.data, cx);
                     }
                     Err(error) => s.history_error = Some(error),
                 }

@@ -27,7 +27,7 @@ gpui_kit::assets::icon_assets!(
         BookOpen,
         Box,
         Boxes,
-        Brain, Cloud, CloudOff, ScanSearch, FlaskConical, Tag,
+        Brain, Cloud, CloudOff, ThumbsUp, ScanSearch, FlaskConical, Tag,
         BriefcaseBusiness,
         Calendar,
         ChartColumn,

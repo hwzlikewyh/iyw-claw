@@ -156,7 +156,10 @@ impl Metrics {
     ) -> Button {
         let label = label.into();
         let (background, foreground, border, hover) = if primary {
-            (self.colors.primary, self.primary_fg, transparent_black(), self.colors.primary.opacity(0.8))
+            let (fill, hover) = crate::appearance_palette::dialog_primary(
+                self.colors.primary, self.primary_fg, self.colors.background,
+            );
+            (fill, self.primary_fg, transparent_black(), hover)
         } else {
             (self.input.opacity(0.3), self.colors.foreground, self.colors.border, self.input.opacity(0.5))
         };

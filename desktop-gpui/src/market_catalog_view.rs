@@ -141,7 +141,10 @@ impl Market {
             )
             .child(
                 Button::new("market-upload")
-                    .primary()
+                    .custom(gpui_kit::component::button::ButtonCustomVariant::new(cx)
+                        .foreground(c.background)
+                        .hover(c.foreground.opacity(0.9))
+                        .active(c.foreground.opacity(0.8)))
                     .h(height)
                     .px_3()
                     .rounded_md()
@@ -149,7 +152,6 @@ impl Market {
                     .text_color(c.background)
                     .icon(IconName::Plus)
                     .label("创建 / 上传")
-                    .hover(move |b| b.bg(c.foreground.opacity(0.9)).text_color(c.background))
                     .on_click(cx.listener(|s, _, w, cx| s.market_action("upload", w, cx))),
             )
     }

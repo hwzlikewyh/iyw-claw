@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 #[path = "composer_activity_data.rs"]
 mod data;
+pub(crate) use data::elapsed_label;
 #[path = "composer_activity_view.rs"]
 mod view;
 

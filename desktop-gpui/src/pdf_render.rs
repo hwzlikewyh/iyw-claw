@@ -1,7 +1,9 @@
+#[path = "pdf_native.rs"]
+mod native;
 #[path = "pdf_worker.rs"]
 mod worker;
-use base64::Engine;
-use serde::Deserialize;
+pub(crate) use native::run_worker;
+use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
     sync::{atomic::AtomicBool, Arc},
@@ -15,12 +17,13 @@ pub(super) struct Page {
     pub sizes: Vec<[f32; 2]>,
     pub png: Vec<u8>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Output {
     pages: usize,
     width: f32,
     height: f32,
-    png: String,
+    #[serde(rename = "pngBytes")]
+    png_bytes: usize,
     #[serde(default)]
     sizes: Vec<[f32; 2]>,
 }
@@ -39,12 +42,13 @@ impl Renderer {
             "path":path, "page":page, "width":RENDER_WIDTH, "password":password, "metadata":metadata
         }))
         .map_err(|e| e.to_string())?;
-        let bytes = self.request(&request, cancel, identity)?;
-        decode_page(&bytes)
+        self.request(&request, cancel, identity)
     }
 }
 
-fn decode_page(bytes: &[u8]) -> Result<Page, String> {
+const MAX_PNG_BYTES: usize = 18 * 1024 * 1024;
+
+fn decode_page(bytes: &[u8], reader: &mut impl std::io::Read) -> Result<Page, String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| "PDF 渲染结果无效")?;
     if value["error"].is_string() {
         if value["passwordRequired"] == true {
@@ -74,9 +78,16 @@ fn decode_page(bytes: &[u8]) -> Result<Page, String> {
     {
         return Err("PDF 页面尺寸列表无效".into());
     }
-    let png = base64::engine::general_purpose::STANDARD
-        .decode(parsed.png)
-        .map_err(|_| "PDF 页面图片无效")?;
+    if !(1..=MAX_PNG_BYTES).contains(&parsed.png_bytes) {
+        return Err("PDF 页面图片大小无效".into());
+    }
+    let mut png = vec![0; parsed.png_bytes];
+    reader
+        .read_exact(&mut png)
+        .map_err(|_| "PDF 页面图片读取不完整")?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("PDF 页面图片无效".into());
+    }
     Ok(Page {
         pages: parsed.pages,
         sizes: parsed.sizes,

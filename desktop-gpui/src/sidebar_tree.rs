@@ -49,6 +49,7 @@ pub(crate) struct SidebarTree {
     pub(super) closed_projects: HashSet<i32>,
     pub(super) scroll: UniformListScrollHandle,
     pub revision: u64,
+    pub changes: crate::workspace::SidebarChanges,
     open_request: u64,
 }
 
@@ -200,12 +201,16 @@ impl Workspace {
         self.tabs
             .contexts
             .insert(session.id, (project.clone(), session.clone()));
-        if session.kind != "chat" && !self.projects.iter().any(|p| p.id == project.id) {
+        let added_project = session.kind != "chat" && !self.projects.iter().any(|p| p.id == project.id);
+        if added_project {
             self.projects.push(project.clone());
         }
         self.select((project, session), w, cx);
         self.reveal_tab(cx);
-        self.rebuild_tree();
+        // 选中态由可见行即时读取，切换已有会话无需重新分组和排序整个侧栏。
+        if added_project || self.tree.filters.cutoff().is_some() {
+            self.rebuild_tree();
+        }
     }
     pub(super) fn locate_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.reset_sidebar_filters(cx);

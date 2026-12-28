@@ -192,21 +192,8 @@ impl Directory {
         if let Preview::Html(document) = &self.preview {
             let html = document.read(_cx);
             let title = html.title.clone().unwrap_or(title);
-            if !html.can_read_native() {
-                return (title, None);
-            }
-            let c = Colors::get(_cx);
-            let target = document.downgrade();
-            let reader = Button::new("workspace-reader")
-                .accessibility_label("原生阅读")
-                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("原生阅读").build(w, cx))
-                .size_7().flex_shrink_0().flex().items_center().justify_center().rounded_full()
-                .text_color(c.muted_fg).hover(move |v| v.bg(c.muted).text_color(c.foreground))
-                .child(Icon::from(IconName::BookOpenText).size(px(16.)))
-                .on_click(move |_, w, cx| {
-                    let _ = target.update(cx, |s, cx| s.read_native(w, cx));
-                });
-            return (title, Some(reader));
+            let reader = crate::html_document::HtmlDocument::mode_action(document, _cx);
+            return (title, reader);
         }
         (title, None)
     }

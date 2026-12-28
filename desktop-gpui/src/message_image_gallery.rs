@@ -1,9 +1,6 @@
 use super::*;
 use gpui_kit::{assets::IconName, base::Button};
-use std::time::{Duration, Instant};
-
-const WHEEL_THRESHOLD: f32 = 40.;
-const WHEEL_COOLDOWN: Duration = Duration::from_millis(250);
+use crate::gallery_wheel::GalleryWheel;
 
 pub(super) struct Gallery {
     items: Arc<[Arc<crate::message_image::Picture>]>,
@@ -11,9 +8,7 @@ pub(super) struct Gallery {
     index: usize,
     request: Option<Task<()>>,
     error: Option<String>,
-    last_wheel: Option<Instant>,
-    last_switch: Option<Instant>,
-    delta: f32,
+    wheel: GalleryWheel,
 }
 
 impl Gallery {
@@ -30,9 +25,7 @@ impl Gallery {
             index: index.unwrap_or(0),
             request: None,
             error: None,
-            last_wheel: None,
-            last_switch: None,
-            delta: 0.,
+            wheel: GalleryWheel::default(),
         }
     }
     pub fn ready(&self) -> bool {
@@ -182,47 +175,13 @@ impl ImageViewer {
     }
 
     pub(super) fn gallery_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) -> bool {
-        if self.editor.active
-            || self.gallery.items.len() < 2
-            || self.saving
-            || event.modifiers.control
-            || event.modifiers.platform
-            || event.modifiers.alt
-        {
+        if self.editor.active || self.gallery.items.len() < 2 || self.saving {
             return false;
         }
-        let delta = event.delta.pixel_delta(px(16.));
-        let delta = if delta.x.abs() > delta.y.abs() {
-            -f32::from(delta.x)
-        } else {
-            -f32::from(delta.y)
-        };
-        if delta == 0. {
-            return false;
-        }
+        let Some(direction) = self.gallery.wheel.direction(event) else { return false };
         cx.stop_propagation();
-        let now = Instant::now();
-        if self
-            .gallery
-            .last_wheel
-            .is_none_or(|last| now.duration_since(last) > WHEEL_COOLDOWN)
-            || self.gallery.delta * delta < 0.
-        {
-            self.gallery.delta = 0.;
-        }
-        self.gallery.last_wheel = Some(now);
-        if self
-            .gallery
-            .last_switch
-            .is_some_and(|last| now.duration_since(last) < WHEEL_COOLDOWN)
-        {
-            return true;
-        }
-        self.gallery.delta += delta;
-        if self.gallery.delta.abs() >= WHEEL_THRESHOLD {
-            self.gallery.delta = 0.;
-            self.gallery.last_switch = Some(now);
-            self.navigate(if delta > 0. { 1 } else { -1 }, cx);
+        if direction != 0 {
+            self.navigate(direction, cx);
         }
         true
     }

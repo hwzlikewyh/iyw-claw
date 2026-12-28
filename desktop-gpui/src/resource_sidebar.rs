@@ -26,7 +26,7 @@ impl Workspace {
 }
 
 impl Resources {
-    pub(super) fn sidebar_view(&self, side: &Sidebar, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar_view(&self, side: &Sidebar, cx: &mut Context<Self>) -> Div {
         let colors = Colors::get(cx);
         let ready = !self.loading && self.error.is_none() && self.items.total > 0;
         v_flex()
@@ -165,7 +165,7 @@ impl Resources {
             )
     }
 
-    fn group_list(&self, side: &Sidebar, cx: &Context<Self>) -> impl IntoElement {
+    fn group_list(&self, side: &Sidebar, cx: &mut Context<Self>) -> impl IntoElement {
         let mut groups: Vec<(i32, Vec<&Item>)> = Vec::new();
         for item in &self.items.items {
             let id = item.artifact.conversation_id;
@@ -195,7 +195,7 @@ impl Resources {
                         .child(count),
                 );
             }
-            body = body.child(rows.children(group.into_iter().map(|item| self.panel_row(item, side, cx))));
+            body = body.child(rows.children(group.into_iter().map(|item| self.panel_row(item, None, cx))));
         }
         div().id(("sidebar-results", self.page)).min_h_0().flex_1().overflow_y_scroll().child(body)
     }

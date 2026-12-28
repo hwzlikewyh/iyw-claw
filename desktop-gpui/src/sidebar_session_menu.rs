@@ -32,12 +32,7 @@ pub(crate) fn is_favorite(chat: &Conversation, cx: &App) -> bool {
 }
 
 fn favorites_path() -> Result<std::path::PathBuf, String> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .map(|p| {
-            p.join("iyw-claw-gpui-workspace")
-                .join("favorite-conversations.json")
-        })
+    crate::preferences_root().map(|p| p.join("favorite-conversations.json"))
         .ok_or_else(|| "无法定位收藏目录".into())
 }
 fn favorites() -> Result<BTreeSet<String>, String> {

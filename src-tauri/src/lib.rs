@@ -9,6 +9,9 @@ pub use acp::{
 pub use network::proxy::init_proxy_from_db;
 mod app_error;
 pub mod app_state;
+#[cfg(feature = "server-runtime")]
+#[path = "bin_targets/iyw_claw_server.rs"]
+pub mod server_runtime;
 pub mod brand;
 pub mod automation;
 pub mod browser;

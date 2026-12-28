@@ -1,5 +1,6 @@
 use super::*;
 use super::actions::Change;
+use crate::workspace_pages::market::connector_setup::Check;
 use std::time::Duration;
 
 const READY_TTL: Duration = Duration::from_secs(60);
@@ -25,9 +26,6 @@ struct Auth { auth_mode: Option<String>, cli_auth: Option<Cli> }
 struct Cli { plan: Option<LoginPlan> }
 #[derive(Deserialize)]
 struct LoginPlan { logout: Option<serde::de::IgnoredAny> }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Check { state: String, tool_count: Option<usize> }
 
 impl Connector {
     fn name(&self) -> &str {
@@ -45,13 +43,8 @@ impl Connector {
         let Some(Ok(check)) = &self.result else {
             return if matches!(self.auth(), Some("cli" | "oauth")) { ("待会话验证", None) } else { ("已配置", None) };
         };
-        let (status, hint) = match check.state.as_str() {
-            "ready" => ("连接检查通过", "已完成 MCP 初始化和工具发现，使用时仍会重新验证。运行中的对话请重连。"),
-            "authentication_required" => ("需要登录", "认证未通过或已失效，请完成登录后重新检查。"),
-            "failed" => ("连接失败", "MCP 初始化或工具发现失败，请检查服务、参数和账号权限。"),
-            _ => ("待会话验证", "当前环境无法独立验证 MCP 连接，实际可用性由会话运行时检查。"),
-        };
-        (status, Some(check.tool_count.map_or_else(|| hint.to_owned(), |n| format!("{hint} · {n} 个工具"))))
+        let (status, hint) = check.feedback();
+        (status, Some(hint))
     }
     fn item(&self) -> Item {
         Item { section: "connectors", id: self.id.clone(), name: self.name().into(),
@@ -114,7 +107,7 @@ impl Market {
         let mut buttons = vec![action(("setup-connector",idx),label,disabled)
             .on_click(cx.listener(move |s, _, w, cx| {
                 if browser { s.authorize_connector(server.clone(), w, cx); }
-                else { s.navigate("section=connectors&action=installed", w, cx); }
+                else { s.login_connector(server.clone(), w, cx); }
             }))];
         if row.can_logout() {
             let id = row.id.clone();
@@ -140,15 +133,19 @@ impl Market {
                 if logout { api.call::<Value>("mcp_cli_logout", json!({"serverId":key}))?; }
                 api.call::<Check>("mcp_connector_check", json!({"serverId":key}))
             }).await;
-            let ready = result.as_ref().is_ok_and(|check| check.state == "ready");
-            let Ok(()) = market.update(cx, |s, cx| {
-                if let Some(row) = s.local_connector(&id) {
-                    row.checking = false;
-                    row.result = Some(result.map_err(public_error));
-                    cx.notify();
-                }
-            }) else { return };
-            if !ready { return; }
+            let _ = market.update(cx, |s, cx| s.apply_connector_check(id, result.map_err(public_error), cx));
+        }));
+        cx.notify();
+    }
+
+    pub(in crate::workspace_pages::market) fn apply_connector_check(
+        &mut self, id: String, result: Result<Check, String>, cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.local_connector(&id) else { return };
+        let ready = result.as_ref().is_ok_and(|check| check.state == "ready");
+        row.checking = false;
+        row.result = Some(result);
+        row.expiry = ready.then(|| cx.spawn(async move |market, cx| {
             cx.background_executor().timer(READY_TTL).await;
             let _ = market.update(cx, |s, cx| {
                 if let Some(row) = s.local_connector(&id) { row.result = None; cx.notify(); }

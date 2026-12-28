@@ -3,17 +3,33 @@ use crate::dialog_controls::text;
 use gpui_kit::component::{h_flex, v_flex};
 use std::time::Duration;
 
+const PROFILE_INTERVAL: Duration = Duration::from_secs(60);
+
 impl Workspace {
     pub fn setup_account(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let owner = cx.entity();
+        cx.subscribe_in(&owner, w, |s, _, _: &crate::announcement::AccountChanged, w, cx| {
+            s.reset_announcements(w, cx);
+            s.check_announcements(w, cx);
+        }).detach();
         self.refresh_account(w, cx);
+        cx.observe_window_visibility(w, |s, visibility, w, cx| {
+            if visibility.is_visible() && s.home.account.refresh_due(PROFILE_INTERVAL) {
+                s.refresh_account(w, cx);
+            }
+        })
+        .detach();
         cx.spawn_in(w, async move |view, cx| loop {
             cx.background_executor()
-                .timer(Duration::from_secs(60))
+                .timer(PROFILE_INTERVAL)
                 .await;
             if view
                 .update_in(cx, |s, w, cx| {
                     if w.is_visible() && s.home.account.profile.logged_in {
-                        s.refresh_account(w, cx);
+                        if s.home.account.refresh_due(PROFILE_INTERVAL / 2) {
+                            s.refresh_account(w, cx);
+                        }
+                        s.check_announcements(w, cx);
                     }
                 })
                 .is_err()

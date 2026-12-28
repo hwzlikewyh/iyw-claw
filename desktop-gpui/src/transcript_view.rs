@@ -18,6 +18,7 @@ pub(crate) struct Turn {
     body_id: SharedString,
     enter: crate::message_entrance::Entrance,
     pictures: Vec<(usize, Arc<Picture>)>,
+    gallery: Option<Arc<[Arc<Picture>]>>,
     resources: Vec<crate::history_references::resources::Resource>,
     duration: Option<u64>,
     timeline: timeline::Timeline,
@@ -89,6 +90,9 @@ impl Turn {
         {
             self.resources = group.resources;
             self.pictures = group.pictures;
+            self.gallery = (!self.pictures.is_empty()).then(|| {
+                self.pictures.iter().map(|(_, p)| p.clone()).collect()
+            });
             // 单块归档正文与可见行共享存储，拼接或提取引用后仍保留独立文本。
             self.content = match records.last().and_then(|record| record.blocks.last()) {
                 Some(super::source::Block::Text(text)) if text.as_str() == group.content => text.clone(),
@@ -112,7 +116,7 @@ impl Turn {
     }
 
     pub(super) fn pending(raw: &serde_json::Value, cx: &mut App) -> Self {
-        Self::pending_record(Record::read(raw, 0, &serde_json::Value::Null), cx)
+        Self::pending_record(Record::read(raw, 0, &mut serde_json::Value::default()), cx)
     }
 
     pub(super) fn pending_record(record: Record, cx: &mut App) -> Self {
@@ -122,11 +126,16 @@ impl Turn {
         turn
     }
 
+    fn picture_host(&self, host: &PictureHost) -> PictureHost {
+        let mut host = host.clone();
+        if let Some(gallery) = &self.gallery {
+            host.gallery = gallery.clone();
+        }
+        host
+    }
+
     fn body(&self, host: &PictureHost, window: &mut Window, cx: &mut App) -> Div {
-        let host = PictureHost {
-            gallery: self.pictures.iter().map(|(_, p)| p.clone()).collect(),
-            ..host.clone()
-        };
+        let host = self.picture_host(host);
         let mut body = v_flex().min_w_0().gap_2();
         let mut start = 0;
         for (index, (end, picture)) in self.pictures.iter().enumerate() {
@@ -272,5 +281,7 @@ mod system;
 mod completion;
 #[path = "turn_footer.rs"]
 mod footer;
+#[path = "transcript_receipts.rs"]
+mod receipts;
 #[path = "transcript_timeline.rs"]
 mod timeline;

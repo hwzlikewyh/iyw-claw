@@ -2,6 +2,14 @@ use super::*;
 use gpui_kit::component::checkbox::Checkbox;
 #[path = "settings_memory_connections.rs"]
 mod connections;
+#[path = "settings_memory_map_view.rs"]
+mod map_view;
+#[path = "settings_memory_map_focus.rs"]
+mod map_focus;
+#[path = "settings_memory_map_evidence.rs"]
+mod map_evidence;
+#[path = "settings_memory_entry_cloud.rs"]
+mod cloud;
 #[path = "settings_memory_delete.rs"]
 pub(super) mod deletion;
 #[path = "settings_memory_history.rs"]
@@ -72,8 +80,11 @@ impl Entries {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.fetch(false, cx);
     }
-    pub(super) fn reset_graph(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reset_graph(&mut self, active: bool, cx: &mut Context<Self>) {
         self.map.reset();
+        if active {
+            self.select_first(cx);
+        }
         cx.notify();
     }
     fn fetch(&mut self, debounce: bool, cx: &mut Context<Self>) {
@@ -111,6 +122,9 @@ impl Entries {
                         }
                         s.map.index(&value);
                         s.data = value;
+                        if s.in_map(cx) {
+                            s.select_first(cx);
+                        }
                     }
                     Err(error) => s.error = Some(error),
                 }

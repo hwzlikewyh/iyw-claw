@@ -233,6 +233,9 @@ impl Workspace {
             s.frame_interval.set(crate::control_motion::stream_interval(window, cx));
             if window.is_window_active() {
                 crate::motion::sync_system_preference(cx);
+                if s.selected.is_none() && s.page_view.is_none() && s.dialog_count == 0 {
+                    s.load_home(cx);
+                }
             }
             window.refresh();
         })
@@ -244,6 +247,7 @@ impl Workspace {
                 this.close_title_popover(window,cx);
                 this.watch.take();
                 this.preparation = None;
+                this.tabs.recent = Default::default();
             } else if let (Some(id), Some(binding)) = (
                 this.selected.as_ref().map(|s| s.id),
                 this.connection.clone(),
@@ -251,15 +255,16 @@ impl Workspace {
                 this.observe(id, binding, cx);
             }
             this.sync_task_notifications(cx);
+            this.show_required_update(window, cx);
+            this.check_announcements(window, cx);
             cx.notify();
         })
         .detach();
-        this.load_home(cx);
         if !pane {
             if let Some(api)=this.api.clone(){crate::native_language::load(api,cx);}
             this.bind_browser_agent(window, cx);
             this.bind_settings_lifetime(window, cx);
-            this.init_update_check(cx);
+            this.init_update_check(window, cx);
             this.watch_latency(cx);
             this.setup_account(window, cx);
         }
@@ -293,6 +298,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.close_tab(Some(id), window, cx);
+        self.tree.changes.deleted(id);
         self.sessions.retain(|row| row.id != id);
         self.tree.revision += 1;
         self.rebuild_tree();
@@ -303,6 +309,7 @@ impl Workspace {
             .awaiting
             .retain(|(_, conversation), _| conversation != &Some(id));
         self.drafts.remove(&id);
+        self.tabs.forget_position(Some(id));
         self.retain_attachment_payloads(cx);
         cx.notify();
     }
@@ -336,6 +343,7 @@ impl Workspace {
         self.controls.error = None;
         self.controls.saving = None;
         self.controls.requested_model = None;
+        self.controls.failed_model = None;
         self.controls.queued_model = None;
         self.page_view.take();
         let id = self.tab_id();
@@ -352,6 +360,7 @@ impl Workspace {
         }
         self.stash_draft_tab(cx);
         if let Some(old) = self.selected.take() {
+            self.delivery.pause_staged(old.id);
             if self.tabs.order.contains(&Some(old.id)) {
                 self.drafts.insert(old.id, self.draft.read(cx).content());
             }
@@ -415,10 +424,12 @@ impl Workspace {
         if self.pending || self.busy {
             return;
         }
+        // 先取出即将显示的末页，避免把切出的会话放入缓存时恰好淘汰它。
+        let latest = self.tabs.recent.take(&item);
         self.clear_selection(window, cx);
         self.project = Some(folder);
         let draft = self.drafts.remove(&item.id).unwrap_or_else(|| "".into());
-        self.set_draft_content(draft, window, cx);
+        self.restore_tab_input((Some(item.id), draft), window, cx);
         self.home.independent = item.kind == "chat";
         self.failure = self
             .tabs
@@ -426,28 +437,18 @@ impl Workspace {
             .remove(&Some(item.id))
             .unwrap_or_default();
         self.selected = Some(item.clone());
+        self.restore_staged(cx);
         self.history.completions = self.tabs.completions.remove(&item.id).unwrap_or_default();
         self.load_models(false, cx);
-        self.open_latest(&item, cx);
-        let epoch = self.epoch;
-        self.run(
-            cx,
-            move |api| api.find(&item).map(|v| (item.id, v)),
-            move |this, result, cx| {
-                if let Ok((id, Some(binding))) = result {
-                    if this.epoch == epoch && this.active(id) && this.connection.is_none()
-                        && !this.busy && !this.pending {
-                        this.observe(id, binding, cx);
-                    }
-                }
-            },
-        );
+        self.open_latest(latest, cx);
+        self.observe_existing(item, cx);
         cx.notify();
     }
 }
 
 #[path = "workspace_catalog.rs"]
 mod catalog_view;
+pub(crate) use catalog_view::SidebarChanges;
 
 #[path = "workspace_history.rs"]
 mod history_view;

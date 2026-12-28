@@ -1,5 +1,4 @@
 use gpui_kit::*;
-use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -11,6 +10,9 @@ mod source;
 mod view;
 #[path = "transcript_retention.rs"]
 mod retention;
+#[path = "transcript_prepared.rs"]
+mod prepared;
+pub(crate) use prepared::PreparedPage;
 #[path = "transcript_recent.rs"]
 mod recent;
 pub(crate) use recent::Recent;
@@ -140,7 +142,8 @@ impl History {
         (key, row)
     }
 
-    pub fn update(&mut self, data: &Value, older: bool, cx: &mut App) {
+    pub(crate) fn update(&mut self, page: &mut PreparedPage, older: bool, cx: &mut App) {
+        let data = &page.data;
         if !older {
             self.confirmed_empty = data["history_stale"] != true
                 && data["history_total_turns"].as_u64() == Some(0)
@@ -154,7 +157,9 @@ impl History {
             .cloned();
         let had_header = self.first > 0;
         let previous_first = self.first;
-        let unchanged = self.merge_page(data, older) && self.first == previous_first;
+        let start = data["history_start"].as_u64().unwrap_or_default() as usize;
+        let unchanged = self.merge_page((start, std::mem::take(&mut page.records)), older)
+            && self.first == previous_first;
         self.plan_retention(data, older);
         if unchanged && (older || (self.cancelled == (data["summary"]["status"] == "cancelled")
             && self.in_flight_user.as_deref() == data["in_flight_user_turn_id"].as_str()))
@@ -187,37 +192,28 @@ impl History {
         }
     }
 
-    fn merge_page(&mut self, data: &Value, older: bool) -> bool {
-        let start = data["history_start"].as_u64().unwrap_or_default() as usize;
-        let incoming = data["turns"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        if older && start + incoming.len() == self.first && !self.records.is_empty() {
-            let earlier: Vec<_> = incoming.iter().enumerate()
-                .map(|(index, raw)| Rc::new(Record::read(raw, start + index, data)))
-                .collect();
-            let keys: HashSet<_> = earlier.iter().map(|r| r.key.as_str()).collect();
-            // 连续向前翻页时只需索引新页，已加载的上万条记录无需再复制 ID 或引用计数。
-            if keys.len() == earlier.len()
+    fn merge_page(&mut self, (start, incoming): (usize, Vec<Record>), older: bool) -> bool {
+        let end = start.saturating_add(incoming.len());
+        if older && end == self.first && !self.records.is_empty() {
+            let keys: HashSet<_> = incoming.iter().map(|r| r.key.as_str()).collect();
+            if keys.len() == incoming.len()
                 && !self.records.iter().any(|r| keys.contains(r.key.as_str()))
             {
-                self.records.splice(..0, earlier);
+                let empty = incoming.is_empty();
+                self.records.splice(..0, incoming.into_iter().map(Rc::new));
                 self.first = start;
-                return incoming.is_empty();
+                return empty;
             }
         }
         let previous = std::mem::take(&mut self.records);
         let by_key: HashMap<_, _> = previous.iter().map(|r| (r.key.as_str(), r)).collect();
-        let page = incoming.iter().enumerate().map(|(index, raw)| {
-            let record = Record::read(raw, start + index, data);
+        let page = incoming.into_iter().map(|record| {
             by_key
                 .get(record.key.as_str())
                 .filter(|old| old.as_ref() == &record)
                 .map(|old| Rc::clone(old))
                 .unwrap_or_else(|| Rc::new(record))
         });
-        let end = start.saturating_add(incoming.len());
         let overlaps = start <= self.first + previous.len() && end >= self.first;
         if older && overlaps {
             let skip = end.saturating_sub(self.first).min(previous.len());

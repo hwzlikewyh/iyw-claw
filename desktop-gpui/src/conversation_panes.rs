@@ -91,10 +91,11 @@ impl Workspace {
     }
     fn child(&self,w:&mut Window,cx:&mut Context<Self>)->Entity<Workspace>{
         let parent=cx.weak_entity();
+        let account=self.home.account.for_pane(parent.clone());
         cx.new(|cx|{
             let mut s=Workspace::new_view(true,w,cx);
             s.api=self.api.clone();s.projects=self.projects.clone();s.sessions=self.sessions.clone();s.agents=self.agents.clone();
-            s.home.account.profile=self.home.account.profile.clone();s.home.account.checked=self.home.account.checked;
+            s.follow_account(account,cx);
             s.project=self.project.clone().filter(|p| !self.home.independent && p.kind!="chat");s.home.independent=s.project.is_none();
             s.agent=self.selector_scope().0;s.panes.parent=Some(parent);s.load_models(false,cx);s
         })
@@ -123,17 +124,20 @@ impl Workspace {
         if self.busy||self.pending||self.delivery.submitting(id){return;}
         let Some(t)=self.transfer(id,cx) else{return};
         let title=t.context.as_ref().and_then(|(_,c)|c.title.clone()).unwrap_or_else(||"新建会话".into());
-        let api=self.api.clone();let account=self.home.account.profile.clone();let source=cx.weak_entity();
+        let api=self.api.clone();let source=cx.weak_entity();
         let options=crate::window_geometry::options(w.display(cx).map(|d|d.id()),(size(px(920.),px(720.)),size(px(400.),px(380.))),cx);
         w.defer(cx,move |w,cx| {
             let Some(owner)=source.upgrade() else{return};
             let ready={let s=owner.read(cx);s.tabs.order.contains(&id)&&!s.busy&&!s.pending&&!s.delivery.submitting(id)};
             if !ready{return;}
             let parent = w.window_handle();
+            let origin = owner.clone();
             crate::window_geometry::open(options,cx,move |win,cx| {
                 win.set_window_title(&title);
                 cx.new(|cx| {let mut s=Workspace::new_view(true,win,cx);s.panes.detached=true;
-                    s.api=api;s.home.account.profile=account;s.tabs.order.clear();s})
+                    let account=origin.read(cx).home.account.for_pane(source);
+                    s.follow_account(account,cx);
+                    s.api=api;s.tabs.order.clear();s})
             },move |result,cx| match result {
                 Ok((new_window,child))=>{
                     let moved = parent.update(cx, |_, w, cx| owner.update(cx, |s,cx| {

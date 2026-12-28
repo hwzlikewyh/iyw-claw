@@ -42,7 +42,7 @@ impl AgentOperationGate {
         self.claim(Some(guard))
     }
 
-    #[cfg(feature = "tauri-runtime")]
+    #[cfg(any(feature = "tauri-runtime", feature = "server-runtime"))]
     pub(crate) fn claim_forced_relaunch(&self) -> Result<RelaunchClaim, AcpError> {
         self.claim(None)
     }

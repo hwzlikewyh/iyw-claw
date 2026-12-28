@@ -1,33 +1,29 @@
-use super::{desktop::Task, direct_payload, direct_trust, download_policy, release, verify};
-use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, os::windows::fs::OpenOptionsExt, path::PathBuf};
+#[cfg(feature = "tauri-runtime")]
+use super::{desktop::Task, direct_payload};
+use super::{direct_trust, download_policy, release, verify};
+use std::{
+    fs::File,
+    io::Seek,
+    os::windows::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
+#[cfg(feature = "tauri-runtime")]
 use tauri::Manager;
+#[cfg(feature = "tauri-runtime")]
 use tauri_plugin_updater::Update;
+use tokio::io::AsyncWriteExt;
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
-pub(super) struct Installer {
+pub struct Installer {
     pub path: PathBuf,
     // 保持禁止写入/删除的句柄，覆盖验签、能力检查和启动交接。
     _lock: File,
 }
 
-fn valid_bytes(bytes: &[u8], metadata: &release::DirectArtifact) -> bool {
-    bytes.len() as u64 == metadata.size
-        && format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(&metadata.sha256)
-}
-
-fn cached(path: &std::path::Path, metadata: &release::DirectArtifact) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    if file.metadata().ok()?.len() != metadata.size {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(metadata.size + 1).read_to_end(&mut bytes).ok()?;
-    valid_bytes(&bytes, metadata).then_some(bytes)
-}
+const BUFFER_BYTES: usize = 128 * 1024;
 
 async fn response(
-    task: &Task,
+    conn: &sea_orm::DatabaseConnection,
     metadata: &release::DirectArtifact,
 ) -> Result<reqwest::Response, String> {
     let client = reqwest::Client::builder()
@@ -37,7 +33,7 @@ async fn response(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let token = crate::commands::iyw_account::iyw_account_access_token_core(&task.conn)
+    let token = crate::commands::iyw_account::iyw_account_access_token_core(conn)
         .await
         .map_err(|e| e.to_string())?;
     let mut request = client.get(&metadata.url);
@@ -74,43 +70,86 @@ async fn response(
         .map_err(|_| "Installer object download failed".into())
 }
 
-async fn download(task: &Task, metadata: &release::DirectArtifact) -> Result<Vec<u8>, String> {
-    let mut response = response(task, metadata).await?;
-    if !response.status().is_success() {
-        return Err(format!("Installer download HTTP {}", response.status()));
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Installer download interrupted")?
+pub(super) async fn download(
+    conn: &sea_orm::DatabaseConnection,
+    (artifact, path): (&release::DirectArtifact, &Path),
+    mut progress: impl FnMut(u64) + Send,
+) -> Result<(), String> {
+    let mut response = response(conn, artifact).await?;
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|n| n != artifact.size)
     {
-        if bytes.len() as u64 + chunk.len() as u64 > metadata.size {
-            return Err("Installer download exceeds declared size".into());
-        }
-        bytes.extend_from_slice(&chunk);
+        return Err("更新包下载响应无效".into());
     }
-    Ok(bytes)
+    let temporary = tempfile::NamedTempFile::new_in(path.parent().ok_or("更新缓存目录无效")?)
+        .map_err(|e| e.to_string())?;
+    let (file, temporary) = temporary.into_parts();
+    let mut writer =
+        tokio::io::BufWriter::with_capacity(BUFFER_BYTES, tokio::fs::File::from_std(file));
+    let mut received = 0;
+    while let Some(chunk) = response.chunk().await.map_err(|_| "更新包下载中断")? {
+        received += chunk.len() as u64;
+        if received > artifact.size {
+            return Err("更新包超过声明大小".into());
+        }
+        writer.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        progress(received);
+    }
+    if received != artifact.size {
+        return Err("更新包下载不完整".into());
+    }
+    writer.flush().await.map_err(|e| e.to_string())?;
+    writer
+        .get_ref()
+        .sync_all()
+        .await
+        .map_err(|e| e.to_string())?;
+    persist_verified(
+        writer.into_inner().into_std().await,
+        (temporary, path),
+        artifact,
+    )
+    .await
 }
 
-fn seal(path: PathBuf, metadata: release::DirectArtifact) -> Result<Installer, String> {
+async fn persist_verified(
+    mut file: File,
+    (temporary, path): (tempfile::TempPath, &Path),
+    artifact: &release::DirectArtifact,
+) -> Result<(), String> {
+    let artifact = artifact.clone();
+    let path_owned = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        file.rewind().map_err(|e| e.to_string())?;
+        verify::verify_file(&mut file, &artifact)?;
+        drop(file);
+        temporary
+            .persist(path_owned)
+            .map_err(|e| e.error.to_string())?;
+        Ok::<_, String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(())
+}
+
+pub(super) fn open_verified(
+    path: &Path,
+    metadata: &release::DirectArtifact,
+) -> Result<File, String> {
     let mut file = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ)
-        .open(&path)
+        .open(path)
         .map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() != metadata.size {
-        return Err("Installer size changed".into());
-    }
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(metadata.size + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if !valid_bytes(&bytes, &metadata) {
-        return Err("Installer digest changed".into());
-    }
-    verify::verify_release_signature(&bytes, &metadata.signature)?;
+    verify::verify_file(&mut file, metadata)?;
+    Ok(file)
+}
+
+fn seal(path: PathBuf, metadata: release::DirectArtifact) -> Result<Installer, String> {
+    let file = open_verified(&path, &metadata)?;
     direct_trust::verify(&path, &file)?;
     Ok(Installer { path, _lock: file })
 }
@@ -154,19 +193,7 @@ fn installed(metadata: &release::DirectArtifact) -> Option<Installer> {
     None
 }
 
-async fn cache_path(task: &Task, metadata: &release::DirectArtifact) -> Result<PathBuf, String> {
-    let directory = task
-        .app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("direct-installer");
-    tokio::fs::create_dir_all(&directory)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(directory.join(format!("{}.exe", metadata.sha256.to_ascii_lowercase())))
-}
-
+#[cfg(feature = "tauri-runtime")]
 pub(super) async fn prepare(task: &Task, update: &Update) -> Result<Installer, String> {
     let ext = release::extensions(update).map_err(|e| e.to_string())?;
     let metadata = ext.bootstrapper.ok_or("Installer metadata is missing")?;
@@ -177,30 +204,40 @@ pub(super) async fn prepare(task: &Task, update: &Update) -> Result<Installer, S
     )?;
     let limit = download_policy::installer_limit(ext.max_artifact_bytes)?;
     download_policy::validate_size(metadata.size, limit)?;
-    let installed_metadata = metadata.clone();
-    let installed = tokio::task::spawn_blocking(move || installed(&installed_metadata))
-        .await
-        .map_err(|error| error.to_string())?;
-    if let Some(installer) = installed {
+    let directory = task
+        .app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("direct-installer");
+    prepare_verified(&task.conn, (directory, metadata), |_| {}).await
+}
+
+pub(super) async fn prepare_verified(
+    conn: &sea_orm::DatabaseConnection,
+    (directory, metadata): (PathBuf, release::DirectArtifact),
+    progress: impl FnMut(u64) + Send,
+) -> Result<Installer, String> {
+    let path = directory.join(format!("{}.exe", metadata.sha256.to_ascii_lowercase()));
+    let remembered = metadata.clone();
+    let cached = path.clone();
+    let ready = tokio::task::spawn_blocking(move || {
+        installed(&remembered).or_else(|| seal(cached, remembered).ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(installer) = ready {
         return Ok(installer);
     }
-    let path = cache_path(task, &metadata).await?;
-    if cached(&path, &metadata).is_none() {
-        let bytes = tokio::time::timeout(download_policy::TOTAL_TIMEOUT, download(task, &metadata))
-            .await
-            .map_err(|_| "Installer download timed out")??;
-        if !valid_bytes(&bytes, &metadata) {
-            return Err("Installer digest mismatch".into());
-        }
-        verify::verify_release_signature(&bytes, &metadata.signature)?;
-        let temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid installer cache")?)
-            .map_err(|e| e.to_string())?;
-        tokio::fs::write(temp.path(), &bytes)
-            .await
-            .map_err(|e| e.to_string())?;
-        temp.as_file().sync_all().map_err(|e| e.to_string())?;
-        temp.persist(&path).map_err(|e| e.to_string())?;
-    }
+    tokio::fs::create_dir_all(&directory)
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::time::timeout(
+        download_policy::TOTAL_TIMEOUT,
+        download(conn, (&metadata, &path), progress),
+    )
+    .await
+    .map_err(|_| "Installer download timed out")??;
     tokio::task::spawn_blocking(move || seal(path, metadata))
         .await
         .map_err(|e| e.to_string())?

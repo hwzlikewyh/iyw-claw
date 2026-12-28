@@ -8,7 +8,13 @@ use std::{
 };
 
 #[path="dialog_backdrop.rs"] mod backdrop;
+#[path = "dialog_focus.rs"] mod focus;
+pub(crate) use focus::form_navigation;
 use crate::motion::DIALOG_TIME as DURATION;
+const ZOOM_START: f32 = 0.95;
+// 缩放中的字号参与字形缓存键。限制内容的中间字号，外框位置和透明度仍逐帧插值。
+const CONTENT_STEPS: f32 = 12.;
+
 type Body = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 type CanClose = Rc<dyn Fn(&App) -> bool>;
 
@@ -43,7 +49,7 @@ impl Workspace {
         let id = self.native_dialogs.len();
         let dialog = cx.new(|_| NativeDialog {
             owner,
-            scale: Rc::new(std::cell::Cell::new(0.95)),
+            scale: Rc::new(std::cell::Cell::new(ZOOM_START)),
             body,
             can_close,
             backdrop_closable: true,
@@ -57,7 +63,7 @@ impl Workspace {
             leaving: None,
             id,
         });
-        if !matches!(layout,DialogLayout::FileFullscreen) {
+        if !matches!(layout,DialogLayout::FileFullscreen | DialogLayout::ScenarioCases) {
             backdrop::Backdrop::start(&dialog,window,cx);
         }
         dialog.update(cx,|_,cx|{cx.on_release(|s,cx|s.backdrop.release(cx)).detach();});
@@ -75,9 +81,7 @@ impl Workspace {
         };
         let dialog = self.native_dialogs.remove(index);
         if index == self.native_dialogs.len() {
-            if let Some(focus) = dialog.read(cx).restore.clone() {
-                window.focus(&focus, cx);
-            }
+            self.restore_dialog_focus(&dialog, window, cx);
         } else {
             let restore = dialog.read(cx).restore.clone();
             for (offset, layer) in self.native_dialogs[index..].iter().enumerate() {
@@ -91,12 +95,19 @@ impl Workspace {
         self.dialog_count -= 1;
         if self.dialog_count == 0 {
             self.show_web_layers(true, cx);
+            self.schedule_history_reclaim(cx);
+            self.show_required_update(window, cx);
+            self.check_announcements(window, cx);
         }
         cx.notify();
     }
 }
 
 impl NativeDialog {
+    pub(crate) fn focus(&self, w: &mut Window, cx: &mut App) {
+        w.focus(&self.focus, cx);
+    }
+
     pub(crate) fn return_focus_to(&mut self, focus: FocusHandle) {
         self.restore = Some(focus);
     }
@@ -164,6 +175,9 @@ impl NativeDialog {
         if self.leaving.is_some() || !(self.can_close)(cx) {
             return;
         }
+        if self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         let owner = self.owner.clone();
         let id = cx.entity_id();
         let duration = if cx.reduce_motion() || !window.is_visible() {
@@ -181,9 +195,8 @@ impl NativeDialog {
     }
 }
 
-impl Render for NativeDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = crate::appearance::Colors::get(cx);
+impl NativeDialog {
+    fn animate(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (f32, f32) {
         let now = Instant::now();
         let waiting = !self.is_closing() && self.backdrop.waiting_for_pixels(window);
         let visibility = if waiting {
@@ -198,48 +211,18 @@ impl Render for NativeDialog {
         if animating && !waiting && !cx.reduce_motion() && window.is_visible() {
             window.request_animation_frame();
         }
-        let scale = if matches!(self.layout, DialogLayout::Image | DialogLayout::FileFullscreen) {
+        let progress = if matches!(self.layout, DialogLayout::Image | DialogLayout::FileFullscreen) {
             1.
         } else {
-            0.95 + visibility * 0.05
+            visibility
         };
-        self.scale.set(scale);
-        let rem = f32::from(window.rem_size());
-        let viewport = f32::from(window.viewport_size().width);
-        let desired = match self.layout {
-            DialogLayout::MarketDetail => 37.5 * rem,
-            DialogLayout::MarketInstall => 36. * rem,
-            DialogLayout::SkillInventory => 48. * rem,
-            DialogLayout::WindowPicker => 64. * rem,
-            DialogLayout::BotForm if viewport >= 640. => 32. * rem,
-            DialogLayout::BotForm | DialogLayout::Standard => 28. * rem,
-            _ => self.layout.width(viewport),
-        };
-        let width = desired
-            .min((f32::from(window.viewport_size().width) - if matches!(self.layout,DialogLayout::FileFullscreen){0.}else{32.}).max(0.));
-        let radius = match self.layout {
-            DialogLayout::MarketDetail
-            | DialogLayout::MarketInstall
-            | DialogLayout::SkillInventory
-            | DialogLayout::Project
-            | DialogLayout::Knowledge
-            | DialogLayout::Update
-            | DialogLayout::Manager
-            | DialogLayout::SessionDetails
-            | DialogLayout::ProjectReference => 10.,
-            DialogLayout::ConversationTools => crate::motion::CONVERSATION_TOOLS_RADIUS,
-            DialogLayout::Artifact => crate::motion::ARTIFACT_RADIUS,
-            DialogLayout::MemoryCorrection | DialogLayout::LibraryForm | DialogLayout::LibraryUpload | DialogLayout::LibraryPoints => 10.,
-            DialogLayout::FileFullscreen => 0.,
-            DialogLayout::Image => 8.,
-            DialogLayout::Account
-            | DialogLayout::LoginGate
-            | DialogLayout::Logout
-            | DialogLayout::SpaceSwitch
-            | DialogLayout::Search => 18.,
-            _ => 26.,
-        };
-        let shadow = vec![
+        let zoom = |t: f32| ZOOM_START + (1. - ZOOM_START) * t;
+        self.scale.set(zoom((progress * CONTENT_STEPS).round() / CONTENT_STEPS));
+        (visibility, zoom(progress))
+    }
+
+    fn shadow(&self, scale: f32, colors: crate::appearance::Colors) -> Vec<BoxShadow> {
+        vec![
             BoxShadow::new(
                 px(0.),
                 px(0.),
@@ -253,7 +236,18 @@ impl Render for NativeDialog {
             BoxShadow::new(px(0.), px(25. * scale), black().opacity(0.25))
                 .blur_radius(px(50. * scale))
                 .spread_radius(px(-12. * scale)),
-        ];
+        ]
+    }
+}
+
+impl Render for NativeDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = crate::appearance::Colors::get(cx);
+        let (visibility, scale) = self.animate(window, cx);
+        let rem = f32::from(window.rem_size());
+        let viewport = f32::from(window.viewport_size().width);
+        let (width, radius) = self.layout.metrics(viewport, rem);
+        let shadow = self.shadow(scale, colors);
         // 透明首帧也挂载内容，输入焦点和键盘导航不再等待后台截图。
         let body = (self.body)(window, cx);
         let surface = DialogPopup::new()
@@ -263,30 +257,36 @@ impl Render for NativeDialog {
             .rounded(px(radius * scale))
             .bg(if matches!(self.layout, DialogLayout::Image) {
                 black().opacity(0.)
+            } else if colors.dark && matches!(self.layout, DialogLayout::UpdateProgress) {
+                rgb(0x191b21).into()
             } else {
                 colors.background
             })
             .text_color(colors.foreground)
             .shadow(shadow)
             .opacity(visibility)
-            .when(matches!(self.layout,DialogLayout::ConversationTools|DialogLayout::Artifact|DialogLayout::WindowPicker|DialogLayout::FileFullscreen),|s|s.overflow_hidden())
+            .when(matches!(self.layout,DialogLayout::ConversationTools|DialogLayout::Artifact|DialogLayout::ArtifactCollection|DialogLayout::WindowPicker|DialogLayout::FileFullscreen),|s|s.overflow_hidden())
             .child(body);
         let weak = cx.weak_entity();
         let cancel = self.can_close.clone();
         let leaving = self.leaving.is_some();
+        let topmost = self.is_topmost(cx);
         let dialog = Dialog::new(cx)
-            .layer(self.id, true)
+            .layer(self.id, topmost)
             .close_on_backdrop_press(self.backdrop_closable)
             .focus_handle(self.focus.clone())
             .accessibility_label(self.title)
             .on_ok(|_, _, _| false)
-            .on_cancel(move |_, _, cx| !leaving && cancel(cx))
+            .on_cancel(move |_, _, cx| topmost && !leaving && cancel(cx))
             .on_close(move |_, w, cx| Self::dismiss(&weak, w, cx))
             .backdrop(self.backdrop.render((if matches!(self.layout,DialogLayout::Image){0.55}
+                else if matches!(self.layout,DialogLayout::ScenarioCases){0.3}
                 else if matches!(self.layout,DialogLayout::SpaceSwitch){if colors.dark{0.48}else{0.32}}
                 else{0.8},visibility),window,cx))
             .popup(surface);
-        if matches!(self.layout, DialogLayout::LoginGate) {
+        if leaving {
+            dialog.child(div().absolute().inset_0().occlude())
+        } else if matches!(self.layout, DialogLayout::LoginGate) {
             dialog.child(crate::account::window_controls())
         } else {
             dialog

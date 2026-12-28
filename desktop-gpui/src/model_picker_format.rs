@@ -5,9 +5,5 @@ pub fn multiplier(value: f64) -> String {
         let exponent = power.parse::<i32>().unwrap_or(0);
         return format!("{mantissa}e{exponent:+}x");
     }
-    let mut number = format!("{value:.6}");
-    while number.ends_with('0') && number.split_once('.').is_some_and(|(_, d)| d.len() > 2) {
-        number.pop();
-    }
-    format!("{number}x")
+    format!("{value:.6}x")
 }

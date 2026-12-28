@@ -1,4 +1,27 @@
 use super::*;
+use gpui_kit::base::ElementExt;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct LibraryLayout {
+    compact_padding: bool,
+    folder_picker: bool,
+    pub(super) table: bool,
+}
+
+impl LibraryLayout {
+    pub(super) fn for_width(width: Pixels) -> Self {
+        // 对齐原页面的 sm、md、xl，侧栏和预览分屏占用的宽度不计入可用空间。
+        Self {
+            compact_padding: width < px(640.),
+            folder_picker: width < px(768.),
+            table: width >= px(1280.),
+        }
+    }
+
+    fn padding(self) -> Rems {
+        rems(if self.compact_padding { 1. } else { 1.5 })
+    }
+}
 
 fn page_arrow(id: &'static str, label: &'static str, next: bool, cx: &App) -> Button {
     let glyph = crate::sidebar_controls::icon(include_bytes!("../assets/dialog/ChevronRight.svg"), 16.)
@@ -10,27 +33,42 @@ fn page_arrow(id: &'static str, label: &'static str, next: bool, cx: &App) -> Bu
 
 impl Render for Library {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = Colors::get(cx);
-        let width = if self.width > px(0.) {
-            self.width
-        } else {
-            w.viewport_size().width
-        };
-        let narrow = width < px(768.);
+        let layout = self.layout;
         let view = cx.weak_entity();
-        let measure = canvas(
-            move |bounds, _, cx| {
-                let _ = view.update(cx, |s, cx| {
-                    if s.width != bounds.size.width {
-                        s.width = bounds.size.width;
-                        cx.notify();
-                    }
-                });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
+        let mut pane = h_flex().flex_1().min_h_0().items_stretch().overflow_hidden();
+        if !layout.folder_picker {
+            pane = pane.child(self.folders((w.viewport_size().height - px(136.), false), cx));
+        }
+        v_flex()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .bg(Colors::get(cx).background)
+            .font(crate::dialog_controls::font())
+            .child(self.header(cx).flex_shrink_0())
+            .child(pane.child(self.file_area(cx)))
+            .on_prepaint(move |bounds, w, _| {
+                let next = LibraryLayout::for_width(bounds.size.width);
+                if next != layout {
+                    // 预绘制中 notify 不会唤醒空闲窗口，只在跨断点时请求下一帧。
+                    w.on_next_frame(move |_, cx| {
+                        let _ = view.update(cx, |s, cx| s.apply_layout(next, cx));
+                    });
+                }
+            })
+    }
+}
+
+impl Library {
+    fn apply_layout(&mut self, layout: LibraryLayout, cx: &mut Context<Self>) {
+        if self.layout != layout {
+            self.layout = layout;
+            cx.notify();
+        }
+    }
+
+    fn categories(&self, cx: &Context<Self>) -> impl IntoElement {
+        let c = Colors::get(cx);
         let mut tabs = h_flex().id("library-categories").role(Role::TabList).aria_label("知识库分类")
             .mt(px(16.)).gap(px(24.));
         for (i, label) in ["知识库", "客户库"].into_iter().enumerate() {
@@ -53,7 +91,8 @@ impl Render for Library {
                         c.muted_fg
                     })
                     .child(text(label))
-                    .hover(move|style|style.text_color(c.foreground))
+                    .hover(move |style| style.text_color(c.foreground))
+                    .focus_visible(move |style| style.bg(c.muted).text_color(c.primary_text()))
                     .disabled(self.busy)
                     .when(i == self.category as usize, |b| {
                         b.font_weight(FontWeight::MEDIUM).border_color(c.foreground)
@@ -72,8 +111,13 @@ impl Render for Library {
                     })),
             );
         }
-        let header = v_flex()
-            .px(if width < px(640.) {rems(1.)} else {rems(1.5)})
+        tabs
+    }
+
+    fn header(&self, cx: &Context<Self>) -> Div {
+        let c = Colors::get(cx);
+        v_flex()
+            .px(self.layout.padding())
             .pt_5()
             .border_b_1()
             .border_color(c.border)
@@ -92,79 +136,18 @@ impl Render for Library {
                             .child(text("知识库")),
                     ),
             )
-            .child(tabs);
-        let mut pane = h_flex()
-            .flex_1()
-            .min_h_0()
-            .items_stretch()
-            .overflow_hidden();
-        if !narrow || self.folder_picker {
-            pane = pane.child(self.folders(w, cx));
-        }
-        if !narrow || !self.folder_picker {
-            pane = pane.child(self.file_area(narrow, cx));
-        }
-        v_flex()
-            .relative()
-            .size_full()
-            .min_w_0()
-            .bg(c.background)
-            .font(crate::dialog_controls::font())
-            .child(measure)
-            .child(header.flex_shrink_0())
-            .child(pane)
+            .child(self.categories(cx))
     }
-}
-impl Library {
-    fn file_area(&self, narrow: bool, cx: &Context<Self>) -> Div {
-        let c = Colors::get(cx);
-        let path = self.folder_path();
-        let hint = path.clone();
-        let mut toolbar = h_flex()
-            .justify_between()
-            .gap_2()
-            .child(div().id("current-folder-path").flex_1().min_w_0().truncate()
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(w, cx))
-                .child(text(path)));
-        if narrow {
-            toolbar = toolbar.child(button("library-folder-picker", "选择文件夹", cx).on_click(
-                cx.listener(|s, _, _, cx| {
-                    s.folder_picker = true;
-                    cx.notify();
-                }),
-            ));
-        }
-        toolbar = toolbar.child(
-            Button::new("library-upload")
-                .accessibility_label("上传文件")
-                .h(px(34.))
-                .flex()
-                .gap_2()
-                .px_3()
-                .items_center()
-                .rounded_full()
-                .child(
-                    gpui_kit::component::Icon::default()
-                        .data(include_bytes!("../assets/dialog/Upload.svg"))
-                        .size(px(15.)),
-                )
-                .child(text("上传"))
-                .bg(c.foreground)
-                .text_color(c.background)
-                .hover(move |s| s.bg(c.foreground.opacity(0.86)))
-                .focus_visible(move |s| s.bg(c.primary))
-                .styles(|s| s.disabled(|v| v.opacity(0.5)))
-                .disabled(self.folder.is_empty() || self.busy)
-                .on_click(cx.listener(|s, _, w, cx| s.pick_uploads(w, cx))),
-        );
+
+    fn file_area(&self, cx: &Context<Self>) -> Div {
         let mut body = v_flex()
             .flex_1()
             .h_full()
             .min_h_0()
             .min_w_0()
-            .p_6()
+            .p(self.layout.padding())
             .gap_4()
-            .child(toolbar.flex_shrink_0());
+            .child(self.folder_toolbar(self.layout.folder_picker, cx).flex_shrink_0());
         if !self.error.is_empty() {
             body = body.child(
                 h_flex().gap_2().child(text(self.error.clone())).child(
@@ -182,67 +165,68 @@ impl Library {
                 ""
             }));
         }
-        body = body.child(
-            h_flex()
-                .justify_between()
-                .flex_shrink_0()
-                .gap_3()
-                .child(
-                    div().flex_1().max_w(px(384.)).child(
-                        Input::new(&self.search)
-                            .prefix(crate::sidebar_controls::icon(
-                                include_bytes!("../assets/settings/Search.svg"),
-                                15.,
-                            ))
-                            .rounded_full()
-                            .aria_label("搜索当前目录的文件名"),
-                    ),
+        body.child(self.file_search(cx))
+            .child(self.file_list(cx))
+            .when(!self.status_error.is_empty(), |v| {
+                v.child(
+                    div()
+                        .text_xs()
+                        .text_color(Colors::get(cx).muted_fg)
+                        .child(text(format!("刷新文件状态失败 {}", self.status_error))),
                 )
-                .child(
-                    button("library-refresh", "刷新", cx)
-                        .disabled(self.busy)
-                        .on_click(cx.listener(|s, _, _, cx| s.load_tree(cx))),
+            })
+            .child(self.pagination(cx).flex_shrink_0())
+    }
+
+    fn file_search(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .justify_between()
+            .flex_shrink_0()
+            .gap_3()
+            .child(
+                div().flex_1().max_w(px(384.)).child(
+                    Input::new(&self.search)
+                        .prefix(crate::sidebar_controls::icon(
+                            include_bytes!("../assets/settings/Search.svg"),
+                            15.,
+                        ))
+                        .rounded_full()
+                        .aria_label("搜索当前目录的文件名"),
                 ),
-        );
+            )
+            .child(
+                button("library-refresh", "刷新", cx)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|s, _, _, cx| s.load_tree(cx))),
+            )
+    }
+
+    fn file_list(&self, cx: &Context<Self>) -> Div {
+        let c = Colors::get(cx);
         let mut rows = v_flex();
-        if self.width >= px(1280.) {
-            rows = rows.child(super::file_rows::column_headers(cx));
-        }
         if self.loading {
             rows = rows.child(text("正在加载知识库…"));
         } else if self.files.list.is_empty() && self.error.is_empty() {
-            rows = rows.child(div().p_6().text_center().child(text(
-                if self.search.read(cx).value().is_empty() {
-                    "当前文件夹还没有文件"
-                } else {
-                    "没有匹配的文件"
-                },
-            )));
+            let searching = !self.search.read(cx).value().is_empty();
+            rows = rows.child(super::file_rows::empty(searching, cx));
+        } else {
+            for (i, file) in self.files.list.iter().enumerate() {
+                rows = rows.child(self.file_row(i, file, cx));
+            }
         }
-        for (i, file) in self.files.list.iter().enumerate() {
-            rows = rows.child(self.file_row(i, file, cx));
-        }
-        body.child(
-            div()
-                .id("library-files")
-                .border_1()
-                .border_color(c.border)
-                .rounded(px(7.))
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(rows),
-        )
-        .when(!self.status_error.is_empty(), |v| {
-            v.child(
-                div()
-                    .text_xs()
-                    .text_color(c.muted_fg)
-                    .child(text(format!("刷新文件状态失败 {}", self.status_error))),
-            )
-        })
-        .child(self.pagination(cx).flex_shrink_0())
+        v_flex()
+            .border_1()
+            .border_color(c.border)
+            .rounded(px(8.))
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .when(self.layout.table && !self.files.list.is_empty() && !self.loading, |v| {
+                v.child(super::file_rows::column_headers(cx))
+            })
+            .child(div().id("library-files").flex_1().min_h_0().overflow_y_scroll().child(rows))
     }
+
     fn pagination(&self, cx: &Context<Self>) -> Div {
         let start = if self.files.total == 0 {
             0
@@ -274,20 +258,5 @@ impl Library {
                         s.load_files(Duration::ZERO, cx);
                     })),
             )
-    }
-    pub(super) fn folder_path(&self) -> String {
-        fn names(f: &Folder, id: &str) -> Option<Vec<String>> {
-            if f.folder_id == id {
-                return Some(vec![f.folder_name.clone()]);
-            }
-            let mut path = f.children.iter().find_map(|child| names(child, id))?;
-            path.insert(0, f.folder_name.clone());
-            Some(path)
-        }
-        self.tree
-            .as_ref()
-            .and_then(|t| t.folders.iter().find_map(|f| names(f, &self.folder)))
-            .unwrap_or_default()
-            .join(" / ")
     }
 }

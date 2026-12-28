@@ -68,7 +68,7 @@ pub(super) fn verified_download(item: &Item) -> Option<PathBuf> {
         return None;
     }
     let root = dirs::download_dir()?
-        .join(crate::desktop_brand::name())
+        .join(iyw_claw_lib::brand::name())
         .canonicalize()
         .ok()?;
     let path = item.path.canonicalize().ok()?;

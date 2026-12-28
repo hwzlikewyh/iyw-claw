@@ -1,10 +1,6 @@
 use super::*;
-pub(super) fn usage_button(usage: Usage, points: String, c: Colors) -> Popover {
-    let label = if points == "统计中" {
-        points
-    } else {
-        format!("{points} 点")
-    };
+pub(super) fn usage_button(usage: Usage, c: Colors) -> Popover {
+    let label = usage.points(true);
     let trigger = Trigger::new("turn-points")
         .ghost()
         .accessibility_label("点数")
@@ -42,8 +38,13 @@ fn panel(usage: &Usage, label: &str, (close, c): (Button, Colors)) -> Div {
                 .child(close),
         )
         .child("点数")
-        .child(div().text_size(px(24.)).child(label.to_owned()));
-    for (purpose, amount) in usage.breakdown() {
+        .child(div().text_size(px(22.)).child(label.to_owned()))
+        .child(div().text_color(c.muted_fg).child(usage.points_hint()));
+    let breakdown = usage.breakdown();
+    if !breakdown.is_empty() {
+        panel = panel.child("消费明细");
+    }
+    for (purpose, amount) in breakdown {
         panel = panel.child(h_flex().justify_between().child(purpose).child(amount));
     }
     panel = panel.child(

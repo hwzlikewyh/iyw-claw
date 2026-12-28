@@ -15,16 +15,17 @@ pub(super) fn group_note(group: &Group, stats: &Stats, c: Colors) -> Div {
     let count = group.sessions.iter().filter(|i| {
         stats.agent_sessions[**i].status == "prompting"
     }).count();
+    let host = if group.root == std::process::id() { "主进程" } else { "后台服务" };
     let description = if estimate(group, stats).is_some() {
-        "缓冲区为会话数据估算值，已包含在宿主中。共享运行时与 CPU 无法按会话拆分。"
+        "会话缓冲区是估算值，已计入进程内存。共享内存和 CPU 无法按会话拆分。"
     } else {
-        "当前后台未提供缓冲区统计。会话共享后台进程，内存和 CPU 只计入一次。"
+        "当前版本未提供会话缓冲区统计。多个会话共享的内存和 CPU 只计一次。"
     };
     v_flex().gap_1().py_2p5().px_4().text_xs().line_height(rems(1.2))
         .text_color(c.muted_fg)
         .child(h_flex().gap_1p5()
             .child(Icon::from(IconName::Layers).size_3p5().text_color(c.primary_text()))
-            .child(format!("共享后台进程 {}   ·   {count} 个会话正在生成", group.root)))
+            .child(format!("共享{host} · PID {}   ·   {count} 个会话正在生成", group.root)))
         .child(description)
 }
 

@@ -2,11 +2,7 @@ use super::*;
 
 impl Picture {
     pub(crate) fn tool_result(block: &Value) -> Vec<Arc<Self>> {
-        if let Some(picture) = block["output_preview"]
-            .as_str()
-            .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            .and_then(metadata)
-        {
+        if let Some(picture) = metadata(&block["output_preview"]) {
             return vec![picture];
         }
         block["images"]
@@ -26,7 +22,7 @@ impl Picture {
     }
 }
 
-pub(super) fn metadata(value: Value) -> Option<Arc<Picture>> {
+pub(super) fn metadata(value: &Value) -> Option<Arc<Picture>> {
     if value["type"] == "iyw_claw_display_image" {
         let name = value["name"].as_str()?.trim();
         if name.is_empty()
@@ -43,7 +39,7 @@ pub(super) fn metadata(value: Value) -> Option<Arc<Picture>> {
         {
             return None;
         }
-        let mut picture = Picture::read(&value);
+        let mut picture = Picture::read(value);
         if let Some(p) = Arc::get_mut(&mut picture) {
             p.name = name.into();
             p.caption = value["caption"].as_str().unwrap_or_default().into();
@@ -51,9 +47,12 @@ pub(super) fn metadata(value: Value) -> Option<Arc<Picture>> {
         return Some(picture);
     }
     match value {
-        Value::String(text) => serde_json::from_str(&text).ok().and_then(metadata),
-        Value::Array(values) => values.into_iter().find_map(metadata),
-        Value::Object(mut fields) => [
+        // 大部分工具只返回文本。只解析可能携带展示图片的 JSON，保留 Unicode 转义写法。
+        Value::String(text) if text.contains("iyw_claw_display_image") || text.contains("\\u") => {
+            serde_json::from_str::<Value>(text).ok().as_ref().and_then(metadata)
+        }
+        Value::Array(values) => values.iter().find_map(metadata),
+        Value::Object(fields) => [
             "result",
             "Ok",
             "ok",
@@ -63,7 +62,7 @@ pub(super) fn metadata(value: Value) -> Option<Arc<Picture>> {
             "text",
         ]
         .into_iter()
-        .find_map(|key| fields.remove(key).and_then(metadata)),
+        .find_map(|key| fields.get(key).and_then(metadata)),
         _ => None,
     }
 }

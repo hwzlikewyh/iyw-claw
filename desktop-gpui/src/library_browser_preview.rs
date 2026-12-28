@@ -127,7 +127,7 @@ impl Document {
                     )
                     .child(
                         action_button("retry-browser-preview", "重试", 0, cx)
-                            .on_click(cx.listener(|s, _, w, cx| s.load(w, cx))),
+                            .on_click(cx.listener(|s, _, w, cx| s.retry(w, cx))),
                     ),
             );
         }

@@ -158,7 +158,11 @@ fn push_source_location(
     };
     let mut item = build_skill_item(id, scope, layout, path.clone(), enabled);
     set_shared_skill_read_only(&mut item);
-    output.push(raw_location(scan_dir, &path, item));
+    let mut source = raw_location(scan_dir, &path, item);
+    if enabled {
+        source.agent_types.push(AgentType::Codex);
+    }
+    output.push(source);
 }
 
 fn merge_aliases(raw: Vec<RawLocation>) -> Vec<SkillObservation> {
@@ -288,7 +292,7 @@ fn canonical_key(path: &Path) -> String {
     }
 }
 
-fn display_path(path: &Path) -> String {
+pub(super) fn display_path(path: &Path) -> String {
     path.to_string_lossy()
         .trim_start_matches(r"\\?\")
         .replace('\\', "/")

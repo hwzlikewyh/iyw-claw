@@ -34,6 +34,7 @@ impl Workspace {
                 if *open {
                     let _ = source.update(cx, |s, cx| {
                         s.controls.compact_tab = None;
+                        s.refresh_routes(cx);
                         s.load_models(true, cx);
                         cx.notify();
                     });
@@ -130,7 +131,8 @@ impl Workspace {
             Setting {
                 id: "model".into(),
                 label: "模型".into(),
-                current: name,
+                current: self.controls.group_name(&scope.0)
+                    .filter(|_| self.controls.failed_model.is_none()).unwrap_or(name),
                 options: vec![],
             },
         );

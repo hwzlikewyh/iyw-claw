@@ -1,5 +1,6 @@
 use super::*;
 use crate::{motion::DialogLayout, native_dialog::NativeDialog};
+use gpui_kit::component::ActiveTheme;
 use serde::Deserialize;
 use std::{rc::Rc, time::Duration};
 
@@ -14,10 +15,13 @@ struct Status {
     error: Option<String>,
 }
 
-struct Authorization {
+pub(super) struct Authorized;
+impl EventEmitter<Authorized> for Authorization {}
+
+pub(super) struct Authorization {
     api: Service,
     server: String,
-    market: WeakEntity<Market>,
+    market: Option<WeakEntity<Market>>,
     modal: Option<WeakEntity<NativeDialog>>,
     status: Option<Status>,
     error: Option<String>,
@@ -31,11 +35,11 @@ impl Market {
         if !owner.read(cx).home.account.profile.logged_in { return; }
         let market = cx.weak_entity();
         let form = cx.new(|cx| {
-            cx.on_release(|auth: &mut Authorization, cx| auth.release(cx)).detach();
-            Authorization {
-                server, market, modal: None, status: None, api: self.api.clone(),
-                error: None, running: false, opened: None,
-            }
+            cx.subscribe_in(&owner, w, |s: &mut Authorization, _, _: &crate::announcement::AccountChanged, w, cx| {
+                s.market = None;
+                s.close(w, cx);
+            }).detach();
+            Authorization::new((self.api.clone(), server), Some(market), cx)
         });
         let body = form.clone();
         let modal = owner.update(cx, |s, cx| s.open_native_dialog((
@@ -51,12 +55,26 @@ impl Market {
 }
 
 impl Authorization {
+    fn new((api, server): (Service, String), market: Option<WeakEntity<Market>>, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|auth, cx| auth.release(cx)).detach();
+        Self { server, api, market, modal: None, status: None, error: None, running: false, opened: None }
+    }
+
+    pub(super) fn embedded(
+        request: (Service, String), modal: WeakEntity<NativeDialog>, cx: &mut Context<Self>,
+    ) -> Self {
+        let mut auth = Self::new(request, None, cx);
+        auth.modal = Some(modal);
+        auth.begin(cx);
+        auth
+    }
+
     fn release(&mut self, cx: &mut App) {
         if let Some(status) = self.status.take().filter(Status::active) {
             cancel(&self.api, &status.id, cx);
         }
         let server = self.server.clone();
-        let page = self.market.clone();
+        let Some(page) = self.market.take() else { return };
         cx.defer(move |cx| {
             let _ = page.update(cx, |s, cx| s.inspect_connector(server, false, cx));
         });
@@ -104,6 +122,7 @@ impl Authorization {
                     self.opened = Some(url.to_owned());
                 }
                 self.error = status.error.as_deref().map(crate::request_error::sanitize);
+                if status.state == "completed" { cx.emit(Authorized); }
                 self.status = Some(status);
             }
             Err(message) => {
@@ -124,10 +143,7 @@ impl Status {
     fn active(&self) -> bool { matches!(self.state.as_str(), "starting" | "pending") }
     fn url(&self) -> Option<&str> {
         if self.state != "pending" { return None; }
-        let value = self.authorization_url.as_deref()?;
-        let url = url::Url::parse(value).ok()?;
-        (matches!(url.scheme(), "https" | "http") && url.has_host() && url.username().is_empty()
-            && url.password().is_none()).then_some(value)
+        authorization_url(self.authorization_url.as_deref()?)
     }
     fn label(&self) -> &'static str {
         match self.state.as_str() {
@@ -141,28 +157,60 @@ impl Status {
     }
 }
 
-impl Render for Authorization {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = Colors::get(cx);
+pub(super) fn authorization_url(value: &str) -> Option<&str> {
+    let url = url::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "https" | "http") && url.has_host() && url.username().is_empty()
+        && url.password().is_none()).then_some(value)
+}
+
+pub(super) fn link_panel(url: &str, hint: Option<&'static str>, cx: &App) -> Div {
+    let c = Colors::get(cx);
+    let link = url.to_owned();
+    let copy = link.clone();
+    let text = div().id("connector-auth-link").w_full().min_w_0().flex_shrink_0()
+        .text_xs().line_height(px(16.)).font_family(cx.theme().mono_font_family.clone())
+        .whitespace_normal().max_h(px(124.)).overflow_y_scroll()
+        .child(gpui_kit::base::SelectableText::new("authorization-url", url.to_owned()).in_paint_order());
+    let controls = h_flex().w_full().gap_2().flex_wrap()
+        .child(Button::new("open-connector-auth").primary().rounded_full().h_9().flex_1()
+            .label(connector_setup::label("openAuthorization")).on_click(move |_, _, cx| cx.open_url(&link)))
+        .child(Button::new("copy-connector-auth").outline().rounded_full().h_9()
+            .label(if crate::native_language::english() { "Copy link" } else { "复制链接" })
+            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))));
+    v_flex().flex_shrink_0().gap_2().rounded_md().bg(c.muted).p_2().text_color(c.muted_fg)
+        .when_some(hint, |v, hint| v.child(div().text_xs().child(hint)))
+        .child(text).child(controls)
+}
+
+impl Authorization {
+    fn content(&self, cx: &Context<Self>) -> Div {
         let state = self.status.as_ref();
         let retry = !self.running && state.is_none_or(|v| v.state != "completed");
         let label = state.map_or(if retry { "授权失败" } else { "正在准备授权…" }, Status::label);
-        v_flex().relative().p_6().gap_6().text_sm()
-            .child(v_flex().gap_1p5().child(div().pr_10().text_lg().font_weight(FontWeight::MEDIUM).child(TITLE))
-                .child(div().text_color(c.muted_fg).child("通过系统浏览器完成服务端授权。凭据由内置星河保存，不会上传到市场。")))
+        v_flex().min_w_0().gap_4().text_sm()
             .child(div().id("connector-auth-status").role(Role::Status).child(label))
-            .when_some(self.error.as_ref(), |v, e| v.child(div().text_color(c.danger()).child(e.clone())))
-            .when_some(state.and_then(Status::url).map(str::to_owned), |v, url| v.child(
-                Button::new("open-connector-auth").primary().rounded_full().h_9().label("打开授权页面")
-                    .on_click(move |_, _, cx| cx.open_url(&url))))
+            .when_some(state.and_then(Status::url), |v, url| v.child(link_panel(url, None, cx)))
+            .when_some(self.error.as_ref(), |v, e| v.child(div().text_color(Colors::get(cx).danger()).child(e.clone())))
             .when(retry, |v| v.child(Button::new("retry-connector-auth").primary().rounded_full().h_9()
                 .label("重新发起授权").on_click(cx.listener(|s, _, _, cx| s.begin(cx)))))
+    }
+}
+
+impl Render for Authorization {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.market.is_none() { return self.content(cx).into_any_element(); }
+        let c = Colors::get(cx);
+        v_flex().relative().p_6().gap_6().text_sm()
+            .id("connector-auth-body").max_h(w.viewport_size().height - px(32.)).overflow_y_scroll()
+            .child(v_flex().gap_1p5().child(div().pr_10().text_lg().font_weight(FontWeight::MEDIUM).child(TITLE))
+                .child(div().text_color(c.muted_fg).child(connector_setup::label("oauthHint"))))
+            .child(self.content(cx))
             .child(Button::new("close-connector-auth").outline().rounded_full().h_9().label("关闭")
                 .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))))
             .child(Button::new("dismiss-connector-auth").absolute().right_4().top_4().ghost().rounded_full()
                 .size_8().icon(crate::sidebar_controls::icon(include_bytes!("../assets/dialog/X.svg"), 16.))
                 .tooltip("关闭").accessibility_label("关闭授权")
-                .on_click(cx.listener(|s, _, w, cx| s.close(w, cx))))
+                .on_click(cx.listener(|s, _, w, cx| s.close(w, cx)))).into_any_element()
     }
 }
 

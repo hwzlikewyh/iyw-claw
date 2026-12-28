@@ -1,9 +1,9 @@
 use super::*;
 impl Render for Entries {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.toolbar(cx);
         let mut body =
-            v_flex().p_4().gap_3().child(toolbar).children(self.error.as_ref().map(|e| form::status(e, true, cx)));
+            v_flex().w_full().min_w_0().p_4().gap_3().child(toolbar).children(self.error.as_ref().map(|e| form::status(e, true, cx)));
         if self.loading {
             return body.child(form::status(&label(&["entries", "loading"]), false, cx).py_6());
         }
@@ -32,8 +32,8 @@ impl Render for Entries {
                 )
                 .py_6(),
             );
-        } else if self.owner.upgrade().is_some_and(|o| o.read(cx).mode == documents::Mode::Map) {
-            body = body.child(self.graph_view(&visible, cx));
+        } else if self.in_map(cx) {
+            body = body.child(self.graph_view(&visible, w, cx));
         } else {
             body =
                 body.children(visible.into_iter().enumerate().map(|(index, entry)| self.entry_row((index, entry), cx)));

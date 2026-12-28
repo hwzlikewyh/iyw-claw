@@ -81,12 +81,25 @@ impl Step {
         (self.thinking() && !self.detail.is_empty())
             || (!self.sources.links.is_empty() || !self.sources.excerpt.is_empty())
     }
+    pub(crate) fn compact_result(&self, result: &mut Self) -> usize {
+        // 网页结果需要在后续合并时提取来源。命令只需保留退出状态，成果另有独立的结构化记录。
+        if self.web.is_some() || result.detail.is_empty() {
+            return 0;
+        }
+        if self.command && exit_code(&result.detail).is_some_and(|code| code != 0) {
+            result.status = "failed".into();
+        }
+        let bytes = result.detail.len();
+        result.detail = Default::default();
+        bytes
+    }
+
     pub fn finish(&mut self, result: &Self) {
         self.status.clone_from(&result.status);
         self.apply_output(&result.detail);
     }
     fn apply_output(&mut self, raw: &str) {
-        if self.command && exit_code(raw).is_some_and(|code| code != 0) {
+        if self.command && !raw.is_empty() && exit_code(raw).is_some_and(|code| code != 0) {
             self.status = "failed".into();
         }
         if self.status == "failed" {

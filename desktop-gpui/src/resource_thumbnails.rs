@@ -8,8 +8,6 @@ use std::{
 // 卡片封面按两倍像素保留，只有显式打开图片时才加载原始分辨率。
 const COVER_WIDTH: u32 = 640;
 const COVER_HEIGHT: u32 = 360;
-const MAX_PIXELS: u64 = 36 * 1024 * 1024;
-const MAX_ALLOC: u64 = 192 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Covers {
@@ -31,25 +29,8 @@ impl Covers {
 }
 
 fn decode(path: PathBuf) -> Option<Arc<RenderImage>> {
-    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_ALLOC);
-    reader.limits(limits);
-    let decoder = reader.into_decoder().ok()?;
-    let (width, height) = image::ImageDecoder::dimensions(&decoder);
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return None;
-    }
-    let decoded = image::DynamicImage::from_decoder(decoder).ok()?;
-    let mut rgba = if width > COVER_WIDTH || height > COVER_HEIGHT {
-        decoded.thumbnail(COVER_WIDTH, COVER_HEIGHT).into_rgba8()
-    } else {
-        decoded.into_rgba8()
-    };
-    for pixel in rgba.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+    let reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    crate::artifact_thumbnail::scaled(reader, (COVER_WIDTH,COVER_HEIGHT))
 }
 
 impl Resources {

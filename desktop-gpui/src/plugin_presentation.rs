@@ -7,13 +7,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(PartialEq)]
+struct IconSource {
+    url: String,
+    updated_at: String,
+    installed_version: String,
+}
+
 #[derive(Default)]
 struct Presentation {
     scope: (Option<String>, Option<String>),
     version: u64,
     refreshed: Option<Instant>,
     labels: HashMap<String, String>,
-    images: HashMap<String, Arc<Image>>,
+    images: HashMap<String, (IconSource, Arc<Image>)>,
 }
 impl Global for Presentation {}
 
@@ -21,7 +28,8 @@ pub(crate) fn refresh(profile: &Profile, api: Option<Service>, cx: &mut App) {
     let scope = (profile.user_id.clone(), profile.org_code.clone());
     let previous = cx.try_global::<Presentation>();
     let same = previous.is_some_and(|p| p.scope == scope);
-    if profile.logged_in
+    let active = profile.logged_in && !profile.workspace_pending;
+    if active
         && same
         && previous
             .and_then(|p| p.refreshed)
@@ -30,11 +38,11 @@ pub(crate) fn refresh(profile: &Profile, api: Option<Service>, cx: &mut App) {
         return;
     }
     let version = previous.map_or(1, |p| p.version + 1);
-    if !same || !profile.logged_in {
+    if !same || !active {
         cx.set_global(Presentation { version, ..Default::default() });
         cx.refresh_windows();
     }
-    if !profile.logged_in {
+    if !active {
         return;
     }
     let Some(api) = api else {
@@ -44,50 +52,60 @@ pub(crate) fn refresh(profile: &Profile, api: Option<Service>, cx: &mut App) {
     state.version = version;
     state.scope = scope;
     state.refreshed = Some(Instant::now());
-    cx.spawn(async move |cx| {
-        let source = api.clone();
-        let result = cx
-            .background_executor()
-            .spawn(async move { catalog(&source) })
-            .await;
-        let Ok((urls, labels)) = result else {
-            return;
-        };
+    cx.spawn(async move |cx| load_icons(api, version, cx).await).detach();
+}
+
+async fn load_icons(api: Service, version: u64, cx: &mut AsyncApp) {
+    let source = api.clone();
+    let result = cx.background_executor().spawn(async move { read_catalog(&source) }).await;
+    let Ok((mut icons, labels)) = result else { return };
+    let labels = labels.into_iter().map(|((_, slug), name)| (slug, name)).collect();
+    let current = cx.update(|cx| {
+        let state = cx.global_mut::<Presentation>();
+        if state.version != version { return false; }
+        if state.update_catalog(labels, &mut icons) {
+            cx.refresh_windows();
+        }
+        true
+    });
+    if !current { return; }
+    for (slug, source) in icons {
+        let api = api.clone();
+        let (source, result) = cx.background_executor().spawn(async move {
+            let image = api.catalog_icon(&source.url);
+            (source, image)
+        }).await;
         let current = cx.update(|cx| {
             let state = cx.global_mut::<Presentation>();
             if state.version != version { return false; }
-            state.labels = labels.iter().map(|((_, slug), name)| (slug.clone(), name.clone())).collect();
-            cx.refresh_windows();
+            if let Ok(image) = result {
+                state.images.insert(slug, (source, image));
+                cx.refresh_windows();
+            }
             true
         });
         if !current { return; }
-        for ((_, slug), _) in labels {
-            let Some(url) = urls.get(&slug) else {
-                continue;
-            };
-            let api = api.clone();
-            let url = url.clone();
-            let image = cx
-                .background_executor()
-                .spawn(async move { api.account_image(&url) })
-                .await;
-            if let Ok(image) = image {
-                let current = cx.update(|cx| {
-                    let state = cx.global_mut::<Presentation>();
-                    if state.version != version {
-                        return false;
-                    }
-                    state.images.insert(slug, image);
-                    cx.refresh_windows();
-                    true
-                });
-                if !current {
-                    return;
-                }
-            }
+    }
+}
+
+impl Presentation {
+    // 同一工作空间刷新资料时，只补读新增、变更或上次未成功的插件图标。
+    fn update_catalog(
+        &mut self,
+        labels: HashMap<String, String>,
+        icons: &mut HashMap<String, IconSource>,
+    ) -> bool {
+        let before = self.images.len();
+        self.images.retain(|slug, (source, _)| {
+            labels.contains_key(slug) && icons.get(slug) == Some(source)
+        });
+        icons.retain(|slug, _| labels.contains_key(slug) && !self.images.contains_key(slug));
+        if self.labels == labels {
+            return before != self.images.len();
         }
-    })
-    .detach();
+        self.labels = labels;
+        true
+    }
 }
 
 pub(crate) fn label<'a>(slug: Option<&str>, fallback: &'a str, cx: &'a App) -> &'a str {
@@ -97,7 +115,7 @@ pub(crate) fn label<'a>(slug: Option<&str>, fallback: &'a str, cx: &'a App) -> &
 pub(crate) fn icon(slug: Option<&str>, fallback: IconName, size: Pixels, cx: &App) -> AnyElement {
     let image = slug.and_then(|slug| cx.try_global::<Presentation>()?.images.get(slug));
     match image {
-        Some(image) => img(image.clone())
+        Some((_, image)) => img(image.clone())
             .size(size)
             .rounded(px(2.))
             .object_fit(ObjectFit::Contain)
@@ -113,7 +131,13 @@ pub(crate) fn icon(slug: Option<&str>, fallback: IconName, size: Pixels, cx: &Ap
 pub(crate) type CatalogLabels = HashMap<(String, String), String>;
 
 pub(crate) fn catalog(api: &Service) -> Result<(HashMap<String, String>, CatalogLabels), String> {
-    let mut urls = HashMap::new();
+    let (icons, labels) = read_catalog(api)?;
+    let urls = icons.into_iter().map(|(slug, source)| (slug, source.url)).collect();
+    Ok((urls, labels))
+}
+
+fn read_catalog(api: &Service) -> Result<(HashMap<String, IconSource>, CatalogLabels), String> {
+    let mut icons = HashMap::new();
     let mut labels = HashMap::new();
     let mut page = 1;
     loop {
@@ -141,7 +165,11 @@ pub(crate) fn catalog(api: &Service) -> Result<(HashMap<String, String>, Catalog
                     .as_str()
                     .filter(|s| s.starts_with("https://")),
             ) {
-                urls.insert(key.to_owned(), url.to_owned());
+                icons.insert(key.to_owned(), IconSource {
+                    url: url.to_owned(),
+                    updated_at: row["updatedAt"].as_str().unwrap_or_default().to_owned(),
+                    installed_version: row["installedVersion"].as_str().unwrap_or_default().to_owned(),
+                });
             }
         }
         if rows.is_empty()
@@ -152,5 +180,5 @@ pub(crate) fn catalog(api: &Service) -> Result<(HashMap<String, String>, Catalog
         }
         page += 1;
     }
-    Ok((urls, labels))
+    Ok((icons, labels))
 }

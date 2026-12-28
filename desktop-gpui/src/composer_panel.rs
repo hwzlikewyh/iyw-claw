@@ -14,10 +14,10 @@ impl Workspace {
     ) -> Div {
         let focused = self.draft.read(cx).focus_handle(cx).is_focused(w);
         let c = Colors::get(cx);
-        let ring = if self.draw_activity_border {
-            c.primary
+        let (border, halo) = if self.draw_activity_border {
+            (c.primary.opacity(0.3), c.primary.opacity(0.2))
         } else {
-            cx.theme().ring
+            (cx.theme().ring.opacity(0.65), cx.theme().ring.opacity(0.3))
         };
         let min_height = self.composer_min_height(welcome, w);
         let mut panel = v_flex()
@@ -33,13 +33,13 @@ impl Workspace {
                 w.rem_size() * 0.875
             })
             .border_color(if focused {
-                ring.opacity(0.65)
+                border
             } else {
                 cx.theme().input
             })
             .when(focused, |p| {
                 p.shadow(vec![
-                    BoxShadow::new(px(0.), px(0.), ring.opacity(0.3)).spread_radius(px(1.))
+                    BoxShadow::new(px(0.), px(0.), halo).spread_radius(px(1.))
                 ])
             });
         if self.draw_activity_border {
@@ -55,7 +55,7 @@ impl Workspace {
             .children(self.task_rail(w,cx))
             .child(self.composer_field(welcome, w, cx))
             .child(self.account_points_notice(cx))
-            .child(self.composer_toolbar(w, cx).px_2().pb_2())
+            .child(self.composer_toolbar(w, cx))
     }
     fn account_points_notice(&self, cx: &App) -> Div {
         let profile = &self.home.account.profile;

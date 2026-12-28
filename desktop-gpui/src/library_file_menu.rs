@@ -24,7 +24,7 @@ const ITEMS: &[(&str, &[u8])] = &[
 #[derive(Clone)]
 struct FileActions {
     owner: WeakEntity<Library>,
-    file: Value,
+    id: SharedString,
     scope: Option<String>,
     category: u8,
     folder: String,
@@ -38,7 +38,7 @@ impl Library {
     ) -> AnyElement {
         let target = FileActions {
             owner: cx.weak_entity(),
-            file: file.clone(),
+            id: field(file, "fileId").to_owned().into(),
             scope: self.tree.as_ref().map(|t| t.scope.clone()),
             category: self.category,
             folder: self.folder.clone(),
@@ -48,7 +48,7 @@ impl Library {
             .ghost()
             .small()
             .accessibility_label("更多操作")
-            .tooltip("更多操作")
+            .when(!self.dialog_open, |button| button.tooltip("更多操作"))
             .w(px(32.))
             .h(px(32.))
             .rounded_full()
@@ -69,7 +69,10 @@ impl FileActions {
                 && s.folder == self.folder
                 && s.tree.as_ref().map(|t| &t.scope) == self.scope.as_ref()
             {
-                s.choose(label, self.file.clone(), w, cx);
+                let current = s.files.list.iter().find(|file| file["fileId"] == self.id.as_str());
+                if let Some(file) = current {
+                    s.choose(label, file.clone(), w, cx);
+                }
             }
         });
     }
@@ -83,7 +86,7 @@ impl FileActions {
         let handles = handles.read(cx).clone();
         let mut body = v_flex()
             .p(px(4.))
-            .w(px(192.))
+            .w(rems(11.))
             .bg(colors.background)
             .rounded(px(18.))
             .font(crate::dialog_controls::font())

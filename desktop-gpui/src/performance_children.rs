@@ -1,7 +1,6 @@
 use super::{
     data::{bytes, Group, Process, Stats},
-    presentation::glyph,
-    process_groups::columns,
+    process_groups::{columns, fold_arrow},
     *,
 };
 use std::collections::HashMap;
@@ -75,11 +74,7 @@ impl Performance {
                 .pl_4()
                 .gap_1p5()
                 .min_w_0()
-                .child(
-                    glyph("ChevronDown", 14.).transform(Transformation::rotate(percentage(
-                        if open { 0. } else { -0.25 },
-                    ))),
-                )
+                .child(fold_arrow(14., if open { 1. } else { 0. }))
                 .child(div().min_w_0().truncate().child(name.clone()))
                 .child(
                     div()

@@ -1112,7 +1112,9 @@ const ConversationTabView = memo(function ConversationTabView({
       if (
         !pendingDraftKey ||
         draft.skillPackage ||
-        usePluginComposerContext.getState().entries[tabId]?.deferred
+        usePluginComposerContext
+          .getState()
+          .entries[tabId]?.plugins?.some((plugin) => plugin.deferred)
       ) {
         mqEnqueue(draft, modeId)
       } else {

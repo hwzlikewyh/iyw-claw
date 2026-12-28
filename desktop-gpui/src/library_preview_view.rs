@@ -6,6 +6,9 @@ impl Render for Document {
                 web.update(cx, |web, _| web.show());
             }
         }
+        if let PreviewOwner::Case { image_source, .. } = &self.owner {
+            return self.case_body(image_source.as_ref(), cx);
+        }
         if self.fullscreen {
             return self.fullscreen_view(w, cx).into_any_element();
         }
@@ -38,6 +41,27 @@ impl Render for Document {
 }
 
 impl Document {
+    fn case_body(&self, source: Option<&CaseAction>, cx: &Context<Self>) -> AnyElement {
+        let Some(open) = source else { return self.body(cx) };
+        let image = match &self.body {
+            Body::Pixels(image) => img(image.clone()),
+            Body::Image(path, cache) => img(path.clone()).image_cache(cache),
+            Body::Error(_) => {
+                let open = open.clone();
+                return v_flex().p_4().gap_2().items_start()
+                    .child(self.body(cx))
+                    .child(action_button("case-image-source", "打开或下载原文件", 0, cx)
+                        .on_click(move |_, w, cx| open(w, cx)))
+                    .into_any_element();
+            }
+            _ => return self.body(cx),
+        };
+        // 按案例正文宽度保持原图比例，长图在详情区滚动阅读。
+        v_flex().id("case-image-scroll").size_full().overflow_y_scroll()
+            .child(image.w_full().h_auto().flex_shrink_0().object_fit(ObjectFit::Contain))
+            .into_any_element()
+    }
+
     fn heading(&self, cx: &App) -> Div {
         let c = Colors::get(cx);
         let name = field(&self.file, "fileName").to_owned();
@@ -74,6 +98,8 @@ impl Document {
                 .size_full()
                 .items_center()
                 .justify_center()
+                .gap_2()
+                .child(crate::running_badge::spinner(px(20.), c.muted_fg, Duration::from_secs(1)))
                 .child(text("正在加载文档…"))
                 .into_any_element(),
             Body::Error(error) => h_flex()
@@ -81,9 +107,15 @@ impl Document {
                 .gap_3()
                 .child(div().flex_1().child(text(error.clone())))
                 .child(
-                    action_button("library-preview-retry-inline", "重试", 0, cx)
-                        .on_click(cx.listener(|s, _, w, cx| s.load(w, cx))),
+                    action_button("library-preview-retry-inline", self.retry_label(), 0, cx)
+                        .on_click(cx.listener(|s, _, w, cx| s.retry(w, cx))),
                 )
+                .into_any_element(),
+            Body::Pixels(image) => div()
+                .size_full()
+                .p_6()
+                .bg(c.muted.opacity(0.2))
+                .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain))
                 .into_any_element(),
             Body::Image(path, cache) => div()
                 .size_full()
@@ -98,6 +130,9 @@ impl Document {
             Body::Browser(web) => self.browser_body(web, cx).into_any_element(),
         }
     }
+    fn retry_label(&self) -> &'static str {
+        if file_url(&self.file).is_none() { "刷新" } else { "重试" }
+    }
     fn footer(&self, w: &Window, cx: &Context<Self>) -> Div {
         let c = Colors::get(cx);
         crate::dialog_controls::Metrics::new(1., cx)
@@ -108,8 +143,8 @@ impl Document {
             .border_t_1()
             .border_color(c.border)
             .child(
-                action_button("library-preview-retry", "重试", 0, cx)
-                    .on_click(cx.listener(|s, _, w, cx| s.load(w, cx))),
+                action_button("library-preview-retry", self.retry_label(), 0, cx)
+                    .on_click(cx.listener(|s, _, w, cx| s.retry(w, cx))),
             )
             .child(
                 action_button("library-preview-close", "关闭", 1, cx)

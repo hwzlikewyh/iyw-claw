@@ -166,6 +166,9 @@ fn trial_seconds_value() -> u64 {
 
 #[cfg(not(feature = "tauri-runtime"))]
 fn ensure_supported() -> Result<(), AppCommandError> {
+    if crate::update::runtime::desktop_host() {
+        return Err(AppCommandError::invalid_input("请通过桌面应用更新工作台"));
+    }
     if cfg!(target_os = "windows") {
         return Err(AppCommandError::invalid_input(
             "In-place server self-update is not supported on Windows yet",

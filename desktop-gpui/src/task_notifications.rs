@@ -68,7 +68,7 @@ impl Delivery {
         let cancelled = stop.clone();
         let (send, recv) = async_channel::bounded(16);
         let worker = cx.background_executor().spawn(async move {
-            // 先订阅取得基线，只投递隐藏期间的新事件。后台线程阻塞读，UI 不随超时刷新。
+            // 先订阅取得基线，只投递隐藏期间的新事件。后台等待事件，UI 不随超时刷新。
             let mut cursor = None;
             loop {
                 if cancelled.load(Ordering::Acquire) {
@@ -79,7 +79,7 @@ impl Delivery {
                 };
                 let mut detached = false;
                 while !cancelled.load(Ordering::Acquire) {
-                    let Ok(frames) = events.read_batch() else {
+                    let Ok(frames) = events.read_batch().await else {
                         break;
                     };
                     for frame in frames {

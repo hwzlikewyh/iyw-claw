@@ -1,5 +1,41 @@
 use super::*;
 use crate::appearance::Colors;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarHandle};
+
+// 焦点环画在控件外。只给键盘导航留出余量，滚轮和拖动仍使用原始偏移。
+struct FocusScroll(ScrollHandle);
+
+impl ScrollbarHandle for FocusScroll {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.0.bounds()
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        self.0.offset()
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        self.0.content_size()
+    }
+
+    fn set_offset(&self, mut offset: Point<Pixels>) {
+        const MARGIN: Pixels = px(8.);
+        let delta = offset.y - self.0.offset().y;
+        let margin = if delta < px(0.) { -MARGIN } else { MARGIN };
+        offset.y = (offset.y + margin).clamp(-self.0.max_offset().y, px(0.));
+        self.0.set_offset(offset);
+    }
+}
+
+pub(super) fn scroll_panel(handle: &ScrollHandle, content: Stateful<Div>) -> Div {
+    let area = content.min_h_0().overflow_y_scroll().track_scroll(handle);
+    let scrollbar = Scrollbar::vertical(handle).viewport_from_layout();
+    let panel = v_flex().relative().min_h_0().overflow_hidden()
+        .child(area)
+        .child(div().absolute().inset_0().child(scrollbar));
+    Scrollbar::bind_scroll_parent(panel, Rc::new(FocusScroll(handle.clone())), ScrollbarAxis::Vertical)
+}
+
 impl Render for Form {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(owner) = self.owner.upgrade() else {
@@ -24,21 +60,22 @@ impl Render for Form {
             Mode::Topic(_) => body.child("话题名称").child(self.text_field(&self.name, "话题名称", cx)),
             Mode::Options(..) => body.child(self.option_fields(cx)),
         };
-        let over=matches!(self.mode,Mode::Profile(_)) && self.combined_role(cx).chars().count()>group_form::PERSONA_LIMIT;
-        let error = self.error.as_ref().or(s.bots.error.as_ref()).or(s.bots.catalog_error.as_ref());
+        let over = self.role_too_long(cx);
+        let error = self.field_error.as_ref().map(|(_, message)| message)
+            .or(self.error.as_ref()).or(s.bots.error.as_ref()).or(s.bots.catalog_error.as_ref());
         v_flex()
+            .map(crate::native_dialog::form_navigation)
             .relative().p_6()
             .gap_6().when(self.mode == Mode::Invite, |v| v.gap_3())
             .w_full()
             .min_h_0()
             .max_h(window.viewport_size().height * 0.9)
-            .child(div().pr_10().text_lg().font_weight(FontWeight::MEDIUM).child(self.mode.title()))
+            .child(div().flex_shrink_0().pr_10().text_lg().font_weight(FontWeight::MEDIUM).child(self.mode.title()))
             .child(self.close_button(cx))
-            .child(div().id("bot-form-fields").min_h_0().max_h(rems(32.))
-                .when(self.mode == Mode::Manage, |v| v.max_h(window.viewport_size().height * 0.55))
-                .mx(px(-4.)).px(px(4.)).py(px(4.)).my(px(-4.)).overflow_y_scroll().child(body))
+            .child(self.fields_panel(body, window))
             .when_some(error, |v, e| {
-                v.child(div().text_sm().text_color(Colors::get(cx).danger()).child(e.clone()))
+                v.child(div().id("bot-form-error").role(Role::Alert).aria_label(e.clone())
+                    .text_sm().text_color(Colors::get(cx).danger()).child(e.clone()))
                     .when(matches!(self.mode, Mode::Manage | Mode::Invite), |v| v.child(
                         Button::new("retry-bots").ghost().label("重新加载群聊").disabled(s.bots.loading)
                             .on_click(cx.listener(|f, _, _, cx| {
@@ -54,6 +91,14 @@ impl Render for Form {
     }
 }
 impl Form {
+    fn fields_panel(&self, body: Div, window: &Window) -> Div {
+        let fields = div().id("bot-form-fields").p_1().pr_3().child(body);
+        scroll_panel(&self.fields_scroll, fields)
+            .m(rems(-0.25)).mr(rems(-0.75))
+            .max_h(rems(32.))
+            .when(self.mode == Mode::Manage, |v| v.max_h(window.viewport_size().height * 0.55))
+    }
+
     fn close_button(&self,cx:&Context<Self>)->Button {
         Button::new("bot-form-close").absolute().top_4().right_4()
             .ghost().size_8().rounded_full().icon(crate::sidebar_controls::icon(include_bytes!("../assets/dialog/X.svg"),16.))
@@ -69,9 +114,6 @@ impl Form {
         let close_only = matches!(self.mode, Mode::Memory(_));
         let delete = match self.mode { Mode::Profile(id) => id, _ => None };
         let create = matches!(self.mode, Mode::Group(None) | Mode::Topic(_));
-        let unavailable = self.mode == Mode::Group(None)
-            && (self.members.is_empty() || (self.folder.is_none() && self.picked.is_none()))
-            || matches!(self.mode, Mode::Profile(_)) && self.agent.is_empty();
         crate::dialog_controls::Metrics::new(1.,cx).footer(window)
             .flex_shrink_0()
             .when_some(delete, |v, id| v.child(
@@ -93,13 +135,15 @@ impl Form {
                         .h_9().px_3().rounded_full().text_sm()
                         .label(if create { "创建" } else if matches!(self.mode, Mode::Replay(..)) { "重发" } else { "保存" })
                         .loading(self.saving)
-                        .disabled(busy || unavailable || over)
+                        .disabled(!self.can_save(s, over))
                         .on_click(cx.listener(|f, _, w, cx| f.save(w, cx))),
                 )
             })
     }
     pub(super) fn text_field(&self, input: &Entity<InputState>, label: &'static str, cx: &App) -> AnyElement {
+        let invalid = self.field_error.as_ref().is_some_and(|(id, _)| *id == input.entity_id());
         Input::new(input).aria_label(label).h_9().rounded_full().px_3()
+            .when(invalid, |field| field.border_color(Colors::get(cx).danger()))
             .bg(cx.theme().input.opacity(0.3)).disabled(self.saving).into_any_element()
     }
     fn profile_fields(&self, s: &Workspace, id: Option<i32>, cx: &Context<Self>) -> Div {

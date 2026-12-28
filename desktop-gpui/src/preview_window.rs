@@ -95,12 +95,13 @@ impl Shell {
     fn document_bar(&self, w: &mut Window, cx: &mut Context<Self>) -> TitleBar {
         let c = Colors::get(cx);
         let narrow = w.viewport_size().width < px(COMPACT_WIDTH);
-        let heading = self.heading_or_placeholder(cx);
+        let heading = self.heading_or_placeholder(!narrow, cx);
         let logo = crate::brand_icon::render(w, cx);
         let mut row = h_flex()
-            .flex_1()
+            .absolute()
+            .inset_0()
             .min_w_0()
-            .h_full()
+            .size_full()
             .gap_2()
             .px_3()
             .child(logo)
@@ -119,6 +120,7 @@ impl Shell {
         if self.preview.is_some() {
             row = row.child(
                 action(("close-file", "关闭预览", IconName::PanelRightClose), cx)
+                    .flex_shrink_0()
                     .occlude()
                     .hover(move |s| s.text_color(c.danger()).bg(c.muted))
                     .on_click(cx.listener(|s, _, w, cx| {
@@ -131,12 +133,37 @@ impl Shell {
             .h(px(TITLE_HEIGHT))
             .border_b_1()
             .border_color(c.border)
-            .child(row)
+            // 避免长文档名参与 Kit 内层拖拽区域的最小宽度计算，先为系统按钮留位。
+            .child(div().relative().flex_1().min_w_0().h_full().child(row))
     }
 
-    fn heading_or_placeholder(&self, cx: &App) -> Div {
+    #[cfg(windows)]
+    pub(super) fn watch_html(&self, preview: &Preview, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = preview.html_document() else {
+            return;
+        };
+        let mut previous = doc.read(cx).header_state();
+        cx.observe_in(doc, w, move |s, doc, w, cx| {
+            let Some(preview) = &s.preview else { return };
+            if preview.html_document() != Some(&doc) {
+                return;
+            }
+            let state = doc.read(cx);
+            if previous.0 == state.title && previous.1 == state.mode_status() {
+                return;
+            }
+            if s.standalone && previous.0 != state.title {
+                w.set_window_title(state.title.as_deref().unwrap_or(&preview.title));
+            }
+            previous = state.header_state();
+            cx.notify();
+        })
+        .detach();
+    }
+
+    fn heading_or_placeholder(&self, expanded: bool, cx: &App) -> Div {
         if let Some(preview) = &self.preview {
-            preview.heading(cx)
+            preview.document_heading(expanded, cx)
         } else {
             div()
                 .flex_1()

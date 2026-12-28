@@ -158,7 +158,11 @@ impl Stats {
             }
         }
         if let Some(group) = groups.get_mut("main") {
-            group.name = "后台服务".into();
+            group.name = if group.root == std::process::id() {
+                "原助理主进程"
+            } else {
+                "后台服务"
+            }.into();
         }
         self.add_sessions(&mut groups);
         let mut groups: Vec<_> = groups.into_values().collect();

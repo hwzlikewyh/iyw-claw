@@ -17,9 +17,10 @@ use source::Source;
 mod environment;
 #[path = "html_loading.rs"]
 mod loading;
+#[path = "html_view_mode.rs"]
+mod mode;
 #[path = "html_reader.rs"]
 mod reader;
-pub(crate) use reader::Content as StaticContent;
 use gpui_kit::component::text::TextViewState;
 
 pub(crate) struct HtmlDocument {
@@ -34,6 +35,13 @@ pub(crate) struct HtmlDocument {
     bottom_radius: f32,
     clip_stamp: corners::ClipStamp,
     ready: bool,
+    visible: bool,
+    window_visible: bool,
+    switching: Option<Task<()>>,
+    reader_unavailable: bool,
+    notice: Option<&'static str>,
+    resume: Option<reader::Position>,
+    awaiting_layout: bool,
     building: Option<Task<()>>,
     reveal: Option<Task<()>>,
     reading: Option<reader::Reading>,
@@ -65,16 +73,7 @@ impl HtmlDocument {
         cx: &mut App,
     ) -> Entity<Self> {
         cx.new(|cx| {
-            cx.on_release(|s: &mut Self, cx| {
-                s.release_reader(cx);
-                if let Some(key) = s.recycle.take() {
-                    if let (true, Some(web)) = (s.ready, s.web.take()) {
-                        environment::park(key, web, cx);
-                    }
-                    environment::release(cx);
-                }
-            })
-            .detach();
+            Self::watch_lifetime(w, cx);
             let mut view = Self {
                 path,
                 root,
@@ -87,6 +86,13 @@ impl HtmlDocument {
                 bottom_radius: 0.,
                 clip_stamp: Default::default(),
                 ready: false,
+                visible: true,
+                window_visible: w.is_visible(),
+                switching: None,
+                reader_unavailable: false,
+                notice: None,
+                resume: None,
+                awaiting_layout: false,
                 building: None,
                 reveal: None,
                 reading: None,
@@ -114,10 +120,7 @@ impl HtmlDocument {
         }
     }
 
-    fn reset(&mut self, cx: &mut Context<Self>) {
-        self.cancel.store(true, Ordering::Relaxed);
-        self.cancel = Arc::new(AtomicBool::new(false));
-        self.error = None;
+    fn drop_web(&mut self, cx: &mut App) {
         self.building.take();
         self.reveal.take();
         self.ready_task.take();
@@ -126,6 +129,18 @@ impl HtmlDocument {
             environment::release(cx);
         }
         self.ready = false;
+        self.awaiting_layout = false;
+    }
+
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.error = None;
+        self.switching.take();
+        self.reader_unavailable = false;
+        self.notice = None;
+        self.resume = None;
+        self.drop_web(cx);
         self.release_reader(cx);
         self.entry = None;
         self.title = None;
@@ -138,16 +153,18 @@ impl HtmlDocument {
         let generation = self.generation;
         let (path, root, cancel) = (self.path.clone(), self.root.clone(), self.cancel.clone());
         let prefer = self.prefer_reading;
+        let recent = Source::recent(cx);
         cx.spawn_in(w, async move |owner, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let source = Source::load((&path, root.as_deref()), cancel.clone())?;
+                    let source = Source::load((&path, root.as_deref()), cancel.clone(), recent)?;
                     if cancel.load(Ordering::Relaxed) {
                         return Err("预览已关闭".to_owned());
                     }
                     let content = reader::read(&source, prefer)?;
-                    Ok::<_, String>((source, content))
+                    let title = if content.is_none() { reader::early_title(&source) } else { None };
+                    Ok::<_, String>((source, content, title))
                 })
                 .await;
             let _ = owner.update_in(cx, |s, w, cx| {
@@ -155,7 +172,10 @@ impl HtmlDocument {
                     return;
                 }
                 match result {
-                    Ok((source, content)) => s.loaded((source, content), w, cx),
+                    Ok((source, content, title)) => {
+                        s.title = title;
+                        s.loaded((source, content), w, cx);
+                    }
                     Err(error) => s.error = Some(error),
                 }
                 cx.notify();
@@ -174,9 +194,10 @@ impl HtmlDocument {
         self.source = Some(source.clone());
         let [entry] = source.entries.as_slice() else { return };
         if let Some(mut html) = content {
+            environment::discard_idle(cx);
             self.entry = Some(entry.clone());
             self.title = html.title.take();
-            self.reading = Some(html.mount(cx));
+            self.reading = Some(html.mount(w, cx));
         } else {
             self.mount(entry, w, cx);
         }
@@ -199,33 +220,22 @@ impl HtmlDocument {
             self.attach(web, cx);
             return;
         }
-        let builder = protocol::configured(source, (entry, &key), cx)
-            .with_url(Source::url(entry))
-            .with_visible(false);
+        let builder = protocol::configured(entry, &key, cx).with_visible(false);
         key.bind(ready);
         self.recycle = Some(key);
-        let pending = builder.build_as_child_async(w);
-        self.building = Some(cx.spawn_in(w, async move |owner, cx| {
-            let result = match pending {
-                Ok(build) => build.await,
-                Err(error) => Err(error),
-            };
-            let _ = owner.update_in(cx, |s, w, cx| {
+        let owner = cx.weak_entity();
+        self.building = Some(crate::web_mount::preview(builder, (w, cx), move |result, _, cx| {
+            let _ = owner.update(cx, |s, cx| {
                 if s.generation != generation {
                     return;
                 }
                 match result {
-                    Ok(raw) => {
-                        let web = WebView::new(raw, w, cx);
+                    Ok(web) => {
                         environment::remember(&web, cx);
                         let view = cx.new(|_| web);
                         s.attach(view, cx);
                     }
-                    Err(error) => {
-                        s.error = Some(error.to_string());
-                        s.ready_task = None;
-                        cx.notify();
-                    }
+                    Err(error) => s.failed(error, cx),
                 }
             });
         }));
@@ -234,32 +244,39 @@ impl HtmlDocument {
     fn attach(&mut self, web: Entity<WebView>, cx: &mut Context<Self>) {
         self.clip_stamp.set(None);
         self.web = Some(web);
-        if self.ready {
-            self.show_document(cx);
-        } else {
-            self.wait_for_first_paint(cx);
-        }
+        self.awaiting_layout = true;
+        cx.notify();
+    }
+
+    fn failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.error = Some(error);
+        self.drop_web(cx);
         cx.notify();
     }
 
     fn show_document(&mut self, cx: &mut Context<Self>) {
         self.reveal = None;
-        if let Some(view) = &self.web {
-            view.update(cx, |web, _| web.show());
+        if self.shown() {
+            if let Some(view) = &self.web {
+                view.update(cx, |web, _| web.show());
+            }
         }
         cx.notify();
     }
 
-    fn track_ready(&mut self, cx: &mut Context<Self>) -> async_channel::Sender<()> {
+    fn track_ready(&mut self, cx: &mut Context<Self>) -> environment::Ready {
         self.ready = false;
         let generation = self.generation;
-        let (send, receive) = async_channel::bounded(1);
+        let (send, receive) = async_channel::bounded::<Option<String>>(1);
         self.ready_task = Some(cx.spawn(async move |owner, cx| {
-            if receive.recv().await.is_ok() {
+            if let Ok(title) = receive.recv().await {
                 let _ = owner.update(cx, |s, cx| {
                     if s.generation == generation {
+                        if title.is_some() {
+                            s.title = title;
+                        }
                         s.ready = true;
-                        s.show_document(cx);
+                        s.restore_web_position(cx);
                     }
                 });
             }

@@ -91,12 +91,13 @@ impl Workspace {
         self.pending = true;
         self.preparation = None;
         let account = self.controls.epoch;
+        let identity = self.home.account.chat_account();
         cx.spawn_in(w, async move |owner, cx| {
             let agent = scope.agent.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    api.require_account()?;
+                    identity.verify(&api)?;
                     let path = directory.map(|d| d.resolve(&api)).transpose()?;
                     api.prepare_conversation((project, path), None, agent)
                 })

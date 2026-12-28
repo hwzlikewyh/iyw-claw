@@ -1,7 +1,10 @@
 use super::*;
 
+#[cfg(windows)]
 const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(windows)]
 const MENU_CAPTURE: &str = r#"{"format":"png"}"#;
+#[cfg(windows)]
 const CAPTURE_DEADLINE: Duration = Duration::from_millis(160);
 
 #[derive(Default)]
@@ -25,6 +28,12 @@ impl Backdrop {
 
 impl Browser {
     // Windows 子窗口会盖住 GPUI 弹层。只在菜单打开期间保留一帧，关闭或换页立即释放。
+    #[cfg(not(windows))]
+    pub(super) fn update_backdrop(&mut self, cx: &mut Context<Self>) {
+        self.tools.backdrop.clear(cx);
+    }
+
+    #[cfg(windows)]
     pub(super) fn update_backdrop(&mut self, cx: &mut Context<Self>) {
         self.tools.backdrop.clear(cx);
         if self.state.full || !self.visible || !(self.tools.menu || self.tools.downloads) {
@@ -97,6 +106,7 @@ impl Browser {
     }
 }
 
+#[cfg(windows)]
 fn decode(data: String, renderer: SvgRenderer) -> Option<Arc<RenderImage>> {
     if data.len() > MAX_IMAGE_BYTES {
         return None;

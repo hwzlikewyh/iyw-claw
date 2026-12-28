@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::app_error::AppCommandError;
+#[cfg(all(feature = "server-runtime", not(feature = "tauri-runtime")))]
+pub use external::parse_allowed_url;
 pub use serving::serve;
 
 const MAX_PREVIEWS: usize = 32;

@@ -58,11 +58,12 @@ impl Workspace {
     }
 
     pub(crate) fn has_queued_input(data: &Value) -> bool {
+        let current = data["pending_user_message"]["message_id"].as_str();
         data["agent_inputs"].as_array().is_some_and(|items| {
-            items.iter().any(|item| matches!(
-                item["status"].as_str(),
-                Some("waiting" | "dispatching" | "fallback_queued")
-            ))
+            items.iter().any(|item| {
+                matches!(item["status"].as_str(), Some("waiting" | "dispatching" | "fallback_queued"))
+                    && !Self::current_prompt_receipt(item, current)
+            })
         })
     }
 
@@ -75,7 +76,7 @@ impl Workspace {
         }
         self.side.sync(&data, cx);
         self.delivery.sync(&data);
-        self.sync_queue(&data);
+        self.sync_queue(data, cx);
         self.session_usage.live = data["usage"].clone();
         self.sync_selectors(&data);
         self.read_config_drift(data);
@@ -132,7 +133,7 @@ impl Workspace {
             self.load_history(false, cx);
         }
         cx.notify();
-        running || self.busy || self.cards.waiting() || queued
+        running || self.busy || self.cards.waiting() || queued || self.delivery.awaiting_setup(self.tab_id())
     }
 
     fn sync_turn_failure(&mut self, data: &Value, cx: &mut Context<Self>) {

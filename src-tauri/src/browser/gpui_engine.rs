@@ -233,6 +233,8 @@ pub(super) async fn install(
         .map_err(|reason| {
             if reason.contains("缺少环境修复程序") {
                 failure("安装目录缺少环境修复程序，请检查工作台安装。")
+            } else if reason.contains("完整浏览器组件尚未发布") {
+                failure("当前版本暂未提供完整浏览器组件，可继续使用轻量浏览器。")
             } else {
                 failure("浏览器组件修复失败，请检查网络和运行环境后重试")
             }

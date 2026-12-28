@@ -2,18 +2,39 @@ use super::*;
 use std::net::{SocketAddr, TcpStream};
 use tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message, WebSocket};
 
+#[path = "service_notifications.rs"]
+mod notifications;
+pub(crate) use notifications::Notifications;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
 const FRAME_LIMIT: usize = 16 * 1024 * 1024;
 const BATCH_LIMIT: usize = 64;
 
+#[path = "service_subscription.rs"]
+mod subscription;
+
+enum Source {
+    Socket(Box<WebSocket<TcpStream>>),
+    Local(Box<subscription::Subscription>),
+}
+
+impl Source {
+    fn set_nonblocking(&self, enabled: bool) -> std::io::Result<()> {
+        match self {
+            Self::Socket(socket) => socket.get_ref().set_nonblocking(enabled),
+            Self::Local(_) => Ok(()),
+        }
+    }
+}
+
 pub(crate) struct Events {
-    socket: WebSocket<TcpStream>,
+    source: Source,
     subscription: String,
     pending_error: Option<String>,
 }
 impl Service {
-    pub(crate) fn notification_socket(&self) -> Result<WebSocket<TcpStream>, String> {
+    fn notification_socket(&self) -> Result<WebSocket<TcpStream>, String> {
         let url = url::Url::parse(&self.origin).map_err(|_| "本机服务地址无效")?;
         let port = url.port().ok_or("本机服务端口缺失")?;
         let endpoint = SocketAddr::from(([127, 0, 0, 1], port));
@@ -58,8 +79,16 @@ impl Service {
         connection: &str,
         since: Option<u64>,
     ) -> Result<Events, String> {
-        let mut socket = self.notification_socket()?;
         let subscription = uuid::Uuid::new_v4().to_string();
+        if let Some(host) = &self.host {
+            let stream = subscription::Subscription::attach(host, (&subscription, connection), since)?;
+            return Ok(Events {
+                source: Source::Local(Box::new(stream)),
+                subscription,
+                pending_error: None,
+            });
+        }
+        let mut socket = self.notification_socket()?;
         socket
             .send(Message::Text(
                 json!({"action":"attach","subscription_id":subscription,
@@ -69,7 +98,7 @@ impl Service {
             ))
             .map_err(|_| "订阅会话实时输出失败")?;
         Ok(Events {
-            socket,
+            source: Source::Socket(Box::new(socket)),
             subscription,
             pending_error: None,
         })
@@ -77,13 +106,18 @@ impl Service {
 }
 impl Events {
     /// 一次读取最多一帧预算的数据；仅在有输出时唤醒 UI，不积累无界队列。
-    pub(crate) fn read_batch(&mut self) -> Result<Vec<Value>, String> {
-        self.read_for(Duration::from_millis(16))
+    pub(crate) async fn read_batch(&mut self) -> Result<Vec<Value>, String> {
+        self.read_for(Duration::from_millis(16)).await
     }
 
-    pub(crate) fn read_for(&mut self, interval: Duration) -> Result<Vec<Value>, String> {
+    pub(crate) async fn read_for(&mut self, interval: Duration) -> Result<Vec<Value>, String> {
         if let Some(error) = self.pending_error.take() {
             return Err(error);
+        }
+        if let Source::Local(source) = &mut self.source {
+            if !source.wait(&self.subscription).await? {
+                return Ok(Vec::new());
+            }
         }
         let mut frames = Vec::new();
         let mut bytes = 0;
@@ -102,7 +136,7 @@ impl Events {
                 break;
             }
             if !draining {
-                if let Err(error) = self.socket.get_mut().set_nonblocking(true) {
+                if let Err(error) = self.source.set_nonblocking(true) {
                     self.pending_error = Some(error.to_string());
                     break;
                 }
@@ -110,7 +144,7 @@ impl Events {
             }
         }
         if draining {
-            if let Err(error) = self.socket.get_mut().set_nonblocking(false) {
+            if let Err(error) = self.source.set_nonblocking(false) {
                 self.pending_error.get_or_insert_with(|| error.to_string());
             }
         }
@@ -124,7 +158,16 @@ impl Events {
     }
 
     fn read_frame(&mut self, frames: &mut Vec<Value>, bytes: &mut usize) -> Result<bool, String> {
-        match self.socket.read() {
+        let socket = match &mut self.source {
+            Source::Socket(socket) => socket,
+            Source::Local(source) => {
+                let Some((frame, length)) = source.next(&self.subscription)? else { return Ok(false) };
+                *bytes += length;
+                frames.push(frame);
+                return Ok(true);
+            }
+        };
+        match socket.read() {
             Ok(Message::Text(text)) => {
                 *bytes += text.len();
                 let value: Value = serde_json::from_str(&text).map_err(|_| "实时事件格式无效")?;
@@ -134,7 +177,7 @@ impl Events {
             }
             Ok(Message::Close(_)) => return Err("实时通道已关闭".into()),
             Ok(Message::Ping(_)) => {
-                self.socket.flush().map_err(|_| "实时心跳失败")?;
+                socket.flush().map_err(|_| "实时心跳失败")?;
             }
             Ok(_) => {}
             Err(tungstenite::Error::Io(error))

@@ -4,11 +4,15 @@ mod account;
 mod account_data;
 mod account_puzzle;
 mod account_sidebar;
+mod announcement;
 mod activity_border;
 mod agent_glyph;
 mod appearance;
 mod appearance_palette;
 mod artifact_dialog;
+mod artifact_kind;
+mod artifact_thumbnail;
+mod gallery_wheel;
 mod attachment;
 mod fusion_file;
 mod fusion_error;
@@ -58,6 +62,7 @@ mod desktop_brand;
 mod directory_browser;
 mod display_preferences;
 mod home;
+mod market_thumbnail;
 mod knowledge_composer;
 mod knowledge_data;
 mod knowledge_picker;
@@ -70,6 +75,7 @@ mod message_list;
 mod message_links;
 mod message_nav;
 mod model_picker;
+mod model_catalog;
 mod model_picker_format;
 mod motion;
 mod page_motion;
@@ -146,7 +152,7 @@ mod turn_completion;
 mod update_dialog;
 mod web_mount;
 mod window_geometry;
-#[cfg(windows)]
+#[cfg_attr(unix, path = "workspace_unix.rs")]
 mod workspace_instance;
 mod working_mark;
 mod workspace;
@@ -167,29 +173,32 @@ use gpui_kit::*;
 use native_assets::WorkspaceAssets;
 use std::path::PathBuf;
 
-fn main() {
-    #[cfg(target_os="windows")]
-    if let Err(error)=desktop_brand::initialize(){desktop_brand::startup_error(&error);return;}
-    #[cfg(target_os = "windows")]
-    std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true");
+fn preferences_root() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(unix)]
+    let base = dirs::data_local_dir();
+    base.map(|path| path.join("iyw-claw-gpui-workspace"))
+}
+
+fn main() -> std::process::ExitCode {
+    let argument = std::env::args_os().nth(1);
+    let replay = argument.as_deref() == Some(std::ffi::OsStr::new("--replay"));
+    let initial = argument.filter(|_| !replay).map(PathBuf::from);
+    workspace_instance::launch(initial, replay)
+}
+
+fn run_ui(
+    initial: Option<PathBuf>,
+    replay: bool,
+    workspace_instance: Option<workspace_instance::WorkspaceInstance>,
+) {
     #[cfg(target_os = "linux")]
     let app = gpui_kit::platform::linux(WindowingModes::X11);
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
 
-    let argument = std::env::args_os().nth(1);
-    let replay = argument.as_deref() == Some(std::ffi::OsStr::new("--replay"));
-    let initial = argument.filter(|_| !replay).map(PathBuf::from);
-    #[cfg(windows)]
-    let workspace_instance = if !replay && initial.is_none() {
-        match workspace_instance::WorkspaceInstance::acquire() {
-            Ok(Some(instance)) => Some(instance),
-            Ok(None) => return,
-            Err(error) => { desktop_brand::startup_error(&error.to_string()); return; }
-        }
-    } else { None };
     app.with_assets(WorkspaceAssets).run(move |cx| {
-        #[cfg(windows)]
         if let Some(instance) = workspace_instance { cx.set_global(instance); }
         gpui_kit::init(cx);
         #[cfg(windows)]
@@ -255,10 +264,9 @@ fn main() {
                 |window, cx| {
                     #[cfg(target_os="windows")]
                     window.set_window_title(&format!("{} · 原生工作台",desktop_brand::name()));
-                    #[cfg(windows)]
                     workspace_instance::WorkspaceInstance::window_ready(window, cx);
                     #[cfg(not(target_os="windows"))]
-                    window.set_window_title("原助理 · 原生工作台");
+                    window.set_window_title(&format!("{} · 原生工作台", iyw_claw_lib::brand::name()));
                     cx.new(|cx| workspace::Workspace::new(window, cx))
                 },
                 |result, cx| window_started(result.map(|(w, view)| (w, Some(view.downgrade()))), cx),

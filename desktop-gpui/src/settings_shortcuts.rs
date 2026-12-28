@@ -4,6 +4,19 @@ use gpui_kit::{
     component::button::{Button, ButtonVariants},
 };
 
+const DEFAULT_SEND: &str = "enter";
+
+pub(crate) fn send_key(cx: &App) -> &str {
+    cx.try_global::<Preferences>()
+        .and_then(|prefs| prefs.shortcuts.get("send_message"))
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_SEND)
+}
+
+pub(crate) fn send_hint(label: &str, cx: &App) -> String {
+    format!("{label}  {}", view::display_key(send_key(cx)))
+}
+
 pub(crate) const KEYS: [(&str, &str, &str); 12] = [
     ("toggle_search", "打开搜索", "mod+k"),
     ("toggle_sidebar", "切换左侧边栏", "mod+b"),
@@ -15,7 +28,7 @@ pub(crate) const KEYS: [(&str, &str, &str); 12] = [
     ("close_all_file_tabs", "关闭全部文件标签", "mod+shift+w"),
     ("next_tab", "下一个标签页", "mod+tab"),
     ("prev_tab", "上一个标签页", "mod+shift+tab"),
-    ("send_message", "发送消息", "enter"),
+    ("send_message", "发送消息", DEFAULT_SEND),
     ("newline_in_message", "消息换行", "shift+enter"),
 ];
 #[derive(Clone, Default, PartialEq, gpui_kit::Action)]

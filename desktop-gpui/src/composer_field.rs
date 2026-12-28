@@ -11,6 +11,10 @@ const SHIMMER_PERIOD: Duration = Duration::from_millis(1800);
 const WELCOME_HINT: &str = "今天帮你做些什么？@ 引用对话文件，# 引用技能，/ 调用指令";
 #[path = "composer_skill_suggestions.rs"]
 mod suggestions;
+#[path = "composer_interaction.rs"]
+mod interaction;
+pub(crate) use interaction::{blank_toolbar, focus_blank, newline, suggestion_keys};
+pub(crate) use suggestions::{group_mention, reference_popup, reference_surface};
 const CHAT_HINT: &str = "发送消息...";
 // Small 与 Medium 字号相同，较小的内部留白允许外围精确补足各缩放档的 12px/8px。
 const NATIVE_INPUT_PADDING_X: f32 = 8.;
@@ -69,7 +73,7 @@ impl Workspace {
                         secondary: false,
                         shift: false,
                     } => {
-                        if input.update(cx, |field, cx| field.marked_text_range(w, cx).is_none()) {
+                        if !input.read(cx).is_composing() && crate::workspace_settings::shortcuts::send_key(cx) == "enter" {
                             let _ = event_owner.update(cx, |owner, cx| owner.send(w, cx));
                         }
                     }
@@ -105,11 +109,11 @@ impl Workspace {
                         && !field.suggestions.file_loading();
                     if same_inventory {
                         field.suggestions.scope = scope;
-                        field.suggestions.query = None;
+                        field.suggestions.dismiss();
                     } else {
                         field.suggestions = suggestions::Suggestions::new(scope, api);
-                        field.fetch_skills(cx);
                     }
+                    field.refresh_focused_suggestions(window, cx);
                 }
                 field.hint = hint;
                 field.welcome = welcome;
@@ -118,6 +122,22 @@ impl Workspace {
             });
         }
         field.into_any_element()
+    }
+}
+
+impl ComposerField {
+    fn refresh_focused_suggestions(&self, w: &mut Window, cx: &mut Context<Self>) {
+        // 恢复带引用的草稿可立即重建候选。普通切换标签本身不读取技能文件。
+        if self.input.read(cx).focus_handle(cx).is_focused(w) {
+            let target = cx.weak_entity();
+            w.defer(cx, move |w, cx| {
+                let _ = target.update(cx, |field, cx| {
+                    if field.input.read(cx).focus_handle(cx).is_focused(w) {
+                        field.update_suggestions(w, cx);
+                    }
+                });
+            });
+        }
     }
 }
 
@@ -167,33 +187,17 @@ impl Render for ComposerField {
         let focus = self.input.clone();
         let mut input = div()
             .key_context("NativeComposer")
-            .on_action(cx.listener(
-                |s, action: &crate::workspace_settings::shortcuts::Dispatch, w, cx| {
-                    if !matches!(action.id.as_str(), "send_message" | "newline_in_message") {
-                        cx.propagate();
-                        return;
-                    }
-                    let composing = s
-                        .input
-                        .update(cx, |input, cx| input.marked_text_range(w, cx).is_some());
-                    if composing {
-                        return;
-                    }
-                    if action.id == "send_message" {
-                        let _ = s.owner.update(cx, |owner, cx| owner.send(w, cx));
-                    } else if action.id == "newline_in_message" {
-                        s.input.update(cx, |input, cx| input.replace("\n", w, cx));
-                    }
-                },
-            ))
+            .on_action(cx.listener(Self::composer_key))
             .relative()
             .flex_1()
             .w_full()
             .min_h(rems(minimum))
             .max_h(rems(12.375))
             .cursor_text()
-            .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                focus.update(cx, |input, cx| input.focus(w, cx));
+            .on_mouse_down(MouseButton::Left, move |event, w, cx| {
+                if !focus.read(cx).input_bounds().contains(&event.position) {
+                    focus_blank((&focus, event), w, cx);
+                }
             })
             .on_drop::<ExternalPaths>(move |files, w, cx| {
                 let _ =
@@ -281,33 +285,7 @@ impl Render for ComposerField {
             };
             input = input.child(label);
         }
-        use gpui_kit::component::input::{
-            Enter, Escape, IndentInline, MoveDown, MoveUp, OutdentInline,
-        };
-        input
-            .capture_action(cx.listener(|s, _: &Escape, w, cx| s.skill_key("escape", w, cx)))
-            .capture_action(cx.listener(|s, _: &MoveUp, w, cx| s.skill_key("up", w, cx)))
-            .capture_action(cx.listener(|s, _: &MoveDown, w, cx| s.skill_key("down", w, cx)))
-            .capture_action(cx.listener(|s, _: &IndentInline, w, cx| s.skill_key("tab", w, cx)))
-            .capture_action(
-                cx.listener(|s, _: &OutdentInline, w, cx| s.skill_key("shift-tab", w, cx)),
-            )
-            .capture_action(cx.listener(|s, action: &Enter, w, cx| {
-                if !action.shift && !action.secondary {
-                    s.skill_key("enter", w, cx)
-                } else {
-                    cx.propagate();
-                }
-            }))
-            .capture_action(cx.listener(
-                |s, action: &crate::workspace_settings::shortcuts::Dispatch, w, cx| {
-                    if action.id == "send_message" {
-                        s.skill_key("enter", w, cx)
-                    } else {
-                        cx.propagate();
-                    }
-                },
-            ))
+        suggestion_keys(input, Self::skill_key, cx)
             .children(self.suggestion_menu(window, cx))
     }
 }

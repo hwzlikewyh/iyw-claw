@@ -89,19 +89,14 @@ impl Workspace {
     ) {
         let root = std::path::Path::new(&project.path);
         let selected = root.join(path);
-        let Ok(relative) = selected.strip_prefix(root) else {
-            self.status = "文件不在项目内".into();
-            cx.notify();
-            return;
+        let relative = match project_relative(root, &selected) {
+            Ok(relative) => relative,
+            Err(message) => {
+                self.status = message.into();
+                cx.notify();
+                return;
+            }
         };
-        if relative
-            .components()
-            .any(|part| !matches!(part, std::path::Component::Normal(_)))
-        {
-            self.status = "文件路径无效".into();
-            cx.notify();
-            return;
-        }
         let extension = file_extension(relative);
         let text = matches!(extension.as_str(), "md" | "markdown" | "txt" | "csv" | "tsv");
         let native = text || matches!(extension.as_str(), "html" | "htm")
@@ -119,6 +114,11 @@ impl Workspace {
         self.page_request.take();
         self.page_view.take();
         self.file_task.take();
+        #[cfg(windows)]
+        if matches!(extension.as_str(), "html" | "htm") {
+            let view = Preview::html((selected, Some(root.to_owned())), w, cx);
+            return self.mount_preview(view, cx);
+        }
         #[cfg(windows)]
         if extension == "gif" {
             let view = Preview::workspace_gif((root.to_owned(), selected), w, cx);
@@ -153,9 +153,24 @@ impl Workspace {
         if self.dialog_count > 0 {
             preview.visible(false, cx);
         }
+        #[cfg(windows)]
+        if let Some(doc) = preview.html_document() {
+            crate::html_document::HtmlDocument::observe_header(doc,cx);
+        }
         self.preview = Some(preview);
         cx.notify();
     }
+}
+
+fn project_relative<'a>(
+    root: &std::path::Path,
+    selected: &'a std::path::Path,
+) -> Result<&'a std::path::Path, &'static str> {
+    let relative = selected.strip_prefix(root).map_err(|_| "文件不在项目内")?;
+    if relative.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+        return Err("文件路径无效");
+    }
+    Ok(relative)
 }
 
 fn file_extension(relative: &std::path::Path) -> String {

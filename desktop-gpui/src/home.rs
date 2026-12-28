@@ -3,12 +3,16 @@ use crate::{
     workspace::Workspace,
 };
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
     h_flex, v_flex, ActiveTheme,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use serde_json::{json, Value};
+use serde_json::Value;
+
+#[path = "scenario_catalog.rs"]
+mod catalog;
+#[path = "scenario_cases.rs"]
+mod cases;
 
 #[path = "builtin_scenarios.rs"]
 pub(crate) mod builtin;
@@ -28,43 +32,13 @@ pub struct Home {
     pub(crate) automation_badge: u64,
     pub(crate) automation_request: u64,
     pub category: String,
+    pub(crate) catalog: catalog::Catalog,
     pub scenarios: Option<Result<std::rc::Rc<Value>, String>>,
     pub scenario_images: std::collections::HashMap<String, Option<std::sync::Arc<Image>>>,
     pub account: crate::account_sidebar::AccountState,
 }
 
 impl Workspace {
-    pub fn load_home(&mut self, cx: &mut Context<Self>) {
-        self.run(
-            cx,
-            |api| api.call::<Value>("scenarios_catalog", json!({})),
-            |this, result, cx| {
-                let mut catalog = match result {
-                    Ok(value) => value,
-                    Err(error) => {
-                        this.home.scenarios = Some(Err(error));
-                        this.home.scenario_images.clear();
-                        return;
-                    }
-                };
-                if let Some(entries) = catalog["scenarios"].as_array_mut() {
-                    entries.sort_by_key(|entry| entry["sortOrder"].as_i64().unwrap_or_default());
-                }
-                let categories = catalog["categories"].as_array().into_iter().flatten();
-                let entries = catalog["scenarios"].as_array().into_iter().flatten();
-                let active = categories.clone().find(|c| c["key"] == this.home.category)
-                    .or_else(|| categories.clone().find(|c| entries.clone().any(|e|e["categoryKey"]==c["key"])))
-                    .or_else(|| categories.into_iter().next());
-                if let Some(category)=active {
-                    this.home.category=category["key"].as_str().unwrap_or_default().into();
-                }
-                this.home.scenario_images.retain(|url,_|entries.clone().any(|item|item["icon"]==*url));
-                this.home.scenarios=Some(Ok(std::rc::Rc::new(catalog)));
-                this.load_scenario_images(cx);
-            },
-        );
-    }
-
     pub fn welcome(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = self.home.viewport.unwrap_or_else(|| window.viewport_size());
         let padding = (f32::from(viewport.width) * 0.02).clamp(6., 16.);
@@ -161,7 +135,7 @@ impl Workspace {
         let catalog = match &self.home.scenarios {
             None => return scenario_card::loading(window, cx),
             Some(Err(_)) => {
-                return self.scenario_notice("官方场景暂时不可用，请直接输入任务。", cx)
+                return self.scenario_notice("场景暂时不可用，请直接输入任务。", cx)
             }
             Some(Ok(catalog)) => catalog,
         };
@@ -174,31 +148,9 @@ impl Workspace {
         };
         for (index, category) in items.iter().enumerate() {
             let key = category["key"].as_str().unwrap_or_default().to_string();
-            let button = Button::new(("scenario-category", index))
-                .flex_shrink_0()
-                .text_size(px(size.vh(2., 12., 14.)))
-                .px(px((size.width * 0.015).clamp(6., 12.)))
-                .gap(px(size.vh(1., 4., 8.)))
-                .h(px(size.vh(5., 28., 36.)))
-                .when(
-                    category["icon"].as_str().is_some_and(|s| !s.is_empty()),
-                    |b| b.icon(scenario_card::scenario_icon(&category["icon"])),
-                )
-                .label(
-                    category["displayName"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                );
+            let active = self.home.category == key;
             categories = categories.child(
-                (if self.home.category == key {
-                    button
-                        .primary()
-                        .bg(crate::appearance::Colors::get(cx).primary)
-                        .text_color(white())
-                } else {
-                    button.outline()
-                })
+                scenario_card::category((index, category, active), size, cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.home.category = key.clone();
                     this.load_scenario_images(cx);
@@ -233,6 +185,7 @@ impl Workspace {
             .gap(px(size.vh(1.6, 4., 12.)))
             .child(categories)
             .child(cards)
+            .children(self.case_entry(size, window, cx))
             .into_any_element()
     }
 

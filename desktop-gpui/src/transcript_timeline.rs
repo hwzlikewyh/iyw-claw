@@ -187,10 +187,7 @@ impl Turn {
         cx: &mut App,
     ) -> Div {
         let c = Colors::get(cx);
-        let host = PictureHost {
-            gallery: self.pictures.iter().map(|(_, p)| p.clone()).collect(),
-            ..host.clone()
-        };
+        let host = self.picture_host(host);
         let timeline = &self.timeline;
         let has_process = timeline.has_process();
         let focus = w

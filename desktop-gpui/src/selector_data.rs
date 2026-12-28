@@ -41,6 +41,17 @@ pub(crate) struct Selection {
     #[serde(skip)]
     pub connect_response_style: String,
 }
+
+impl Selection {
+    pub(crate) fn read_options(&mut self, options: &Value) {
+        for item in options.as_array().into_iter().flatten() {
+            if let (Some(id), Some(value)) = (item["id"].as_str(), item["kind"]["current_value"].as_str()) {
+                self.values.insert(id.into(), value.into());
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Model {
     pub id: String,

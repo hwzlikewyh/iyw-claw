@@ -34,8 +34,8 @@ impl Batch {
             let results = self.clone();
             let label = if self.0.len() > 1 { format!("{name} {}", index + 1) } else { name.clone() };
             row = row.child(
-                Button::new(("design-result", index))
-                    .outline()
+                gpui_kit::base::Button::new(("design-result", index))
+                    .flex().items_center().border_1().border_color(c.border)
                     .rounded(px(10.))
                     .max_w_full()
                     .px_3()
@@ -45,8 +45,11 @@ impl Batch {
                     .text_xs()
                     .bg(c.background)
                     .accessibility_label(label)
-                    .tooltip("在右侧查看")
+                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("在右侧查看").build(w,cx))
                     .hover(move |b| b.bg(c.muted))
+                    .focus_visible(move |b| b.border_color(c.primary).shadow(vec![
+                        BoxShadow::new(px(0.),px(0.),c.primary.opacity(0.5)).spread_radius(px(2.))
+                    ]))
                     .child(Icon::from(icon).size_4().text_color(c.muted_fg))
                     .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name))
                     .when(self.0.len() > 1, |b| b.child(div().text_color(c.muted_fg).child((index + 1).to_string())))

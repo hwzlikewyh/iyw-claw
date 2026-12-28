@@ -4,13 +4,14 @@ use gpui_kit::{prelude::FluentBuilder,component::h_flex, *};
 impl Workspace {
     pub(super) fn composer_toolbar(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let owner = cx.weak_entity();
-        let draft = self.draft.clone();
         let compact = self.controls.compact;
         let bar = h_flex()
             .w_full()
             .min_w_0()
             .items_center()
             .gap_1()
+            .px_2()
+            .pb_2()
             .child(self.quick_message_menu(w,cx))
             .child(if let Some((topic,bot))=self.chat_recipient(){
                 self.bot_selectors((topic,bot,compact),cx)
@@ -19,10 +20,7 @@ impl Workspace {
             } else {
                 self.session_selectors(w, cx).into_any_element()
             })
-            .child(div().flex_1().min_w_0().self_stretch().cursor_text()
-                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                    draft.update(cx, |input, cx| input.focus(w, cx));
-                }))
+            .child(div().flex_1().min_w_0().h_0())
             .child(self.composer_ui_toggle(w, cx))
             .child(self.session_usage_ring(cx))
             .when(self.streaming && self.can_send_draft && !self.side.command, |b| b.child(self.followup_send(cx)))
@@ -30,14 +28,15 @@ impl Workspace {
         div()
             .w_full()
             .min_w_0()
-            .on_children_prepainted(move |children, w, cx| {
+            .on_children_prepainted(move |children, w, _| {
                 let Some(bounds) = children.first() else {
                     return;
                 };
-                let narrow = bounds.size.width < w.rem_size() * 30.;
+                // 扣除工具栏两侧各 0.5rem 的可点击留白。
+                let narrow = bounds.size.width - w.rem_size() < w.rem_size() * 30.;
                 if narrow != compact {
                     let owner = owner.clone();
-                    w.defer(cx, move |_, cx| {
+                    w.on_next_frame(move |_, cx| {
                         let _ = owner.update(cx, |s, cx| {
                             if s.controls.compact != narrow {
                                 s.controls.compact = narrow;
@@ -47,6 +46,6 @@ impl Workspace {
                     });
                 }
             })
-            .child(bar)
+            .child(crate::composer_field::blank_toolbar(bar, self.draft.clone()))
     }
 }

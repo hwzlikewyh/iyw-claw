@@ -1,6 +1,6 @@
 use crate::workspace::Workspace;
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex, v_flex, ActiveTheme, Disableable,
 };
 use gpui_kit::prelude::FluentBuilder;
@@ -59,19 +59,30 @@ impl Workspace {
             .child(self.composer(window, cx)))
     }
 
+    pub(crate) fn send_style(button: Button, stopping: bool, cx: &App) -> Button {
+        // 组件只接收一次指针样式，避免与 GPUI Kit 内部按钮的 hover 注册冲突。
+        let (base, hover, ink) = if stopping {
+            (rgb(0x7da6fb).into(), rgb(0x6f9af4).into(), white())
+        } else {
+            let color = crate::appearance::Colors::get(cx).primary;
+            (color, color.opacity(0.8), cx.theme().primary_foreground)
+        };
+        let style = ButtonCustomVariant::new(cx).foreground(ink).hover(hover).active(hover);
+        button.custom(style).bg(base).text_color(ink).size(rems(2.)).rounded_full()
+    }
+
     pub(super) fn followup_send(&self,cx:&Context<Self>)->Button {
-        Button::new("send-followup").primary().size(rems(2.)).rounded_full().accessibility_label("回复时发送")
-            .tooltip(self.delivery.behavior.label()).disabled(self.delivery.submitting(self.tab_id())||self.pending||self.busy||self.uploading)
+        Self::send_style(Button::new("send-followup"), false, cx).accessibility_label("回复时发送")
+            .tooltip(crate::workspace_settings::shortcuts::send_hint(self.delivery.behavior.label(), cx))
+            .disabled(self.send_blocked() || !self.can_send_draft)
             .icon(crate::sidebar_controls::icon(include_bytes!("../assets/chat/Send.svg"),16.))
             .on_click(cx.listener(|s,_,w,cx|s.send(w,cx)))
     }
     pub(super) fn send_control(&self, cx: &mut Context<Self>) -> Button {
         let active = self.streaming && !self.side.command;
-        let disabled = !active && (self.pending || self.busy || self.uploading || self.delivery.submitting(self.tab_id())
-            || self.controls.saving.is_some() || !self.can_send_draft);
+        let disabled = !active && (self.send_blocked() || !self.can_send_draft);
         let action = if active {
             Button::new("stop")
-                .primary()
                 .accessibility_label("停止生成")
                 .tooltip("停止生成")
                 .icon(crate::sidebar_controls::icon(
@@ -80,10 +91,10 @@ impl Workspace {
                 ))
                 .on_click(cx.listener(|s, _, _, cx| s.cancel(cx)))
         } else {
+            let label = if self.side.command { "提问" } else { "发送" };
             Button::new("send")
-                .primary()
-                .accessibility_label(if self.side.command { "提问" } else { "发送" })
-                .tooltip(if self.side.command { "提问" } else { "发送" })
+                .accessibility_label(label)
+                .tooltip(crate::workspace_settings::shortcuts::send_hint(label, cx))
                 .icon(crate::sidebar_controls::icon(
                     include_bytes!("../assets/chat/Send.svg"),
                     16.,
@@ -91,14 +102,8 @@ impl Workspace {
                 .disabled(disabled)
                 .on_click(cx.listener(|s, _, w, cx| s.send(w, cx)))
         };
-        let primary = crate::appearance::Colors::get(cx).primary;
-        action
-            .size(rems(2.))
-            .rounded_full()
+        Self::send_style(action, active, cx)
             .when(disabled, |button| button.opacity(0.5))
-            .bg(primary)
-            .text_color(cx.theme().primary_foreground)
-            .hover(move |style| style.bg(primary.opacity(0.8)))
     }
 
     fn composer(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -115,6 +120,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::appearance::Preferences::selected(cx).apply_zoom(window);
         self.sync_bots(cx);
+        self.drive_staged(cx);
         self.prepare_side_panel(window, cx);
         self.show_new_artwork(window, cx);
         self.sync_aux_scope(window, cx);
@@ -222,6 +228,7 @@ impl Render for Workspace {
             .size_full()
             .relative()
             .key_context("NativeWorkspace")
+            .when(!self.native_dialogs.is_empty(), |root| root.capture_action(cx.listener(Self::dialog_escape)))
             .on_action(cx.listener(Self::user_shortcut))
             .on_action(
                 cx.listener(|s, _: &crate::conversation_tools::ToggleAuxPanel, w, cx| {

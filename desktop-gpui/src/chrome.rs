@@ -37,8 +37,6 @@ pub(crate) fn logo() -> Arc<Image> {
 pub(crate) fn brand() -> &'static str {
     static TITLE: OnceLock<String> = OnceLock::new();
     TITLE.get_or_init(|| {
-        let package: serde_json::Value = serde_json::from_str(include_str!("../../package.json"))
-            .expect("valid package metadata");
         format!(
             "{} v{}",
             {
@@ -47,7 +45,7 @@ pub(crate) fn brand() -> &'static str {
                 #[cfg(not(target_os="windows"))]
                 {"原助理"}
             },
-            package["version"].as_str().expect("package version")
+            crate::update_dialog::release::current_version()
         )
     })
 }
@@ -56,9 +54,10 @@ impl Workspace {
     pub fn chrome(&self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let logo = crate::brand_icon::render(w, cx);
         let update = self.update_check.as_ref().map(|u| u.read(cx));
-        let version = update.and_then(|u| u.available());
+        let version = update.and_then(|u| u.badge());
         let update_label =
-            version.map_or_else(|| "软件更新".to_owned(), |v| format!("发现新版本 v{v}"));
+            version.map_or_else(|| crate::update_dialog::message("versionTitle").to_owned(),
+                |v| crate::update_dialog::message("foundUpdate").replace("{version}", v));
         let narrow = crate::sidebar::narrow(w);
         let compact = w.viewport_size().width < px(680.).max(w.rem_size() * 40.);
         let icon_only = w.viewport_size().width < px(340.) + w.rem_size() * 8.;
@@ -91,17 +90,42 @@ impl Workspace {
                         .accessibility_label("切换辅助面板")
                         .on_click(cx.listener(|s, _, w, cx| s.toggle_aux(w, cx))),
                 )
-                .child(
+                .when(!self.panes.secondary && self.home.account.profile.logged_in, |bar| {
+                    let title = crate::announcement::label("title");
+                    bar.child(
+                        Button::new("title-announcements")
+                            .occlude()
+                            .ghost()
+                            .small()
+                            .flex_shrink_0()
+                            .size(px(if narrow { 32. } else { 24. }))
+                            .icon(Icon::from(gpui_kit::assets::IconName::Megaphone).size(px(if narrow { 16. } else { 14. })))
+                            .tooltip(title)
+                            .accessibility_label(title)
+                            .on_click(cx.listener(|s, _, w, cx| s.browse_announcements(w, cx))),
+                    )
+                })
+                .when(iyw_claw_lib::brand::policy::visible("updates"), |bar| bar.child(
                     Button::new("title-update")
                         .occlude()
                         .ghost()
                         .small()
-                        .flex_shrink_0().when(compact, |b| b.size(px(26.)))
+                        .flex_shrink_0()
+                        .size(px(if narrow { 32. } else { 24. }))
                         .relative()
-                        .icon(glyph(include_bytes!("../assets/sidebar/CircleArrowUp.svg")))
-                        .loading(update.is_some_and(|u| u.checking()))
-                        .tooltip(update_label)
-                        .accessibility_label("软件更新")
+                        .when(update.is_some_and(|u| u.checking()), |b| {
+                            b.child(crate::running_badge::spinner(
+                                px(if narrow { 16. } else { 14. }),
+                                crate::appearance::Colors::get(cx).muted_fg,
+                                crate::running_badge::SESSION_PERIOD,
+                            ))
+                        })
+                        .when(!update.is_some_and(|u| u.checking()), |b| {
+                            b.icon(glyph(include_bytes!("../assets/sidebar/CircleArrowUp.svg"))
+                                .size(px(if narrow { 16. } else { 14. })))
+                        })
+                        .tooltip(update_label.clone())
+                        .accessibility_label(update_label)
                         .when(version.is_some(), |b| {
                             b.child(
                                 div()
@@ -110,11 +134,12 @@ impl Workspace {
                                     .right(px(2.))
                                     .size(px(6.))
                                     .rounded_full()
-                                    .bg(crate::appearance::Colors::get(cx).danger()),
+                                    .bg(crate::appearance::Colors::get(cx).danger())
+                                    .shadow(vec![BoxShadow::new(px(0.),px(0.),crate::appearance::Colors::get(cx).background).spread_radius(px(1.))]),
                             )
                         })
                         .on_click(cx.listener(|s, _, w, cx| s.check_update_dialog(w, cx))),
-                )
+                ))
                 .when(
                     !crate::display_preferences::Display::browser_hidden(cx),
                     |bar| {

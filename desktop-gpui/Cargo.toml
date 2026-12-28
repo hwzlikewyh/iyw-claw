@@ -3,11 +3,57 @@ name = "iyw-gpui-desktop"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "iyw-gpui-desktop"
+
+[[bin]]
+name = "iyw-computer-helper"
+path = "../src-tauri/src/bin_targets/iyw_computer_helper.rs"
 
 [workspace]
 
 [patch.crates-io]
 wry = { path = "vendor/wry" }
+
+# GPUI 是独立的 Cargo 工作区，须沿用服务端的本地运行时补丁。
+sqlx-core = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }
+sqlx-sqlite = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }
+windows-link = { path = "../src-tauri/vendor/windows-link" }
+windows-link-01 = { package = "windows-link", path = "../src-tauri/vendor/windows-link-01" }
+windows-targets = { path = "../src-tauri/vendor/windows-targets-048" }
+sacp-tokio = { path = "../src-tauri/vendor/sacp-tokio" }
+qdrant-edge = { path = "../harness/codex/patches/qdrant-edge" }
+aws-config = { path = "../harness/codex/patches/aws-config" }
+tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "7a920470d62138955446b64220c7609e46ad770e" }
+tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
+
+[patch."ssh://git@github.com/openai-oss-forks/tungstenite-rs.git"]
+tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
+
+[patch."https://github.com/openai/codex.git"]
+codex-feedback = { path = "../harness/codex/patches/codex-feedback" }
+codex-chatgpt = { path = "../harness/codex/patches/codex-chatgpt" }
+codex-state = { path = "../harness/codex/patches/codex-state" }
+codex-protocol = { path = "../harness/codex/patches/codex-protocol" }
+codex-app-server-protocol = { path = "../harness/codex/patches/codex-app-server-protocol" }
+codex-app-server-client = { path = "../harness/codex/patches/codex-app-server-client" }
+codex-app-server = { path = "../harness/codex/patches/codex-app-server" }
+codex-thread-store = { path = "../harness/codex/patches/codex-thread-store" }
+codex-utils-pty = { path = "../harness/codex/patches/codex-utils-pty" }
+codex-utils-image = { path = "../harness/codex/patches/codex-utils-image" }
+codex-shell-command = { path = "../harness/codex/patches/codex-shell-command" }
+codex-windows-sandbox = { path = "../harness/codex/patches/codex-windows-sandbox" }
+codex-git-utils = { path = "../harness/codex/patches/codex-git-utils" }
+codex-core-plugins = { path = "../harness/codex/patches/codex-core-plugins" }
+codex-plugin-materialization = { path = "../harness/codex/patches/codex-plugin-materialization" }
+codex-core = { path = "../harness/codex/patches/codex-core" }
+codex-mcp = { path = "../harness/codex/patches/codex-mcp" }
+codex-exec-server = { path = "../harness/codex/patches/codex-exec-server" }
+codex-hooks = { path = "../harness/codex/patches/codex-hooks" }
+codex-rmcp-client = { path = "../harness/codex/patches/codex-rmcp-client" }
+codex-rollout = { path = "../harness/codex/patches/codex-rollout" }
+codex-login = { path = "../harness/codex/patches/codex-login" }
+codex-model-provider = { path = "../harness/codex/patches/codex-model-provider" }
+codex-code-mode = { path = "../harness/codex/patches/codex-code-mode" }
 
 [features]
 gpui-fast = ["gpui-kit/gpui-fast", "gpui-webview/gpui-fast"]
@@ -32,14 +78,33 @@ minisign-verify = "0.2"
 semver = "1"
 sha2 = "0.10"
 
-[target.'cfg(windows)'.dependencies]
+iyw-claw = { path = "../src-tauri", default-features = false, features = ["server-runtime", "computer-helper"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "net"] }
+tower = { version = "0.5", features = ["util"] }
+tempfile = "3"
+chrono = "0.4"
+axum = { version = "0.8", default-features = false, features = ["json"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 html5ever = "=0.27.0"
 markup5ever_rcdom = "=0.3.0"
-image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 tray-icon = "=0.21.3"
+windows = { version = "=0.62.2", features = ["Data_Pdf", "Storage_Streams", "Win32_System_WinRT"] }
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem"] }
 
 [profile.dev]
 debug = 0
 incremental = false
+
+# 桌面包只保留一份业务核心，工作台与电脑操作助手共享同一次依赖编译。
+[profile.release]
+opt-level = "s"
+strip = true
+lto = "thin"
+codegen-units = 1
+
+[profile.release.package.iyw-gpui-desktop]
+codegen-units = 16

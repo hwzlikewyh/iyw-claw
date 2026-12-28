@@ -17,7 +17,6 @@ impl Bots {
 }
 #[path = "bot_sidebar_actions.rs"]
 mod actions;
-use actions::action;
 impl Workspace {
     pub(crate) fn bot_heading(&self, heading: Bare, cx: &Context<Self>) -> AnyElement {
         h_flex()
@@ -28,9 +27,9 @@ impl Workspace {
             .text_color(cx.theme().muted_foreground)
             .gap_px()
             .child(heading.flex_1().min_w_0())
-            .child(action("manage-bots", ("管理 Bot", IconName::Bot), cx).justify_end()
+            .child(self.bot_action("manage-bots", ("管理 Bot", IconName::Bot), cx).justify_end()
                 .on_click(cx.listener(|s, _, w, cx| s.start_bot_form(dialog::Mode::Manage, w, cx))))
-            .child(action("new-group", ("新建群聊", IconName::Plus), cx).justify_end()
+            .child(self.bot_action("new-group", ("新建群聊", IconName::Plus), cx).justify_end()
                 .on_click(cx.listener(|s, _, w, cx| s.start_bot_form(dialog::Mode::Group(None), w, cx))))
             .into_any_element()
     }
@@ -151,7 +150,7 @@ impl Workspace {
                         }
                     })),
             )
-            .child(action(("bot-add-topic", id as usize), ("新建话题", IconName::Plus), cx).on_click(
+            .child(self.bot_action(("bot-add-topic", id as usize), ("新建话题", IconName::Plus), cx).on_click(
                 cx.listener(move |s, _, w, cx| {
                     if let Some(t) = topic {
                         s.open_bot_topic(t, w, cx);

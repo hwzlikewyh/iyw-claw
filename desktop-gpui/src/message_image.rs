@@ -27,7 +27,7 @@ mod viewer;
 #[derive(Clone)]
 pub(super) struct LoadedPicture {
     original: Arc<Image>,
-    render: Arc<RenderImage>,
+    pub(crate) render: Arc<RenderImage>,
 }
 
 const CARD_RADIUS: f32 = 8.;
@@ -40,6 +40,7 @@ enum Source {
     Asset(String),
     Remote(String),
     Inline(String),
+    Archived(Arc<Image>),
     Missing,
 }
 
@@ -62,8 +63,29 @@ impl Picture {
     pub(crate) fn inline_bytes(&self) -> usize {
         match &self.source {
             Source::Inline(data) => data.len(),
+            Source::Archived(image) => image.bytes.len(),
             _ => 0,
         }
+    }
+
+    // 仅在归档页的后台读取阶段调用，保留原始压缩图像，像素仍由可见卡片按需加载。
+    pub(crate) fn compact_inline(
+        &mut self,
+        originals: &mut std::collections::HashMap<u64, Arc<Image>>,
+    ) -> usize {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let Source::Inline(data) = &self.source else { return 0 };
+        let Ok(bytes) = STANDARD.decode(data) else { return 0 };
+        let mut saved = data.len().saturating_sub(bytes.capacity());
+        let Ok(mut original) = self.original(bytes) else { return 0 };
+        let previous = originals.entry(original.id()).or_insert_with(|| original.clone());
+        // ID 仅作索引。格式和字节完全一致才共享内容，图库中各自的图片位置仍然独立。
+        if !Arc::ptr_eq(previous, &original) && *previous == original {
+            saved = data.len();
+            original = previous.clone();
+        }
+        self.source = Source::Archived(original);
+        saved
     }
 
     pub(crate) fn has_content(&self) -> bool {
@@ -115,7 +137,15 @@ impl Picture {
         })
     }
 
-    fn load(&self, api: Option<&Service>, renderer: SvgRenderer) -> Result<LoadedPicture, String> {
+    pub(crate) fn load(&self, api: Option<&Service>, renderer: SvgRenderer) -> Result<LoadedPicture, String> {
+        let original = self.read_image(api)?;
+        let render = original
+            .to_image_data(renderer)
+            .map_err(|_| "图片数据无法解码")?;
+        Ok(LoadedPicture { original, render })
+    }
+
+    fn read_image(&self, api: Option<&Service>) -> Result<Arc<Image>, String> {
         let service = || api.ok_or("本地服务尚未连接");
         let bytes = match &self.source {
             Source::Attachment(path) => std::fs::read(path).map_err(|e| format!("读取图片失败：{e}"))?,
@@ -126,20 +156,22 @@ impl Picture {
                 service()?.request_bytes("fetch_remote_image", json!({"url":uri}))?
             }
             Source::Inline(data) => decode_image(data)?,
+            Source::Archived(original) => return Ok(original.clone()),
             Source::Missing => return Err("图片内容不可用".into()),
         };
+        self.original(bytes)
+    }
+
+    fn original(&self, bytes: Vec<u8>) -> Result<Arc<Image>, String> {
         if bytes.is_empty() {
             return Err("图片内容为空".into());
         }
-        let original = match self.mime.as_str() {
+        match self.mime.as_str() {
             "image/svg+xml" => Ok(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes))),
             "image/bmp" => Ok(Arc::new(Image::from_bytes(ImageFormat::Bmp, bytes))),
+            "image/ico" => Ok(Arc::new(Image::from_bytes(ImageFormat::Ico, bytes))),
             _ => raster_image(bytes).ok_or_else(|| String::from("图片格式无法预览")),
-        }?;
-        let render = original
-            .to_image_data(renderer)
-            .map_err(|_| "图片数据无法解码")?;
-        Ok(LoadedPicture { original, render })
+        }
     }
 }
 impl Source {
@@ -167,6 +199,30 @@ impl Source {
             Source::Missing
         }
     }
+}
+
+impl Picture {
+    pub(crate) fn artifact(kind:&str, path:&str, title:&str) -> Arc<Self> {
+        let mime=match std::path::Path::new(title).extension().and_then(|e|e.to_str())
+            .unwrap_or_default().to_ascii_lowercase().as_str() {
+            "svg" => "image/svg+xml",
+            "bmp" => "image/bmp",
+            "ico" => "image/ico",
+            _ => "",
+        };
+        let source=if kind=="url" { Source::read(path, "") }
+            else { Source::Attachment(path.into()) };
+        Arc::new(Self { source, name: title.to_owned(), mime:mime.into(),
+            caption:String::new(), generated:false, pending:false })
+    }
+}
+
+pub(crate) fn open_viewer(
+    host:&PictureHost,
+    picture:(Arc<Picture>,LoadedPicture),
+    (w,cx):(&mut gpui_kit::Window, &mut gpui_kit::App)
+) {
+    viewer::open(host,picture,w,cx)
 }
 
 pub(crate) fn preview_attachment(

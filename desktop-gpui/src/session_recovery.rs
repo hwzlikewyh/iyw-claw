@@ -35,11 +35,12 @@ impl Workspace {
     pub(crate) fn recover_setting(
         &mut self,
         old: String,
-        (mut choice, key, value): (Selection, String, String),
+        (choice, key, value): (Selection, String, String),
         cx: &mut Context<Self>,
     ) {
         let (Some(project), Some(chat)) = (self.project.clone(), self.selected.clone()) else { return };
         let epoch = self.epoch;
+        let account_epoch = self.controls.epoch;
         let scope = self.selector_scope();
         let previous = old.clone();
         let apply = (choice.clone(), key.clone(), value.clone());
@@ -49,23 +50,26 @@ impl Workspace {
             let snapshot = api.set_selector((&binding, &chat.agent_type), (&apply.1, &apply.2))?;
             Ok((binding, snapshot))
         }, move |s, result, cx| {
-            if s.epoch != epoch || s.selector_scope() != scope { return; }
+            if s.epoch != epoch || s.controls.epoch != account_epoch || s.selector_scope() != scope { return; }
             s.controls.saving = None;
             s.controls.requested_model = None;
             let queued = s.controls.queued_model.take();
-            if s.connection.as_deref().is_some_and(|id| id != old) { return; }
+            if s.connection.as_deref().is_some_and(|id| id != old) {
+                if let Some(next) = queued.or_else(|| (key == "model").then_some(value)) {
+                    s.set_selector("model".into(), next, cx);
+                }
+                return;
+            }
             match result {
                 Ok((binding, snapshot)) => {
-                    choice.dirty = false;
-                    s.controls.save(&scope, choice, &key);
-                    s.controls.awaiting.insert(scope.clone(), (key, value));
-                    if snapshot["config_options"].is_array() {
-                        s.controls.live_options.insert(scope.clone(), snapshot["config_options"].clone());
-                    }
+                    s.controls.save_runtime((&scope, choice), (key, value), snapshot);
                     if let Some(id) = scope.1 { s.observe(id, binding, cx); }
                     s.controls.error = None;
                 }
-                Err(error) => s.controls.error = Some(crate::request_error::setting_error(&error)),
+                Err(error) => {
+                    if key == "model" { s.controls.failed_model = Some(value); }
+                    s.controls.error = Some(crate::request_error::setting_error(&error));
+                }
             }
             if let Some(next) = queued { s.set_selector("model".into(), next, cx); }
         });

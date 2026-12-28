@@ -145,10 +145,7 @@ impl Display {
             .is_some_and(|display| display.hide_browser)
     }
     fn file() -> Option<PathBuf> {
-        Some(
-            PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-                .join("iyw-claw-gpui-workspace/display.json"),
-        )
+        crate::preferences_root().map(|root| root.join("display.json"))
     }
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().cloned().unwrap_or_else(|| Self {

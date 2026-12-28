@@ -1,6 +1,24 @@
 use super::*;
 
 impl Browser {
+    #[cfg(not(windows))]
+    pub(super) fn restore_site_data(
+        &mut self,
+        (id, view): (String, Entity<WebView>),
+        url: String,
+        cx: &mut Context<Self>,
+    ) {
+        // WKWebView 和 WebKitGTK 由各自的持久上下文恢复站点数据。
+        if self.site_data.take().is_some() {
+            self.tool_notice("切换浏览器内核后，请在网页中重新登录。", false, cx);
+        }
+        if view.read(cx).raw().load_url(&url).is_err() {
+            self.loading.remove(&id);
+            self.error = Some("网页加载失败".into());
+        }
+    }
+
+    #[cfg(windows)]
     pub(super) fn restore_site_data(
         &mut self,
         (id, view): (String, Entity<WebView>),
@@ -41,6 +59,7 @@ impl Browser {
         .detach();
     }
 
+    #[cfg(windows)]
     fn finish_restore(&mut self, id: String, success: bool, cx: &mut Context<Self>) {
         let Some(url) = self.pending.remove(&id).map(|pending| pending.url) else {
             return;

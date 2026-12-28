@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn download_root() -> PathBuf {
     if let Some(root) = dirs::download_dir() {
-        return root.join(crate::desktop_brand::name());
+        return root.join(iyw_claw_lib::brand::name());
     }
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(PathBuf::from)

@@ -47,7 +47,7 @@ fn network_error(error: reqwest::Error) -> AppCommandError {
 }
 
 /// 校验预览地址：仅接受默认端口、无凭据的 HTTPS 存储域名。
-pub(super) fn parse_allowed_url(raw: &str) -> Result<Url, AppCommandError> {
+pub fn parse_allowed_url(raw: &str) -> Result<Url, AppCommandError> {
     let mut url = Url::parse(raw.trim())
         .map_err(|_| AppCommandError::invalid_input("Invalid preview URL"))?;
     let allowed_host = url.host_str().is_some_and(|host| {

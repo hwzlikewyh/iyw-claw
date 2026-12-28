@@ -34,12 +34,15 @@ pub enum DialogLayout {
     BotForm,
     BotTopic,
     MarketDetail,
+    ScenarioCases,
     MarketInstall,
     SkillInventory,
     SessionDetails,
     WindowPicker,
     MemoryCorrection,
     Update,
+    UpdateProgress,
+    UpdateRequired,
     Knowledge,
     Project,
     ProjectReference,
@@ -51,6 +54,7 @@ pub enum DialogLayout {
     Directory,
     Search,
     Artifact,
+    ArtifactCollection,
     FileFullscreen,
     LibraryForm,
     LibraryUpload,
@@ -59,10 +63,54 @@ pub enum DialogLayout {
     Manager,
 }
 impl DialogLayout {
+    pub(crate) fn metrics(self, viewport: f32, rem: f32) -> (f32, f32) {
+        let desired = match self {
+            Self::ArtifactCollection => 72. * rem,
+            Self::Update => 32. * rem,
+            Self::UpdateRequired if viewport < 640. => 20. * rem,
+            Self::UpdateProgress | Self::UpdateRequired => 28. * rem,
+            Self::MarketDetail => 37.5 * rem,
+            Self::MarketInstall => 36. * rem,
+            Self::SkillInventory => 48. * rem,
+            Self::WindowPicker => 64. * rem,
+            Self::BotForm if viewport >= 640. => 32. * rem,
+            Self::BotForm | Self::Standard => 28. * rem,
+            _ => self.width(viewport),
+        };
+        let margin = if matches!(self, Self::FileFullscreen) { 0. } else { 32. };
+        let width = desired.min((viewport - margin).max(0.));
+        let radius = match self {
+            Self::MarketDetail
+            | Self::MarketInstall
+            | Self::SkillInventory
+            | Self::Project
+            | Self::Knowledge
+            | Self::Update
+            | Self::Manager
+            | Self::SessionDetails
+            | Self::ProjectReference => 10.,
+            Self::ConversationTools => CONVERSATION_TOOLS_RADIUS,
+            Self::ScenarioCases => 20.,
+            Self::Artifact | Self::ArtifactCollection => ARTIFACT_RADIUS,
+            Self::MemoryCorrection | Self::LibraryForm | Self::LibraryUpload | Self::LibraryPoints => 10.,
+            Self::FileFullscreen => 0.,
+            Self::Image => 8.,
+            Self::UpdateProgress
+            | Self::Account
+            | Self::LoginGate
+            | Self::Logout
+            | Self::SpaceSwitch
+            | Self::Search => 18.,
+            _ => 26.,
+        };
+        (width, radius)
+    }
+
     pub fn width(self, viewport: f32) -> f32 {
         match self {
             Self::FileFullscreen => viewport,
             Self::MarketDetail => 600.,
+            Self::ScenarioCases => 955.,
             Self::MarketInstall => 576.,
             Self::SkillInventory => 768.,
             Self::LibraryForm => 448.,
@@ -71,12 +119,13 @@ impl DialogLayout {
             Self::Image => (viewport * 0.92).min(1200.),
             Self::ProjectReference | Self::SessionDetails => 576.,
             Self::Knowledge => 864.,
-            Self::ConversationTools => 1152.,
+            Self::ConversationTools | Self::ArtifactCollection => 1152.,
             Self::Artifact | Self::Manager | Self::WindowPicker => 1024.,
             Self::Logout | Self::SpaceSwitch | Self::BotTopic => 384.,
             Self::BotForm if viewport >= 640. => 512.,
             Self::BotForm => 448.,
-            Self::Standard | Self::Project => 448.,
+            Self::UpdateRequired if viewport < 640. => 320.,
+            Self::Standard | Self::Project | Self::UpdateProgress | Self::UpdateRequired => 448.,
             Self::Account | Self::LoginGate | Self::Update | Self::MemoryCorrection => 512.,
             Self::Directory => {
                 if viewport >= 640. {

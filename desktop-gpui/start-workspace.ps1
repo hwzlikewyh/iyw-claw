@@ -60,7 +60,7 @@ function Resolve-WorkspacePath($explicit, $candidates, $parameter) {
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate)) { return (Resolve-Path -LiteralPath $candidate).Path }
     }
-    throw "Could not locate the workspace resource. Supply -$parameter explicitly."
+    if ($parameter) { throw "Could not locate the workspace resource. Supply -$parameter explicitly." }
 }
 
 $productPaths = Get-ProductPaths
@@ -89,14 +89,14 @@ $serverExe = Resolve-WorkspacePath $ServerPath @(
     $(if (!$Installed) { Join-Path $PSScriptRoot 'target/workspace/release/iyw-claw-server.exe' }),
     $FallbackServerPath,
     (Join-Path $repo 'src-tauri/target/release/iyw-claw-server.exe')
-) 'ServerPath'
-if (!$BackendOnly) {
-    $desktopExe = Resolve-WorkspacePath $DesktopPath @(
-        (Join-Path $PSScriptRoot 'iyw-gpui-desktop.exe'),
-        (Join-Path $PSScriptRoot 'target/workspace/release/iyw-gpui-desktop.exe'),
-        (Join-Path $PSScriptRoot 'target/release/iyw-gpui-desktop.exe')
-    ) 'DesktopPath'
-}
+) $null
+$desktopExe = Resolve-WorkspacePath $DesktopPath @(
+    (Join-Path $PSScriptRoot 'iyw-gpui-desktop.exe'),
+    # 合并模式与旧后台分目录，避免热更新时覆盖旧会话仍需调用的助手。
+    $(if (!$Installed) { Join-Path $PSScriptRoot 'target/workspace/native/release/iyw-gpui-desktop.exe' }),
+    (Join-Path $PSScriptRoot 'target/workspace/release/iyw-gpui-desktop.exe'),
+    (Join-Path $PSScriptRoot 'target/release/iyw-gpui-desktop.exe')
+) $(if (!$BackendOnly -or !$serverExe) { 'DesktopPath' })
 $web = Resolve-WorkspacePath $StaticPath @((Join-Path $PSScriptRoot 'out'), (Join-Path $repo 'out')) 'StaticPath'
 foreach ($page in @('workspace.html','workspace/panel.html','native-market.html')) {
     if (!(Test-Path -LiteralPath (Join-Path $web $page))) { throw "Missing exported $page" }
@@ -105,11 +105,12 @@ foreach ($page in @('workspace.html','workspace/panel.html','native-market.html'
 function Get-OwnedServer($record) {
     if (!$record) { return $null }
     $process = Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue
-    if (!$process -or $process.Path -ne $serverExe -or $process.StartTime.ToUniversalTime().Ticks -ne $record.StartTicks) { return $null }
+    $expected = if ($record.Mode -in 'Integrated', 'Headless') { $desktopExe } else { $serverExe }
+    if (!$process -or !$expected -or $process.Path -ne $expected -or $process.StartTime.ToUniversalTime().Ticks -ne $record.StartTicks) { return $null }
     return $process
 }
 
-function Test-Service($record) {
+function Test-WorkspaceHost($record) {
     $owned = Get-OwnedServer $record
     if (!$owned) { return $false }
     $listener = Get-NetTCPConnection -State Listen -LocalPort $record.Port -ErrorAction SilentlyContinue
@@ -153,13 +154,18 @@ function Get-WorkspaceConnection($previous) {
     return [pscustomobject]@{Port=$port; Token=(New-WorkspaceToken)}
 }
 
-function New-Service($previous) {
-    $connection = Get-WorkspaceConnection $previous
-    $port = $connection.Port
-    $token = $connection.Token
-    if ($previous -and (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) {
-        throw 'The saved workspace port is already in use'
+function Set-DesktopEnvironment {
+    $env:IYW_CLAW_STATIC_DIR = $web
+    if (!$Installed) {
+        $env:IYW_GPUI_BROWSER_PROFILE = Join-Path $productPaths.Data 'browser/profiles/webview'
+    } elseif (!$env:WEBVIEW2_USER_DATA_FOLDER) {
+        $browserProfile = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.iyw-claw\browser\profiles\webview'
+        $env:WEBVIEW2_USER_DATA_FOLDER = [IO.Directory]::CreateDirectory($browserProfile).FullName
     }
+    if ($null -ne $SidebarWidth) { $env:IYW_GPUI_SIDEBAR_WIDTH = [string]$SidebarWidth }
+}
+
+function Set-WorkspaceEnvironment($port) {
     $env:IYW_CLAW_HOST = '127.0.0.1'
     $env:IYW_GPUI_BROWSER_HOST = '1'
     # 本机原生桌面提供电脑操作面板，工具开关和逐窗口授权仍由后端管理。
@@ -186,18 +192,57 @@ function New-Service($previous) {
     if ([string]::IsNullOrWhiteSpace($env:IYW_CLAW_MODEL_GATEWAY_BASE_URL)) {
         $env:IYW_CLAW_MODEL_GATEWAY_BASE_URL = 'https://gateway.iyw.cn/iyw-fusion-api'
     }
+}
+
+function Save-WorkspaceConnection($record) {
+    # 连接记录含启动身份与用户加密的凭据。避免并发读取到一半写入的 XML。
+    $pending = Join-Path $privateDir ('service-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        $record | Export-Clixml -LiteralPath $pending
+        if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+            [IO.File]::Replace($pending, $statePath, [System.Management.Automation.Language.NullString]::Value)
+        } else {
+            [IO.File]::Move($pending, $statePath)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $pending -PathType Leaf) { Remove-Item -LiteralPath $pending }
+    }
+}
+
+function Start-WorkspaceHost($previous) {
+    $connection = Get-WorkspaceConnection $previous
+    $port = $connection.Port
+    $token = $connection.Token
+    if ($previous -and (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) {
+        throw 'The saved workspace port is already in use'
+    }
+    Set-WorkspaceEnvironment $port
+    $mode = if ($ServerPath -or ($BackendOnly -and $serverExe)) { 'Standalone' } elseif ($BackendOnly) { 'Headless' } else { 'Integrated' }
+    $executable = if ($mode -eq 'Standalone') { $serverExe } else { $desktopExe }
+    $launch = @{
+        FilePath = $executable
+        WorkingDirectory = (Split-Path -Parent $executable)
+        WindowStyle = 'Hidden'
+        PassThru = $true
+    }
+    if ($mode -eq 'Integrated') {
+        $launch.ArgumentList = '--workspace'
+        $launch.WindowStyle = 'Normal'
+    } elseif ($mode -eq 'Headless') {
+        $launch.ArgumentList = '--backend-only'
+    }
     $previousSecretKey = [Environment]::GetEnvironmentVariable('IYW_CLAW_SECRET_STORE_KEY')
     $secretKey = Get-WorkspaceSecretKey $privateDir
     $env:IYW_CLAW_TOKEN = [Net.NetworkCredential]::new('', $token).Password
     $env:IYW_CLAW_SECRET_STORE_KEY = [Net.NetworkCredential]::new('', $secretKey).Password
     try {
-        $process = Start-Process -FilePath $serverExe -WorkingDirectory (Split-Path -Parent $serverExe) -WindowStyle Hidden -PassThru
+        $process = Start-Process @launch
     } finally {
         Remove-Item Env:IYW_CLAW_TOKEN -ErrorAction SilentlyContinue
         [Environment]::SetEnvironmentVariable('IYW_CLAW_SECRET_STORE_KEY', $previousSecretKey)
     }
-    $record = [pscustomobject]@{ProcessId=$process.Id; StartTicks=$process.StartTime.ToUniversalTime().Ticks; Port=$port; Token=$token}
-    $record | Export-Clixml -LiteralPath $statePath
+    $record = [pscustomobject]@{ProcessId=$process.Id; StartTicks=$process.StartTime.ToUniversalTime().Ticks; Port=$port; Token=$token; Mode=$mode}
+    Save-WorkspaceConnection $record
     return $record
 }
 
@@ -208,29 +253,32 @@ try {
     try { $locked = $gate.WaitOne(90000) } catch [Threading.AbandonedMutexException] { $locked=$true }
     if (!$locked) { throw 'Another workspace launch is still in progress' }
     $record = if (Test-Path -LiteralPath $statePath) { Import-Clixml -LiteralPath $statePath }
-    if (!(Get-OwnedServer $record)) {
+    if (!$BackendOnly) { Set-DesktopEnvironment }
+    $existing = Get-OwnedServer $record
+    if (!$existing) {
         if ($record -and (Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue | Where-Object {$_.StartTime.ToUniversalTime().Ticks -eq $record.StartTicks})) {
             throw 'The workspace backend is already running from a different build'
         }
-        $record = New-Service $record
+        $record = Start-WorkspaceHost $record
     }
     $deadline = [DateTime]::UtcNow.AddSeconds(90)
-    while (!(Test-Service $record)) {
+    while (!(Test-WorkspaceHost $record)) {
         if (!(Get-OwnedServer $record) -or [DateTime]::UtcNow -ge $deadline) { throw "Workspace backend unavailable. See $privateDir\data\logs" }
         Start-Sleep -Milliseconds 350
     }
-    if (!$BackendOnly) {
-        if (!$Installed) {
-            $env:IYW_GPUI_BROWSER_PROFILE = Join-Path $productPaths.Data 'browser/profiles/webview'
-        }
-        if ($Installed -and !$env:WEBVIEW2_USER_DATA_FOLDER) {
-            $browserProfile = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.iyw-claw\browser\profiles\webview'
-            $env:WEBVIEW2_USER_DATA_FOLDER = [IO.Directory]::CreateDirectory($browserProfile).FullName
-        }
-        if ($null -ne $SidebarWidth) { $env:IYW_GPUI_SIDEBAR_WIDTH = [string]$SidebarWidth }
+    # 新启动的合并进程自行打开窗口。已有实例由桌面单实例入口唤起。
+    if (!$BackendOnly -and ($existing -or $record.Mode -ne 'Integrated')) {
         $env:IYW_GPUI_SERVICE_PORT = [string]$record.Port
-        $env:IYW_GPUI_SERVICE_TOKEN = [Net.NetworkCredential]::new('', $record.Token).Password
-        try { Start-Process -FilePath $desktopExe -WorkingDirectory $PSScriptRoot -WindowStyle Normal }
+        if ($record.Mode -ne 'Integrated') {
+            $env:IYW_GPUI_SERVICE_TOKEN = [Net.NetworkCredential]::new('', $record.Token).Password
+        }
+        try {
+            if ($record.Mode -eq 'Integrated') {
+                Start-Process -FilePath $desktopExe -ArgumentList '--activate' -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+            } else {
+                Start-Process -FilePath $desktopExe -WorkingDirectory $PSScriptRoot -WindowStyle Normal
+            }
+        }
         finally { Remove-Item Env:IYW_GPUI_SERVICE_TOKEN -ErrorAction SilentlyContinue }
     }
     Write-Output ("Workspace backend PID {0}, port {1}" -f $record.ProcessId,$record.Port)

@@ -31,6 +31,7 @@ impl Render for LiveText {
 #[derive(Default)]
 pub struct LiveReply {
     parts: Vec<(String, Part)>,
+    gallery: Option<Arc<[Arc<Picture>]>>,
     message: Option<String>,
     archived: Option<String>,
     started_at: Option<i64>,
@@ -46,6 +47,7 @@ impl LiveReply {
     pub fn clear(&mut self) {
         self.reset_artwork();
         self.parts = Vec::new();
+        self.gallery = None;
         self.message = None;
         self.archived = None;
         self.started_at = None;
@@ -56,6 +58,7 @@ impl LiveReply {
         }
         self.reset_artwork();
         self.parts = Vec::new();
+        self.gallery = None;
         self.started_at = None;
     }
     pub(crate) fn is_archived(&self, snapshot: &Value) -> bool {
@@ -164,6 +167,11 @@ impl LiveReply {
             }
         }
         self.flush(&mut run, &mut old, Stage::Streaming, cx);
+        let images = self.parts.iter().filter_map(|(_, part)| match part {
+            Part::Picture(_, p) => Some(p.clone()),
+            _ => None,
+        });
+        self.gallery = images.clone().next().map(|_| images.collect());
     }
 
     fn flush(
@@ -235,17 +243,10 @@ impl LiveReply {
 
     pub fn render(&self, input: (bool, &PictureHost), w: &mut Window, cx: &mut App) -> Div {
         let (animate, host) = input;
-        let host = PictureHost {
-            gallery: self
-                .parts
-                .iter()
-                .filter_map(|(_, part)| match part {
-                    Part::Picture(_, p) => Some(p.clone()),
-                    _ => None,
-                })
-                .collect(),
-            ..host.clone()
-        };
+        let mut host = host.clone();
+        if let Some(images) = &self.gallery {
+            host.gallery = images.clone();
+        }
         let mut content = v_flex()
             .min_w_0()
             .text_size(px(14.))

@@ -12,6 +12,9 @@ pub(crate) struct Drift {
     connecting: bool,
 }
 impl Drift {
+    pub(crate) fn preparing(&self, binding: &str) -> bool {
+        self.binding == binding && (self.connecting || self.reconnecting)
+    }
     fn bind(&mut self, id: &str) {
         if self.binding != id {
             *self = Self { binding: id.into(), ..Default::default() };

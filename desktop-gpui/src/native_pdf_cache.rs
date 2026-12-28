@@ -1,6 +1,7 @@
 use super::*;
 
-const MAX_CACHED_PNG: usize = 8 * 1024 * 1024;
+pub(super) const MAX_CACHED_PNG: usize = 4 * 1024 * 1024;
+const FIRST_PAGE_TTL: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Identity {
@@ -11,9 +12,8 @@ pub(super) struct Identity {
 
 impl Identity {
     pub(super) fn unchanged(&self) -> bool {
-        std::fs::metadata(&self.path).is_ok_and(|m| {
-            m.len() == self.length && m.modified().ok() == Some(self.modified)
-        })
+        std::fs::metadata(&self.path)
+            .is_ok_and(|m| m.len() == self.length && m.modified().ok() == Some(self.modified))
     }
 }
 
@@ -21,6 +21,7 @@ struct Cached {
     identity: Identity,
     sizes: Vec<[f32; 2]>,
     image: Arc<Image>,
+    _expiry: Task<()>,
 }
 
 // 只缓存最近文档的首页；关闭仍立即回收渲染进程，不保留整本文档图片。
@@ -46,12 +47,23 @@ impl Pdf {
                 .await;
             let _ = owner.update(cx, |s, cx| {
                 s.identity = identity;
-                if !s.restore_cache(cx) {
+                s.loading = false;
+                if s.window_visible && !s.restore_cache(cx) {
                     s.request_page(0, cx);
                 }
             });
         })
         .detach();
+    }
+
+    pub(super) fn forget_cache(&self, cx: &mut App) {
+        if cx
+            .try_global::<Cache>()
+            .and_then(|c| c.0.as_ref())
+            .is_some_and(|entry| Some(&entry.identity) == self.identity.as_ref())
+        {
+            cx.global_mut::<Cache>().0 = None;
+        }
     }
 
     fn restore_cache(&mut self, cx: &mut Context<Self>) -> bool {
@@ -67,7 +79,7 @@ impl Pdf {
         self.images.insert(0, Ok(cached.image.clone()));
         self.loading = false;
         self.layout.reset(self.pages);
-        self.keep = 0..self.pages.min(3);
+        self.keep = 0..self.pages.min(2);
         self.fill_visible(cx);
         cx.notify();
         true
@@ -83,7 +95,18 @@ impl Pdf {
         let Some(Ok(image)) = self.images.get(&0) else {
             return;
         };
+        let id = image.id();
+        let expiry = cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(FIRST_PAGE_TTL).await;
+            cx.update(|cx| {
+                let cache = &mut cx.global_mut::<Cache>().0;
+                if cache.as_ref().is_some_and(|item| item.image.id() == id) {
+                    cache.take();
+                }
+            });
+        });
         cx.set_global(Cache(Some(Cached {
+            _expiry: expiry,
             identity,
             sizes: self.sizes.clone(),
             image: image.clone(),

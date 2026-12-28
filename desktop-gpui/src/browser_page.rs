@@ -151,6 +151,17 @@ impl Browser {
         }
     }
 
+    #[cfg(windows)]
+    pub(super) fn track_page_bounds(&self, area: Div) -> Div {
+        use gpui_kit::base::ElementExt;
+        let viewport = self.host.page_bounds.clone();
+        area.relative().on_prepaint(move |bounds, _, _| {
+            if !bounds.is_empty() {
+                viewport.set(bounds);
+            }
+        })
+    }
+
     fn finish_mount(
         &mut self,
         id: String,
@@ -169,8 +180,17 @@ impl Browser {
                 return;
             }
         };
+        #[cfg(windows)]
+        if !self.host.page_bounds.get().is_empty() {
+            if let Err(error) = crate::web_mount::set_viewport(&page, self.host.page_bounds.get()) {
+                self.loading.remove(&id);
+                self.host.relays.remove(&id);
+                self.error = Some(format!("无法设置网页显示区域：{error}"));
+                return;
+            }
+        }
         self.loading.insert(id.clone());
-        let active = self.visible && self.state.active.as_ref() == Some(&id);
+        let active = self.visible && self.window_visible && self.state.active.as_ref() == Some(&id);
         if !active {
             crate::web_mount::memory_target(&page, false);
         }

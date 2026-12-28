@@ -25,17 +25,14 @@ impl ComposerField {
         if !input.focus_handle(cx).is_focused(w) {
             return None;
         }
-        let popup = if trigger == '@' {
-            let list = self.mention_panel(w, cx);
-            at_caret(self.input.clone(), list.into_any_element())
-        } else {
-            anchored()
-                .anchor(Anchor::BottomLeft)
-                .position(input.input_bounds().origin)
-                .snap_to_window_with_margin(Edges::all(px(4.)))
-                .child(self.skill_panel(w, cx))
-                .into_any_element()
-        };
+        if trigger == '@' {
+            return Some(reference_popup(self.input.clone(), self.mention_panel(w, cx)));
+        }
+        let popup = anchored()
+            .anchor(Anchor::BottomLeft)
+            .position(input.input_bounds().origin)
+            .snap_to_window_with_margin(Edges::all(px(4.)))
+            .child(self.skill_panel(w, cx));
         Some(
             deferred(popup)
                 .with_priority(MENU_PRIORITY)
@@ -65,18 +62,7 @@ impl ComposerField {
             let count = menu.rows.len() + usize::from(menu.show_more_hint());
             list = list.child(self.options(count, available.min(rem * row * count as f32), cx));
         }
-        v_flex()
-            .occlude()
-            .overflow_hidden()
-            .rounded_xl()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().popover)
-            .text_color(cx.theme().popover_foreground)
-            .text_sm()
-            .shadow_lg()
-            .w((rem * REFERENCE_WIDTH).min(w.viewport_size().width - EDGE * 2.))
-            .max_h(height)
+        reference_surface(w, cx)
             .child(self.reference_tabs(cx))
             .child(body.child(list))
     }
@@ -183,6 +169,29 @@ impl ComposerField {
 #[path = "composer_reference_option.rs"]
 mod option;
 
+pub(crate) fn reference_surface(w: &Window, cx: &App) -> Div {
+    let viewport = w.viewport_size();
+    let rem = w.rem_size();
+    v_flex()
+        .occlude()
+        .overflow_hidden()
+        .rounded_xl()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().popover)
+        .text_color(cx.theme().popover_foreground)
+        .text_sm()
+        .shadow_lg()
+        .w((rem * REFERENCE_WIDTH).min(viewport.width - EDGE * 2.))
+        .max_h((rem * REFERENCE_HEIGHT).min(viewport.height - EDGE * 2.))
+}
+
+pub(crate) fn reference_popup(input: Entity<TextareaState>, panel: Div) -> AnyElement {
+    deferred(at_caret(input, panel.into_any_element()))
+        .with_priority(MENU_PRIORITY)
+        .into_any_element()
+}
+
 // 输入框完成本帧预布局后再取插入点，换行、滚动和缩放都使用当前坐标。
 fn at_caret(input: Entity<TextareaState>, mut panel: AnyElement) -> AnyElement {
     canvas(
@@ -202,7 +211,7 @@ fn at_caret(input: Entity<TextareaState>, mut panel: AnyElement) -> AnyElement {
             };
             let x = cursor.x.min(viewport.width - size.width - EDGE).max(EDGE);
             let y = y.min(viewport.height - size.height - EDGE).max(EDGE);
-            panel.prepaint_at(point(x, y), w, cx);
+            panel.prepaint_at(point(w.pixel_snap(x), w.pixel_snap(y)), w, cx);
             Some(panel)
         },
         |_, panel, w, cx| {

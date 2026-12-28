@@ -176,9 +176,7 @@ fn apply_palette(palette: &Palette, cx: &mut App) {
 
 impl Appearance {
     fn file() -> Option<PathBuf> {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|p| p.join("iyw-claw-gpui-workspace").join("appearance.json"))
+        crate::preferences_root().map(|p| p.join("appearance.json"))
     }
     pub fn web_key(self) -> &'static str {
         match self {

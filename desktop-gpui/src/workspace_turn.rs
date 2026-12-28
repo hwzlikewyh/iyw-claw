@@ -1,6 +1,7 @@
 use crate::{
     composer_content::PromptDraft,
     service::{Conversation, Project},
+    service_start::{PromptConnection, StartedConversation},
     workspace::Workspace,
 };
 use gpui_kit::*;
@@ -12,7 +13,14 @@ impl Workspace {
         self.selected.as_ref().map(|s| s.id) == Some(id)
     }
 
+    pub(crate) fn send_blocked(&self) -> bool {
+        self.dialog_count > 0 || self.pending || self.busy || self.uploading || self.fork_pending
+            || self.controls.routes.saving || self.controls.saving.is_some() && !self.can_stage()
+            || self.delivery.submitting(self.tab_id())
+    }
+
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.send_blocked() || self.draft.read(cx).is_composing() { return; }
         let content = self.draft.read(cx).content();
         if !crate::composer_plugin::has_input(&content) {
             return;
@@ -21,19 +29,19 @@ impl Workspace {
             return;
         }
         let chat = self.tab_id();
-        if self.controls.saving.is_some() || self.delivery.submitting(chat) {
-            return;
-        }
-        if self.pending || self.busy {
-            return;
-        }
         if self.route_bot(&content, window, cx) { return; }
+        if self.controls.failed_model.is_some() && self.controls.saving.is_none() {
+            self.controls.error = Some("模型切换失败，运行时未确认所选模型。请重新选择后发送。".into());
+            cx.notify();
+            return;
+        }
         let followup = self.streaming || self.delivery.retrying(chat, &content);
         let agent = self
             .selected
             .as_ref()
             .map_or(self.agent.as_str(), |s| s.agent_type.as_str());
         match PromptDraft::read(content, (agent, &self.attachments)) {
+            Ok(draft) if self.should_stage(&draft.content) => self.enqueue_staged(draft, window, cx),
             Ok(draft) if followup => self.submit_followup(draft, window, cx),
             Ok(draft) => self.submit_prompt(draft, window, cx),
             Err(error) => {
@@ -48,6 +56,7 @@ impl Workspace {
             || self.streaming
             || self.fork_pending
             || self.controls.saving.is_some()
+            || self.controls.routes.saving
             || self.delivery.submitting(self.tab_id())
             || self.cards.waiting()
         {
@@ -94,6 +103,41 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let api = self.api.clone().expect("connected workspace");
+        let request = self.start_request((&draft, stale_binding), cx);
+        let check = self.home.account.pending_check(cx);
+        let prior = self.home.account.checked.then_some(self.controls.epoch);
+        cx.spawn_in(window, async move |view, cx| {
+            let prepared = match preparation.and_then(|p| p.ready_task()) {
+                Some(task) => task.await,
+                None => None,
+            };
+            // 只在身份尚未确认时等正在执行的那一次检查。主窗应用结果后释放发送端。
+            let waiting = check.is_some();
+            if let Some(mut check) = check {
+                let _ = check.changed().await;
+            }
+            let Ok((epoch, account)) = view.update(cx, |s, _| {
+                (s.controls.epoch, s.prompt_account(prior, waiting))
+            }) else { return };
+            let result = cx.background_executor().spawn(async move {
+                account?.verify(&api)?;
+                api.start_conversation(request, prepared)
+            }).await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                let result = if this.controls.epoch != epoch {
+                    Err(crate::account_sidebar::ACCOUNT_CHANGED.into())
+                } else if this.home.account.profile.workspace_pending {
+                    Err("请先完成账户工作空间选择".into())
+                } else {
+                    result
+                };
+                this.finish_connect((result, draft, message_id), window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn start_request(&self, (draft, stale_binding): (&PromptDraft, Option<String>), cx: &App) -> crate::service_start::StartRequest {
         let project = self
             .project
             .clone()
@@ -103,7 +147,7 @@ impl Workspace {
             .selected
             .as_ref()
             .map_or_else(|| self.agent.clone(), |s| s.agent_type.clone());
-        let request = crate::service_start::StartRequest {
+        crate::service_start::StartRequest {
             stale_binding,
             project,
             session,
@@ -116,22 +160,7 @@ impl Workspace {
                 .and_then(|p| p.read(cx).draft_directory.clone())
                 .filter(|_| self.selected.is_none()),
             selection: self.connect_selection(cx),
-        };
-        cx.spawn_in(window, async move |view, cx| {
-            let result = async {
-                let account = api.clone();
-                cx.background_executor().spawn(async move { account.require_account() }).await?;
-                let prepared = match preparation.and_then(|p| p.ready_task()) {
-                    Some(task) => task.await,
-                    None => None,
-                };
-                cx.background_executor().spawn(async move { api.start_conversation(request, prepared) }).await
-            }.await;
-            let _ = view.update_in(cx, |this, window, cx| {
-                this.finish_connect((result, draft, message_id), window, cx);
-            });
-        })
-        .detach();
+        }
     }
 
     pub(crate) fn connect_selection(&self, cx: &App) -> crate::selector_data::Selection {
@@ -147,7 +176,7 @@ impl Workspace {
     fn finish_connect(
         &mut self,
         prepared: (
-            Result<(Result<String, String>, Conversation, Project), String>,
+            Result<StartedConversation, String>,
             PromptDraft,
             String,
         ),
@@ -168,45 +197,42 @@ impl Workspace {
 
     fn finish_started_conversation(
         &mut self,
-        ((binding, item, folder), draft, message_id): (
-            (Result<String, String>, Conversation, Project),
+        ((binding, mut item, folder), draft, message_id): (
+            StartedConversation,
             PromptDraft,
             String,
         ),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.sessions.iter().any(|entry| entry.id == item.id) {
+        let current = self.sessions.iter().find(|entry| entry.id == item.id);
+        let added = current.is_none();
+        if let Some(row) = current {
+            item.title.clone_from(&row.title);
+            if item.external_id.is_none() { item.external_id.clone_from(&row.external_id); }
+        }
+        if added {
             self.tree.revision += 1;
             self.sessions.insert(0, item.clone());
         }
-        let editor = self
-            .selected
-            .is_none()
-            .then(|| {
-                draft
-                    .plugins
-                    .iter()
-                    .find(|plugin| plugin.app_key == "app-editor-open-editor")
-                    .cloned()
-            })
-            .flatten();
         let draft_tab = self.selected.is_none();
         let mut selection = self.selector_selection();
         selection.dirty = binding.is_err();
         self.bind_tab(&folder, &item);
         self.selected = Some(item.clone());
-        self.reveal_tab(cx);
         self.controls.selections.insert(self.selector_scope(), selection);
         self.project = Some(folder.clone());
-        self.rebuild_tree();
+        if added {
+            self.rebuild_tree();
+        }
         if draft_tab {
+            self.reveal_tab(cx);
             if let Some(panel) = &self.auxiliary {
                 panel.update(cx, |panel, cx| panel.bind_draft(&folder, &item, cx));
             }
-        }
-        if let Some(plugin) = editor {
-            self.reopen_plugin_panel(plugin, window, cx);
+            if let Some(editor) = draft.plugins.iter().find(|p| p.app_key == "app-editor-open-editor") {
+                self.reopen_plugin_panel(editor.clone(), window, cx);
+            }
         }
         match binding {
             Ok(connection) => self.prompt((item, folder, connection, draft, message_id), window, cx),

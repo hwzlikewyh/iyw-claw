@@ -9,6 +9,8 @@ impl LocalBackend {
             slot: Mutex::new(Slot {
                 connection: None,
                 open: false,
+                #[cfg(all(windows, feature = "server-runtime"))]
+                last_used: std::time::Instant::now(),
             }),
             status: StdMutex::new(BackendStatus {
                 state: BackendState::Idle,
@@ -125,6 +127,10 @@ impl LocalBackend {
                 "computer use is switched off".into(),
             ));
         }
+        #[cfg(all(windows, feature = "server-runtime"))]
+        {
+            slot.last_used = std::time::Instant::now();
+        }
         if let Some(connection) = slot.connection.as_ref().filter(|c| !c.is_closed()) {
             return Ok(connection.clone());
         }
@@ -134,6 +140,10 @@ impl LocalBackend {
         match self.connect().await {
             Ok(connection) => {
                 self.set_status(BackendState::Ready, None, Some(connection.peer));
+                #[cfg(all(windows, feature = "server-runtime"))]
+                {
+                    slot.last_used = std::time::Instant::now();
+                }
                 slot.connection = Some(connection.clone());
                 Ok(connection)
             }
@@ -229,5 +239,31 @@ impl LocalBackend {
             }
         }
         BackendError::Rejected(e.message)
+    }
+}
+
+#[cfg(all(windows, feature = "server-runtime"))]
+impl LocalBackend {
+    // 调用者已排除授权、剪贴板和正在操作的窗口。保持开关状态，下一次操作仍走正常启动校验。
+    pub(crate) fn take_idle_helper(&self) -> Option<impl std::future::Future<Output = ()> + '_> {
+        const IDLE_GRACE: Duration = Duration::from_secs(10);
+        let closing = self.closing.try_lock().ok()?;
+        let mut slot = self.slot.try_lock().ok()?;
+        if !slot.open || slot.last_used.elapsed() < IDLE_GRACE {
+            return None;
+        }
+        let connection = slot.connection.as_ref()?;
+        if Arc::strong_count(connection) != 1 || !connection.pending.try_lock().ok()?.is_empty() {
+            return None;
+        }
+        let connection = slot.connection.take()?;
+        Some(async move {
+            // 仅保留原启动和关停互斥锁，业务队列与授权锁在等待子进程前已释放。
+            connection.shut_down().await;
+            self.set_status(BackendState::Idle, None, None);
+            drop(slot);
+            drop(closing);
+            tracing::debug!("[computer] idle helper released");
+        })
     }
 }

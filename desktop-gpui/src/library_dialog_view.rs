@@ -36,7 +36,7 @@ impl Render for FileDialog {
         }
         body = body.children(match self.action {
             "详细信息" => Some(self.details(cx).into_any_element()),
-            "重命名" => Some(self.name_input(cx).into_any_element()),
+            "重命名" | CREATE_FOLDER => Some(self.name_input(cx).into_any_element()),
             "移动到" => Some(self.destination_picker(cx)),
             _ => None,
         });
@@ -55,6 +55,7 @@ impl Render for FileDialog {
 impl FileDialog {
     fn heading(&self, cx: &App) -> Div {
         let description = match self.action {
+            CREATE_FOLDER => format!("创建在“{}”", field(&self.file, "folderName")),
             "重命名" => String::new(),
             "删除" => format!(
                 "确定删除“{}”？此操作不可撤销。",
@@ -92,18 +93,13 @@ impl FileDialog {
         let file = &self.file;
         let rows = [
             ("名称", field(file, "fileName").to_owned()),
-            ("大小", format_bytes(file["fileSize"].as_u64().unwrap_or(0))),
+            ("大小", file["fileSize"].as_u64().map(file_rows::format_size).unwrap_or_else(|| "—".into())),
             ("格式", fallback(field(file, "fileExt")).to_uppercase()),
-            ("解析状态", {
-                let message = field(file, "docProcessMessage");
-                if message.is_empty() {
-                    "状态未知".into()
-                } else {
-                    message.into()
-                }
-            }),
+            ("解析状态", field(file, "docProcessMessage").to_owned()),
             ("同步状态", fallback(field(file, "syncMessage")).into()),
-            ("文件目录", field(file, "folderId").into()),
+            ("文件目录", self.folders.iter()
+                .find(|(id, _)| id == field(file, "folderId"))
+                .map_or_else(|| field(file, "folderId").to_owned(), |(_, name)| name.trim().to_owned())),
         ];
         let c = Colors::get(cx);
         let mut content = v_flex().gap_3();
@@ -117,7 +113,13 @@ impl FileDialog {
                     .border_b_1()
                     .border_color(c.border.opacity(0.5))
                     .child(div().text_color(c.muted_fg).child(text(label)))
-                    .child(div().max_w(relative(0.7)).text_right().child(text(value))),
+                    .child(div().max_w(relative(0.7)).text_right().child(
+                        if label == "解析状态" && value.is_empty() {
+                            file_rows::status(file, c, true).into_any_element()
+                        } else {
+                            text(value).into_any_element()
+                        },
+                    )),
             );
         }
         content
@@ -125,7 +127,7 @@ impl FileDialog {
     fn name_input(&self, cx: &App) -> Input {
         Styled::h(Input::new(&self.name), px(36.))
             .bg(Colors::get(cx).muted.opacity(0.4))
-            .aria_label("文件名")
+            .aria_label(if self.action == CREATE_FOLDER { "文件夹名称" } else { "文件名" })
             .rounded_full()
             .disabled(self.busy)
     }
@@ -168,6 +170,8 @@ impl FileDialog {
         let cancel = if details { "关闭" } else { "取消" };
         let save = if details {
             "切片管理"
+        } else if self.action == CREATE_FOLDER {
+            "创建"
         } else if self.action == "删除" {
             "删除"
         } else {
@@ -188,6 +192,9 @@ impl FileDialog {
                     cx,
                 )
                 .disabled(!self.can_submit(cx))
+                .when(self.action == CREATE_FOLDER && self.busy && w.is_visible() && !cx.reduce_motion(), |b| {
+                    b.flex_row_reverse().child(gpui_kit::component::spinner::Spinner::new())
+                })
                 .on_click(cx.listener(move |s, _, w, cx| {
                     if details {
                         s.show_points(cx);
@@ -234,15 +241,4 @@ fn fallback(s: &str) -> &str {
     } else {
         s
     }
-}
-fn format_bytes(n: u64) -> String {
-    let digits = n.to_string();
-    let mut s = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            s.push(',');
-        }
-        s.push(c);
-    }
-    s
 }

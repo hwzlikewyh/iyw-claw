@@ -1,12 +1,22 @@
 use super::*;
 impl Form {
-    fn request(&self, cx: &App) -> Result<(&'static str, Value), String> {
-        let name = self.name.read(cx).value().trim().to_owned();
-        if name.is_empty() {
-            return Err("请填写名称。".into());
+    pub(super) fn role_too_long(&self, cx: &App) -> bool {
+        matches!(self.mode, Mode::Profile(_)) && self.combined_role(cx).chars().count() > group_form::PERSONA_LIMIT
+    }
+
+    pub(super) fn can_save(&self, s: &Workspace, over: bool) -> bool {
+        if self.saving || s.bots.saving || s.pending || over {
+            return false;
         }
-        let detail = self.detail.read(cx).value().trim().to_owned();
-        self.check_fields((&name, &detail), cx)?;
+        match self.mode {
+            Mode::Group(None) => !self.members.is_empty() && (self.folder.is_some() || self.picked.is_some()),
+            Mode::Profile(_) => !self.agent.is_empty(),
+            Mode::Manage | Mode::Invite | Mode::Memory(_) => false,
+            _ => true,
+        }
+    }
+
+    fn request(&self, (name, detail): (String, String), cx: &App) -> Result<(&'static str, Value), String> {
         let selected = if matches!(self.mode, Mode::Group(_)) && self.reply == "selected" {
             Some(self.selected.ok_or("请选择回复成员。")?)
         } else {
@@ -14,9 +24,6 @@ impl Form {
         };
         let result = match self.mode {
             Mode::Profile(id) => {
-                if self.agent.is_empty() {
-                    return Err("没有可用的智能体。".into());
-                }
                 let mut fields = json!({"name":name,"agentType":self.agent,"capabilities":self.capabilities,
                     "description":detail,"persona":self.combined_role(cx).trim()});
                 if self.extended {
@@ -31,19 +38,11 @@ impl Form {
                     ("create_bot_profile", fields)
                 }
             }
-            Mode::Group(None) => {
-                if self.picked.is_none() && self.folder.is_none() {
-                    return Err("请先添加工作区文件夹。".into());
-                }
-                if self.members.is_empty() || detail.is_empty() {
-                    return Err("请选取成员并填写首个话题。".into());
-                }
-                (
-                    "create_bot_group",
-                    json!({"name":name,"folderId":self.folder,"folderPath":self.picked,"botIds":self.members,
-                    "replyMode":self.reply,"selectedBotId":selected,"firstTopicTitle":detail}),
-                )
-            }
+            Mode::Group(None) => (
+                "create_bot_group",
+                json!({"name":name,"folderId":self.folder,"folderPath":self.picked,"botIds":self.members,
+                "replyMode":self.reply,"selectedBotId":selected,"firstTopicTitle":detail}),
+            ),
             Mode::Group(Some(id)) => (
                 "update_bot_group",
                 json!({"id":id,"name":name,"replyMode":self.reply,"selectedBotId":selected}),
@@ -54,11 +53,15 @@ impl Form {
         Ok(result)
     }
     pub(super) fn save(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
+        let Some(owner) = self.owner.upgrade() else { return };
+        let workspace = owner.read(cx);
+        let Some(dialog) = workspace.native_dialogs.last() else { return };
+        if self.modal.as_ref().map(|modal| modal.entity_id()) != Some(dialog.entity_id())
+            || dialog.read(cx).is_closing() || !self.can_save(workspace, self.role_too_long(cx))
+        {
             return;
         }
-        let Some(owner) = self.owner.upgrade() else { return };
-        if owner.read(cx).controls.epoch != self.account {
+        if workspace.controls.epoch != self.account {
             self.error = Some("账号已变化，请重新打开。".into());
             cx.notify();
             return;
@@ -75,10 +78,9 @@ impl Form {
             self.close(w, cx);
             return;
         }
-        let Some(api) = owner.read(cx).api.clone() else {
-            return;
-        };
-        let (command, input) = match self.request(cx) {
+        let Some(api) = workspace.api.clone() else { return };
+        let Some(fields) = self.checked_fields(w, cx) else { return };
+        let (command, input) = match self.request(fields, cx) {
             Ok(args) => args,
             Err(error) => {
                 self.error = Some(error);
@@ -86,6 +88,10 @@ impl Form {
                 return;
             }
         };
+        self.send_request((api, command, input), w, cx);
+    }
+
+    fn send_request(&mut self, (api, command, input): (Service, &'static str, Value), w: &mut Window, cx: &mut Context<Self>) {
         self.saving = true;
         self.error = None;
         cx.spawn_in(w, async move |form, cx| {

@@ -82,7 +82,8 @@ async fn verify_version(path: &Path) -> Result<String, BrowserError> {
     ))
 }
 
-// 0.1.440、0.1.441 的 Windows 稳定通道仍分发 0.38.1。入口会核对应用、平台、文件长度和摘要。
+// Windows 稳定通道在 GPUI 0.1.444 至 0.1.449 仍分发 0.38.1。
+// 受管入口核对应用、平台、文件长度和摘要。
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 fn compatible_distribution(path: &Path, version: &str) -> bool {
     const PREVIOUS: &str = "0.38.1";
@@ -90,8 +91,11 @@ fn compatible_distribution(path: &Path, version: &str) -> bool {
     if !super::gpui_host::available() {
         return false;
     }
-    matches!(env!("CARGO_PKG_VERSION"), "0.1.440" | "0.1.441")
-        && version == PREVIOUS
+    let app = env!("CARGO_PKG_VERSION");
+    let supported = matches!(app, "0.1.440" | "0.1.441")
+        || (matches!(app, "0.1.444" | "0.1.445" | "0.1.446" | "0.1.447" | "0.1.448" | "0.1.449")
+            && cfg!(all(feature = "server-runtime", not(feature = "tauri-runtime"))));
+    supported && version == PREVIOUS
         && std::env::var_os("IYW_CLAW_AGENT_BROWSER_PATH").is_none()
         && crate::managed_environment::component_version("agent-browser").as_deref()
             == Some(PREVIOUS)

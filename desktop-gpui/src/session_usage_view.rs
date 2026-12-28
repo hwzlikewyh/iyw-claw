@@ -79,9 +79,7 @@ impl Workspace {
             .child(context_summary(usage, agent, c))
             .child(row(
                 "会话点数",
-                usage.cost
-                    .as_ref()
-                    .map_or("未上报".into(), |v| format!("{v} 点")),
+                usage.cost.clone().unwrap_or_else(|| "统计中".into()),
                 c,
             ));
         if let Some(error) = &usage.error {
@@ -91,7 +89,7 @@ impl Workspace {
             panel = panel.child(div().text_color(c.muted_fg).child("正在刷新…"));
         }
         for (label, amount) in &usage.breakdown {
-            panel = panel.child(row(label, format!("{amount} 点"), c));
+            panel = panel.child(row(label, amount.clone(), c));
         }
         panel
     }

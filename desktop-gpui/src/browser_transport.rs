@@ -155,7 +155,7 @@ impl Browser {
         }
     }
 
-    fn can_show(&self, cx: &App) -> bool {
+    pub(super) fn can_show(&self, cx: &App) -> bool {
         self.visible
             && self
                 .owner

@@ -43,6 +43,9 @@ fn cpu_ticks() -> Option<u64> {
 
 impl Sample {
     pub(super) fn start() -> Option<Self> {
+        if crate::service::local::current().is_some() {
+            return None;
+        }
         Some(Self { started: Instant::now(), ticks: cpu_ticks()? })
     }
 

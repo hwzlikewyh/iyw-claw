@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -63,7 +63,7 @@ pub fn revision(external_id: Option<&str>, updated_at: chrono::DateTime<chrono::
     )
 }
 
-pub fn page(detail: &DbConversationDetail, before: Option<usize>) -> DbConversationDetail {
+pub fn page(detail: &mut DbConversationDetail, before: Option<usize>) -> DbConversationDetail {
     let total = detail.turns.len();
     let end = before.unwrap_or(total).min(total);
     let mut start = end.saturating_sub(HISTORY_PAGE_TURNS);
@@ -74,7 +74,7 @@ pub fn page(detail: &DbConversationDetail, before: Option<usize>) -> DbConversat
     let mut page = page_detail(detail, start..end, assistants_before);
     // 翻页只传正文，沿用首屏已按当前账号核对的账单。
     if before.is_none() {
-        page.backend_consumption = detail.backend_consumption.clone();
+        page.backend_consumption = detail.backend_consumption.take();
     }
     page
 }
@@ -124,7 +124,7 @@ pub fn store(conversation_id: i32, cache_revision: String, mut detail: DbConvers
     let _guard = write_lock()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Err(error) = store_with_file_lock(conversation_id, cache_revision, &detail) {
+    if let Err(error) = store_with_file_lock(conversation_id, cache_revision, detail) {
         tracing::warn!(
             conversation_id,
             error = %error,
@@ -136,7 +136,7 @@ pub fn store(conversation_id: i32, cache_revision: String, mut detail: DbConvers
 fn store_with_file_lock(
     conversation_id: i32,
     cache_revision: String,
-    detail: &DbConversationDetail,
+    detail: DbConversationDetail,
 ) -> Result<(), AppCommandError> {
     let root = cache_dir();
     fs::create_dir_all(&root).map_err(AppCommandError::io)?;
@@ -147,19 +147,18 @@ fn store_with_file_lock(
         .open(root.join(".write.lock"))
         .map_err(AppCommandError::io)?;
     lock.lock().map_err(AppCommandError::io)?;
-    store_inner(&root, conversation_id, cache_revision, detail)
+    store_inner(&root, (conversation_id, cache_revision), detail)
 }
 
 fn store_inner(
     root: &Path,
-    conversation_id: i32,
-    cache_revision: String,
-    detail: &DbConversationDetail,
+    (conversation_id, cache_revision): (i32, String),
+    detail: DbConversationDetail,
 ) -> Result<(), AppCommandError> {
     let prior = fs::read(index_path(root, conversation_id)).ok()
         .and_then(|bytes| serde_json::from_slice::<HistoryCacheIndex>(&bytes).ok())
         .filter(|index| index.parser_revision == HISTORY_CACHE_PARSER_REVISION);
-    if prior.as_ref().is_some_and(|index| is_newer(index, &cache_revision, detail)) {
+    if prior.as_ref().is_some_and(|index| is_newer(index, &cache_revision, &detail)) {
         tracing::debug!(
             conversation_id,
             cache_revision,
@@ -167,7 +166,7 @@ fn store_inner(
         );
         return Ok(());
     }
-    let stamp = unchanged::fingerprint(detail);
+    let stamp = unchanged::fingerprint(&detail);
     if let Some(index) = prior.filter(|index| index.revision == cache_revision) {
         if unchanged::matches(root, (conversation_id, &index), stamp.as_ref()) {
             return Ok(());
@@ -179,7 +178,7 @@ fn store_inner(
 fn publish(
     root: &Path,
     (conversation_id, cache_revision): (i32, String),
-    (detail, stamp): (&DbConversationDetail, Option<[u8; 32]>),
+    (detail, stamp): (DbConversationDetail, Option<[u8; 32]>),
 ) -> Result<(), AppCommandError> {
     let generation = format!(
         "{conversation_id}-{}-{}-{}",
@@ -189,6 +188,8 @@ fn publish(
     );
     let generation_dir = root.join(&generation);
     fs::create_dir_all(&generation_dir).map_err(AppCommandError::io)?;
+    let total_turns = detail.turns.len();
+    let transcript_watermark = detail.transcript_watermark;
     let pages = match write_pages(&generation_dir, detail) {
         Ok(pages) => pages,
         Err(error) => {
@@ -200,8 +201,8 @@ fn publish(
         revision: cache_revision,
         parser_revision: HISTORY_CACHE_PARSER_REVISION,
         directory: generation.clone(),
-        total_turns: detail.turns.len(),
-        transcript_watermark: detail.transcript_watermark,
+        total_turns,
+        transcript_watermark,
         pages,
     };
     if let Err(error) = persist_index(root, conversation_id, &index) {
@@ -240,25 +241,31 @@ fn revision_timestamp(revision: &str) -> Option<i64> {
 
 fn write_pages(
     generation_dir: &Path,
-    detail: &DbConversationDetail,
+    mut page: DbConversationDetail,
 ) -> Result<Vec<PageMeta>, AppCommandError> {
-    let total = detail.turns.len();
+    const WRITE_BUFFER: usize = 64 * 1024;
+    // 缓存写入器独占归档，从末页向前移交原消息，避免复制页内图片和整页 JSON。
+    let mut remaining = std::mem::take(&mut page.turns);
+    page.history_total_turns = remaining.len();
+    page.history_assistant_turns_before = count_assistants(&remaining);
+    page.history_stale = false;
     let mut pages = Vec::new();
-    let mut end = total;
-    let mut assistants_before = count_assistants(&detail.turns);
     loop {
+        let end = remaining.len();
         let start = end.saturating_sub(HISTORY_PAGE_TURNS);
-        assistants_before -= count_assistants(&detail.turns[start..end]);
-        let page = page_detail(detail, start..end, assistants_before);
-        let bytes = serde_json::to_vec(&page)
-            .map_err(|error| AppCommandError::task_execution_failed(error.to_string()))?;
-        fs::write(generation_dir.join(format!("{start}.json")), bytes)
+        page.history_start = start;
+        page.turns = remaining.split_off(start);
+        page.history_assistant_turns_before -= count_assistants(&page.turns);
+        let file = fs::File::create(generation_dir.join(format!("{start}.json")))
             .map_err(AppCommandError::io)?;
+        let mut out = BufWriter::with_capacity(WRITE_BUFFER, file);
+        serde_json::to_writer(&mut out, &page)
+            .map_err(|error| AppCommandError::task_execution_failed(error.to_string()))?;
+        out.flush().map_err(AppCommandError::io)?;
         pages.push(PageMeta { start, end });
         if start == 0 {
             break;
         }
-        end = start;
     }
     pages.reverse();
     Ok(pages)

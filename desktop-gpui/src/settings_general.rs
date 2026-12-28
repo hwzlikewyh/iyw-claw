@@ -11,6 +11,8 @@ mod defaults;
 mod delegation_view;
 #[path = "settings_browser.rs"]
 mod browser;
+#[path = "settings_general_update.rs"]
+mod update;
 #[path = "settings_general_view.rs"]
 mod view;
 #[path = "settings_question_preference.rs"]
@@ -24,6 +26,7 @@ pub(super) struct General {
     cache: Entity<InputState>,
     engine: browser::Engine,
     auto_update: bool,
+    update: update::Setting,
     delegation: Value,
     agents: Vec<crate::service::Agent>,
     selected_agent: String,
@@ -63,6 +66,7 @@ impl General {
             cache: cx.new(|cx| InputState::new(w, cx)),
             engine: Default::default(),
             auto_update: true,
+            update: Default::default(),
             delegation: Value::Null,
             agents: vec![],
             selected_agent: String::new(),
@@ -75,6 +79,7 @@ impl General {
         };
         page.load(w, cx);
         page.check_engine(cx);
+        page.update_preference(None,cx);
         page
     }
     fn load(&mut self, w: &mut Window, cx: &mut Context<Self>) {

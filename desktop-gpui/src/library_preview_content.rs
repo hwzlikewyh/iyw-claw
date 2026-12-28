@@ -1,16 +1,4 @@
 use super::*;
-use std::{
-    fs,
-    io::{Read, Write},
-};
-const COPY_CHUNK: usize = 64 * 1024;
-
-pub(super) struct LocalCopy(pub(super) PathBuf);
-impl Drop for LocalCopy {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
 pub(super) fn extension(file: &Value) -> String {
     let configured = field(file, "fileExt").trim_start_matches('.');
     if !configured.is_empty() && configured.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -42,63 +30,6 @@ pub(super) fn native(ext: &str) -> bool {
             | "csv"
             | "tsv"
     )
-}
-pub(super) fn fetch(
-    url: url::Url,
-    (ext, cancelled): (&str, &AtomicBool),
-) -> Result<LocalCopy, String> {
-    if cancelled.load(Ordering::Acquire) {
-        return Err("预览已关闭".into());
-    }
-    let mut reply = ureq::get(url.as_str())
-        .config()
-        .timeout_global(Some(Duration::from_secs(120)))
-        .timeout_per_read(Some(Duration::from_secs(15)))
-        .build()
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(code) => format!("下载预览失败，HTTP {code}"),
-            _ => "下载预览文件失败，请重试".into(),
-        })?;
-    let copy = LocalCopy(std::env::temp_dir().join(format!(
-        "iyw-library-{}.{}",
-        uuid::Uuid::new_v4(),
-        ext
-    )));
-    let mut out = fs::File::create_new(&copy.0).map_err(|e| e.to_string())?;
-    let mut input = reply.body_mut().as_reader();
-    let mut buffer = vec![0; COPY_CHUNK];
-    loop {
-        if cancelled.load(Ordering::Acquire) {
-            return Err("预览已关闭".into());
-        }
-        let count = input
-            .read(&mut buffer)
-            .map_err(|_| "读取预览内容失败，请重试")?;
-        if count == 0 {
-            break;
-        }
-        out.write_all(&buffer[..count]).map_err(|e| e.to_string())?;
-    }
-    if cancelled.load(Ordering::Acquire) {
-        return Err("预览已关闭".into());
-    }
-    Ok(copy)
-}
-pub(super) fn mount(copy: &LocalCopy, w: &mut Window, cx: &mut App) -> Result<Body, String> {
-    let ext = copy.0.extension().and_then(|e| e.to_str()).unwrap_or("");
-    match ext {
-        #[cfg(target_os = "windows")]
-        "pdf" => Ok(Body::Pdf(crate::native_pdf::Pdf::open(
-            copy.0.clone(),
-            w,
-            cx,
-        ))),
-        "txt" | "md" | "markdown" | "csv" | "tsv" => Ok(Body::Text(
-            crate::preview::Document::read(copy.0.clone())?.mount(w, cx)?,
-        )),
-        _ => Ok(Body::Image(copy.0.clone(), RetainAllImageCache::new(cx))),
-    }
 }
 pub(super) fn browser(mut url: url::Url, ext: &str, key: &str) -> wry::WebViewBuilder<'static> {
     let office = matches!(ext, "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx");

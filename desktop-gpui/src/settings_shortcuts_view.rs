@@ -149,7 +149,7 @@ impl Render for Shortcuts {
             ))
     }
 }
-fn display_key(value: &str) -> String {
+pub(super) fn display_key(value: &str) -> String {
     value
         .split('+')
         .map(|key| match key {

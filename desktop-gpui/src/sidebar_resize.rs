@@ -19,9 +19,7 @@ struct PanelState {
 }
 
 fn file() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|p| p.join("iyw-claw-gpui-workspace").join("sidebar.json"))
+    crate::preferences_root().map(|p| p.join("sidebar.json"))
 }
 
 impl Home {

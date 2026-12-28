@@ -68,7 +68,7 @@ where
     u64::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct DirectArtifact {
     pub schema_version: u8,
     pub package_kind: String,

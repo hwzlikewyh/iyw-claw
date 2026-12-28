@@ -23,7 +23,8 @@ type Options=SearchableVec<Session>;
 #[derive(Clone,Deserialize)] #[serde(rename_all="camelCase")]
 struct Item {
  #[serde(flatten)] artifact:crate::search::Artifact,
- created_at:String, folder_id:i32, agent_type:Option<String>
+ created_at:String, folder_id:i32, agent_type:Option<String>,
+ #[serde(default)] last_checked_at:String
 }
 #[derive(Default,Deserialize)] struct Page {items:Vec<Item>,total:usize}
 struct Resources{
@@ -87,8 +88,8 @@ impl Resources{
             s.loading=false;s.refreshing=false;
             match result{
                 Ok(page)=>{s.selected.retain(|id|page.items.iter().any(|i|i.artifact.id==*id));
-                    if s.items.items.iter().map(|i|(&i.artifact.id,&i.artifact.path))
-                        .ne(page.items.iter().map(|i|(&i.artifact.id,&i.artifact.path))) || !background {
+                    if s.items.items.iter().map(|i|(&i.artifact.id,&i.artifact.path,&i.last_checked_at,&i.artifact.status))
+                        .ne(page.items.iter().map(|i|(&i.artifact.id,&i.artifact.path,&i.last_checked_at,&i.artifact.status))) || !background {
                         s.image_cache=RetainAllImageCache::new(cx);
                         #[cfg(windows)]
                         s.covers.clear(cx);
@@ -109,7 +110,7 @@ impl Resources{
        loop{
            let client=api.clone();
            let (next,changed)=cx.background_executor().spawn(async move{
-               crate::automation_page::read_change(client,socket,"task-artifact://changed")
+               crate::automation_page::read_change(client,socket,"task-artifact://changed").await
            }).await;
            socket=next;
            if changed {if view.update(cx,|s,cx|s.load(true,cx)).is_err(){break;}}

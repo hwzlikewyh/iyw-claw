@@ -7,6 +7,7 @@ use std::{ops::Range, time::Instant};
 const CACHE_AGE: Duration = Duration::from_secs(60);
 #[path = "composer_suggestion_view.rs"]
 mod view;
+pub(crate) use view::{reference_popup, reference_surface};
 #[path = "composer_suggestion_keys.rs"]
 mod keys;
 #[path = "composer_references.rs"]
@@ -29,31 +30,28 @@ pub(super) struct Query {
 impl Query {
     fn read(field: &TextareaState) -> Option<Self> {
         let caret = field.selected_range();
-        if !caret.is_empty() {
+        if field.is_composing() || !caret.is_empty() || caret.start > field.text().len() {
             return None;
         }
-        let content = field.content();
-        let before = content.text().get(..caret.start)?;
-        let boundary = before
-            .rfind(char::is_whitespace)
-            .map_or(0, |i| i + before[i..].chars().next().unwrap().len_utf8());
-        let trigger = before[boundary..].chars().next()?;
+        // 从光标所在的文本块向前找词首，普通按键无需复制整篇草稿及附件。
+        let before = field.text().try_slice(..caret.start).ok()?;
+        let mut start = caret.start;
+        for chunk in before.chunks_at(caret.start).0.reversed() {
+            start -= chunk.len();
+            if let Some((offset, ch)) = chunk.char_indices().rfind(|(_, ch)| ch.is_whitespace()) {
+                start += offset + ch.len_utf8();
+                break;
+            }
+        }
+        let trigger = before.chars_at(start).next()?;
         if !matches!(trigger, '#' | '$' | '@' | '/') {
             return None;
         }
-        let start = boundary;
-        if before[..start]
-            .chars()
-            .next_back()
-            .is_some_and(|c| !c.is_whitespace())
-            || content
-                .tokens()
-                .iter()
-                .any(|t| t.range().end > start && t.range().start < caret.end)
+        if field.tokens().iter().any(|t| t.range().end > start && t.range().start < caret.end)
         {
             return None;
         }
-        let keyword = &before[start + 1..];
+        let keyword: std::borrow::Cow<'_, str> = before.slice(start + trigger.len_utf8()..).into();
         if matches!(trigger, '#' | '$')
             && keyword
                 .chars()
@@ -67,6 +65,11 @@ impl Query {
             keyword: keyword.to_lowercase(),
         })
     }
+}
+
+pub(crate) fn group_mention(field: &TextareaState) -> Option<(Range<usize>, String)> {
+    let query = Query::read(field)?;
+    (query.trigger == '@' && !query.keyword.contains('@')).then_some((query.range, query.keyword))
 }
 
 pub(super) struct Suggestions {
@@ -175,7 +178,8 @@ impl ComposerField {
             }
             self.suggestions.filter();
         }
-        if !self.suggestions.loading
+        if self.suggestions.query.as_ref().is_some_and(|q| matches!(q.trigger, '#' | '$'))
+            && !self.suggestions.loading
             && !self.suggestions.error
             && self
                 .suggestions

@@ -2,10 +2,13 @@ use super::*;
 use gpui_kit::component::{notification::Notification, WindowExt};
 #[path = "library_dialog.rs"]
 pub(super) mod dialog;
+#[path = "library_download.rs"]
+mod download;
 #[path = "library_file_menu.rs"]
 mod menu;
 #[path = "library_preview.rs"]
 mod preview;
+pub(crate) use preview::case_preview;
 
 impl Library {
     pub(super) fn choose(
@@ -29,10 +32,7 @@ impl Library {
                     .finish();
                 cx.open_url(&format!("https://ai.iyw.cn/#/agent_new?{query}"));
             }
-            "下载" => match preview::file_url(&file) {
-                Some(url) => cx.open_url(url.as_str()),
-                None => w.push_notification(Notification::error("文件没有可访问地址"), cx),
-            },
+            "下载" => self.download(&file, w, cx),
             "刷新状态" => self.refresh_file(file, w, cx),
             _ => dialog::open(self, (action, file), w, cx),
         }
@@ -52,11 +52,19 @@ impl Library {
             let _ = view.update_in(cx, |s, w, cx| {
                 s.busy = false;
                 match result {
-                    Ok(_)
+                    Ok(data)
                         if s.category == category
                             && s.tree.as_ref().is_some_and(|t| t.scope == scope) =>
                     {
-                        w.push_notification(Notification::success("文件状态已刷新"), cx);
+                        let matched = data["list"].as_array().is_some_and(|items| {
+                            items.iter().any(|item| item["fileId"] == file["fileId"])
+                        });
+                        let feedback = if matched {
+                            Notification::success("文件状态已刷新")
+                        } else {
+                            Notification::error("解析状态暂时无法更新，可稍后手动刷新。")
+                        };
+                        w.push_notification(feedback, cx);
                         s.load_tree(cx);
                     }
                     Ok(_) => {}

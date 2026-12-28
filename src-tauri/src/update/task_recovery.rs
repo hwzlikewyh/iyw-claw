@@ -1,7 +1,10 @@
+#[cfg(feature = "tauri-runtime")]
 use tauri::Manager;
 use tokio::sync::Mutex;
 
-use super::{desktop::Task, recovery_resume, recovery_store, state};
+use super::{recovery_resume, recovery_store, state};
+use crate::db::AppDatabase;
+use crate::web::event_bridge::EventEmitter;
 use crate::acp::{
     manager::{ConnectionManager, RelaunchClaim},
     update_tasks,
@@ -37,15 +40,51 @@ pub(crate) async fn discard_user_cancelled(
     recovery_store::save(&recovery)
 }
 
-pub(super) async fn pause(task: &Task) -> Result<RelaunchClaim, String> {
-    let manager = task.app.state::<ConnectionManager>();
+pub(super) struct RecoveryTask<'a> {
+    pub db: &'a AppDatabase,
+    pub manager: &'a ConnectionManager,
+    pub handle: &'a state::AppUpdateStateHandle,
+    pub emitter: EventEmitter,
+}
+
+#[cfg(feature = "tauri-runtime")]
+impl<'a> From<&'a super::desktop::Task> for RecoveryTask<'a> {
+    fn from(task: &'a super::desktop::Task) -> Self {
+        Self {
+            db: task.app.state::<AppDatabase>().inner(),
+            manager: task.app.state::<ConnectionManager>().inner(),
+            handle: &task.handle,
+            emitter: task.emitter(),
+        }
+    }
+}
+
+#[cfg(feature = "server-runtime")]
+impl<'a> From<&'a crate::app_state::AppState> for RecoveryTask<'a> {
+    fn from(state: &'a crate::app_state::AppState) -> Self {
+        Self {
+            db: &state.db,
+            manager: &state.connection_manager,
+            handle: &state.update_state,
+            emitter: state.emitter.clone(),
+        }
+    }
+}
+
+#[cfg(feature = "tauri-runtime")]
+pub(super) async fn pause(task: &super::desktop::Task) -> Result<RelaunchClaim, String> {
+    pause_for_update(&task.into()).await
+}
+
+pub(super) async fn pause_for_update(task: &RecoveryTask<'_>) -> Result<RelaunchClaim, String> {
+    let manager = task.manager;
     let claim = manager
         .claim_update_pause()
         .map_err(|error| error.to_string())?;
-    state::mutate(&task.handle, &task.emitter(), |state| {
+    state::mutate(task.handle, &task.emitter, |state| {
         state.status = state::AppUpdateLifecycle::PreparingRestart;
     });
-    match tokio::time::timeout(PAUSE_BATCH_TIMEOUT, save_and_pause(task, &manager)).await {
+    match tokio::time::timeout(PAUSE_BATCH_TIMEOUT, save_and_pause(task, manager)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
             tracing::warn!(%error, "[app-update] proceeding after task recovery preparation failed")
@@ -57,11 +96,11 @@ pub(super) async fn pause(task: &Task) -> Result<RelaunchClaim, String> {
     Ok(claim)
 }
 
-async fn save_and_pause(task: &Task, manager: &ConnectionManager) -> Result<(), String> {
+async fn save_and_pause(task: &RecoveryTask<'_>, manager: &ConnectionManager) -> Result<(), String> {
     let _lock = RECOVERY_LOCK.lock().await;
     let mut recovery = recovery_store::load()?;
     let first_new = recovery.tasks.len();
-    for entry in update_tasks::capture(manager, &task.conn).await? {
+    for entry in update_tasks::capture(manager, &task.db.conn).await? {
         if recovery
             .tasks
             .iter()
@@ -82,7 +121,7 @@ async fn save_and_pause(task: &Task, manager: &ConnectionManager) -> Result<(), 
     Ok(())
 }
 
-async fn resume(task: &Task) -> Result<(), String> {
+async fn resume(task: &RecoveryTask<'_>) -> Result<(), String> {
     let mut recovery = recovery_store::load()?;
     let mut failure = None;
     let mut index = 0;
@@ -106,21 +145,27 @@ async fn resume(task: &Task) -> Result<(), String> {
     }
 }
 
-pub(super) async fn recover_and_report(task: &Task) {
+#[cfg(feature = "tauri-runtime")]
+pub(super) async fn recover_and_report(task: &super::desktop::Task) {
+    recover(&task.into()).await;
+}
+
+pub(super) async fn recover(task: &RecoveryTask<'_>) {
     let Ok(_lock) = RECOVERY_LOCK.try_lock() else {
         return;
     };
-    state::mutate(&task.handle, &task.emitter(), |state| {
+    state::mutate(task.handle, &task.emitter, |state| {
         state.recovering_tasks = true
     });
     let error = resume(task).await.err();
-    state::mutate(&task.handle, &task.emitter(), |state| {
+    state::mutate(task.handle, &task.emitter, |state| {
         state.recovery_error = error;
         state.recovering_tasks = false;
     });
 }
 
-pub(super) fn spawn(task: Task) {
+#[cfg(feature = "tauri-runtime")]
+pub(super) fn spawn(task: super::desktop::Task) {
     tauri::async_runtime::spawn(async move {
         // 等主窗口建立后再恢复，避免在同步 setup 阶段启动 Agent。
         loop {

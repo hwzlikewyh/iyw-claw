@@ -99,9 +99,8 @@ impl Workspace {
         v_flex()
             .min_w_0()
             .child(bar)
-            .children(self.bot_suggestions(cx))
-            .capture_key_down(cx.listener(Self::suggestion_key))
             .child(panel)
+            .children(self.bot_suggestions(window, cx))
             .child(g.workspace_label(targets.current, cx))
             .into_any_element()
     }
@@ -149,6 +148,9 @@ impl Workspace {
                     .map(|file| crate::attachment_badge::render(&file, token, &owner, w, cx))
                     .unwrap_or_else(|| crate::scenario_variable::render(token, &draft_field, w, cx))
             });
+        let wrapper = div().key_context("NativeComposer").w_full()
+            .on_action(cx.listener(Self::group_key)).child(field);
+        let field = crate::composer_field::suggestion_keys(wrapper, Self::suggestion_key, cx);
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         let ring = cx.theme().ring;
         v_flex()

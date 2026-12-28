@@ -184,11 +184,6 @@ jobs:
         with:
           name: gpui-desktop
           path: src-tauri/binaries/gpui
-      - uses: actions/download-artifact@v4
-        if: inputs.gpui_package
-        with:
-          name: gpui-backend
-          path: src-tauri/binaries/gpui
       - name: Prepare GPUI launch scripts for Windows PowerShell
         if: inputs.gpui_package
         shell: pwsh
@@ -198,7 +193,10 @@ jobs:
             [IO.File]::WriteAllText((Join-Path 'src-tauri/binaries/gpui' $name), $script, [Text.UTF8Encoding]::new($true))
           }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ((& ./src-tauri/binaries/gpui/iyw-claw-server.exe --version) -ne $version -or $LASTEXITCODE) { throw 'GPUI server version mismatch' }
+          $actual = (& ./src-tauri/binaries/gpui/iyw-gpui-desktop.exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -or $actual -ne $version) { throw 'GPUI runtime version mismatch' }
+          $helper = (& ./src-tauri/binaries/gpui/iyw-computer-helper.exe --identity | Out-String) | ConvertFrom-Json
+          if ($LASTEXITCODE -or $helper.version -ne $version -or $helper.target -ne $env:TAURI_TARGET_TRIPLE) { throw 'GPUI helper mismatch' }
       - name: Stage verified WebView2 Runtime
         if: contains(inputs.target, '-win7-')
         run: |

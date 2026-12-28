@@ -19,7 +19,6 @@
     </Directory>
     <DirectoryRef Id="INSTALLDIR">
       <Component Id="Host" Guid="*" Win64="yes"><File Id="HostExe" Source="$(var.Host)" KeyPath="yes" /></Component>
-      <Component Id="Service" Guid="*" Win64="yes"><File Source="$(var.Service)" KeyPath="yes" /></Component>
       <Component Id="Helper" Guid="*" Win64="yes"><File Source="$(var.Helper)" KeyPath="yes" /></Component>
       <Component Id="EnvironmentHelper" Guid="*" Win64="yes"><File Source="$(var.Environment)" KeyPath="yes" /></Component>
       <Component Id="Secrets" Guid="*" Win64="yes"><File Source="$(var.ScriptDir)\workspace-secret.ps1" KeyPath="yes" /></Component>
@@ -38,7 +37,7 @@
       <Component Id="Notices" Guid="*" Win64="yes"><File Source="$(var.Repo)\THIRD_PARTY_NOTICES.md" KeyPath="yes" /></Component>
     </DirectoryRef>
     <Feature Id="Workspace" Title="原助理 GPUI 工作台" Level="1">
-      <ComponentRef Id="Host" /><ComponentRef Id="Service" /><ComponentRef Id="Helper" />
+      <ComponentRef Id="Host" /><ComponentRef Id="Helper" />
       <ComponentRef Id="EnvironmentHelper" />
       <ComponentRef Id="Launcher" /><ComponentRef Id="Secrets" /><ComponentRef Id="License" /><ComponentRef Id="Notices" />
       <ComponentGroupRef Id="StaticWeb" />

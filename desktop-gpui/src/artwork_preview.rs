@@ -17,6 +17,7 @@ pub(crate) fn format(name: &str) -> Option<&'static str> {
 
 pub(crate) struct Artwork {
     web: Option<Entity<WebView>>,
+    building: Option<Task<()>>,
     #[cfg(windows)]
     gif: Option<Entity<crate::gif_player::Player>>,
     #[cfg(windows)]
@@ -46,6 +47,7 @@ impl Artwork {
             .detach();
             Self {
                 web: None,
+                building: None,
                 shown: true,
                 #[cfg(windows)]
                 gif: None,
@@ -118,8 +120,9 @@ impl Artwork {
         let script=format!("if (window === window.top && location.origin === {} && location.search === '?section=artwork') window.__iywArtwork = {};",
             json!(api.origin),source);
         let builder = builder.with_initialization_script_for_main_only(script, true);
-        crate::web_mount::mount(builder, w, cx, move |result, _, cx| {
+        let task = crate::web_mount::preview(builder, (w, cx), move |result, _, cx| {
             let _ = target.update(cx, |s, cx| {
+                s.building = None;
                 match result {
                     Ok(mut web) => {
                         if !s.shown {
@@ -132,12 +135,16 @@ impl Artwork {
                 cx.notify();
             });
         });
+        view.update(cx, |s, _| s.building = Some(task));
         view
     }
     pub(crate) fn show(&mut self, shown: bool, cx: &mut App) {
         self.shown = shown;
         if let Some(web) = &self.web {
-            web.update(cx, |v, _| if shown { v.show() } else { v.hide() });
+            web.update(cx, |v, _| {
+                if shown { v.show() } else { v.hide() }
+                crate::web_mount::memory_target(v, shown);
+            });
         }
         #[cfg(windows)]
         if let Some(gif) = &self.gif {
@@ -155,7 +162,7 @@ impl Artwork {
     }
 }
 impl Render for Artwork {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut frame = div().size_full().relative().min_h_0();
         #[cfg(windows)]
         if let Some(psd) = &self.psd {
@@ -166,11 +173,14 @@ impl Render for Artwork {
             return frame.child(gif.clone());
         }
         let Some(web) = &self.web else {
-            return frame.child(if self.error {
-                "无法加载设计文件，请关闭后重试。"
-            } else {
-                "正在加载设计文件…"
-            });
+            let c = crate::appearance::Colors::get(cx);
+            let status = gpui_kit::component::v_flex()
+                .size_full().items_center().justify_center().gap_2().text_sm();
+            if self.error {
+                return frame.child(status.text_color(c.danger()).child("预览加载失败，请重试。"));
+            }
+            let spinner = crate::running_badge::spinner(px(20.), c.muted_fg, std::time::Duration::from_secs(1));
+            return frame.child(status.text_color(c.muted_fg).child(spinner).child("正在加载预览…"));
         };
         frame = frame.child(web.clone());
         #[cfg(windows)]

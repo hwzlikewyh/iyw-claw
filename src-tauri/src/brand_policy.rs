@@ -5,6 +5,7 @@ use std::{
     sync::{LazyLock, RwLock},
     time::Duration,
 };
+#[cfg(feature = "tauri-runtime")]
 use tauri::Emitter;
 
 const POLICY_FILE: &str = "brand-policy.json";
@@ -84,6 +85,7 @@ pub fn visible(key: &str) -> bool {
         .is_none_or(|policy| !policy.hidden_features.iter().any(|hidden| hidden == key))
 }
 
+#[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub fn current_brand_policy() -> Option<Policy> {
     current()
@@ -137,18 +139,27 @@ async fn fetch() -> Result<Policy, String> {
     Ok(policy)
 }
 
-#[tauri::command]
-pub async fn refresh_brand_policy(app: tauri::AppHandle) -> Result<Option<Policy>, String> {
+// 仅在本次应用了更高修订时通知桌面界面。
+pub async fn refresh() -> Result<Option<Policy>, String> {
     let _guard = REFRESH.lock().await;
     let policy = fetch().await?;
     if current().is_some_and(|old| old.revision() >= policy.revision()) {
-        return Ok(current());
+        return Ok(None);
     }
     persist(&policy)?;
     *POLICY.write().unwrap_or_else(|e| e.into_inner()) = Some(policy.clone());
+    tracing::info!(brand_id=%policy.brand_id, revision=%policy.revision_id, "desktop brand policy refreshed");
+    Ok(Some(policy))
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn refresh_brand_policy(app: tauri::AppHandle) -> Result<Option<Policy>, String> {
+    let Some(policy) = refresh().await? else {
+        return Ok(current());
+    };
     app.emit("brand-policy-changed", &policy)
         .map_err(|e| e.to_string())?;
-    tracing::info!(brand_id=%policy.brand_id, revision=%policy.revision_id, "desktop brand policy refreshed");
     if let Some(db) = tauri::Manager::try_state::<crate::db::AppDatabase>(&app) {
         if let Err(error) = crate::commands::windows::refresh_tray_menu_command(app.clone(), db).await {
             tracing::warn!(%error, "failed to refresh branded tray menu");

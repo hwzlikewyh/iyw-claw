@@ -149,6 +149,7 @@ impl Workspace {
         let allowed = self.bots.can_replay(topic)
             && self.bots.messages(topic).iter().any(|m| m.id == root && m.sender_kind == "user");
         let api = self.api.clone().filter(|_| allowed);
+        let account = self.home.account.chat_account();
         let epoch = self.controls.epoch;
         if let Some(thread) = self.bots.thread(topic).filter(|_| allowed) {
             thread.replaying = true;
@@ -159,7 +160,7 @@ impl Workspace {
         cx.spawn_in(w, async move |owner, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { send::start(api.ok_or("话题已切换或仍在运行")?, request) })
+                .spawn(async move { send::start(api.ok_or("话题已切换或仍在运行")?, request, account) })
                 .await;
             let error = result.err().map(|e| {
                 if e.contains("0.1.438") {

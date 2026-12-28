@@ -74,6 +74,8 @@ pub(super) struct Form {
     detail: Entity<InputState>,
     persona: Entity<TextareaState>,
     style: Entity<TextareaState>,
+    fields_scroll: ScrollHandle,
+    members_scroll: ScrollHandle,
     author: Option<i32>,
     enabled: bool,
     capabilities: Value,
@@ -88,6 +90,7 @@ pub(super) struct Form {
     members: Vec<i32>,
     reply: String,
     selected: Option<i32>,
+    field_error: Option<(EntityId, String)>,
     pub(super) error: Option<String>,
     pub(super) saving: bool,
     options: Selection,
@@ -124,7 +127,7 @@ impl Workspace {
         let mut data = Form::new((mode, self, owner), w, cx);
         data.parent = parent;
         let form = cx.new(|cx| {
-            cx.subscribe(&data.name, |_: &mut Form, _, _: &InputEvent, cx| cx.notify()).detach();
+            data.bind_text_fields(w, cx);
             for input in [&data.persona,&data.style] {
                 cx.subscribe(input, |_: &mut Form, _, event: &InputEvent, cx| {
                     if matches!(event,InputEvent::Change){cx.notify();}
@@ -241,6 +244,8 @@ impl Form {
             detail,
             persona,
             style,
+            fields_scroll: ScrollHandle::new(),
+            members_scroll: ScrollHandle::new(),
             author: None,
             agent,
             enabled: profile.is_none_or(|b| b.enabled),
@@ -262,6 +267,7 @@ impl Form {
                 .unwrap_or_else(|| selected.into_iter().collect()),
             reply: group.map_or_else(|| "selected".into(), |g| g.reply_mode.clone()),
             selected,
+            field_error: None,
             error: None,
             saving: false,
             options,

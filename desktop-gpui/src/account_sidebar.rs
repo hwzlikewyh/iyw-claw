@@ -12,26 +12,33 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
+#[path = "chat_account.rs"]
+mod chat;
+pub(crate) use chat::{ChatAccount, ACCOUNT_CHANGED};
+
 #[derive(Default)]
 pub struct AccountState {
     pub profile: Profile,
+    pub(crate) announcements: crate::announcement::Announcements,
     pub avatar: Option<Arc<Image>>,
     avatar_url: Option<String>,
     revision: u64,
+    verified_at: Option<std::time::Instant>,
+    primary: Option<WeakEntity<Workspace>>,
     pub error: Option<String>,
     pub menu: bool,
     pub(super) position: popover::MenuPosition,
     pub checked: bool,
-    pub refreshing: bool,
+    refreshing: Option<tokio::sync::watch::Sender<()>>,
 }
 
 impl Workspace {
     pub fn refresh_account(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.home.account.refreshing {
+        if self.home.account.refreshing.is_some() {
             return;
         }
         let Some(api) = self.api.clone() else { return };
-        self.home.account.refreshing = true;
+        self.home.account.refreshing = Some(tokio::sync::watch::channel(()).0);
         let revision = self.home.account.revision;
         cx.spawn_in(w, async move |view, cx| {
             let result = cx
@@ -42,7 +49,7 @@ impl Workspace {
                 if s.home.account.revision != revision {
                     return;
                 }
-                s.home.account.refreshing = false;
+                s.home.account.refreshing = None;
                 s.home.account.checked = true;
                 match result {
                     Ok(profile) => {
@@ -53,7 +60,13 @@ impl Workspace {
                             s.account_window(true, w, cx);
                         }
                     }
-                    Err(error) => s.home.account.error = Some(error),
+                    Err(error) => {
+                        s.home.account.error = Some(error);
+                        cx.emit(chat::AccountRefreshed);
+                        if s.home.scenarios.is_none() {
+                            s.load_home(cx);
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -62,36 +75,34 @@ impl Workspace {
     }
     pub fn set_account(&mut self, profile: Profile, cx: &mut Context<Self>) {
         crate::plugin_presentation::refresh(&profile, self.api.clone(), cx);
-        let prior = &self.home.account.profile;
-        if prior.user_id != profile.user_id
-            || prior.org_code != profile.org_code
-            || prior.logged_in != profile.logged_in
-        {
-            self.forget_recent_history();
-            self.session_usage = Default::default();
-            self.controls.reset_account();
-            if self.selected.is_some() && !self.history.fetching {
-                self.load_history(false, cx);
-            }
-            self.reset_bots();
-            if self.page_view.as_ref().is_some_and(|(title, _)| matches!(title.as_str(), "能力市场" | "市场详情与管理")) {
-                self.page_request.take();
-                self.page_view.take();
-            }
+        let refresh_home = self.home.account.changed(&profile)
+            || self.home.account.profile.workspace_pending != profile.workspace_pending;
+        if refresh_home {
+            self.invalidate_chat_account(cx);
         }
         let account = &mut self.home.account;
         account.revision += 1;
-        account.refreshing = false;
+        account.refreshing = None;
         account.error = None;
         account.checked = true;
+        account.verified_at = profile.logged_in.then(std::time::Instant::now);
         let url = profile.avatar().map(str::to_owned);
         account.profile = profile;
-        if url == account.avatar_url && account.avatar.is_some() {
+        let reuse_avatar = url == account.avatar_url && account.avatar.is_some();
+        if refresh_home {
+            self.restore_staged(cx);
+            self.refresh_routes(cx);
+        }
+        cx.emit(chat::AccountRefreshed);
+        if refresh_home || self.home.scenarios.is_none() {
+            self.load_home(cx);
+        }
+        if reuse_avatar {
             self.load_models(false, cx);
             return;
         }
-        account.avatar = None;
-        account.avatar_url = url.clone();
+        self.home.account.avatar = None;
+        self.home.account.avatar_url = url.clone();
         self.load_models(false, cx);
         if let Some(url) = url {
             let expected = url.clone();
@@ -111,7 +122,7 @@ impl Workspace {
         let colors = crate::appearance::Colors::get(cx);
         let state = &self.home.account;
         let profile = &state.profile;
-        let label = if state.checked && (profile.logged_in || !state.refreshing) {
+        let label = if state.checked && (profile.logged_in || state.refreshing.is_none()) {
             profile.display()
         } else {
             "加载中..."

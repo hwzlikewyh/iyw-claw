@@ -20,7 +20,9 @@ pub(super) async fn apply_effective_states(
     for agent_type in agents {
         resolve_agent(skills, agent_type, &dependencies);
     }
+    let central = super::scan::display_path(&crate::commands::acp::shared_skills_dir());
     for skill in skills {
+        sync_central_skill(skill, &central);
         skill.agent_states.sort_by_key(|state| state.agent_type);
     }
     Ok(())
@@ -65,6 +67,20 @@ fn reset_agent_states(skills: &mut [LogicalSkillInventoryItem]) {
         state.effective_enabled = false;
         state.required_by.clear();
         state.blocked_reasons.clear();
+    }
+}
+
+// 星河从中央目录直读，启动配置按照依赖解析结果禁用技能。其他目录仍以实际扫描为准。
+fn sync_central_skill(skill: &mut LogicalSkillInventoryItem, central: &str) {
+    let Some(state) = skill.agent_states.iter_mut().find(|s| s.agent_type == AgentType::Codex) else {
+        return;
+    };
+    let locations = skill.observations.iter_mut().flat_map(|item| &mut item.locations);
+    for location in locations {
+        if location.root == central && location.agent_types.contains(&AgentType::Codex) {
+            location.enabled = state.effective_enabled;
+            state.actual_enabled = location.enabled;
+        }
     }
 }
 

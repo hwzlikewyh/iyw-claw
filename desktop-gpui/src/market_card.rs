@@ -1,7 +1,5 @@
 use super::*;
 use std::{collections::HashMap, sync::Arc};
-#[path = "market_thumbnail.rs"]
-mod thumbnail;
 const ICON_LIMIT: usize = 4;
 const PREVIOUS_ICON_BYTES: usize = 512 * 1024;
 #[derive(Default)]
@@ -48,7 +46,7 @@ impl Icons {
             let task = url.clone();
             cx.spawn(async move |view, cx| {
                 let result = cx.background_executor().spawn(async move {
-                    api.account_image(&task).map(thumbnail::compact)
+                    api.account_image(&task).map(crate::market_thumbnail::compact)
                 }).await;
                 let _ = view.update(cx, |s, cx| {
                     if s.generation != generation {

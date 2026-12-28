@@ -1,5 +1,8 @@
 //! 同发布的直接安装载荷沿用 Tauri 下载、签名和持久缓存，仅部署入口改变。
-use super::release::{DirectArtifact, ReleaseExtensions};
+use super::release::DirectArtifact;
+#[cfg(feature = "tauri-runtime")]
+use super::release::ReleaseExtensions;
+#[cfg(feature = "tauri-runtime")]
 use tauri_plugin_updater::Update;
 
 const PREFIX: &str = "https://gateway.iyw.cn/iyw-fusion-api/app-updates/artifacts/";
@@ -46,14 +49,17 @@ pub(super) fn validate(
     Ok(())
 }
 
+#[cfg(feature = "tauri-runtime")]
 pub(super) fn selected(update: &Update) -> bool {
     update.raw_json["direct_payload_selected"] == true
 }
 
+#[cfg(feature = "tauri-runtime")]
 pub(super) fn uses_installer(update: &Update) -> bool {
     selected(update) || update.raw_json["unified_installer_selected"] == true
 }
 
+#[cfg(feature = "tauri-runtime")]
 fn select_nsis(mut update: Update, ext: &ReleaseExtensions) -> Result<Update, String> {
     if let Some(installer) = ext.bootstrapper.as_ref() {
         let release_id = ext
@@ -70,6 +76,7 @@ fn select_nsis(mut update: Update, ext: &ReleaseExtensions) -> Result<Update, St
     Ok(update)
 }
 
+#[cfg(feature = "tauri-runtime")]
 pub(super) fn select(mut update: Update, ext: &ReleaseExtensions) -> Result<Update, String> {
     if !cfg!(any(target_arch = "x86_64", target_arch = "x86")) {
         return Ok(update);

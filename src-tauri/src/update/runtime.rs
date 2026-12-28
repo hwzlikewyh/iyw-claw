@@ -112,6 +112,17 @@ pub fn upgrade_trial_secs() -> u64 {
 /// `" (deleted)"` path on Linux). [`prime_self_exe`] must be called before
 /// the first update swaps the binary.
 static SELF_EXE: OnceLock<PathBuf> = OnceLock::new();
+static DESKTOP_HOST: OnceLock<()> = OnceLock::new();
+
+// 原生工作台复用服务路由，但升级应由桌面分发渠道执行。
+#[cfg(feature = "server-runtime")]
+pub(crate) fn mark_desktop_host() {
+    let _ = DESKTOP_HOST.set(());
+}
+
+pub(crate) fn desktop_host() -> bool {
+    cfg!(feature = "tauri-runtime") || DESKTOP_HOST.get().is_some()
+}
 
 /// Capture and cache the executable path. Call once, early in `main`,
 /// before any thread or update can rename the binary.

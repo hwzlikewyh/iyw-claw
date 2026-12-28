@@ -98,6 +98,7 @@ impl Workspace {
         let key = id.unwrap_or_default() as usize;
         let tab = Button::new(("conversation-tab", key))
             .role(Role::Tab)
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             .accessibility_label(format!("会话标签：{title}"))
             .selected(active)
             .h(px(28.))

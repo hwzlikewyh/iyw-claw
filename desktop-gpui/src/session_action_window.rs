@@ -230,9 +230,7 @@ impl SessionAction {
             self.id,
             if self.op == "html" { "html" } else { "md" }
         );
-        let directory = std::env::var_os("USERPROFILE")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_default();
+        let directory = dirs::home_dir().unwrap_or_default();
         let picker = cx.prompt_for_new_path(&directory, Some(&filename));
         self.busy = true;
         self.error = None;

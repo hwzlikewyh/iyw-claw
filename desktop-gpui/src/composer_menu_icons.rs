@@ -57,7 +57,7 @@ impl Menu {
             let api = api.clone();
             cx.spawn(async move |view, cx| {
                 let key = url.clone();
-                let result = cx.background_executor().spawn(async move { api.account_image(&url) }).await;
+                let result = cx.background_executor().spawn(async move { api.catalog_icon(&url) }).await;
                 let _ = view.update(cx, |s, cx| {
                     if let Ok(image) = result {
                         s.icons.images.insert(key, Some(image));

@@ -25,9 +25,7 @@ impl Global for Preferences {}
 
 impl Preferences {
     fn path() -> Result<PathBuf, String> {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|p| p.join("iyw-claw-gpui-workspace/settings.json"))
+        crate::preferences_root().map(|p| p.join("settings.json"))
             .ok_or_else(|| "无法定位本机设置目录".into())
     }
     pub(crate) fn load(cx: &mut App) {

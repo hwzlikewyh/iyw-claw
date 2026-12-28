@@ -14,7 +14,7 @@ impl Render for Resources {
             .child(v_flex().px(px(side)).flex_1().min_h_0().min_w_0()
                 .child(self.heading(cx)).child(self.toolbar(w,cx))
                 .children(self.operations.read(cx).feedback(cx))
-                .children(self.selection_bar(cx)).child(self.results(cx))
+                .children(self.selection_bar(cx)).child(self.results(w,cx))
                 .children((!self.loading && self.error.is_none() && self.items.total>0).then(||self.pagination(cx)))
                 .on_children_prepainted(move|bounds,w,cx|{
                     let Some(measured)=bounds.first().map(|b|f32::from(b.size.width)) else{return;};
@@ -39,7 +39,8 @@ impl Resources {
                 .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("交付成果"))
                 .when(!self.loading,|v|v.child(div().text_xs().px_2().py_0p5().rounded_md().bg(c.muted).text_color(c.muted_fg).child(format!("{} 项",self.items.total)))))
                 .child(div().text_xs().text_color(c.muted_fg).child("把每次工作的结果沉淀下来，随时找到并继续使用")))
-            .child(stat(sessions,"个会话")).child(stat(count,"项本页今日交付")))
+            .child(h_flex().flex_shrink_0().items_start().gap_5()
+                .child(stat(sessions,"个会话")).child(stat(count,"项本页今日交付"))))
             .child(h_flex().gap_1p5().text_xs().text_color(c.muted_fg).child(Icon::from(IconName::PackageCheck).size(px(14.))).child(if filtered{"筛选结果"}else{"全部会话"}))
     }
     fn toolbar(&self,w:&Window,cx:&Context<Self>)->Div{
@@ -82,7 +83,7 @@ impl Resources {
             .child(Button::new("delete-selected-resources").ghost().text_color(c.danger()).label("删除选中").disabled(self.delete_busy)
                 .on_click(cx.listener(|s,_,w,cx|{let items=s.items.items.iter().filter(|i|s.selected.contains(&i.artifact.id)).cloned().collect();s.delete(items,w,cx);}))))
     }
-    fn results(&self,cx:&Context<Self>)->AnyElement{
+    fn results(&self,w:&mut Window,cx:&mut Context<Self>)->AnyElement{
         let c=Colors::get(cx);
         if self.loading || self.error.is_some() || self.items.items.is_empty(){
             let filtered=self.session>0 || !self.query.read(cx).value().trim().is_empty();
@@ -95,7 +96,7 @@ impl Resources {
                 })))).into_any_element();
         }
         let columns=(((self.width+16.)/256.).floor() as u16).clamp(1,24);
-        let rows=self.items.items.iter().map(|i|self.card(i,cx));
+        let rows=self.items.items.iter().map(|i|self.card(i,w,cx)).collect::<Vec<_>>();
         div().id(("resource-results",self.page)).flex_1().min_h_0().overflow_y_scroll()
             .child(div().py_5().when(self.grid,|v|v.grid().grid_cols(columns).gap_4()).when(!self.grid,|v|v.flex().flex_col()).children(rows)).into_any_element()
     }

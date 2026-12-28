@@ -1,11 +1,12 @@
 use super::*;
 use std::time::Duration;
 
-const RENDERER_IDLE: Duration = Duration::from_secs(30);
+// 连翻时复用同一渲染进程。停留阅读时保留已生成的页图，尽快释放渲染器。
+const RENDERER_IDLE: Duration = Duration::from_secs(4);
 
 impl Pdf {
     pub(super) fn request_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        if self.jobs.contains_key(&page) || self.jobs.len() >= MAX_WORKERS {
+        if !self.window_visible || self.jobs.contains_key(&page) || self.jobs.len() >= MAX_WORKERS {
             return;
         }
         self.idle_release.take();
@@ -26,26 +27,85 @@ impl Pdf {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    renderer.render((&path, identity.as_ref()), (page, &password, metadata), cancel)
+                    renderer.render(
+                        (&path, identity.as_ref()),
+                        (page, &password, metadata),
+                        cancel,
+                    )
                 })
                 .await;
-            let _ = owner.update(cx, |s, cx| {
-                let cancelled = s
-                    .jobs
-                    .remove(&page)
-                    .is_some_and(|flag| flag.load(Ordering::Relaxed));
-                if !cancelled {
-                    s.accept_page(page, result, cx);
-                }
-                s.fill_visible(cx);
-                if s.jobs.is_empty() {
-                    s.release_after_idle(cx);
-                }
-                cx.notify();
-            });
+            let _ = owner.update(cx, |s, cx| s.finish_page(page, result, cx));
         })
         .detach();
         cx.notify();
+    }
+
+    fn finish_page(
+        &mut self,
+        page: usize,
+        result: Result<render::Page, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let cancelled = self
+            .jobs
+            .remove(&page)
+            .is_some_and(|flag| flag.load(Ordering::Relaxed));
+        if !self.window_visible {
+            self.loading = false;
+            return;
+        }
+        if !cancelled {
+            self.accept_page(page, result, cx);
+        } else if self.pages == 0 {
+            self.request_page(0, cx);
+            return;
+        }
+        self.fill_visible(cx);
+        if self.jobs.is_empty() {
+            self.release_after_idle(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.window_visible == visible {
+            return;
+        }
+        self.window_visible = visible;
+        if visible {
+            if self.pages == 0 && !self.loading && self.error.is_none() && self.jobs.is_empty() {
+                self.request_page(0, cx);
+            } else {
+                self.fill_visible(cx);
+            }
+        } else {
+            self.idle_release = None;
+            self.forget_cache(cx);
+            for cancel in self.jobs.values() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            self.release_decoded_pages(cx);
+            self.renderer.shutdown();
+            self.renderer = Default::default();
+        }
+        cx.notify();
+    }
+
+    fn release_decoded_pages(&mut self, cx: &mut App) {
+        // 优先保留当前页，附近已有的压缩页图共享同一个小预算。切回同一页无需重启渲染器。
+        let mut cached = std::mem::take(&mut self.images)
+            .into_iter()
+            .collect::<Vec<_>>();
+        cached.sort_by_key(|(index, _)| index.abs_diff(self.page));
+        let mut remaining = cache::MAX_CACHED_PNG;
+        for (index, result) in cached {
+            let Ok(image) = result else { continue };
+            image.clone().remove_asset(cx);
+            if let Some(next) = remaining.checked_sub(image.bytes().len()) {
+                self.images.insert(index, Ok(image));
+                remaining = next;
+            }
+        }
     }
 
     fn release_after_idle(&mut self, cx: &mut Context<Self>) {
@@ -72,7 +132,7 @@ impl Pdf {
                     self.pages = page.pages;
                     self.set_sizes(page.sizes);
                     self.layout.reset(self.pages);
-                    self.keep = 0..self.pages.min(3);
+                    self.keep = 0..self.pages.min(2);
                 }
                 if self.keep.contains(&index) {
                     self.images.insert(
@@ -91,7 +151,7 @@ impl Pdf {
     }
 
     pub(super) fn fill_visible(&mut self, cx: &mut Context<Self>) {
-        if self.pages == 0 {
+        if !self.window_visible || self.pages == 0 {
             return;
         }
         self.images.retain(|page, image| {

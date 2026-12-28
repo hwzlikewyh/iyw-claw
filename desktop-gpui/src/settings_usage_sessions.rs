@@ -31,9 +31,9 @@ impl Usage {
                             break;
                         }
                         let id = summary["id"].as_i64().unwrap_or_default() as i32;
-                        let loaded = api.history(id, (None, false)).and_then(|value| {
+                        let loaded = api.session_header(id, (false, false)).and_then(|value| {
                             if value["history_stale"] == true {
-                                api.history(id, (None, true))
+                                api.session_header(id, (true, false))
                             } else {
                                 Ok(value)
                             }

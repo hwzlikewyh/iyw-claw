@@ -75,3 +75,45 @@ fn srgb(channel: f32) -> u32 {
     };
     (encoded * 255.).round() as u32
 }
+
+pub(crate) fn contrast(a: Hsla, b: Hsla) -> f32 {
+    fn luminance(color: gpui_kit::Rgba) -> f32 {
+        let linear = |x: f32| {
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    }
+    let a = luminance(a.into());
+    let b = luminance(b.into());
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+// 沿用当前主题色。仅在主按钮文字不足 4.5:1 时加深或提亮底色。
+pub(crate) fn dialog_primary(fill: Hsla, ink: Hsla, surface: Hsla) -> (Hsla, Hsla) {
+    const MINIMUM: f32 = 4.5;
+    const HOVER_ALPHA: f32 = 0.8;
+    const TINT: f32 = 0.16;
+    let darken = contrast(ink, gpui_kit::black()) > contrast(ink, gpui_kit::white());
+    let edge = if darken {
+        gpui_kit::black()
+    } else {
+        gpui_kit::white()
+    };
+    let mut base = fill;
+    for _ in 0..4 {
+        if contrast(base, ink) >= MINIMUM {
+            break;
+        }
+        base = base.blend(edge.opacity(TINT));
+    }
+    let hover = surface.blend(fill.opacity(HOVER_ALPHA));
+    if contrast(hover, ink) >= MINIMUM && contrast(hover, ink) < contrast(base, ink) {
+        (base, hover)
+    } else {
+        (base, base.blend(edge.opacity(0.1)))
+    }
+}
