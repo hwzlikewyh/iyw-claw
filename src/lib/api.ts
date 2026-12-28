@@ -3948,14 +3948,7 @@ export async function listGatewayModels(
 }
 
 // ── Route groups / channel selection ──
-
-export async function listRouteGroups(): Promise<unknown> {
-  return getTransport().call("iyw_route_groups_list")
-}
-
-export async function listChannelOptions(): Promise<unknown> {
-  return getTransport().call("iyw_channel_options_list")
-}
+// 路由组与渠道选项随模型目录（`listGatewayModels`）一并下发，不再单独拉取。
 
 export async function getRouteSelection(): Promise<unknown> {
   return getTransport().call("iyw_route_selection_get")

@@ -7,12 +7,14 @@ import type {
 
 interface ModelOptionKeyboardParams {
   rows: ModelOptionRow[]
-  optionRowIndices: number[]
+  /** 能被选中（上下键 / Enter）的行下标：模型行与路由组行。 */
+  selectableRowIndices: number[]
   activeIndexClamped: number
-  optionCount: number
+  selectableCount: number
   currentValue: string
   moveActiveTo: (next: number) => void
   onSelect: (value: string) => void
+  onSelectRouteGroup?: (groupId: string) => void
   behaviorOptionsForModel: (
     model: SessionConfigSelectOptionInfo
   ) => SessionConfigOptionInfo[]
@@ -21,12 +23,13 @@ interface ModelOptionKeyboardParams {
 
 export function useModelOptionKeyboard({
   rows,
-  optionRowIndices,
+  selectableRowIndices,
   activeIndexClamped,
-  optionCount,
+  selectableCount,
   currentValue,
   moveActiveTo,
   onSelect,
+  onSelectRouteGroup,
   behaviorOptionsForModel,
   showBehavior,
 }: ModelOptionKeyboardParams) {
@@ -48,12 +51,17 @@ export function useModelOptionKeyboard({
           break
         case "End":
           event.preventDefault()
-          moveActiveTo(optionCount - 1)
+          moveActiveTo(selectableCount - 1)
           break
         case "Enter": {
-          const rowIndex = optionRowIndices[activeIndexClamped]
+          const rowIndex = selectableRowIndices[activeIndexClamped]
           const row = rowIndex != null ? rows[rowIndex] : undefined
-          if (!row || row.kind !== "option") break
+          if (row?.kind === "routeGroup") {
+            event.preventDefault()
+            onSelectRouteGroup?.(row.group.id)
+            break
+          }
+          if (row?.kind !== "option") break
           event.preventDefault()
           if (
             row.option.value === currentValue &&
@@ -75,8 +83,9 @@ export function useModelOptionKeyboard({
       currentValue,
       moveActiveTo,
       onSelect,
-      optionCount,
-      optionRowIndices,
+      onSelectRouteGroup,
+      selectableCount,
+      selectableRowIndices,
       rows,
       showBehavior,
     ]

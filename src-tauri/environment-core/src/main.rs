@@ -67,7 +67,7 @@ fn run() -> Result<u8> {
     let command = args.first().map(String::as_str).unwrap_or("diagnose");
     match command {
         "diagnose" => install::diagnose(),
-        "check-updates" | "cache-update" | "apply-update" => {
+        "check-updates" | "cache-update" | "apply-update" | "install-computer-driver" => {
             let version = option(&args, "--app-version").context("--app-version is required")?;
             let component = option(&args, "--components");
             let expected = option(&args, "--expected");
@@ -76,12 +76,6 @@ fn run() -> Result<u8> {
         }
         "install" => run_install(&args[1..]),
         "repair" => run_repair(&args[1..]),
-        "install-computer-driver" => {
-            let version = option(&args, "--app-version").context("--app-version is required")?;
-            let transaction = install::prepare_computer_driver(&version)?;
-            install::commit(Some(&transaction))?;
-            Ok(0)
-        }
         "remove-computer-driver" => {
             computer_driver::remove()?;
             Ok(0)

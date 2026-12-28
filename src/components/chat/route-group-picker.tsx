@@ -1,16 +1,14 @@
 "use client"
 
 import { useState } from "react"
-import { Check, ChevronRight, ExternalLink } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useModelPanePosition } from "@/components/chat/use-model-pane-position"
 import { cn } from "@/lib/utils"
 import {
   channelOptionsForModel,
-  effectiveMultiplier,
   formatMultiplier,
   formatMultiplierRange,
-  groupActiveMemberCount,
   groupCoversModel,
   groupHealth,
   groupMultiplierRange,
@@ -69,106 +67,6 @@ function affinityLabel(affinity: string, t: Translate): string {
     return t(key)
   }
   return affinity
-}
-
-/** 模型下拉顶部的「我的路由组（已开启的）」区段。 */
-export function RouteGroupSection({
-  groups,
-  channelOptions,
-  selection,
-  onSelect,
-  onEdit,
-}: {
-  groups: RouteGroup[]
-  channelOptions: ChannelOptionModel[]
-  selection: RouteSelection
-  onSelect: (groupId: string) => void
-  onEdit?: () => void
-}) {
-  const t = useTranslations(
-    "Folder.chat.messageInput.modelPicker"
-  ) as unknown as Translate
-  const enabled = groups.filter((group) => group.enabled)
-  if (enabled.length === 0) {
-    if (!onEdit) return null
-    return (
-      <div className="border-b border-primary/10">
-        <button
-          type="button"
-          onClick={onEdit}
-          className="flex w-full items-center gap-1 px-3 py-2.5 text-left text-[12.5px] text-primary transition-colors hover:bg-accent"
-        >
-          {t("routeGroupsEmpty")}
-          <ChevronRight className="size-3.5" />
-        </button>
-      </div>
-    )
-  }
-  return (
-    <div className="border-b border-primary/10">
-      <div className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
-        {t("routeGroupsTitle")}
-      </div>
-      {enabled.map((group) => {
-        const selected = selection.routeGroup === group.id
-        const health = groupHealth(group, channelOptions)
-        return (
-          <button
-            key={group.id}
-            type="button"
-            onClick={() => onSelect(group.id)}
-            className={cn(
-              "flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-accent",
-              selected && "bg-primary/10"
-            )}
-          >
-            <span
-              className="flex size-[22px] shrink-0 items-center justify-center rounded-md bg-amber-100 text-[11px] font-bold text-amber-600"
-              aria-hidden
-            >
-              {t("routeGroupBadge")}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span
-                className={cn(
-                  "block truncate text-[13.5px]",
-                  selected ? "font-semibold" : "font-medium"
-                )}
-              >
-                {group.name}
-              </span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {t("routeGroupMembers", {
-                  count: groupActiveMemberCount(group),
-                })}
-                {group.isDefault ? ` · ${t("routeGroupDefault")}` : ""}
-              </span>
-            </span>
-            <span
-              className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                statusDot[health]
-              )}
-              aria-hidden
-            />
-            <span className="flex size-3.5 shrink-0 items-center">
-              {selected ? <Check className="size-3.5 text-primary" /> : null}
-            </span>
-          </button>
-        )
-      })}
-      {onEdit ? (
-        <button
-          type="button"
-          onClick={onEdit}
-          className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-[12.5px] text-primary transition-colors hover:bg-accent"
-        >
-          <ExternalLink className="size-3.5" />
-          {t("routeGroupEditLink")}
-        </button>
-      ) : null}
-    </div>
-  )
 }
 
 function SummaryRow({
@@ -447,14 +345,4 @@ function ChannelChoice({
       ) : null}
     </button>
   )
-}
-
-/** 列表行右侧的倍率覆盖值：仅在选中该模型的某个渠道时变化。 */
-export function rowMultiplier(
-  model: string,
-  channelOptions: ChannelOptionModel[],
-  selection: RouteSelection
-): number | null | undefined {
-  if (channelOptions.length === 0) return undefined
-  return effectiveMultiplier(model, channelOptions, selection)
 }

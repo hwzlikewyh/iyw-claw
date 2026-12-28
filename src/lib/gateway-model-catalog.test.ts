@@ -107,6 +107,71 @@ describe("gateway model catalog", () => {
     ])
   })
 
+  it("keeps the route data shipped alongside the models", async () => {
+    const cache = cacheWith({
+      data: [{ id: "cached-only" }],
+      route_groups: [{ id: "1", name: "Cached group" }],
+      channel_options: { models: [], pointsPerCny: 10 },
+    })
+    const onlinePayload = {
+      data: [{ id: "online-alpha" }],
+      route_groups: [{ id: "2", name: "Online group" }],
+      channel_options: {
+        models: [{ model: "online-alpha" }],
+        pointsPerCny: 10,
+      },
+    }
+    const catalog = createGatewayModelCatalog({
+      fetchModels: vi.fn().mockResolvedValue(onlinePayload),
+      cache,
+    })
+
+    expect(catalog.getCachedRoutePayload()).toEqual({
+      routeGroups: [{ id: "1", name: "Cached group" }],
+      channelOptions: { models: [], pointsPerCny: 10 },
+    })
+    await catalog.refresh()
+    expect(catalog.getCachedRoutePayload()).toEqual({
+      routeGroups: [{ id: "2", name: "Online group" }],
+      channelOptions: {
+        models: [{ model: "online-alpha" }],
+        pointsPerCny: 10,
+      },
+    })
+  })
+
+  it("reports no route data when the catalog response omits it", async () => {
+    const cache = cacheWith(null)
+    const catalog = createGatewayModelCatalog({
+      fetchModels: vi
+        .fn()
+        .mockResolvedValue({ data: [{ id: "online-alpha" }] }),
+      cache,
+    })
+
+    expect(catalog.getCachedRoutePayload()).toBeNull()
+    await catalog.refresh()
+    expect(catalog.getCachedRoutePayload()).toBeNull()
+  })
+
+  it("keeps the last route data when a refresh fails", async () => {
+    const cache = cacheWith({
+      data: [{ id: "cached-only" }],
+      route_groups: [{ id: "1", name: "Cached group" }],
+      channel_options: { models: [], pointsPerCny: 10 },
+    })
+    const catalog = createGatewayModelCatalog({
+      fetchModels: vi.fn().mockRejectedValue(new Error("offline")),
+      cache,
+    })
+
+    await catalog.refresh()
+    expect(catalog.getCachedRoutePayload()).toEqual({
+      routeGroups: [{ id: "1", name: "Cached group" }],
+      channelOptions: { models: [], pointsPerCny: 10 },
+    })
+  })
+
   it("builds model choices exclusively from the online catalog", () => {
     const models = parseGatewayModels({
       data: [

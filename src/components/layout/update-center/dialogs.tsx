@@ -183,6 +183,8 @@ export function Detail({
 }) {
   const t = useTranslations("UpdateCenter")
   const name = useName()(row)
+  const blocked = row.status === "incompatible"
+  const target = blocked ? row.note : row.version
   return (
     <Layer title={name} close={close}>
       <div className="space-y-2 text-sm">
@@ -190,16 +192,16 @@ export function Detail({
           {t("current")}
           <span>{versionText(row.installed)}</span>
         </p>
-        {row.version && row.installed !== row.version && (
+        {target && row.installed !== target && (
           <p className="flex justify-between gap-3">
-            {t("target")}
-            <span>{versionText(row.version)}</span>
+            {blocked ? t("driverRequired") : t("target")}
+            <span>{versionText(target)}</span>
           </p>
         )}
       </div>
       {row.kind !== "app" && (
         <p className="text-sm text-muted-foreground">
-          {row.status === "incompatible"
+          {blocked
             ? t("blockedDriver", {
                 required: row.note ?? "",
                 version: row.version,

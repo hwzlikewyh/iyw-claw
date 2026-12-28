@@ -10,7 +10,7 @@
 //!   and `release-manifest.json` next to the archives, and since 0.32.0 a
 //!   Sigstore bundle for each, signed by trycua's release workflow — what
 //!   upstream says, which the helper does not take at runtime. The archive
-//!   and executable digests below were computed from the v0.73.7 release
+//!   and executable digests below were computed from the v0.87.0 release
 //!   assets, once their bundles checked out against that workflow
 //!   (`cd-rust-cua-driver.yml` at the release's tag), and are reviewed and
 //!   signed with iyw-claw's own code.
@@ -22,78 +22,21 @@
 //!   signer, not the build — every old or nightly build trycua ever signed
 //!   satisfies it — which is what the cdhash is for.
 //!
-//! Upgrading the driver is a code change to this file: new digests, new
-//! cdhashes, reviewed like any other. The managed environment prepares this
-//! pinned release at startup. Settings repairs it through the environment
-//! transaction; it never lets a person choose another release.
+//! Upgrade the archive and executable digests in driver_release.rs together
+//! with the macOS cdhashes here. The managed environment and update center
+//! only install the release pinned for this application.
 
 use crate::acp::error::AcpError;
 
-/// The pinned release.
-pub const DRIVER_VERSION: &str = "0.73.7";
-
-/// The file name of the executable inside every archive, without `.exe`.
-pub const DRIVER_COMMAND: &str = "cua-driver";
+#[path = "../../environment-core/src/driver_release.rs"]
+mod release;
+pub use release::{DriverArtifact, DRIVER_ARTIFACTS, DRIVER_COMMAND, DRIVER_VERSION};
 
 /// The key the driver is cached under in the binary cache: a sibling of the
 /// agents' own directories, under a name no agent id can take (agent ids are
 /// letters, digits, `-`, `_` and `.`), so clearing the driver's cache can
 /// never clear an agent's.
 pub const DRIVER_CACHE_ID: &str = "@cua-driver";
-
-/// One platform's download, and the digests it must match.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DriverArtifact {
-    /// `registry::current_platform()` spelling.
-    pub platform: &'static str,
-    pub url: &'static str,
-    /// Hex SHA-256 of the archive, checked before it is unpacked.
-    pub archive_sha256: &'static str,
-    /// Hex SHA-256 of the executable inside it, checked before every launch.
-    pub executable_sha256: &'static str,
-}
-
-/// macOS ships one universal binary for both architectures: the archive
-/// without `CuaDriver.app`, which iyw-claw does not use (the helper, not a
-/// LaunchServices-launched app, is the TCC principal here).
-pub const DRIVER_ARTIFACTS: &[DriverArtifact] = &[
-    DriverArtifact {
-        platform: "darwin-aarch64",
-        url: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-darwin-universal-binary.tar.gz",
-        archive_sha256: "5a20e20d1decb87a411edbc9bacc5da3496761abd09033a50fba56fe5876c9b9",
-        executable_sha256: "3bca0ed6c628c17e58d0d4fdb14b9a73defdc573994da4aac02513b80e773b05",
-    },
-    DriverArtifact {
-        platform: "darwin-x86_64",
-        url: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-darwin-universal-binary.tar.gz",
-        archive_sha256: "5a20e20d1decb87a411edbc9bacc5da3496761abd09033a50fba56fe5876c9b9",
-        executable_sha256: "3bca0ed6c628c17e58d0d4fdb14b9a73defdc573994da4aac02513b80e773b05",
-    },
-    DriverArtifact {
-        platform: "linux-aarch64",
-        url: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-linux-arm64-binary.tar.gz",
-        archive_sha256: "78fb9aa5808d9957a5d2fa1f6d65bd490ca1a724806760a71d38c51afd26d680",
-        executable_sha256: "9e296f0996c66161cf81fd17ef55050de02f7447de01401c0f4a878d501680df",
-    },
-    DriverArtifact {
-        platform: "linux-x86_64",
-        url: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-linux-x86_64-binary.tar.gz",
-        archive_sha256: "dd1fe766084961b7b13117b87321d7fc501ace870eb2d50330ef94921ba1081e",
-        executable_sha256: "e27a60e854946d242adb176f249929ba142d81dfbfeb434aee0248927b50cd25",
-    },
-    DriverArtifact {
-        platform: "windows-aarch64",
-        url: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-windows-arm64-binary.zip",
-        archive_sha256: "61699be20963de8b535d60717da7c5205e416656da2d4e112dd13ccf46590190",
-        executable_sha256: "a5347f729c59f60bce890511d5f0a8bda6864a66c130a554d1d4e75b742640d8",
-    },
-    DriverArtifact {
-        platform: "windows-x86_64",
-        url: "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.7/cua-driver-rs-0.73.7-windows-x86_64-binary.zip",
-        archive_sha256: "6c631eabe1504c613d16567a2df245c441a7f37f11ca7818416e5085f9b2d8c3",
-        executable_sha256: "343d6e7667e2851e3c914c43bbdc9589220c9369e686665595c49f868e185042",
-    },
-];
 
 /// trycua's Team ID, which signs every macOS driver build.
 pub const DRIVER_TEAM_ID: &str = "YCK386LBJ7";
@@ -111,9 +54,9 @@ pub const DRIVER_DESIGNATED_REQUIREMENT: &str = "identifier \"cua-driver\" and a
 /// one of these.
 pub const DRIVER_CDHASHES: &[&str] = &[
     // arm64
-    "017597b1e78b153db70e57da5d1673a6f09ac70c",
+    "757c4c9a77927b98daff367d3469ae6a12a66723",
     // x86_64
-    "f5f509ca00469d35517cab7ade341f84cf94c9b3",
+    "8f33f55324ae0231f56b8ae450cb5d44079e219e",
 ];
 
 /// Exactly the entitlements the pinned build carries, and must carry: Apple
@@ -185,7 +128,7 @@ pub async fn ensure_driver(on_progress: impl Fn(&str)) -> Result<std::path::Path
     let _files = FILES.lock().await;
     if cfg!(feature = "tauri-runtime") {
         let path = managed_driver_path().ok_or_else(|| {
-            AcpError::DownloadFailed("电脑操作组件缺失或版本不匹配，请修复应用环境后重试".into())
+            AcpError::DownloadFailed("电脑操作驱动不可用，请在更新中心检查系统组件".into())
         })?;
         super::driver_cache::verify(&path, artifact.executable_sha256)?;
         return Ok(path);

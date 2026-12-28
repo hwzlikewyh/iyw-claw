@@ -4,6 +4,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::{managed_path, ManagedComponent};
+use crate::computer::driver;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,7 +141,8 @@ fn component_error(root: &Path, component: &ManagedComponent) -> Option<String> 
             return Err("组件安装记录为空".to_string());
         }
         for name in required_entrypoints(&component.component_id) {
-            component_entrypoint(root, component, name)?;
+            // 环境检查只判断现有文件是否完好。旧驱动由更新中心升级，不触发启动修复。
+            verified_entrypoint(root, component, name)?;
         }
         Ok(())
     };
@@ -170,6 +172,18 @@ pub(super) fn component_entrypoint(
     component: &ManagedComponent,
     name: &str,
 ) -> Result<PathBuf, String> {
+    if component.component_id == driver::DRIVER_COMMAND && component.version != driver::DRIVER_VERSION
+    {
+        return Err("电脑操作驱动版本不匹配，请在更新中心检查系统组件".into());
+    }
+    verified_entrypoint(root, component, name)
+}
+
+fn verified_entrypoint(
+    root: &Path,
+    component: &ManagedComponent,
+    name: &str,
+) -> Result<PathBuf, String> {
     crate::system_compatibility::require_component(&component.component_id, &component.version, &component.min_os_version)?;
     crate::system_compatibility::require_git_profile(&component.component_id, component.entrypoints.contains_key(crate::system_compatibility::BASIC_GIT_ENTRYPOINT))?;
     let relative =
@@ -195,6 +209,16 @@ pub(super) fn component_entrypoint(
         .iter()
         .find(|file| file.path == relative)
         .ok_or("组件入口缺少文件校验记录")?;
+    if component.component_id == driver::DRIVER_COMMAND && component.version == driver::DRIVER_VERSION
+    {
+        let pin = driver::artifact_for_current_platform().ok_or("当前平台不支持电脑操作驱动")?;
+        if component.artifact_sha256 != pin.archive_sha256
+            || record.link_target.is_some()
+            || record.sha256 != pin.executable_sha256
+        {
+            return Err("电脑操作驱动与应用固定摘要不匹配，请修复运行环境".into());
+        }
+    }
     super::verification::verify(&component_root, &candidate, record)
         .map_err(|error| format!("{name}：{error}"))?;
     Ok(candidate)

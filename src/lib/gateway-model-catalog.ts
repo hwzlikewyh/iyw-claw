@@ -10,7 +10,10 @@ import type {
   SessionConfigOptionInfo,
   SessionConfigSelectOptionInfo,
 } from "@/lib/types"
-import type { GatewayModel } from "@/lib/gateway-model-parser"
+import type {
+  GatewayModel,
+  GatewayRoutePayload,
+} from "@/lib/gateway-model-parser"
 import {
   buildCompactionThresholdOption,
   COMPACTION_THRESHOLD_CONFIG_ID,
@@ -28,6 +31,7 @@ export type {
   GatewayImageInputMode,
   GatewayModel,
   GatewayModelCapabilities,
+  GatewayRoutePayload,
 } from "@/lib/gateway-model-parser"
 export {
   createGatewayModelCatalog,
@@ -335,6 +339,16 @@ function ensureAutoRefresh(): void {
 
 export function getCachedGatewayModels(agentType?: AgentType): GatewayModel[] {
   return catalogFor(agentType).getCached()
+}
+
+/**
+ * 目录响应里随模型一起下发的账号路由数据（路由组与渠道选项）。
+ * 目录不带该字段时返回 null，选择器据此不渲染路由组行与渠道选择。
+ */
+export function getCachedGatewayRoutePayload(
+  agentType?: AgentType
+): GatewayRoutePayload | null {
+  return catalogFor(agentType).getCachedRoutePayload()
 }
 
 export function hasAuthoritativeGatewayModels(agentType?: AgentType): boolean {

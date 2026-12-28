@@ -4,6 +4,7 @@ import type {
 } from "@/lib/types"
 import { isContextBudgetConfigId } from "@/lib/model-context-window"
 import { isModelConfigOption } from "@/lib/model-display-name"
+import type { RouteGroup } from "@/lib/route-groups"
 
 export {
   currentModelName,
@@ -253,9 +254,19 @@ export function filterModelGroups(
   return result
 }
 
-// A single rendered row in the flattened model list: either a group header
-// (non-null group name) or a selectable option. Headers carry no value; options
-// carry their full option plus the owning group key (for stable React keys).
+// 路由组与模型共用同一个列表：按名称匹配，空查询原样返回。
+export function filterRouteGroups(
+  groups: RouteGroup[],
+  query: string
+): RouteGroup[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return groups
+  return groups.filter((group) => group.name.toLowerCase().includes(q))
+}
+
+// A single rendered row in the flattened model list: a route group, a group
+// header (non-null group name) or a selectable model option. Route groups and
+// options carry their full payload; keys are namespaced so they never collide.
 export type ModelOptionRow =
   | { kind: "divider"; key: string }
   | { kind: "header"; key: string; name: string }
@@ -265,15 +276,21 @@ export type ModelOptionRow =
       groupKey: string
       option: SessionConfigSelectOptionInfo
     }
+  | { kind: "routeGroup"; key: string; group: RouteGroup }
 
-// Flatten groups into a single row list for a (virtualized) list view: a header
-// row per named group (headerless/floating buckets contribute no header row),
-// followed by one option row per option. Stable keys are namespaced by group so
-// the same value under two groups never collides.
+// Flatten route groups and model groups into a single row list for a
+// (virtualized) list view: route group rows first, then a header row per named
+// group (headerless/floating buckets contribute no header row), followed by one
+// option row per option. Stable keys are namespaced by group so the same value
+// under two groups never collides.
 export function flattenModelGroups(
-  groups: ModelOptionGroup[]
+  groups: ModelOptionGroup[],
+  routeGroups: RouteGroup[] = []
 ): ModelOptionRow[] {
   const rows: ModelOptionRow[] = []
+  for (const group of routeGroups) {
+    rows.push({ kind: "routeGroup", key: `route-group:${group.id}`, group })
+  }
   for (const group of groups) {
     if (group.name !== null) {
       rows.push({

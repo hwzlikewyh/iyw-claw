@@ -179,14 +179,6 @@ pub fn build_router(
         .route("/iyw_account_logout", post(handlers::iyw_account::logout))
         // ─── route groups ───
         .route(
-            "/iyw_route_groups_list",
-            post(handlers::route_groups::list_groups),
-        )
-        .route(
-            "/iyw_channel_options_list",
-            post(handlers::route_groups::channel_options),
-        )
-        .route(
             "/iyw_route_selection_get",
             post(handlers::route_groups::selection_get),
         )

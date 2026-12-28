@@ -110,6 +110,8 @@ impl Context<'_> {
                 staged: false,
             });
         }
+        // 其他组件的定向更新可以保留旧驱动，但不能下载或激活未经审核的新驱动。
+        crate::computer_driver::validate(action)?;
         if let Some(mut component) = self.available_current(action).filter(|component| {
             component.version == action.version
                 && component.component_kind == action.component_kind
