@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: hwzlikewyh/iyw-claw-installer
-          ref: 28f641b5738dd3c3b30b3b99f283a5589548c548
+          ref: 8a3479d9160fb093b97a1cb3069a068c57bcec00
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
