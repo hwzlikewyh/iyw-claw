@@ -1,5 +1,6 @@
 ﻿param([switch]$Unregister, [switch]$PurgeInbox, [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit 24 }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 # Windows PowerShell 5.1 的路径提供程序无法处理扩展路径前缀。
 $shareRoot = $PSScriptRoot

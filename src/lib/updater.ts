@@ -193,6 +193,14 @@ export interface ServerUpdateActionResult {
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 export type AppUpdateErrorKind =
+  | "installer_open"
+  | "installer_handoff"
+  | "files_in_use"
+  | "install_path"
+  | "permission"
+  | "integrity"
+  | "offer_changed"
+  | "storage"
   | "source_unreachable"
   | "network"
   | "download_failed"
@@ -382,13 +390,42 @@ export async function confirmRollbackVersion(
   return everRead ? "unchanged" : "unreachable"
 }
 
-export function closeAppUpdate(_update: AppUpdateInfo): Promise<void> {
+export function closeAppUpdate(update: AppUpdateInfo): Promise<void> {
+  void update
   return Promise.resolve()
 }
+
+const updateFailures: [RegExp, AppUpdateErrorKind][] = [
+  [/安装向导已打开|installer already (running|open)/, "installer_open"],
+  [
+    /installer (exited before accepting|did not start|preparation timed out|protocol mismatch|does not support)/,
+    "installer_handoff",
+  ],
+  [
+    /win32_error=(32|33)\b|应用仍在运行|文件被占用|sharing violation|os error (32|33)\b/,
+    "files_in_use",
+  ],
+  [
+    /安装位置|安装目录|符号链接|联接点|重定向目录|链接目标|路径包含链接|installed app root/,
+    "install_path",
+  ],
+  [
+    /permission denied|access is denied|os error 5\b|权限不足|无法验证路径权限|拒绝访问/,
+    "permission",
+  ],
+  [/no space left|disk (is )?full|os error 112\b|空间不足/, "storage"],
+  [/signature|checksum|digest mismatch|签名|摘要不符|摘要不一致/, "integrity"],
+  [
+    /no update available|no longer available|update changed|update channel changed|缓存已失效|prepared update is missing/,
+    "offer_changed",
+  ],
+]
 
 export function normalizeAppUpdateError(error: unknown): AppUpdateErrorInfo {
   const rawMessage = toErrorMessage(error)
   const normalized = rawMessage.toLowerCase()
+  const matched = updateFailures.find(([pattern]) => pattern.test(normalized))
+  if (matched) return { kind: matched[1], rawMessage }
 
   if (
     normalized.includes("update_blocked:") ||

@@ -75,6 +75,10 @@ impl PlanProgress {
             );
         })
         .await?;
+        if accounted_size == 0 {
+            self.unknown_sizes -= 1;
+            self.known_total = self.known_total.saturating_add(bytes.len() as u64);
+        }
         self.completed_bytes = self.completed_bytes.saturating_add(bytes.len() as u64);
         report("verifying", self.completed_bytes, self.total());
         Ok(bytes)

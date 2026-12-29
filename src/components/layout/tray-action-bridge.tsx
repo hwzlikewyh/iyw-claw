@@ -1,12 +1,10 @@
 "use client"
 
 import { useCallback, useEffect, useMemo } from "react"
-import { useTranslations } from "next-intl"
 import { toast } from "sonner"
 
 import { useTabActions, useTabStore } from "@/contexts/tab-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
-import { useAppUpdate } from "@/components/providers/update-provider"
 import { openSettingsWindow } from "@/lib/api"
 import {
   TRAY_ACTION_EVENT,
@@ -18,7 +16,7 @@ import {
   isDesktop,
   isRemoteDesktopMode,
 } from "@/lib/transport"
-import { checkAppUpdate, normalizeAppUpdateError } from "@/lib/updater"
+import { requestAppUpdateDialog } from "./sidebar-update-event"
 import { toErrorMessage } from "@/lib/app-error"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useProjectActions } from "./use-new-project"
@@ -43,11 +41,9 @@ function isTrayActionPayload(value: unknown): value is TrayActionPayload {
 }
 
 export function TrayActionBridge() {
-  const t = useTranslations("SystemSettings")
   const { switchTab } = useTabActions()
   const { newConversation, selectProject } = useProjectActions()
   const { openConversations } = useWorkbenchRoute()
-  const update = useAppUpdate()
   const allFolders = useAppWorkspaceStore((state) => state.allFolders)
   const foldersHydrated = useAppWorkspaceStore((state) => state.foldersHydrated)
   const addFolderToWorkspaceById = useAppWorkspaceStore(
@@ -84,15 +80,7 @@ export function TrayActionBridge() {
       }
 
       if (payload.action === "update") {
-        if (update?.isBusy) return
-        try {
-          const result = await checkAppUpdate()
-          if (!result.update) toast.success(t("alreadyLatest"))
-        } catch (error) {
-          const { rawMessage } = normalizeAppUpdateError(error)
-          toast.error(t("checkUpdateFailed", { message: rawMessage }))
-          console.warn("[Tray] update check failed:", error)
-        }
+        requestAppUpdateDialog()
         return
       }
 
@@ -118,8 +106,6 @@ export function TrayActionBridge() {
       openConversations,
       selectProject,
       switchTab,
-      t,
-      update?.isBusy,
     ]
   )
 

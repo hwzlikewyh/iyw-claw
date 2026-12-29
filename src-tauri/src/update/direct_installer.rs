@@ -3,136 +3,21 @@ use super::{desktop::Task, direct_payload};
 use super::{direct_trust, download_policy, release, verify};
 use std::{
     fs::File,
-    io::Seek,
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 #[cfg(feature = "tauri-runtime")]
+use sha2::{Digest, Sha256};
+#[cfg(feature = "tauri-runtime")]
 use tauri::Manager;
 #[cfg(feature = "tauri-runtime")]
 use tauri_plugin_updater::Update;
-use tokio::io::AsyncWriteExt;
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 pub struct Installer {
     pub path: PathBuf,
     // 保持禁止写入/删除的句柄，覆盖验签、能力检查和启动交接。
     _lock: File,
-}
-
-const BUFFER_BYTES: usize = 128 * 1024;
-
-async fn response(
-    conn: &sea_orm::DatabaseConnection,
-    metadata: &release::DirectArtifact,
-) -> Result<reqwest::Response, String> {
-    let client = reqwest::Client::builder()
-        .timeout(download_policy::TOTAL_TIMEOUT)
-        .connect_timeout(download_policy::CONNECT_TIMEOUT)
-        .read_timeout(download_policy::READ_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
-    let token = crate::commands::iyw_account::iyw_account_access_token_core(conn)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut request = client.get(&metadata.url);
-    if let Some(token) = token {
-        request = request.header("token", token.expose());
-    }
-    let response = request
-        .send()
-        .await
-        .map_err(|_| "Installer request failed")?;
-    if !response.status().is_redirection() {
-        return Ok(response);
-    }
-    let location = response
-        .headers()
-        .get(reqwest::header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .ok_or("Missing installer object URL")?;
-    let url = reqwest::Url::parse(location).map_err(|_| "Invalid installer object URL")?;
-    let host = url.host_str().unwrap_or("");
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || !(host == "vol-ai.iywtu.com"
-            || (host.ends_with(".volces.com") && host.contains(".tos-")))
-    {
-        return Err("Untrusted installer object URL".into());
-    }
-    // 下游鉴权只送给 Fusion，不能随重定向透传。
-    client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| "Installer object download failed".into())
-}
-
-pub(super) async fn download(
-    conn: &sea_orm::DatabaseConnection,
-    (artifact, path): (&release::DirectArtifact, &Path),
-    mut progress: impl FnMut(u64) + Send,
-) -> Result<(), String> {
-    let mut response = response(conn, artifact).await?;
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|n| n != artifact.size)
-    {
-        return Err("更新包下载响应无效".into());
-    }
-    let temporary = tempfile::NamedTempFile::new_in(path.parent().ok_or("更新缓存目录无效")?)
-        .map_err(|e| e.to_string())?;
-    let (file, temporary) = temporary.into_parts();
-    let mut writer =
-        tokio::io::BufWriter::with_capacity(BUFFER_BYTES, tokio::fs::File::from_std(file));
-    let mut received = 0;
-    while let Some(chunk) = response.chunk().await.map_err(|_| "更新包下载中断")? {
-        received += chunk.len() as u64;
-        if received > artifact.size {
-            return Err("更新包超过声明大小".into());
-        }
-        writer.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        progress(received);
-    }
-    if received != artifact.size {
-        return Err("更新包下载不完整".into());
-    }
-    writer.flush().await.map_err(|e| e.to_string())?;
-    writer
-        .get_ref()
-        .sync_all()
-        .await
-        .map_err(|e| e.to_string())?;
-    persist_verified(
-        writer.into_inner().into_std().await,
-        (temporary, path),
-        artifact,
-    )
-    .await
-}
-
-async fn persist_verified(
-    mut file: File,
-    (temporary, path): (tempfile::TempPath, &Path),
-    artifact: &release::DirectArtifact,
-) -> Result<(), String> {
-    let artifact = artifact.clone();
-    let path_owned = path.to_owned();
-    tokio::task::spawn_blocking(move || {
-        file.rewind().map_err(|e| e.to_string())?;
-        verify::verify_file(&mut file, &artifact)?;
-        drop(file);
-        temporary
-            .persist(path_owned)
-            .map_err(|e| e.error.to_string())?;
-        Ok::<_, String>(())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    Ok(())
 }
 
 pub(super) fn open_verified(
@@ -194,7 +79,18 @@ fn installed(metadata: &release::DirectArtifact) -> Option<Installer> {
 }
 
 #[cfg(feature = "tauri-runtime")]
-pub(super) async fn prepare(task: &Task, update: &Update) -> Result<Installer, String> {
+fn cache_path(task: &Task, metadata: &release::DirectArtifact) -> Result<PathBuf, String> {
+    let directory = task
+        .app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("direct-installer");
+    Ok(directory.join(format!("{}.exe", metadata.sha256.to_ascii_lowercase())))
+}
+
+#[cfg(feature = "tauri-runtime")]
+fn metadata(update: &Update) -> Result<release::DirectArtifact, String> {
     let ext = release::extensions(update).map_err(|e| e.to_string())?;
     let metadata = ext.bootstrapper.ok_or("Installer metadata is missing")?;
     direct_payload::validate(
@@ -204,15 +100,82 @@ pub(super) async fn prepare(task: &Task, update: &Update) -> Result<Installer, S
     )?;
     let limit = download_policy::installer_limit(ext.max_artifact_bytes)?;
     download_policy::validate_size(metadata.size, limit)?;
-    let directory = task
-        .app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("direct-installer");
-    prepare_verified(&task.conn, (directory, metadata), |_| {}).await
+    Ok(metadata)
 }
 
+#[cfg(feature = "tauri-runtime")]
+async fn local(
+    task: &Task,
+    metadata: release::DirectArtifact,
+) -> Result<Option<Installer>, String> {
+    let path = cache_path(task, &metadata)?;
+    tokio::task::spawn_blocking(move || {
+        if let Some(installer) = installed(&metadata) {
+            return Ok(Some(installer));
+        }
+        Ok(seal(path, metadata).ok())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(feature = "tauri-runtime")]
+pub(super) async fn pending(
+    task: &Task,
+    update: &Update,
+) -> Result<Option<release::DirectArtifact>, String> {
+    if !direct_payload::uses_installer(update) {
+        return Ok(None);
+    }
+    let metadata = metadata(update)?;
+    Ok(local(task, metadata.clone())
+        .await?
+        .is_none()
+        .then_some(metadata))
+}
+
+// 交接只使用已验签的本地文件。文件变动时留在主程序里重试，不能在退出阶段重新下载。
+#[cfg(feature = "tauri-runtime")]
+pub(super) async fn prepared(task: &Task, update: &Update) -> Result<Installer, String> {
+    local(task, metadata(update)?)
+        .await?
+        .ok_or_else(|| "Prepared installer is missing or invalid; check for updates again".into())
+}
+
+#[cfg(feature = "tauri-runtime")]
+pub(super) async fn prepare(
+    task: &Task,
+    transfer: &super::download_transport::Transfer<'_>,
+    pending: Option<release::DirectArtifact>,
+) -> Result<(), String> {
+    let Some(metadata) = pending else {
+        return Ok(());
+    };
+    let path = cache_path(task, &metadata)?;
+    let directory = path.parent().ok_or("Invalid installer cache")?;
+    tokio::fs::create_dir_all(directory)
+        .await
+        .map_err(|e| e.to_string())?;
+    let bytes = super::range_download::download(transfer, &metadata.url, metadata.size).await?;
+    if bytes.len() as u64 != metadata.size
+        || !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&metadata.sha256)
+    {
+        return Err("Installer digest mismatch".into());
+    }
+    verify::verify_release_signature(&bytes, &metadata.signature)?;
+    let temp = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
+    tokio::fs::write(temp.path(), &bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(&path).map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || seal(path, metadata))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(())
+}
+
+#[cfg(feature = "server-runtime")]
 pub(super) async fn prepare_verified(
     conn: &sea_orm::DatabaseConnection,
     (directory, metadata): (PathBuf, release::DirectArtifact),
@@ -234,7 +197,7 @@ pub(super) async fn prepare_verified(
         .map_err(|e| e.to_string())?;
     tokio::time::timeout(
         download_policy::TOTAL_TIMEOUT,
-        download(conn, (&metadata, &path), progress),
+        super::native_download::download(conn, (&metadata, &path), progress),
     )
     .await
     .map_err(|_| "Installer download timed out")??;

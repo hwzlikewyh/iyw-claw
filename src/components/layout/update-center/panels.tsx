@@ -1,3 +1,7 @@
+import { Fragment, type ReactNode } from "react"
+import { Tabs } from "radix-ui"
+import { Navigation } from "./toolbar"
+import type { CenterView } from "./center"
 import { ArrowDownToLine, Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
@@ -23,6 +27,7 @@ import css from "./center.module.css"
 
 interface Props extends CenterProps {
   close: () => void
+  appProgress: ReactNode
   center: CenterState
   tab: Tab
   rows: Entry[]
@@ -31,6 +36,61 @@ interface Props extends CenterProps {
   batch: (group: Group) => void
   onOpen: (row: Entry) => void
   onAction: (row: Entry) => void
+}
+function SourceNotice({ tab, center }: Pick<CenterView, "tab" | "center">) {
+  const t = useTranslations("UpdateCenter")
+  const { failed } = center
+  const sources = {
+    agents: ["agent"],
+    environment: ["environment", "component"],
+    market: ["skill", "plugin"],
+    connectors: ["connector"],
+  } as const
+  const names = failed
+    .flatMap((section) => [...sources[section]])
+    .filter((kind) =>
+      tab === "overview" ? groupFor(kind) === "system" : tab === kind
+    )
+    .map((kind) => t(`tabs.${kind}`))
+  if (!names.length) return null
+  return (
+    <p className={css.hint} role="status">
+      {t("checkSources", { names: names.join(" / ") })}
+    </p>
+  )
+}
+export function Categories({ model }: { model: CenterView }) {
+  const { props, tab, select, rows, center, busy, batch, setPopup, actions } =
+    model
+  const t = useTranslations("UpdateCenter")
+  return (
+    <Tabs.Root
+      value={tab}
+      onValueChange={(v) => select(v as Tab)}
+      className="flex min-h-0 flex-col"
+    >
+      <Navigation rows={rows} />
+      <Tabs.Content key={tab} value={tab} className={css.panel}>
+        <Panel
+          {...props}
+          tab={tab}
+          select={select}
+          rows={rows}
+          center={center}
+          busy={busy}
+          batch={batch}
+          onOpen={(row) => setPopup({ view: "detail", row })}
+          onAction={actions.action}
+        />
+        {!center.checking && <SourceNotice tab={tab} center={center} />}
+        {!center.checking && !center.preferences && (
+          <p className={css.hint} role="status">
+            {t("prefError")}
+          </p>
+        )}
+      </Tabs.Content>
+    </Tabs.Root>
+  )
 }
 function PanelHeading({ tab, rows, busy, batch, center }: Props) {
   const t = useTranslations("UpdateCenter")
@@ -112,7 +172,12 @@ function InventoryList(props: Props) {
   const { center, rows, tab, select } = props
   const overview = tab === "overview"
   const renderRow = (row: Entry) => (
-    <UpdateRow {...props} key={keyFor(row)} row={row} overview={overview} />
+    <Fragment key={keyFor(row)}>
+      <UpdateRow {...props} row={row} overview={overview} />
+      {row.kind === "app" &&
+        center.device?.appUpdate !== false &&
+        props.appProgress}
+    </Fragment>
   )
   const selected = rows.filter((row) =>
     overview ? ["app", "agent"].includes(row.kind) : row.kind === tab
@@ -146,7 +211,7 @@ function InventoryList(props: Props) {
     </div>
   )
 }
-export function Panel(props: Props) {
+function Panel(props: Props) {
   const { center, tab, update, dialog, rows } = props
   if (tab === "history")
     return (

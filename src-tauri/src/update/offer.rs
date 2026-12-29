@@ -39,12 +39,8 @@ pub fn try_begin(
             channel,
         };
         state.seq += 1;
-        state.status = if force_waiting || state.status == AppUpdateLifecycle::ReadyToInstall {
-            AppUpdateLifecycle::Installing
-        } else {
-            AppUpdateLifecycle::Downloading
-        };
-        state.downloaded = Some(0);
+        state.status = AppUpdateLifecycle::Verifying;
+        state.downloaded = None;
         state.total = None;
         state.error = None;
         state.waiting_id = None;
@@ -129,8 +125,8 @@ pub fn try_prefetch(
             return false;
         }
         state.seq += 1;
-        state.status = AppUpdateLifecycle::Downloading;
-        state.downloaded = Some(0);
+        state.status = AppUpdateLifecycle::Verifying;
+        state.downloaded = None;
         state.total = None;
         state.error = None;
         state.clone()
@@ -139,11 +135,15 @@ pub fn try_prefetch(
     true
 }
 
-pub fn set_downloaded(handle: &AppUpdateStateHandle, emitter: &EventEmitter) {
+pub fn finish_prefetch(handle: &AppUpdateStateHandle, emitter: &EventEmitter, prepared: bool) {
     let snapshot = {
         let mut state = handle.write().unwrap_or_else(|error| error.into_inner());
         state.seq += 1;
-        state.status = AppUpdateLifecycle::ReadyToInstall;
+        state.status = if prepared {
+            AppUpdateLifecycle::ReadyToInstall
+        } else {
+            AppUpdateLifecycle::Available
+        };
         state.downloaded = None;
         state.total = None;
         state.error = None;

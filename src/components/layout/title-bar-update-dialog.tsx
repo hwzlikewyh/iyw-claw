@@ -1,310 +1,139 @@
 "use client"
 
-import {
-  ArrowUpCircle,
-  CheckCircle2,
-  Download,
-  Loader2,
-  RefreshCw,
-  RotateCcw,
-  ShieldAlert,
-} from "lucide-react"
+import { ExternalLink } from "lucide-react"
 import { useTranslations } from "next-intl"
-
-import {
-  UpdateTaskActions,
-  UpdateTaskStatus,
-  UpdateRecoveryNotice,
-  hasUpdateTaskStatus,
-} from "@/components/layout/title-bar-update-tasks"
-import { TitleBarUpdateReleaseDetails } from "@/components/layout/title-bar-update-release-details"
+import { toast } from "sonner"
 import type { UpdateContextValue } from "@/components/providers/update-provider"
+import { Button } from "@/components/ui/button"
+import { openUrl } from "@/lib/platform"
+import { usesTauriUpdater } from "@/lib/updater"
+import { DesktopUpdateProgress } from "./desktop-update-progress"
 import {
-  ACTIVE_UPDATE_STATUSES,
   getLifecycleErrorKind,
   getUpdateErrorKey,
   getVisibleUpdate,
   type UpdateDialogState,
-} from "@/components/layout/title-bar-update-model"
-import { Button } from "@/components/ui/button"
-import { UpdateCenter } from "./update-center/center"
-import { openUrl } from "@/lib/platform"
-import { usesTauriUpdater, type AppUpdateState } from "@/lib/updater"
+} from "./title-bar-update-model"
+import { ReleaseNotes } from "./title-bar-update-release-details"
 import {
-  DesktopUpdateProgress,
-  useDesktopUpdateProgress,
-} from "./desktop-update-progress"
-import { cn } from "@/lib/utils"
+  hasUpdateTaskStatus,
+  UpdateRecoveryNotice,
+  UpdateTaskActions,
+  UpdateTaskStatus,
+} from "./title-bar-update-tasks"
+import { UpdateCenter } from "./update-center/center"
+import { appRow, type CenterProps } from "./update-center/model"
 
 const LATEST_RELEASE_URL =
   "https://github.com/hwzlikewyh/iyw-claw/releases/latest"
 
-interface UpdateDialogProps {
-  update: UpdateContextValue
-  dialog: UpdateDialogState
-}
-
-interface StatusLineProps {
-  icon: typeof ArrowUpCircle
-  label: string
-  spinning?: boolean
-  tone?: "default" | "success" | "error"
-}
-
-function StatusLine({
-  icon: Icon,
-  label,
-  spinning,
-  tone = "default",
-}: StatusLineProps) {
-  return (
-    <div
-      aria-live="polite"
-      className={cn(
-        "flex items-start gap-2 text-sm text-muted-foreground",
-        tone === "success" && "text-primary-text",
-        tone === "error" && "text-destructive"
-      )}
-    >
-      <Icon
-        className={cn("mt-0.5 size-4 shrink-0", spinning && "animate-spin")}
-      />
-      <span className="min-w-0 break-words">{label}</span>
-    </div>
-  )
-}
-
-function UpdateStatus({ update, dialog }: UpdateDialogProps) {
+function AppFeedback({ update, dialog }: CenterProps) {
   const t = useTranslations("SystemSettings")
-  const { state } = update
-  const lifecycleError = getLifecycleErrorKind(state, dialog.details)
-  if (hasUpdateTaskStatus(update)) return <UpdateTaskStatus update={update} />
-  const errorKind = dialog.checkErrorKind ?? lifecycleError
+  const kind =
+    dialog.checkErrorKind ?? getLifecycleErrorKind(update.state, dialog.details)
+  const tasks = hasUpdateTaskStatus(update)
   if (
-    dialog.checking ||
-    state.status === "checking" ||
-    (!update.hydrated && !dialog.details.loaded)
-  ) {
-    return <StatusLine icon={Loader2} spinning label={t("checking")} />
-  }
-  if (errorKind) {
-    const action = dialog.checkErrorKind ? "check" : "install"
-    return (
-      <StatusLine
-        icon={ShieldAlert}
-        tone="error"
-        label={t(getUpdateErrorKey(errorKind, action))}
-      />
-    )
-  }
-  if (state.status === "restarting" || update.isRestarting) {
-    return <StatusLine icon={Loader2} spinning label={t("restarting")} />
-  }
-  if (state.status === "ready_to_restart") {
-    return <StatusLine icon={RotateCcw} label={t("updateReadyHint")} />
-  }
-  if (state.status === "ready_to_install") {
-    return (
-      <StatusLine
-        icon={CheckCircle2}
-        tone="success"
-        label={t("updateDownloadedHint")}
-      />
-    )
-  }
-  if (state.status === "downloading") {
-    return <StatusLine icon={Loader2} spinning label={t("downloading")} />
-  }
-  if (state.status === "verifying" || state.status === "installing") {
-    return <StatusLine icon={Loader2} spinning label={t("updating")} />
-  }
-  return <UpdateOfferStatus update={update} dialog={dialog} />
-}
-
-function UpdateOfferStatus({ update, dialog }: UpdateDialogProps) {
-  const t = useTranslations("SystemSettings")
-  const visibleUpdate = getVisibleUpdate(update.state, dialog.details)
-  if (visibleUpdate) {
-    return (
-      <StatusLine
-        icon={ArrowUpCircle}
-        label={t("foundUpdate", { version: visibleUpdate.version })}
-      />
-    )
-  }
-  return (
-    <StatusLine icon={CheckCircle2} tone="success" label={t("alreadyLatest")} />
+    !kind &&
+    !tasks &&
+    !update.state.recoveryError &&
+    update.state.status !== "downloading"
   )
-}
-
-function UpdateProgress({ state }: { state: AppUpdateState }) {
-  const t = useTranslations("SystemSettings")
-  if (!["downloading", "verifying", "installing"].includes(state.status)) {
     return null
-  }
-  const percent =
-    state.status === "downloading" && state.total && state.total > 0
-      ? Math.min(100, Math.round(((state.downloaded ?? 0) / state.total) * 100))
-      : null
-  const label =
-    state.status === "downloading" ? t("downloading") : t("updating")
-
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        <span>{label}</span>
-        {percent !== null ? <span>{percent}%</span> : null}
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-        <div
-          className={cn(
-            "h-full rounded-full bg-primary transition-[width] duration-300",
-            percent === null && "w-1/3 animate-pulse"
+    <div className="space-y-2 pb-3 text-[13px] leading-5 [overflow-wrap:anywhere] sm:pl-10">
+      <DesktopUpdateProgress state={update.state} />
+      {tasks ? (
+        <UpdateTaskStatus update={update} />
+      ) : kind ? (
+        <p className="text-destructive" role="alert">
+          {t(
+            getUpdateErrorKey(kind, dialog.checkErrorKind ? "check" : "install")
           )}
-          style={percent === null ? undefined : { width: `${percent}%` }}
-        />
-      </div>
+        </p>
+      ) : null}
+      <UpdateRecoveryNotice update={update} />
     </div>
   )
 }
 
-function openLatestRelease() {
-  void openUrl(LATEST_RELEASE_URL).catch((error) => {
-    console.error("[TitleBarUpdate] failed to open release page:", error)
-  })
-}
-
-function BusyUpdateAction({ checking }: { checking: boolean }) {
+function ManualUpdate({ dialog }: { dialog: UpdateDialogState }) {
   const t = useTranslations("SystemSettings")
+  const center = useTranslations("UpdateCenter")
+  if (dialog.details.runtime === "docker")
+    return <p>{t("dockerUpgradeHint")}</p>
+  if (usesTauriUpdater()) return <p>{center("appManaged")}</p>
   return (
-    <Button disabled>
-      <Loader2 className="animate-spin" />
-      {t(checking ? "checking" : "updating")}
+    <Button
+      variant="outline"
+      onClick={() =>
+        void openUrl(LATEST_RELEASE_URL).catch(() =>
+          toast.error(center("unavailable"))
+        )
+      }
+    >
+      <ExternalLink />
+      {t("viewRelease", {
+        version: dialog.details.availableUpdate?.version ?? "",
+      })}
     </Button>
   )
 }
 
-function isUpdateActionBusy({ update, dialog }: UpdateDialogProps): boolean {
+function UpdateOptions({ update }: { update: UpdateContextValue }) {
+  const t = useTranslations("UpdateCenter")
+  const { status, version } = update.state
+  if (!usesTauriUpdater() || !version || update.isBusy) return null
+  if (status === "waiting_for_tasks")
+    return <UpdateTaskActions update={update} />
+  if (!["ready_to_install", "available", "error"].includes(status)) return null
   return (
-    update.isBusy ||
-    dialog.checking ||
-    ACTIVE_UPDATE_STATUSES.has(update.state.status)
-  )
-}
-
-function UpdateAction({ update, dialog }: UpdateDialogProps) {
-  const t = useTranslations("SystemSettings")
-  const { state } = update
-  if (state.status === "ready_to_restart") {
-    return (
-      <Button onClick={() => void update.restart()} disabled={update.isBusy}>
-        <RotateCcw />
-        {t("restartToUpdate")}
-      </Button>
-    )
-  }
-  if (isUpdateActionBusy({ update, dialog })) {
-    return (
-      <BusyUpdateAction
-        checking={state.status === "checking" || dialog.checking}
-      />
-    )
-  }
-  if (state.status === "ready_to_install") {
-    return (
-      <Button onClick={() => void update.startUpdate()}>
-        <ArrowUpCircle />
-        {t("installDownloadedUpdate")}
-      </Button>
-    )
-  }
-  return <AvailableUpdateAction update={update} dialog={dialog} />
-}
-
-function AvailableUpdateAction({ update, dialog }: UpdateDialogProps) {
-  const t = useTranslations("SystemSettings")
-  const { state } = update
-  const visibleUpdate = dialog.checkErrorKind
-    ? null
-    : getVisibleUpdate(state, dialog.details)
-  if (visibleUpdate) {
-    if (!dialog.details.loaded) {
-      return (
-        <Button disabled>
-          <Loader2 className="animate-spin" />
-          {t("checking")}
-        </Button>
-      )
-    }
-    return dialog.details.canInstall ? (
-      <Button onClick={() => void update.startUpdate()}>
-        <Download />
-        {state.status === "error"
-          ? t("retryUpdate")
-          : t("upgradeTo", { version: visibleUpdate.version })}
-      </Button>
-    ) : (
-      <Button onClick={openLatestRelease}>
-        <ArrowUpCircle />
-        {t("viewRelease", { version: visibleUpdate.version })}
-      </Button>
-    )
-  }
-  return (
-    <Button onClick={() => void dialog.runCheck()} disabled={update.isBusy}>
-      <RefreshCw />
-      {t("checkUpdate")}
-    </Button>
-  )
-}
-
-export function TitleBarUpdateDialog({
-  update,
-  dialog,
-  open,
-  close,
-}: UpdateDialogProps & { open: boolean; close: () => void }) {
-  const desktop = usesTauriUpdater()
-  const value = useDesktopUpdateProgress(update.state, desktop)
-  const installing = ["installing", "ready_to_restart"].includes(
-    update.state.status
-  )
-  if (desktop && installing) {
-    return (
-      <DesktopUpdateProgress
-        value={value}
-        restart={<UpdateAction update={update} dialog={dialog} />}
-      />
-    )
-  }
-  const details = (
-    <>
-      <UpdateStatus update={update} dialog={dialog} />
-      <TitleBarUpdateReleaseDetails
-        update={getVisibleUpdate(update.state, dialog.details)}
-        details={dialog.details}
-      />
+    <details className="space-y-3 text-sm">
+      <summary className="cursor-pointer text-muted-foreground">
+        {t("restartOptions")}
+      </summary>
       <UpdateTaskActions update={update} />
-      {update.state.status !== "waiting_for_tasks" && (
-        <UpdateAction update={update} dialog={dialog} />
-      )}
-    </>
+    </details>
   )
-  const progress = (
+}
+
+function AppDetails(props: CenterProps) {
+  const t = useTranslations("UpdateCenter")
+  const { update, dialog } = props
+  const row = appRow(props)
+  const offer = row.version
+    ? getVisibleUpdate(update.state, dialog.details)
+    : null
+  return (
     <>
-      <UpdateProgress state={update.state} />
-      {hasUpdateTaskStatus(update) && <UpdateTaskStatus update={update} />}
-      <UpdateRecoveryNotice update={update} />
+      <AppFeedback {...props} />
+      {row.status === "external" ? (
+        <ManualUpdate dialog={dialog} />
+      ) : (
+        <p className="text-sm text-muted-foreground" role="status">
+          {row.status === "downloaded"
+            ? t("transferReady")
+            : t(`status.${row.status}`)}
+        </p>
+      )}
+      {offer?.body && (
+        <section className="space-y-2">
+          <h4 className="text-sm font-medium">{t("releaseNotes")}</h4>
+          <ReleaseNotes text={offer.body} version={offer.version} />
+        </section>
+      )}
+      {offer && dialog.details.canInstall && <UpdateOptions update={update} />}
     </>
   )
+}
+
+export function TitleBarUpdateDialog(
+  props: CenterProps & { close: () => void }
+) {
   return (
     <UpdateCenter
-      update={update}
-      dialog={dialog}
-      open={open}
-      close={close}
-      appDetails={details}
-      appProgress={progress}
+      {...props}
+      appDetails={<AppDetails {...props} />}
+      appProgress={<AppFeedback {...props} />}
     />
   )
 }

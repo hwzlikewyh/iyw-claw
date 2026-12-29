@@ -31,6 +31,65 @@ pub(crate) fn available() -> bool {
     super::environment_helper().is_some()
 }
 
+// 和向导共用 runtime/cache/downloads。预下载失败时保留向导在退出前补齐的路径。
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+pub(crate) fn prefetch_release(version: &str) {
+    static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if crate::distribution_platform::TARGET == "windows7"
+        || semver::Version::parse(version).is_err()
+    {
+        return;
+    }
+    let Ok(guard) = RUNNING.try_lock() else {
+        return;
+    };
+    let Some(helper) = super::environment_helper() else {
+        return;
+    };
+    let version = version.to_owned();
+    tauri::async_runtime::spawn(async move {
+        let _guard = guard;
+        cache_release(helper, &version).await;
+    });
+}
+
+#[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
+async fn cache_release(helper: PathBuf, version: &str) {
+    const LOCK_WAIT: Duration = Duration::from_secs(5);
+    const PRESET_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+    let locks = async {
+        let storage = crate::acp::agent_storage_work::begin_agent_storage_read().await;
+        (storage, super::lock_writer().await)
+    };
+    let Ok((_storage, _writer)) = tokio::time::timeout(LOCK_WAIT, locks).await else {
+        tracing::debug!(
+            version,
+            "[app-update] environment busy, deferring to installer"
+        );
+        return;
+    };
+    let mut command = crate::process::tokio_command(helper);
+    command
+        .args(["cache-release", "--app-version", version])
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null());
+    match tokio::time::timeout(PRESET_TIMEOUT, command.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
+            tracing::info!(
+                version,
+                "[app-update] core runtime cache checked for installer"
+            );
+        }
+        Ok(Ok(output)) => {
+            tracing::warn!(version, status=?output.status.code(), "[app-update] runtime cache deferred to installer")
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(version, kind=?error.kind(), "[app-update] could not start runtime cache helper")
+        }
+        Err(_) => tracing::warn!(version, "[app-update] runtime cache helper timed out"),
+    }
+}
+
 async fn run(name: &str, selection: Option<&Target>) -> Result<String, AppCommandError> {
     let helper =
         super::environment_helper().ok_or_else(|| AppCommandError::not_found("未安装环境助手"))?;

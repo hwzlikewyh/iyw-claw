@@ -10,6 +10,7 @@ import {
   canUpdate,
   groupFor,
   keyFor,
+  INVENTORY_TTL_MS,
   sections,
   sorted,
   type Device,
@@ -32,7 +33,6 @@ interface Snapshot {
   checking: boolean
   failed: Section[]
   active: string | null
-  fetching: string | null
   errors: Record<string, string>
 }
 const INITIAL: Snapshot = {
@@ -40,7 +40,6 @@ const INITIAL: Snapshot = {
   checking: false,
   failed: [],
   active: null,
-  fetching: null,
   errors: {},
 }
 const belongs = (row: Entry, section: Section) => {
@@ -51,13 +50,16 @@ const belongs = (row: Entry, section: Section) => {
   return row.kind === "connector"
 }
 
+const PREFETCH_LIMIT = 2
 // 同一宿主共享检查和安装状态，关闭弹窗不会取消已经提交的操作。
 class UpdateController {
   private state = INITIAL
   private listeners = new Set<() => void>()
   private downloads = new Map<string, Promise<void>>()
-  private queue = Promise.resolve()
+  private pending = new Set<string>()
   private epoch = 0
+  private preferencesEpoch = 0
+  private refreshedAt = 0
   constructor(private transport: Transport) {}
   subscribe = (notify: () => void) => {
     this.listeners.add(notify)
@@ -78,6 +80,7 @@ class UpdateController {
       const others = this.state.rows.filter((row) => !belongs(row, section))
       this.patch({
         rows: [...others, ...result.items],
+        failed: this.state.failed.filter((failed) => failed !== section),
         device: result.device ?? this.state.device,
       })
       if (!result.incomplete) return
@@ -89,32 +92,52 @@ class UpdateController {
     }
     this.patch({ failed: [...new Set([...this.state.failed, section])] })
   }
+  open = () => {
+    if (
+      Date.now() - this.refreshedAt < INVENTORY_TTL_MS &&
+      this.state.preferences &&
+      !this.state.failed.length
+    )
+      return this.loadPreferences().then(() => this.prepare())
+    return this.check()
+  }
   check = async () => {
     if (this.state.active || this.state.checking || !this.current()) return
     this.epoch++
-    this.patch({ checking: true, failed: [], rows: [], errors: {} })
-    const preferences = this.loadPreferences()
-    await Promise.all(
-      sections.map(async (section) => {
-        await Promise.all([this.refresh(section), preferences])
-        this.prepare()
-      })
-    )
-    this.patch({ checking: false })
-    this.prepare()
-  }
-  private loadPreferences = async () => {
+    this.patch({ checking: true, failed: [], errors: {} })
     try {
-      this.patch({ preferences: await readPreferences() })
-    } catch {
-      this.patch({ preferences: undefined })
+      await Promise.all([this.loadPreferences(), ...sections.map(this.refresh)])
+      if (this.current()) {
+        this.refreshedAt = Date.now()
+        return this.state.failed
+      }
+    } finally {
+      this.patch({ checking: false })
+      this.prepare()
     }
   }
-  save = async (next: Preferences) => {
-    const before = this.state.preferences
-    if (!this.current() || !before) return
+  loadSettings = async (checkDevice: boolean) => {
+    if (checkDevice && !this.state.device && !this.state.checking)
+      await this.refresh("environment")
+    await this.loadPreferences()
+  }
+  loadPreferences = async () => {
+    const request = ++this.preferencesEpoch
+    try {
+      const preferences = await readPreferences()
+      if (request === this.preferencesEpoch && this.current())
+        this.patch({ preferences })
+    } catch {
+      if (request === this.preferencesEpoch && this.current())
+        this.patch({ preferences: undefined })
+    }
+  }
+  save = async (next: Preferences, before: Preferences) => {
+    if (!this.current() || this.state.checking || this.state.active)
+      throw new Error("Update preferences unavailable")
     try {
       await savePreferences(this.transport, before, next)
+      if (!this.current()) throw new Error("host changed")
     } finally {
       if (this.current()) {
         await this.loadPreferences()
@@ -123,42 +146,50 @@ class UpdateController {
     }
   }
   private prepare() {
-    if (!this.current()) return
+    if (!this.current() || this.state.checking) return
     const epoch = this.epoch
-    for (const row of this.state.rows.filter(
-      (row) => row.status === "available" && row.canDownload
-    )) {
+    let environmentBusy = this.state.rows.some(
+      (row) => belongs(row, "environment") && this.downloads.has(keyFor(row))
+    )
+    for (const row of this.state.rows) {
+      if (this.downloads.size >= PREFETCH_LIMIT) break
+      if (row.status !== "available" || !row.canDownload) continue
       const key = keyFor(row)
-      if (this.downloads.has(key) || this.state.errors[key]) continue
-      const download = this.queue.then(() => this.download(row, epoch))
-      this.queue = download.finally(() => {
+      // 安装时只提前准备同批后续项目，环境助手由安装流程独占。
+      if (this.state.active && !this.pending.has(key)) continue
+      const environment = belongs(row, "environment")
+      if (environment && (this.state.active || environmentBusy)) continue
+      const mode = this.state.preferences?.[groupFor(row.kind)]
+      if (
+        !mode ||
+        mode === "manual" ||
+        this.downloads.has(key) ||
+        this.state.errors[key]
+      )
+        continue
+      if (environment) environmentBusy = true
+      const download = this.download(row, epoch).finally(() => {
         this.downloads.delete(key)
-        if (this.epoch !== epoch && this.current()) this.prepare()
+        this.prepare()
       })
-      this.downloads.set(key, this.queue)
+      this.downloads.set(key, download)
     }
   }
   private download = async (row: Entry, epoch: number) => {
-    const mode = this.state.preferences?.[groupFor(row.kind)]
-    if (
-      !this.current() ||
-      epoch !== this.epoch ||
-      !mode ||
-      mode === "manual" ||
-      this.state.active
-    )
-      return
     const key = keyFor(row)
-    this.patch({ fetching: key })
     try {
       const result = await operate(this.transport, row, true)
-      if (result === "downloaded" && this.current() && epoch === this.epoch)
-        this.replace(row, { status: "downloaded" })
+      if (this.current() && epoch === this.epoch && this.state.active !== key)
+        this.replace(
+          row,
+          result === "downloaded"
+            ? { status: "downloaded" }
+            : { canDownload: false }
+        )
     } catch {
       // 预下载失败仍保留手动更新入口，实际安装将重新申请票据。
-      if (epoch === this.epoch) this.replace(row, { canDownload: false })
-    } finally {
-      this.patch({ fetching: null })
+      if (this.current() && epoch === this.epoch && this.state.active !== key)
+        this.replace(row, { status: "available", canDownload: false })
     }
   }
   private replace(row: Entry, patch: Partial<Entry>) {
@@ -173,7 +204,9 @@ class UpdateController {
     const key = keyFor(row)
     const errors = { ...this.state.errors }
     delete errors[key]
+    this.pending.delete(key)
     this.patch({ active: key, errors })
+    this.prepare()
     await this.downloads.get(key)
     if (!this.current()) return false
     try {
@@ -188,26 +221,30 @@ class UpdateController {
       else this.replace(row, { status: "current", installed: row.version })
       return true
     } catch (error) {
+      if (!this.current()) return false
+      this.replace(row, { status: "available", canDownload: false })
       this.patch({
         errors: { ...this.state.errors, [key]: toErrorMessage(error) },
       })
       return false
     }
   }
-  run = async (rows: Entry[], startApp: (row: Entry) => Promise<void>) => {
-    if (this.state.active || !this.current()) return false
+  run = async (rows: Entry[], startApp: (row: Entry) => Promise<boolean>) => {
+    if (this.state.active || this.state.checking || !this.current())
+      return false
     if (!rows.length || rows.some((row) => !canUpdate(row))) return false
     const current = new Set(this.state.rows.filter(canUpdate).map(keyFor))
     if (rows.some((row) => row.kind !== "app" && !current.has(keyFor(row))))
       return false
     let ok = true
+    this.pending = new Set(rows.map(keyFor))
     try {
       for (const row of sorted(rows.filter(canUpdate))) {
         if (!this.current()) return false
         if (row.kind === "app") {
           if (ok) {
             this.patch({ active: keyFor(row) })
-            await startApp(row)
+            if (!(await startApp(row))) return null
           }
         } else if (!(await this.install(row))) {
           ok = false
@@ -216,12 +253,13 @@ class UpdateController {
       }
       return ok
     } finally {
+      this.pending.clear()
       this.patch({ active: null })
       this.prepare()
     }
   }
   optional = async (row: Entry) => {
-    if (this.state.active || !this.current()) return
+    if (this.state.active || this.state.checking || !this.current()) return
     this.patch({ active: keyFor(row) })
     try {
       await installOptional(row)
@@ -254,7 +292,7 @@ export function useUpdateCenter(open: boolean) {
     () => INITIAL
   )
   useEffect(() => {
-    if (open) void controller.check()
+    if (open) void controller.open()
   }, [open, controller])
   return { ...state, controller }
 }

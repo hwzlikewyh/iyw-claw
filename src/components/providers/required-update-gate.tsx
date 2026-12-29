@@ -13,12 +13,19 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import type { AppUpdateState } from "@/lib/updater"
+import { normalizeAppUpdateError, type AppUpdateState } from "@/lib/updater"
+import { DesktopUpdateProgress } from "@/components/layout/desktop-update-progress"
+import { getUpdateErrorKey } from "@/components/layout/title-bar-update-model"
+import {
+  UpdateTaskActions,
+  UpdateTaskStatus,
+  UpdateRecoveryNotice,
+  hasUpdateTaskStatus,
+} from "@/components/layout/title-bar-update-tasks"
+import type { UpdateContextValue } from "./update-provider"
 
 interface RequiredUpdateGateProps {
-  state: AppUpdateState
-  onStart: () => Promise<void>
-  onRestart: () => Promise<void>
+  update: UpdateContextValue
 }
 
 function useDeadlineClock(state: AppUpdateState) {
@@ -54,20 +61,29 @@ function GateDescription({
 }) {
   const t = useTranslations("SystemSettings")
   if (state.status === "error" && state.error) {
-    return t("installFailed", { message: state.error })
+    return t(
+      getUpdateErrorKey(normalizeAppUpdateError(state.error).kind, "install")
+    )
   }
   return deadline
     ? t("requiredUpdateDeadline", { time: deadline })
     : t("requiredUpdateHint")
 }
 
-function GateAction({ state, onStart, onRestart }: RequiredUpdateGateProps) {
+function GateAction({ update }: RequiredUpdateGateProps) {
+  const { state, startUpdate: onStart, restart: onRestart } = update
   const t = useTranslations("SystemSettings")
-  const installing = ["downloading", "verifying", "installing"].includes(
-    state.status
-  )
+  const center = useTranslations("UpdateCenter")
+  const installing = [
+    "downloading",
+    "verifying",
+    "installing",
+    "preparing_restart",
+  ].includes(state.status)
   const checking = state.status === "checking"
   const restarting = state.status === "restarting"
+  if (state.status === "waiting_for_tasks")
+    return <UpdateTaskActions update={update} />
   if (state.status === "ready_to_restart") {
     return (
       <Button onClick={() => void onRestart()}>
@@ -83,13 +99,15 @@ function GateAction({ state, onStart, onRestart }: RequiredUpdateGateProps) {
         {checking
           ? t("checking")
           : installing
-            ? t("updating")
+            ? state.status === "verifying"
+              ? center("status.verifying")
+              : t("updating")
             : t("restarting")}
       </Button>
     )
   }
   return (
-    <Button onClick={() => void onStart()}>
+    <Button disabled={update.isBusy} onClick={() => void onStart()}>
       <ArrowUpCircle />
       {state.status === "ready_to_install"
         ? t("installDownloadedUpdate")
@@ -100,11 +118,8 @@ function GateAction({ state, onStart, onRestart }: RequiredUpdateGateProps) {
   )
 }
 
-export function RequiredUpdateGate({
-  state,
-  onStart,
-  onRestart,
-}: RequiredUpdateGateProps) {
+export function RequiredUpdateGate({ update }: RequiredUpdateGateProps) {
+  const { state } = update
   const t = useTranslations("SystemSettings")
   const locale = useLocale()
   const now = useDeadlineClock(state)
@@ -115,6 +130,8 @@ export function RequiredUpdateGate({
     "verifying",
     "installing",
     "restarting",
+    "preparing_restart",
+    "waiting_for_tasks",
   ].includes(state.status)
   const deadlineMs = state.enforceAfter
     ? Date.parse(state.enforceAfter)
@@ -125,7 +142,10 @@ export function RequiredUpdateGate({
 
   return (
     <AlertDialog open onOpenChange={() => {}}>
-      <AlertDialogContent onEscapeKeyDown={(event) => event.preventDefault()}>
+      <AlertDialogContent
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        onEscapeKeyDown={(event) => event.preventDefault()}
+      >
         <AlertDialogHeader>
           <AlertDialogMedia>
             {busy ? (
@@ -139,8 +159,14 @@ export function RequiredUpdateGate({
             <GateDescription state={state} deadline={deadline} />
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <DesktopUpdateProgress state={state} />
+        {hasUpdateTaskStatus(update) && <UpdateTaskStatus update={update} />}
+        {state.status === "error" && hasUpdateTaskStatus(update) && (
+          <UpdateTaskActions update={update} />
+        )}
+        <UpdateRecoveryNotice update={update} />
         <AlertDialogFooter>
-          <GateAction state={state} onStart={onStart} onRestart={onRestart} />
+          <GateAction update={update} />
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

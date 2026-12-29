@@ -143,7 +143,17 @@ pub async fn inventory(
 }
 
 pub(super) static MUTATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-pub(super) static PREFETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// 手动安装和激活仍然互斥。各窗口和定时检查共享两个预下载名额。
+pub(super) const PREFETCH_LIMIT: usize = 2;
+static PREFETCH: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(PREFETCH_LIMIT);
+
+pub(super) async fn prefetch_slot() -> Result<tokio::sync::SemaphorePermit<'static>, AppCommandError>
+{
+    PREFETCH
+        .acquire()
+        .await
+        .map_err(|_| AppCommandError::io_error("预下载服务已停止"))
+}
 
 async fn prefetch_enabled(db: &AppDatabase, kind: Kind) -> Result<bool, AppCommandError> {
     match kind {
@@ -161,12 +171,13 @@ async fn prefetch_enabled(db: &AppDatabase, kind: Kind) -> Result<bool, AppComma
 pub async fn operate(host: Host<'_>, operation: Operation) -> Result<String, AppCommandError> {
     let target = &operation.target;
     let preparing = operation.prepare_only;
-    let _guard = if preparing {
-        PREFETCH.lock().await
+    let (_permit, _guard) = if preparing {
+        (Some(prefetch_slot().await?), None)
     } else {
-        MUTATION
+        let guard = MUTATION
             .try_lock()
-            .map_err(|_| AppCommandError::already_exists("另一个更新正在进行"))?
+            .map_err(|_| AppCommandError::already_exists("另一个更新正在进行"))?;
+        (None, Some(guard))
     };
     if preparing && !prefetch_enabled(host.db, target.kind).await? {
         return Ok("skipped".into());

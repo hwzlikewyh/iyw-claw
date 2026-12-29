@@ -36,7 +36,7 @@ pub(super) async fn wait(
         if blocker.is_none() {
             let manager = task.app.state::<ConnectionManager>();
             if let Ok(claim) = manager.claim_relaunch().await {
-                if transition_waiting((task, &waiting_id), Lifecycle::Installing, None).is_some() {
+                if transition_waiting((task, &waiting_id), Lifecycle::Verifying, None).is_some() {
                     return Ok(Some(claim));
                 }
                 return Ok(None);

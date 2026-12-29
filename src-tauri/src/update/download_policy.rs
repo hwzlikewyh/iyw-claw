@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use super::release::ReleaseExtensions;
 
+pub(super) const PREFIX: &str = "https://gateway.iyw.cn/iyw-fusion-api/app-updates/artifacts/";
 pub(super) const HARD_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 const LEGACY_INSTALLER_BYTES: u64 = 32 * 1024 * 1024;
 pub(super) const TOTAL_TIMEOUT: Duration = Duration::from_secs(20 * 60);

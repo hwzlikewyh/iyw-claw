@@ -7,7 +7,6 @@ import {
   MonitorCog,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
@@ -15,8 +14,6 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
   getSystemRenderingSettings,
-  getSkillAutoUpdateSettings,
-  updateSkillAutoUpdateSettings,
   updateSystemRenderingSettings,
 } from "@/lib/api"
 import { isLocalDesktop } from "@/lib/platform"
@@ -24,7 +21,7 @@ import { usePlatform } from "@/hooks/use-platform"
 import { relaunchApp } from "@/lib/updater"
 import { toErrorMessage } from "@/lib/app-error"
 import { AutostartSettingsSection } from "@/components/settings/autostart-settings-section"
-import { SilentAutoUpdateSettings } from "@/components/settings/silent-auto-update-settings"
+import { UpdateSettingsSection } from "@/components/settings/silent-auto-update-settings"
 import { KeepAwakeSettings } from "@/components/settings/keep-awake-settings"
 import { BrowserSettingsSection } from "@/components/settings/browser-settings-section"
 import { ConversationTabSettings } from "./conversation-tab-settings"
@@ -71,9 +68,6 @@ export function GeneralSettings() {
   const [disableHwAccel, setDisableHwAccel] = useState(false)
   const [savingRendering, setSavingRendering] = useState(false)
   const [persistedDisableHwAccel, setPersistedDisableHwAccel] = useState(false)
-  const [skillAutoUpdateEnabled, setSkillAutoUpdateEnabled] = useState(true)
-  const [skillAutoUpdateLoading, setSkillAutoUpdateLoading] = useState(true)
-  const [skillAutoUpdateSaving, setSkillAutoUpdateSaving] = useState(false)
   const [taskCompletionNotificationEnabled, setTaskCompletionNotification] =
     useState(true)
   const [processStartLoaded, setProcessStartLoaded] = useState(
@@ -87,10 +81,9 @@ export function GeneralSettings() {
     setLoadError(null)
 
     try {
-      const [renderingSettings, skillSettings] = await Promise.all([
-        renderingSettingsLoadable ? getSystemRenderingSettings() : null,
-        getSkillAutoUpdateSettings(),
-      ])
+      const renderingSettings = renderingSettingsLoadable
+        ? await getSystemRenderingSettings()
+        : null
 
       if (renderingSettings) {
         const value = renderingSettings.disable_hardware_acceleration
@@ -101,36 +94,14 @@ export function GeneralSettings() {
           setProcessStartLoaded(true)
         }
       }
-      setSkillAutoUpdateEnabled(skillSettings.enabled)
     } catch (err) {
       const message = toErrorMessage(err)
       setLoadError(message)
       console.error("[Settings] load general settings failed:", err)
     } finally {
       setLoading(false)
-      setSkillAutoUpdateLoading(false)
     }
   }, [renderingSettingsLoadable])
-
-  const saveSkillAutoUpdate = useCallback(
-    async (next: boolean) => {
-      const previous = skillAutoUpdateEnabled
-      setSkillAutoUpdateEnabled(next)
-      setSkillAutoUpdateSaving(true)
-      try {
-        const result = await updateSkillAutoUpdateSettings({ enabled: next })
-        setSkillAutoUpdateEnabled(result.enabled)
-      } catch (error) {
-        setSkillAutoUpdateEnabled(previous)
-        toast.error(
-          t("skillAutoUpdateSaveFailed", { message: toErrorMessage(error) })
-        )
-      } finally {
-        setSkillAutoUpdateSaving(false)
-      }
-    },
-    [skillAutoUpdateEnabled, t]
-  )
 
   useEffect(() => {
     loadSettings().catch((err) => {
@@ -192,23 +163,7 @@ export function GeneralSettings() {
         description={t("sectionDescription")}
       />
 
-      <SettingSection
-        icon={Sparkles}
-        title={t("skillAutoUpdateTitle")}
-        description={t("skillAutoUpdateDescription")}
-      >
-        <SettingRow
-          title={t("skillAutoUpdateLabel")}
-          description={t("skillAutoUpdateHint")}
-        >
-          <Switch
-            checked={skillAutoUpdateEnabled}
-            disabled={skillAutoUpdateLoading || skillAutoUpdateSaving}
-            onCheckedChange={(checked) => void saveSkillAutoUpdate(checked)}
-            aria-label={t("skillAutoUpdateLabel")}
-          />
-        </SettingRow>
-      </SettingSection>
+      <UpdateSettingsSection />
 
       <ConversationTabSettings />
 
@@ -240,7 +195,6 @@ export function GeneralSettings() {
 
       {localDesktop && <AutostartSettingsSection />}
       {localDesktop && <KeepAwakeSettings />}
-      {localDesktop && <SilentAutoUpdateSettings />}
       {(localDesktop || nativeBrowserView) && (
         <BrowserSettingsSection nativeView={nativeBrowserView} />
       )}

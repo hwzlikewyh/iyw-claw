@@ -8,6 +8,7 @@ use crate::acp::version_center::capability::{self, RUNTIME};
 use crate::acp::version_center::client::AgentPlatformClient;
 use crate::acp::version_center::types::{AgentOffer, DownloadRequest, DownloadTicket};
 use crate::app_error::{AppCommandError, AppErrorCode};
+use crate::commands::update_center::cache;
 
 const MAX_TICKET_REFRESHES: u8 = 2;
 pub(super) enum AgentDownloadError {
@@ -36,42 +37,102 @@ pub(super) async fn download_archive(
     on_progress: &(impl Fn(&str) + Send + Sync),
     allow_policy_missing: bool,
 ) -> Result<DownloadTicket, AgentDownloadError> {
-    let mut ticket =
-        request_ticket(conn, offer, current_version, channel, allow_policy_missing).await?;
-    // 已授权的同一制品优先复用预下载。断点下载器仍会复核长度和摘要。
-    if !archive.exists() {
-        crate::commands::update_center::cache::restore(&ticket.sha256, archive, ticket.size as u64).await;
+    let source = AgentSource {
+        conn,
+        offer,
+        current_version,
+        channel,
+        allow_policy_missing,
+    };
+    let ticket = source.ticket().await?;
+    let _guard = cache::claim(&ticket.sha256).await;
+    if super::resumable::final_matches(archive, ticket.size, &ticket.sha256).await
+        || (cache::restore(&ticket.sha256, archive, ticket.size as u64).await
+            && super::resumable::final_matches(archive, ticket.size, &ticket.sha256).await)
+    {
+        tracing::info!(version=%offer.version, "[update-center] reusing cached agent package");
+        return Ok(ticket);
     }
-    on_progress("Downloading Agent artifact from version center");
-    for refreshes in 0..=MAX_TICKET_REFRESHES {
-        let result = download_agent_resumable(
-            offer.delivery.artifact_id.as_deref().unwrap_or_default(),
-            &ticket.url,
-            archive,
-            ticket.size,
-            &ticket.sha256,
-            None,
-        )
-        .await;
-        match result {
-            Ok(()) => return Ok(ticket),
-            Err(error)
-                if error.code == AppErrorCode::AuthenticationFailed
-                    && refreshes < MAX_TICKET_REFRESHES =>
-            {
-                let refreshed =
-                    request_ticket(conn, offer, current_version, channel, allow_policy_missing)
-                        .await?;
-                validate_unchanged(&ticket, &refreshed).map_err(AgentDownloadError::Rejected)?;
-                ticket = refreshed;
-                on_progress("Agent download ticket refreshed");
-            }
-            Err(error) => return Err(classify_error(error, allow_policy_missing)),
+    let ticket = source.download(ticket, archive, on_progress).await?;
+    // 预下载关闭时，手动安装也为后续重试保留已验证的制品。安装流程仍自行验签。
+    if ticket.size as u64 <= cache::CAPACITY {
+        if let Err(error) = save_archive(&ticket, archive).await {
+            tracing::warn!(code=?error.code, "[update-center] could not retain agent archive");
         }
     }
-    Err(AgentDownloadError::Rejected(AcpError::DownloadFailed(
-        "Agent download ticket refresh limit reached".into(),
-    )))
+    Ok(ticket)
+}
+
+async fn save_archive(ticket: &DownloadTicket, archive: &Path) -> Result<(), AppCommandError> {
+    super::signature::verify_agent_file_signature(archive, &ticket.signature)?;
+    let staging = cache::staging()?;
+    let copy = staging.path().join("agent.archive");
+    tokio::fs::copy(archive, &copy)
+        .await
+        .map_err(AppCommandError::io)?;
+    cache::publish(&ticket.sha256, &copy).await
+}
+
+struct AgentSource<'a> {
+    conn: &'a DatabaseConnection,
+    offer: &'a AgentOffer,
+    current_version: Option<&'a str>,
+    channel: &'a str,
+    allow_policy_missing: bool,
+}
+
+impl AgentSource<'_> {
+    async fn ticket(&self) -> Result<DownloadTicket, AgentDownloadError> {
+        request_ticket(
+            self.conn,
+            self.offer,
+            self.current_version,
+            self.channel,
+            self.allow_policy_missing,
+        )
+        .await
+    }
+
+    async fn download(
+        &self,
+        mut ticket: DownloadTicket,
+        archive: &Path,
+        on_progress: &(dyn Fn(&str) + Send + Sync),
+    ) -> Result<DownloadTicket, AgentDownloadError> {
+        on_progress("Downloading Agent artifact from version center");
+        for refreshes in 0..=MAX_TICKET_REFRESHES {
+            let result = download_agent_resumable(
+                self.offer
+                    .delivery
+                    .artifact_id
+                    .as_deref()
+                    .unwrap_or_default(),
+                &ticket.url,
+                archive,
+                ticket.size,
+                &ticket.sha256,
+                None,
+            )
+            .await;
+            match result {
+                Ok(()) => return Ok(ticket),
+                Err(error)
+                    if error.code == AppErrorCode::AuthenticationFailed
+                        && refreshes < MAX_TICKET_REFRESHES =>
+                {
+                    let refreshed = self.ticket().await?;
+                    validate_unchanged(&ticket, &refreshed)
+                        .map_err(AgentDownloadError::Rejected)?;
+                    ticket = refreshed;
+                    on_progress("Agent download ticket refreshed");
+                }
+                Err(error) => return Err(classify_error(error, self.allow_policy_missing)),
+            }
+        }
+        Err(AgentDownloadError::Rejected(AcpError::DownloadFailed(
+            "Agent download ticket refresh limit reached".into(),
+        )))
+    }
 }
 
 pub(crate) async fn prepare_update(
@@ -79,12 +140,33 @@ pub(crate) async fn prepare_update(
     offer: &AgentOffer,
     current: &str,
 ) -> Result<(), AppCommandError> {
-    let staging = crate::commands::update_center::cache::staging()?;
+    let source = AgentSource {
+        conn,
+        offer,
+        current_version: Some(current),
+        channel: &offer.channel,
+        allow_policy_missing: false,
+    };
+    let failure =
+        |e: AgentDownloadError| AppCommandError::task_execution_failed(e.into_error().to_string());
+    let ticket = source.ticket().await.map_err(failure)?;
+    let _guard = cache::claim(&ticket.sha256).await;
+    if let Some(path) = cache::lookup(&ticket.sha256, ticket.size as u64).await {
+        if super::resumable::final_matches(&path, ticket.size, &ticket.sha256).await {
+            return super::signature::verify_agent_file_signature(&path, &ticket.signature);
+        }
+    }
+    if ticket.size as u64 > cache::CAPACITY {
+        return Err(AppCommandError::invalid_input("此智能体仅支持安装时下载"));
+    }
+    let staging = cache::staging()?;
     let path = staging.path().join("agent.archive");
-    let ticket = download_archive(conn, offer, Some(current), &offer.channel, &path, &|_| {}, false)
-        .await.map_err(|e| AppCommandError::task_execution_failed(e.into_error().to_string()))?;
+    let ticket = source
+        .download(ticket, &path, &|_| {})
+        .await
+        .map_err(failure)?;
     super::signature::verify_agent_file_signature(&path, &ticket.signature)?;
-    crate::commands::update_center::cache::publish(&ticket.sha256, &path).await
+    cache::publish(&ticket.sha256, &path).await
 }
 
 async fn request_ticket(

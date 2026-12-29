@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 use tokio::process::{Child, Command};
 
 const CAPABILITY_TIMEOUT: Duration = Duration::from_secs(15);
-const HANDOFF_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+pub(super) const HANDOFF_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 pub(super) const HANDOFF_POLL: Duration = Duration::from_millis(250);
 
 pub(super) async fn capabilities(path: &Path, direct: bool) -> Result<serde_json::Value, String> {
@@ -43,29 +43,44 @@ pub(super) async fn capabilities(path: &Path, direct: bool) -> Result<serde_json
     Ok(value)
 }
 
+async fn read_receipt(ready: &Path, pid: u64) -> Result<bool, String> {
+    const MAX_RECEIPT: u64 = 64 * 1024;
+    if !tokio::fs::symlink_metadata(ready)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() < MAX_RECEIPT)
+    {
+        return Ok(false);
+    }
+    let Ok(bytes) = tokio::fs::read(ready).await else {
+        return Ok(false);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(false);
+    };
+    if value["protocol"] != 2 {
+        return Ok(false);
+    }
+    if value["error_pid"].as_u64() == Some(pid) {
+        return Err(value["error"]
+            .as_str()
+            .unwrap_or("Installer preparation failed")
+            .to_owned());
+    }
+    Ok(value["pid"].as_u64() == Some(pid))
+}
+
 pub(super) async fn wait_ready(child: &mut Child, ready: &Path) -> Result<(), String> {
+    let pid = u64::from(child.id().ok_or("Installer did not start")?);
     let deadline = tokio::time::Instant::now() + HANDOFF_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
-        if tokio::fs::metadata(ready)
-            .await
-            .is_ok_and(|m| m.len() < 64 * 1024)
-        {
-            if let Ok(bytes) = tokio::fs::read(ready).await {
-                let value = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
-                if value["protocol"] == 2
-                    && value["error_pid"].as_u64() == child.id().map(u64::from)
-                {
-                    if let Some(error) = value["error"].as_str() {
-                        return Err(error.into());
-                    }
-                }
-                if value["protocol"] == 2 && value["pid"].as_u64() == child.id().map(u64::from) {
-                    return Ok(());
-                }
-            }
-        }
+        let accepted = read_receipt(ready, pid).await?;
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            // 子进程可在两次轮询间写完失败回执并退出。此时只接收错误，不允许退出主程序。
+            read_receipt(ready, pid).await?;
             return Err("Installer exited before accepting the update".into());
+        }
+        if accepted {
+            return Ok(());
         }
         tokio::time::sleep(HANDOFF_POLL).await;
     }

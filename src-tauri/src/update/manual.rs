@@ -68,24 +68,20 @@ pub fn install(mut task: Task, mode: InstallMode) -> Result<AppUpdateState, AppC
 }
 
 async fn run(task: &mut Task, identity: &offer::Identity, mode: InstallMode) -> Result<(), String> {
-    let settings = preferences::load(&task.conn)
-        .await
-        .map_err(|error| error.to_string())?;
-    if !super::promotion::accepts_channel(
-        &settings,
-        &identity.channel,
-        identity.release_id.as_deref(),
-    ) {
-        return Err("Update channel changed".into());
-    }
+    let settings = current_settings(task, identity).await?;
     let mut update = desktop::checked_update(task, identity, &settings).await?;
-    drop(desktop::load_or_download(task, &mut update).await?);
+
+    let mut bytes = desktop::load_or_download(task, &update).await?;
     let _claim = if mode == InstallMode::AfterTasks {
+        drop(bytes);
         let Some(claim) = super::manual_wait::wait(task, identity).await? else {
             return Ok(());
         };
         task.relaunch_claimed = true;
-        update = refresh_update(task, identity, &settings).await?;
+        // 等待可能很久，重新确认发布仍可用，并按当前清单重新校验磁盘缓存。
+        let latest = current_settings(task, identity).await?;
+        update = desktop::checked_update(task, identity, &latest).await?;
+        bytes = desktop::load_or_download(task, &update).await?;
         Some(claim)
     } else {
         None
@@ -98,17 +94,34 @@ async fn run(task: &mut Task, identity: &offer::Identity, mode: InstallMode) -> 
     }
     #[cfg(target_os = "windows")]
     if super::direct_payload::uses_installer(&update) {
+        drop(bytes);
         return super::direct_handoff::launch(task, &update, false).await;
     }
-    install_package(task, update, mode).await
+    install_package(task, (update, bytes), mode).await
+}
+
+async fn current_settings(
+    task: &Task,
+    identity: &offer::Identity,
+) -> Result<preferences::UpdatePreferences, String> {
+    let settings = preferences::load(&task.conn)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !super::promotion::accepts_channel(
+        &settings,
+        &identity.channel,
+        identity.release_id.as_deref(),
+    ) {
+        return Err("Update channel changed".into());
+    }
+    Ok(settings)
 }
 
 async fn install_package(
     task: &Task,
-    mut update: tauri_plugin_updater::Update,
+    (update, bytes): (tauri_plugin_updater::Update, Vec<u8>),
     mode: InstallMode,
 ) -> Result<(), String> {
-    let bytes = desktop::load_or_download(task, &mut update).await?;
     let manager = task.app.state::<ConnectionManager>();
     let _claim = if task.force_resume {
         Some(task_recovery::pause(task).await?)
@@ -123,7 +136,6 @@ async fn install_package(
     } else {
         None
     };
-    state::set_installing(&task.handle, &task.emitter());
     desktop::install_verified(&update, bytes)?;
     desktop::finish_install(task, update.version)?;
     if mode != InstallMode::Now && state::try_claim_restart(&task.handle, &task.emitter()) {
@@ -139,25 +151,4 @@ pub(super) async fn check_tasks(task: &Task) -> Result<(), String> {
         return Err(format!("update_blocked:{reason}"));
     }
     Ok(())
-}
-
-async fn refresh_update(
-    task: &Task,
-    identity: &offer::Identity,
-    settings: &preferences::UpdatePreferences,
-) -> Result<tauri_plugin_updater::Update, String> {
-    // 等待期间发布可能被撤回，安装前重新确认签名发布身份。
-    let request = super::release::DesktopUpdateRequest {
-        app: &task.app,
-        preferences: settings,
-        access_token: None,
-    };
-    let (_, update) =
-        super::release::check_desktop_update(&request, super::release::CheckReason::Manual)
-            .await
-            .map_err(|error| error.to_string())?
-            .ok_or("Update is no longer available")?;
-    let extensions = super::release::extensions(&update).map_err(|error| error.to_string())?;
-    offer::validate_checked_update(&update, &extensions, identity)?;
-    Ok(update)
 }

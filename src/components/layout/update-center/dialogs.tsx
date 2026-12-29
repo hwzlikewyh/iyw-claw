@@ -12,15 +12,16 @@ import {
 import { useRuntimeEnvironment } from "@/lib/runtime-environment"
 import { RuntimeRepairProgress } from "@/components/settings/runtime-environment-status"
 import { groupFor, keyFor, versionText, type Entry, type Group } from "./model"
-import { Glyph, useName } from "./rows"
+import { actionLabel, Glyph, useName } from "./rows"
 import css from "./center.module.css"
 
 interface LayerProps {
   title: string
   close: () => void
   children: ReactNode
+  actions?: ReactNode
 }
-export function Layer({ title, close, children }: LayerProps) {
+export function Layer({ title, close, children, actions }: LayerProps) {
   return (
     <Dialog
       open
@@ -28,12 +29,15 @@ export function Layer({ title, close, children }: LayerProps) {
         if (!open) close()
       }}
     >
-      <DialogContent className="gap-4 rounded-xl p-5 sm:p-6">
+      <DialogContent className="flex max-h-[min(720px,calc(100dvh-2rem))] flex-col gap-4 overflow-hidden rounded-xl p-5 sm:p-6">
         <DialogTitle className="pr-8 text-base font-semibold">
           {title}
         </DialogTitle>
         <DialogDescription className="sr-only">{title}</DialogDescription>
-        {children}
+        <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain pr-1 [overflow-wrap:anywhere] [scrollbar-width:thin]">
+          {children}
+        </div>
+        {actions}
       </DialogContent>
     </Dialog>
   )
@@ -41,7 +45,7 @@ export function Layer({ title, close, children }: LayerProps) {
 export function Choices({ children }: { children: ReactNode }) {
   const t = useTranslations("UpdateCenter")
   return (
-    <div className="flex flex-wrap justify-end gap-2">
+    <div className="flex shrink-0 flex-wrap justify-end gap-2">
       <DialogClose asChild>
         <Button variant="outline" className="rounded-lg">
           {t("cancel")}
@@ -92,7 +96,23 @@ export function Confirm({ rows, close, submit, busy }: ConfirmProps) {
     rows.some((row) => groupFor(row.kind) === group)
   )
   return (
-    <Layer title={t("choose")} close={close}>
+    <Layer
+      title={t("choose")}
+      close={close}
+      actions={
+        <Choices>
+          <Button
+            disabled={busy || !selected.length}
+            className="rounded-lg"
+            onClick={() => submit(selected)}
+          >
+            {selected.length
+              ? t("confirm", { count: selected.length })
+              : t("selection")}
+          </Button>
+        </Choices>
+      }
+    >
       {groups.map((group) => {
         const items = rows.filter((row) => groupFor(row.kind) === group)
         if (!items.length) return null
@@ -119,17 +139,6 @@ export function Confirm({ rows, close, submit, busy }: ConfirmProps) {
         )
       })}
       <ReviewNotes rows={selected} />
-      <Choices>
-        <Button
-          disabled={busy || !selected.length}
-          className="rounded-lg"
-          onClick={() => submit(selected)}
-        >
-          {selected.length
-            ? t("confirm", { count: selected.length })
-            : t("selection")}
-        </Button>
-      </Choices>
     </Layer>
   )
 }
@@ -147,7 +156,21 @@ export function Repair({
     onDone()
   }
   return (
-    <Layer title={t("repair")} close={close}>
+    <Layer
+      title={t("repair")}
+      close={close}
+      actions={
+        <Choices>
+          <Button
+            className="rounded-lg"
+            onClick={() => void start()}
+            disabled={!!env.busy || env.report?.writerBusy || env.repaired}
+          >
+            {t("repair")}
+          </Button>
+        </Choices>
+      }
+    >
       <p className="text-sm text-muted-foreground">{t("repairBody")}</p>
       {env.busy === "repairing" && (
         <RuntimeRepairProgress progress={env.progress} />
@@ -158,15 +181,6 @@ export function Repair({
         </p>
       )}
       {env.repaired && <p role="status">{t("status.ready")}</p>}
-      <Choices>
-        <Button
-          className="rounded-lg"
-          onClick={() => void start()}
-          disabled={!!env.busy || env.report?.writerBusy || env.repaired}
-        >
-          {t("repair")}
-        </Button>
-      </Choices>
     </Layer>
   )
 }
@@ -186,7 +200,19 @@ export function Detail({
   const blocked = row.status === "incompatible"
   const target = blocked ? row.note : row.version
   return (
-    <Layer title={name} close={close}>
+    <Layer
+      title={name}
+      close={close}
+      actions={
+        action && (
+          <Choices>
+            <Button className="rounded-lg" onClick={action}>
+              {t(actionLabel(row))}
+            </Button>
+          </Choices>
+        )
+      }
+    >
       <div className="space-y-2 text-sm">
         <p className="flex justify-between gap-3">
           {t("current")}
@@ -212,13 +238,6 @@ export function Detail({
         </p>
       )}
       {children}
-      {action && (
-        <Choices>
-          <Button className="rounded-lg" onClick={action}>
-            {row.status === "review" ? t("review") : t("update")}
-          </Button>
-        </Choices>
-      )}
     </Layer>
   )
 }

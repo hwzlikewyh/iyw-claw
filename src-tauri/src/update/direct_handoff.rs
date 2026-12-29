@@ -1,5 +1,5 @@
 use super::{desktop::Task, desktop_cache, direct_installer, preferences, release, silent_safety};
-use super::installer_protocol::{capabilities, spawn_installer, wait_ready, HANDOFF_POLL};
+use super::installer_protocol::{capabilities, spawn_installer, wait_ready, HANDOFF_POLL, HANDOFF_TIMEOUT};
 use std::time::Duration;
 use tauri::Manager;
 use tauri_plugin_updater::Update;
@@ -108,9 +108,13 @@ async fn wait_for_draft_startup(task: &Task, silent: bool) {
 }
 
 pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result<(), String> {
-    let installer = direct_installer::prepare(task, update).await?;
+    let installer = direct_installer::prepared(task, update).await?;
     capabilities(&installer.path, super::direct_payload::selected(update)).await?;
     wait_for_draft_startup(task, silent).await;
+    // 不让单项环境更新和向导同时使用同一组件缓存或创建待提交事务。
+    let _writer = tokio::time::timeout(HANDOFF_TIMEOUT, crate::managed_environment::lock_writer())
+        .await
+        .map_err(|_| "运行环境仍在准备，请稍后重试。当前应用将保持运行。")?;
     recheck(task, update, silent).await?;
     let directory = tempfile::Builder::new()
         .prefix("iyw-update-handoff-")
@@ -118,12 +122,21 @@ pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result
         .map_err(|e| e.to_string())?;
     let ready = directory.path().join("ready.json");
     let mut command = crate::process::tokio_command(&installer.path);
+    command.current_dir(
+        installer
+            .path
+            .parent()
+            .ok_or("Invalid installer directory")?,
+    );
     command.arg(if silent {
         "--update-silent"
     } else {
         "--update-mode"
     });
-    command.env("IYW_UPDATE_DISPLAY_PERCENT", crate::commands::app_update::update_display_percent().to_string());
+    command.env(
+        "IYW_UPDATE_DISPLAY_PERCENT",
+        crate::commands::app_update::update_display_percent().to_string(),
+    );
     arguments(&mut command, task, update)?;
     let mut child = spawn_installer(&mut command, &ready, true)?;
     wait_ready(&mut child, &ready).await?;

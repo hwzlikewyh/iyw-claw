@@ -8,6 +8,8 @@ import {
   Settings2,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { useBrandVisibility } from "@/lib/brand-visibility"
+import { usesTauriUpdater } from "@/lib/updater"
 import { Button } from "@/components/ui/button"
 import {
   DialogClose,
@@ -94,14 +96,14 @@ function Progress({ center, rows }: FooterProps) {
   const t = useTranslations("UpdateCenter")
   const name = useName()
   const progress = rows.find(
-    (row) => keyFor(row) === (center.active || center.fetching)
+    (row) => keyFor(row) === center.active && row.kind !== "app"
   )
   return progress ? (
     <span
       role="status"
       className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block"
     >
-      {t(center.active ? "updating" : "preparing", {
+      {t("updating", {
         name: name(progress),
       })}
     </span>
@@ -111,21 +113,29 @@ export function Footer(props: FooterProps) {
   const { center, rows, busy, onPopup } = props
   const t = useTranslations("UpdateCenter")
   const prefs = center.preferences
-  const mode = prefs?.extensions === prefs?.system ? prefs?.system : undefined
+  const extensions = useBrandVisibility()("skills")
+  const system = usesTauriUpdater() && center.device?.appUpdate !== false
+  const mode = !system
+    ? prefs?.extensions
+    : !extensions || prefs?.extensions === prefs?.system
+      ? prefs?.system
+      : undefined
   const actions = rows.filter(canUpdate)
   return (
     <div className={css.footer}>
-      <Button
-        variant="ghost"
-        size="sm"
-        className={css.preference}
-        disabled={!prefs || !!center.active}
-        onClick={() => onPopup({ view: "settings" })}
-      >
-        <Settings2 />
-        {mode ? t(`mode.${mode}`) : t("settings")}
-        <ChevronDown className="size-3" />
-      </Button>
+      {(system || extensions) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className={css.preference}
+          disabled={!prefs || !!center.active || center.checking}
+          onClick={() => onPopup({ view: "settings" })}
+        >
+          <Settings2 />
+          {mode ? t(`mode.${mode}`) : t("settings")}
+          <ChevronDown className="size-3" />
+        </Button>
+      )}
       <Progress {...props} />
       {actions.length > 0 && !center.active && (
         <DialogClose asChild>

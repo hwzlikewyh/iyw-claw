@@ -89,7 +89,7 @@ async fn package_file(
     let file = match verified(path, artifact).await {
         Ok(file) => file,
         Err(_) => {
-            direct_installer::download(&state.db.conn, (artifact, path), progress).await?;
+            super::native_download::download(&state.db.conn, (artifact, path), progress).await?;
             verified(path, artifact).await?
         }
     };
@@ -177,6 +177,13 @@ pub async fn launch(
         .map_err(|e| e.to_string())?;
     let ready = directory.path().join("ready.json");
     let mut command = command(&prepared, (silent, percent), (&root, path))?;
+    command.current_dir(prepared.wizard().parent().ok_or("安装向导目录无效")?);
+    let _writer = tokio::time::timeout(
+        installer_protocol::HANDOFF_TIMEOUT,
+        crate::managed_environment::lock_writer(),
+    )
+    .await
+    .map_err(|_| "运行环境仍在准备，请稍后重试。当前应用将保持运行。")?;
     let child = installer_protocol::spawn_installer(&mut command, &ready, false)?;
     let mut handoff = Handoff {
         child: Some(child),
