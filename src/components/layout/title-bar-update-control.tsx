@@ -13,17 +13,17 @@ import { Dialog, DialogTrigger } from "@/components/ui/dialog"
 import {
   ACTIVE_UPDATE_STATUSES,
   hasFreshCheck,
+  loadUpdateDetails,
+  detailsFromCheck,
   type UpdateDetails,
 } from "@/components/layout/title-bar-update-model"
 import { TitleBarUpdateDialog } from "@/components/layout/title-bar-update-dialog"
 import { useUpdateOfferToast } from "@/components/layout/title-bar-update-toast"
-import { extractAppCommandError } from "@/lib/app-error"
+import { INVENTORY_TTL_MS } from "./update-center/model"
 import {
-  type AppUpdateCheckResult,
+  type AppUpdateErrorKind,
   type AppUpdateState,
   checkAppUpdate,
-  getCurrentAppVersion,
-  getServerUpdateStatus,
   normalizeAppUpdateError,
   usesTauriUpdater,
 } from "@/lib/updater"
@@ -42,75 +42,6 @@ const BADGE_STATUSES = new Set<AppUpdateState["status"]>([
   "installing",
   "ready_to_restart",
 ])
-
-function isMissingUpdateStatusRoute(error: unknown): boolean {
-  const outer = extractAppCommandError(error)
-  if (outer?.code === "not_implemented") return true
-  if (!outer?.detail) return false
-  return (
-    extractAppCommandError(new Error(outer.detail))?.code === "not_implemented"
-  )
-}
-
-async function loadUpdateDetails(): Promise<UpdateDetails> {
-  if (usesTauriUpdater()) {
-    return {
-      currentVersion: await getCurrentAppVersion(),
-      canInstall: true,
-      checked: false,
-      checkedSeq: null,
-      liveProgress: true,
-      loaded: true,
-      availableUpdate: null,
-    }
-  }
-  let liveProgress: boolean | null = null
-  try {
-    const status = await getServerUpdateStatus()
-    if (status) {
-      return {
-        currentVersion: status.currentVersion,
-        canInstall: status.selfUpdateSupported && Boolean(status.liveProgress),
-        checked: false,
-        checkedSeq: null,
-        liveProgress: Boolean(status.liveProgress),
-        loaded: true,
-        runtime: status.runtime,
-        availableUpdate: null,
-      }
-    }
-  } catch (error) {
-    if (isMissingUpdateStatusRoute(error)) liveProgress = false
-    console.warn("[TitleBarUpdate] failed to load server capability:", error)
-  }
-  return {
-    currentVersion: await getCurrentAppVersion(),
-    canInstall: false,
-    checked: false,
-    checkedSeq: null,
-    liveProgress,
-    loaded: true,
-    availableUpdate: null,
-  }
-}
-
-function detailsFromCheck(
-  result: AppUpdateCheckResult,
-  checkedSeq: number
-): UpdateDetails {
-  return {
-    currentVersion: result.currentVersion,
-    canInstall:
-      usesTauriUpdater() ||
-      Boolean(result.selfUpdateSupported && result.liveProgress),
-    checked: true,
-    checkedSeq,
-    liveProgress: usesTauriUpdater() || Boolean(result.liveProgress),
-    loaded: true,
-    runtime: result.runtime,
-    availableUpdate: result.update,
-  }
-}
 
 function useUpdateDetails(open: boolean) {
   const checkAppliedRef = useRef(false)
@@ -150,27 +81,37 @@ function useManualUpdateCheck(
 ) {
   const checkingRef = useRef(false)
   const [checking, setChecking] = useState(false)
-  const [checkErrorKind, setCheckErrorKind] = useState<
-    ReturnType<typeof normalizeAppUpdateError>["kind"] | null
-  >(null)
+  const [failure, setFailure] = useState<{
+    seq: number
+    kind: AppUpdateErrorKind
+  } | null>(null)
+  const { status, seq } = update.state
+  const checkErrorKind =
+    failure && (failure.seq === seq || status === "error") ? failure.kind : null
 
   const runCheck = useCallback(async () => {
-    if (checkingRef.current || update.isBusy) return
+    if (
+      checkingRef.current ||
+      update.isBusy ||
+      status === "waiting_for_tasks" ||
+      status === "ready_to_restart"
+    )
+      return
     checkingRef.current = true
     setChecking(true)
-    setCheckErrorKind(null)
+    setFailure(null)
     try {
       const result = await checkAppUpdate()
-      setDetails(detailsFromCheck(result, update.state.seq))
+      setDetails(detailsFromCheck(result, seq))
     } catch (error) {
       const { kind } = normalizeAppUpdateError(error)
-      setCheckErrorKind(kind)
+      setFailure({ seq, kind })
       console.warn("[TitleBarUpdate] check failed:", error)
     } finally {
       checkingRef.current = false
       setChecking(false)
     }
-  }, [setDetails, update.isBusy, update.state.seq])
+  }, [setDetails, update.isBusy, seq, status])
 
   return { checking, checkErrorKind, runCheck }
 }
@@ -192,10 +133,18 @@ function useCheckOnOpen(
     const ready = update.hydrated || legacyServerReady
     if (!ready || attemptedRef.current) return
     attemptedRef.current = true
-    if (update.state.status === "idle" || update.state.status === "error") {
-      void runCheck()
-    }
-  }, [details, open, runCheck, update.hydrated, update.state.status])
+    const last = Date.parse(update.state.lastCheckedAt ?? "")
+    const age = Date.now() - last
+    if (usesTauriUpdater() && age >= 0 && age < INVENTORY_TTL_MS) return
+    if (update.state.status === "idle") void runCheck()
+  }, [
+    details,
+    open,
+    runCheck,
+    update.hydrated,
+    update.state.status,
+    update.state.lastCheckedAt,
+  ])
 }
 
 interface ControlProps {
@@ -249,7 +198,7 @@ function TitleBarUpdateControlInner({ update, mobile }: ControlProps) {
     state: update.state,
     details,
     checkedUpdateAvailable,
-    setOpen,
+    open,
   })
   const showBadge =
     BADGE_STATUSES.has(update.state.status) || checkedUpdateAvailable

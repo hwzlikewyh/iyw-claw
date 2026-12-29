@@ -29,6 +29,7 @@ import {
 import { getTransport } from "@/lib/transport"
 import { RequiredUpdateGate } from "@/components/providers/required-update-gate"
 import { OPEN_APP_UPDATE_EVENT } from "@/components/layout/sidebar-update-event"
+import { getUpdateErrorKey } from "@/components/layout/title-bar-update-model"
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
@@ -80,7 +81,7 @@ export interface UpdateContextValue {
   isBusy: boolean
   /** Install the downloaded desktop update, or download first when needed.
    * Progress arrives via {@link state}. */
-  startUpdate: (mode?: AppUpdateMode) => Promise<void>
+  startUpdate: (mode?: AppUpdateMode) => Promise<boolean>
   /** Relaunch into the staged update. Call when `state.status` is
    * `ready_to_restart`. Desktop relaunches the app; server drives the
    * countdown + health-poll + reload. */
@@ -230,17 +231,15 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
       try {
         const snap = await startAppUpdate(mode)
         applyState(snap)
+        return !isAppUpdateState(snap) || snap.status !== "error"
       } catch (err) {
         // The detached backend task reports its own failures via the state
         // event; this only fires if the kickoff call itself failed (e.g. the
         // server is unreachable).
-        const { kind, rawMessage } = normalizeAppUpdateError(err)
-        toast.error(
-          kind === "tasks_active"
-            ? t("updateErrors.tasksActive")
-            : t("installFailed", { message: rawMessage })
-        )
-        console.error("[Update] start failed:", err)
+        const { kind } = normalizeAppUpdateError(err)
+        toast.error(t(getUpdateErrorKey(kind, "install")))
+        console.warn("[Update] start failed", { kind, mode })
+        return false
       }
     },
     [applyState, t]
@@ -472,11 +471,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   return (
     <UpdateContext.Provider value={value}>
       {children}
-      <RequiredUpdateGate
-        state={state}
-        onStart={startUpdate}
-        onRestart={restart}
-      />
+      <RequiredUpdateGate update={value} />
     </UpdateContext.Provider>
   )
 }

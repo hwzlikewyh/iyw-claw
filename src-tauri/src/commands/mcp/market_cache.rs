@@ -16,7 +16,50 @@ struct Inventory {
     files: BTreeMap<String, String>,
 }
 
+fn plain(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    !metadata.file_type().is_symlink()
+}
+
+fn plain_directory(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|info| plain(&info) && info.is_dir())
+}
+
+pub(super) fn prepare_root(root: &Path) -> Result<(), AppCommandError> {
+    let parent = root.parent().ok_or_else(invalid)?;
+    std::fs::create_dir_all(parent).map_err(|_| invalid())?;
+    if !plain_directory(parent) {
+        return Err(invalid());
+    }
+    std::fs::create_dir_all(root).map_err(|_| invalid())?;
+    if !plain_directory(root) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) fn managed(path: &Path) -> bool {
+    path.parent().is_some_and(plain_directory)
+        && path
+            .parent()
+            .and_then(Path::parent)
+            .is_some_and(plain_directory)
+        && plain_directory(path)
+        && std::fs::symlink_metadata(path.join(MARKER))
+            .is_ok_and(|info| plain(&info) && info.is_file())
+}
+
 pub(super) fn valid(path: &Path, digest: &str) -> bool {
+    if !managed(path) {
+        return false;
+    }
     let Ok(raw) = std::fs::read(path.join(MARKER)) else {
         return false;
     };
@@ -49,7 +92,7 @@ fn inventory(root: &Path, digest: &str) -> Result<Inventory, AppCommandError> {
                 return Err(invalid());
             }
             let metadata = std::fs::symlink_metadata(&path).map_err(|_| invalid())?;
-            if metadata.file_type().is_symlink() {
+            if !plain(&metadata) {
                 return Err(invalid());
             }
             if metadata.is_dir() {

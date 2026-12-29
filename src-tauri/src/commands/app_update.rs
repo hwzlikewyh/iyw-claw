@@ -92,8 +92,8 @@ pub(crate) async fn check_desktop_update_core(
     }
     if let Some(checked) = update.filter(|_| result.as_ref().is_ok_and(|r| r.update.is_some())) {
         match preferences::load(conn).await {
-            Ok(latest) if latest.auto_download && latest.channel == checked_channel => {
-                desktop::prefetch(desktop::Task::new(app, conn, state), checked, latest.silent_auto_update);
+            Ok(latest) if latest.channel == checked_channel => {
+                desktop::prefetch(desktop::Task::new(app, conn, state), checked, latest.auto_download);
             }
             Err(error) => tracing::warn!(code = ?error.code, "[app-update] cannot confirm download preference"),
             _ => {}
@@ -330,5 +330,5 @@ pub fn report_update_display(percent: u8) {
 
 #[cfg(windows)]
 pub fn update_display_percent() -> u8 {
-    DISPLAY_PERCENT.load(std::sync::atomic::Ordering::Relaxed)
+    DISPLAY_PERCENT.swap(0, std::sync::atomic::Ordering::Relaxed)
 }

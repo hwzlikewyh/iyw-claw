@@ -510,8 +510,8 @@ async fn commit_verified_part(
 }
 
 /// 最终文件已存在且大小、摘要匹配 → 零下载。
-async fn final_matches(path: &Path, expected_size: i64, expected_sha256: &str) -> bool {
-    let Ok(metadata) = tokio::fs::metadata(path).await else {
+pub(super) async fn final_matches(path: &Path, expected_size: i64, expected_sha256: &str) -> bool {
+    let Ok(metadata) = tokio::fs::symlink_metadata(path).await else {
         return false;
     };
     if !metadata.is_file() || metadata.len() != expected_size as u64 {

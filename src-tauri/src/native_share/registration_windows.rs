@@ -32,7 +32,116 @@ fn command(root: &Path) -> Result<Command> {
     Ok(command)
 }
 
+const RESTRICTED_POWERSHELL: i32 = 24;
+const MAIN_FAMILY: &str = "IywAssistant.Desktop_yvw4kk77tj4e6";
+
+struct Runtime;
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        unsafe { windows::Win32::System::WinRT::RoUninitialize() };
+    }
+}
+
+fn current_identity(root: &Path) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+    use windows::{
+        ApplicationModel::{AppInfo, Package},
+        Win32::{
+            Foundation::RPC_E_CHANGED_MODE,
+            System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED},
+        },
+    };
+    let config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("config.json"))?)?;
+    if config["receiver"] != "main" || config["signed"] != true {
+        return Ok(false);
+    }
+    // 已经由 UI 线程初始化为 STA 时沿用当前 apartment，只释放本次持有的引用。
+    let _runtime = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+        Ok(()) => Some(Runtime),
+        Err(error) if error.code() == RPC_E_CHANGED_MODE => None,
+        Err(error) => return Err(error.into()),
+    };
+    let package = Package::Current()?;
+    let identity = package.Id()?;
+    let version = identity.Version()?;
+    let actual = format!(
+        "{}.{}.{}.{}",
+        version.Major, version.Minor, version.Build, version.Revision
+    );
+    let app = root.parent().ok_or_else(|| invalid("缺少主程序目录"))?;
+    let registered = package.EffectiveExternalPath()?.to_string();
+    if identity.FamilyName()?.to_string() != MAIN_FAMILY
+        || AppInfo::Current()?.AppUserModelId()?.to_string() != format!("{MAIN_FAMILY}!Share.Hub")
+        || config["publisher"] != identity.Publisher()?.to_string()
+        || config["packageVersion"] != actual
+        || !package.Status()?.VerifyIsOK()?
+        || app.canonicalize()? != Path::new(&registered).canonicalize()?
+    {
+        return Ok(false);
+    }
+    let installed = package.InstalledPath()?.to_string();
+    Ok(verify_resources(root, app, Path::new(&installed))?)
+}
+
+// 与 native-share/windows/share-resources.ps1 中的资源清单保持一致。
+fn resource_names() -> Vec<String> {
+    const SCALES: [u32; 5] = [100, 125, 150, 200, 400];
+    const SIZES: [u32; 5] = [16, 24, 32, 48, 256];
+    let mut names = vec!["resources.pri".to_owned()];
+    for scale in SCALES.into_iter().skip(1) {
+        names.push(format!("resources.scale-{scale}.pri"));
+    }
+    for size in [44, 150] {
+        let base = format!("Assets/Square{size}x{size}Logo");
+        names.push(format!("{base}.png"));
+        for scale in SCALES {
+            names.push(format!("{base}.scale-{scale}.png"));
+        }
+    }
+    for size in SIZES {
+        for suffix in ["", "_altform-unplated"] {
+            names.push(format!(
+                "Assets/Square44x44Logo.targetsize-{size}{suffix}.png"
+            ));
+        }
+    }
+    names
+}
+
+fn resource_digest(path: &Path, expected: u64) -> Result<Option<[u8; 32]>> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let info = std::fs::symlink_metadata(path)?;
+    if !info.is_file() || info.len() != expected || expected == 0 {
+        return Ok(None);
+    }
+    let mut input = std::fs::File::open(path)?.take(expected.saturating_add(1));
+    let mut hash = Sha256::new();
+    let size = std::io::copy(&mut input, &mut hash)?;
+    Ok((size == expected).then(|| hash.finalize().into()))
+}
+
+fn verify_resources(source: &Path, app: &Path, installed: &Path) -> Result<bool> {
+    for name in resource_names() {
+        let registered = installed.join(&name);
+        let size = std::fs::symlink_metadata(&registered)?.len();
+        let Some(digest) = resource_digest(&registered, size)? else {
+            return Ok(false);
+        };
+        if resource_digest(&app.join(&name), size)? != Some(digest)
+            || resource_digest(&source.join(&name), size)? != Some(digest)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub fn installed(root: &Path) -> bool {
+    if current_identity(root).unwrap_or(false) {
+        return true;
+    }
     use std::process::Stdio;
     let Ok(mut command) = command(root) else {
         return false;
@@ -66,6 +175,11 @@ pub async fn register(root: &Path) -> Result<()> {
     let output = tokio::time::timeout(REGISTER_TIMEOUT, command.output())
         .await
         .map_err(|_| invalid("系统分享入口注册超时"))??;
+    if output.status.code() == Some(RESTRICTED_POWERSHELL) {
+        return Err(invalid(
+            "PowerShell 处于受限语言模式，请使用新版签名安装向导修复 Windows 应用身份。",
+        ));
+    }
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr);
         tracing::warn!(target: "iyw_native_share", code = ?output.status.code(), reason = %reason.trim(), "share package registration failed");

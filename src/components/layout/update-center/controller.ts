@@ -10,6 +10,7 @@ import {
   canUpdate,
   groupFor,
   keyFor,
+  INVENTORY_TTL_MS,
   sections,
   sorted,
   type Device,
@@ -58,6 +59,7 @@ class UpdateController {
   private downloads = new Map<string, Promise<void>>()
   private queue = Promise.resolve()
   private epoch = 0
+  private refreshedAt = 0
   constructor(private transport: Transport) {}
   subscribe = (notify: () => void) => {
     this.listeners.add(notify)
@@ -78,6 +80,7 @@ class UpdateController {
       const others = this.state.rows.filter((row) => !belongs(row, section))
       this.patch({
         rows: [...others, ...result.items],
+        failed: this.state.failed.filter((failed) => failed !== section),
         device: result.device ?? this.state.device,
       })
       if (!result.incomplete) return
@@ -89,30 +92,42 @@ class UpdateController {
     }
     this.patch({ failed: [...new Set([...this.state.failed, section])] })
   }
+  open = () => {
+    if (
+      Date.now() - this.refreshedAt < INVENTORY_TTL_MS &&
+      this.state.preferences &&
+      !this.state.failed.length
+    )
+      return
+    return this.check()
+  }
   check = async () => {
     if (this.state.active || this.state.checking || !this.current()) return
     this.epoch++
-    this.patch({ checking: true, failed: [], rows: [], errors: {} })
-    const preferences = this.loadPreferences()
-    await Promise.all(
-      sections.map(async (section) => {
-        await Promise.all([this.refresh(section), preferences])
-        this.prepare()
-      })
-    )
-    this.patch({ checking: false })
-    this.prepare()
+    this.patch({ checking: true, failed: [], errors: {} })
+    try {
+      await Promise.all([this.loadPreferences(), ...sections.map(this.refresh)])
+      if (this.current()) {
+        this.refreshedAt = Date.now()
+        return this.state.failed
+      }
+    } finally {
+      this.patch({ checking: false })
+      this.prepare()
+    }
   }
   private loadPreferences = async () => {
     try {
-      this.patch({ preferences: await readPreferences() })
+      const preferences = await readPreferences()
+      if (this.current()) this.patch({ preferences })
     } catch {
-      this.patch({ preferences: undefined })
+      if (this.current()) this.patch({ preferences: undefined })
     }
   }
   save = async (next: Preferences) => {
     const before = this.state.preferences
-    if (!this.current() || !before) return
+    if (!this.current() || !before || this.state.checking)
+      throw new Error("Update preferences unavailable")
     try {
       await savePreferences(this.transport, before, next)
     } finally {
@@ -123,17 +138,24 @@ class UpdateController {
     }
   }
   private prepare() {
-    if (!this.current()) return
+    if (!this.current() || this.state.active || this.state.checking) return
     const epoch = this.epoch
     for (const row of this.state.rows.filter(
       (row) => row.status === "available" && row.canDownload
     )) {
       const key = keyFor(row)
-      if (this.downloads.has(key) || this.state.errors[key]) continue
+      const mode = this.state.preferences?.[groupFor(row.kind)]
+      if (
+        !mode ||
+        mode === "manual" ||
+        this.downloads.has(key) ||
+        this.state.errors[key]
+      )
+        continue
       const download = this.queue.then(() => this.download(row, epoch))
       this.queue = download.finally(() => {
         this.downloads.delete(key)
-        if (this.epoch !== epoch && this.current()) this.prepare()
+        if (this.epoch !== epoch) this.prepare()
       })
       this.downloads.set(key, this.queue)
     }
@@ -152,11 +174,17 @@ class UpdateController {
     this.patch({ fetching: key })
     try {
       const result = await operate(this.transport, row, true)
-      if (result === "downloaded" && this.current() && epoch === this.epoch)
+      if (
+        result === "downloaded" &&
+        this.current() &&
+        epoch === this.epoch &&
+        this.state.active !== key
+      )
         this.replace(row, { status: "downloaded" })
     } catch {
       // 预下载失败仍保留手动更新入口，实际安装将重新申请票据。
-      if (epoch === this.epoch) this.replace(row, { canDownload: false })
+      if (this.current() && epoch === this.epoch && this.state.active !== key)
+        this.replace(row, { status: "available", canDownload: false })
     } finally {
       this.patch({ fetching: null })
     }
@@ -188,14 +216,17 @@ class UpdateController {
       else this.replace(row, { status: "current", installed: row.version })
       return true
     } catch (error) {
+      if (!this.current()) return false
+      this.replace(row, { status: "available", canDownload: false })
       this.patch({
         errors: { ...this.state.errors, [key]: toErrorMessage(error) },
       })
       return false
     }
   }
-  run = async (rows: Entry[], startApp: (row: Entry) => Promise<void>) => {
-    if (this.state.active || !this.current()) return false
+  run = async (rows: Entry[], startApp: (row: Entry) => Promise<boolean>) => {
+    if (this.state.active || this.state.checking || !this.current())
+      return false
     if (!rows.length || rows.some((row) => !canUpdate(row))) return false
     const current = new Set(this.state.rows.filter(canUpdate).map(keyFor))
     if (rows.some((row) => row.kind !== "app" && !current.has(keyFor(row))))
@@ -207,7 +238,7 @@ class UpdateController {
         if (row.kind === "app") {
           if (ok) {
             this.patch({ active: keyFor(row) })
-            await startApp(row)
+            if (!(await startApp(row))) return null
           }
         } else if (!(await this.install(row))) {
           ok = false
@@ -221,7 +252,7 @@ class UpdateController {
     }
   }
   optional = async (row: Entry) => {
-    if (this.state.active || !this.current()) return
+    if (this.state.active || this.state.checking || !this.current()) return
     this.patch({ active: keyFor(row) })
     try {
       await installOptional(row)
@@ -254,7 +285,7 @@ export function useUpdateCenter(open: boolean) {
     () => INITIAL
   )
   useEffect(() => {
-    if (open) void controller.check()
+    if (open) void controller.open()
   }, [open, controller])
   return { ...state, controller }
 }

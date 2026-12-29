@@ -86,7 +86,9 @@ export function Glyph({ row }: { row: Entry }) {
 export function RowStatus({ status }: { status: Entry["status"] }) {
   const t = useTranslations("UpdateCenter")
   const check = ["ready", "downloaded", "current"].includes(status)
-  const spin = ["installing", "downloading", "checking"].includes(status)
+  const spin = ["installing", "downloading", "checking", "verifying"].includes(
+    status
+  )
   const warn = ["incompatible", "repair", "failed", "review"].includes(status)
   return (
     <span className={css.status}>
@@ -107,7 +109,8 @@ interface RowProps {
   onOpen: (row: Entry) => void
   onAction: (row: Entry) => void
 }
-function actionLabel(row: Entry) {
+export function actionLabel(row: Entry) {
+  if (row.status === "failed") return "retry"
   if (canUpdate(row)) return "update"
   if (row.status === "optional") return "install"
   if (row.status === "review") return "review"
@@ -127,6 +130,8 @@ function Versions({ row }: { row: Entry }) {
         "waiting",
         "external",
         "downloading",
+        "verifying",
+        "installing",
       ].includes(row.status))
   return (
     <div className={css.versions} dir="ltr">
@@ -145,10 +150,13 @@ export function UpdateRow(props: RowProps) {
   const t = useTranslations("UpdateCenter")
   const name = useName()(row)
   const id = keyFor(row)
-  const label = actionLabel(row)
-  const working = center.active === id || center.fetching === id
-  const progress = center.active === id ? "installing" : "downloading"
-  const status = center.errors[id] ? "failed" : working ? progress : row.status
+  const label = center.errors[id] && canUpdate(row) ? "retry" : actionLabel(row)
+  const working = center.active === id && row.kind !== "app"
+  const status = center.errors[id]
+    ? "failed"
+    : working
+      ? "installing"
+      : row.status
   const hint =
     row.kind === "app"
       ? deviceLabel(center.device)
@@ -156,7 +164,12 @@ export function UpdateRow(props: RowProps) {
         ? t("tabs.agent")
         : null
   return (
-    <div className={css.row}>
+    <div
+      className={css.row}
+      data-extension={
+        ["skill", "connector", "plugin"].includes(row.kind) || undefined
+      }
+    >
       <Glyph row={row} />
       <div className={css.name}>
         <button
@@ -179,7 +192,7 @@ export function UpdateRow(props: RowProps) {
           onClick={() => onAction(row)}
           aria-label={label === "update" ? t("updateFor", { name }) : undefined}
         >
-          {center.errors[id] && canUpdate(row) ? t("retry") : t(label)}
+          {t(label)}
         </Button>
       </div>
     </div>
