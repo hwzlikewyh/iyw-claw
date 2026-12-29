@@ -275,7 +275,7 @@ def verify_gpui_install():
         runtime = json.loads(command([str(root / "app/iyw-gpui-desktop.exe"), "--internal-xinghe-runtime-info"]))
         assert runtime["mode"] == "in-process" and runtime["helpers"] == "same-executable"
         assert command([str(root / "app/iyw-gpui-desktop.exe"), "--version"]) == VERSION
-        if scenario in ("visible", "hidden"):
+        if upgrade and "workspace" in previous:
             launch_installed(exe, VERSION)
         source = "local package" if scenario == "hidden" else "single EXE, online payload"
         print(f"PASS GPUI {VERSION}: {source}, matching receipt and embedded runtime")

@@ -73,7 +73,7 @@ def prepare_previous(cleanup, scenario):
     assert os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
     service = hold_process(cleanup, int(os.environ["GPUI_PREVIOUS_PID"]), "iyw-claw-server.exe")
     processes = {"service": service}
-    if scenario in ("visible", "hidden"):
+    if scenario in ("visible", "hidden", "hidden-online"):
         pid = int(os.environ["GPUI_PREVIOUS_DESKTOP"])
         processes["workspace"] = hold_process(cleanup, pid, "iyw-gpui-desktop.exe")
         prepare_workspace(pid, processes["workspace"], scenario)
