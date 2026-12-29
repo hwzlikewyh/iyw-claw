@@ -12,10 +12,95 @@ on:
         required: true
         default: 0265c2d635492fad6911d160b13c8195ea257836
         type: string
+      gpui_sign_run:
+        description: Signed GPUI wizard run to verify against the published GPUI test payload
+        type: string
 permissions:
   contents: read
 jobs:
+  gpui-upgrade:
+    if: inputs.gpui_sign_run && github.ref == 'refs/heads/feat/gpui-desktop'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      # 旧版 0.1.433 只保存在发布草稿，GitHub 要求推送权限才能读取草稿附件。
+      contents: write
+    env:
+      ACCEPTANCE_VERSION: ${{ inputs.version }}
+      ACCEPTANCE_RELEASE_ID: ${{ inputs.gpui_sign_run }}
+      ACCEPTANCE_INPUT: ${{ github.workspace }}/inputs
+      SOURCE_REF: ${{ inputs.source_sha }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/release
+      - name: Resolve the signed wizard and the two GPUI payloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:ACCEPTANCE_RELEASE_ID -notmatch '^[0-9]+$' -or $env:ACCEPTANCE_VERSION -notmatch '^\d+\.\d+\.\d+$' -or $env:SOURCE_REF -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid GPUI upgrade inputs' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:ACCEPTANCE_RELEASE_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.path -ne '.github/workflows/sign-installer-release.yml' -or $run.conclusion -ne 'success' -or $run.head_branch -ne 'main') { throw 'Expected a successful installer signing run on main' }
+          $tag = "test-$env:ACCEPTANCE_VERSION-gpui-$($env:SOURCE_REF.Substring(0,12))"
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $release.draft -or !$release.prerelease -or $release.target_commitish -cne $env:SOURCE_REF) { throw 'GPUI test release mismatch' }
+          gh release download $tag --pattern '*_x64-app-payload.zip*' --dir inputs --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE) { throw 'Failed to download GPUI payload' }
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/859324724" -H 'Accept: application/octet-stream' > old.zip
+          if ($LASTEXITCODE -or (Get-FileHash old.zip).Hash -ne '55ef52b25d9764661534dbf5d43e22ee4c4297777c682949ae5402c43ed80498') { throw 'Legacy GPUI 0.1.433 digest mismatch' }
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.gpui_sign_run }}
+          github-token: ${{ github.token }}
+          name: signed-installer-windows-iyw
+          path: inputs
+      - name: Check the wizard and start the legacy background service
+        env:
+          PUBLISHER: ${{ vars.WINDOWS_SIGN_THUMBPRINT }}
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a disposable Windows runner' }
+          $root = Join-Path $env:LOCALAPPDATA '原助理'
+          if ((Test-Path $root) -or (Test-Path "$env:USERPROFILE/.iyw-claw")) { throw 'Expected a clean profile' }
+          $wizard = (Get-Item inputs/YuanAssistant-Setup-windows.exe).FullName
+          $signature = Get-AuthenticodeSignature -LiteralPath $wizard
+          if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or $signature.SignerCertificate.Thumbprint -ne ($env:PUBLISHER -replace '[\s:]','')) { throw 'Wizard signature mismatch' }
+          $source = (& $wizard --verify-gpui-package | Out-String).Trim()
+          if ($LASTEXITCODE -or $source -cne $env:SOURCE_REF) { throw 'Wizard rejected the signed payload' }
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path old.zip).Path, $root)
+          $env:IYW_CLAW_INSTALL_ROOT = $root
+          $start = Join-Path $root 'app/start-workspace.ps1'
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $start -Installed -BackendOnly
+          if ($LASTEXITCODE) { throw 'Legacy GPUI service did not start' }
+          $service = @(Get-Process iyw-claw-server | Where-Object Path -eq "$root\app\iyw-claw-server.exe")
+          if ($service.Count -ne 1) { throw 'Expected one legacy service' }
+          "GPUI_PREVIOUS_PID=$($service[0].Id)" >> $env:GITHUB_ENV
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pywinauto==0.6.9
+      - name: Upgrade through the Windows wizard and check user data
+        run: python .github/scripts/release/verify-online-brands.py
+      - name: Assemble verified GPUI installer
+        run: |
+          $prefix = "iyw-claw_$($env:ACCEPTANCE_VERSION)_x64"
+          $files = @()
+          foreach ($extension in '', '.sig') {
+            Copy-Item -LiteralPath "inputs/YuanAssistant-Setup-windows.exe$extension" -Destination "inputs/$prefix-bootstrapper.exe$extension"
+            $files += "inputs/$prefix-bootstrapper.exe$extension", "inputs/$prefix-app-payload.zip$extension"
+          }
+          Compress-Archive -LiteralPath $files -CompressionLevel NoCompression -DestinationPath "iyw-claw-gpui_$($env:ACCEPTANCE_VERSION)_windows-x64-repair.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpui-windows-repair-${{ inputs.version }}
+          path: iyw-claw-gpui_*_windows-x64-repair.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
   resolve:
+    if: ${{ !inputs.gpui_sign_run }}
     runs-on: ubuntu-22.04
     outputs:
       source: ${{ steps.resolve.outputs.source }}

@@ -241,11 +241,48 @@ def verify_running(installed):
             output.close()
 
 
+def verify_gpui_upgrade():
+    import win32api
+    import win32con
+    import win32event
+    import win32process
+
+    root, exe, _, data = paths("iyw", "原助理")
+    pid = int(os.environ["GPUI_PREVIOUS_PID"])
+    previous = win32api.OpenProcess(win32con.SYNCHRONIZE | win32con.PROCESS_QUERY_INFORMATION, False, pid)
+    marker = root / "data/upgrade-check.txt"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("preserve-existing-data", encoding="utf-8")
+    prior_stages = set(Path(tempfile.gettempdir()).glob("yuan-setup-*"))
+    started = time.time()
+    assert win32event.WaitForSingleObject(previous, 0) == win32event.WAIT_TIMEOUT, "Old service exited too early"
+    process, output = start_install(INPUT / "YuanAssistant-Setup-windows.exe", True)
+    try:
+        wait_installed(process, root, exe, data, prior_stages, started)
+        assert win32event.WaitForSingleObject(previous, 0) == win32event.WAIT_OBJECT_0, "Legacy service still running"
+        assert win32process.GetExitCodeProcess(previous) == 0, "Legacy service did not exit normally"
+        assert not (root / "app/iyw-claw-server.exe").exists(), "Unexpected standalone service"
+        assert not (root / "staging/direct-install.json").exists(), "Unfinished install transaction"
+        assert marker.read_text(encoding="utf-8") == "preserve-existing-data"
+        receipt = json.loads((root / "installer/direct-current.json").read_text(encoding="utf-8-sig"))
+        assert receipt["version"] == VERSION
+        assert receipt["sha256"] == digest(INPUT / f"iyw-claw_{VERSION}_x64-app-payload.zip")
+        runtime = json.loads(command([str(root / "app/iyw-gpui-desktop.exe"), "--internal-xinghe-runtime-info"]))
+        assert runtime["mode"] == "in-process" and runtime["helpers"] == "same-executable"
+        print(f"PASS GPUI 0.1.433 -> {VERSION}: service exit 0, receipt, user data and embedded runtime")
+    finally:
+        previous.Close()
+        output.close()
+
+
 try:
     assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "Use a disposable hosted runner"
-    installed = [install_brand(brand, name) for brand, name in (("iyw", "原助理"), ("yun", "云助理"))]
-    assert digest(installed[0][1]) == digest(installed[1][1]), "Brands must share identical PC executables"
-    verify_running(installed)
+    if IS_WINDOWS and os.environ.get("GPUI_PREVIOUS_PID"):
+        verify_gpui_upgrade()
+    else:
+        installed = [install_brand(brand, name) for brand, name in (("iyw", "原助理"), ("yun", "云助理"))]
+        assert digest(installed[0][1]) == digest(installed[1][1]), "Brands must share identical PC executables"
+        verify_running(installed)
     REPORT["status"] = "passed"
 except Exception as error:
     REPORT["status"] = "failed"
