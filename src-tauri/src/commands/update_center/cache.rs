@@ -101,6 +101,19 @@ fn prune(keep: &Path, mut total: u64) -> std::io::Result<()> {
     files.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (_, size, path) in files {
         if total.saturating_add(size) > CAPACITY {
+            // 仅在实际回收时和认领下载互斥，防止并发保存驱逐另一路正在复用的文件。
+            let active = TRANSFERS.blocking_lock();
+            let digest = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default();
+            if active
+                .get(digest)
+                .is_some_and(|lock| lock.strong_count() > 0)
+            {
+                total = total.saturating_add(size);
+                continue;
+            }
             std::fs::remove_file(path)?;
         } else {
             total += size;

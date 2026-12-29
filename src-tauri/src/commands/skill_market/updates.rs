@@ -9,6 +9,7 @@ use crate::commands::{
     update_center::{newer, stale, Inventory, Item, Kind, Target},
 };
 use crate::db::service::plugin_installation_service as plugins;
+use futures_util::{stream, StreamExt};
 use sea_orm::DatabaseConnection;
 use std::collections::{BTreeMap, HashMap};
 
@@ -251,17 +252,23 @@ pub(super) async fn prepare_plugin(conn: &DatabaseConnection, row: &super::Skill
         installed: installed.clone(),
         version: version.clone(),
     };
-    let _guard = crate::commands::update_center::PREFETCH.lock().await;
+    prepare_item(conn, target, true).await;
+}
+
+async fn prepare_item(conn: &DatabaseConnection, target: Target, auto_update: bool) {
+    let Ok(_guard) = crate::commands::update_center::prefetch_slot().await else {
+        return;
+    };
     let Ok(settings) =
         crate::commands::system_settings::load_skill_auto_update_settings(conn).await
     else {
         return;
     };
-    if !settings.enabled && !settings.download_only {
+    if !(settings.download_only || (auto_update && settings.enabled)) {
         return;
     }
     if let Err(error) = operate(conn, &target, true).await {
-        tracing::debug!(code = ?error.code, "[update-center] plugin preparation deferred");
+        tracing::warn!(kind=?target.kind, code=?error.code, "[update-center] market preparation deferred");
     }
 }
 
@@ -269,18 +276,10 @@ pub(crate) async fn prepare_background(conn: &DatabaseConnection) {
     let Ok(items) = inventory(conn).await else {
         return;
     };
-    for item in items.items.into_iter().filter(|i| i.can_download) {
-        let _guard = crate::commands::update_center::PREFETCH.lock().await;
-        let Ok(settings) =
-            crate::commands::system_settings::load_skill_auto_update_settings(conn).await
-        else {
-            break;
-        };
-        if !settings.download_only {
-            break;
-        }
-        if let Err(error) = operate(conn, &item.target, true).await {
-            tracing::warn!(code = ?error.code, "[update-center] background preparation failed");
-        }
-    }
+    let pending = items.items.into_iter().filter(|i| i.can_download);
+    stream::iter(pending)
+        .for_each_concurrent(crate::commands::update_center::PREFETCH_LIMIT, |item| {
+            prepare_item(conn, item.target, false)
+        })
+        .await;
 }

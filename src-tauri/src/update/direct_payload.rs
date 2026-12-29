@@ -1,8 +1,7 @@
-//! 同发布的直接安装载荷沿用 Tauri 下载、签名和持久缓存，仅部署入口改变。
+//! 同一发布的应用载荷与向导共用下载策略，交接时只使用已验证的本地文件。
+use super::download_transport::PREFIX;
 use super::release::{DirectArtifact, ReleaseExtensions};
 use tauri_plugin_updater::Update;
-
-const PREFIX: &str = "https://gateway.iyw.cn/iyw-fusion-api/app-updates/artifacts/";
 
 pub(super) fn platform() -> (&'static str, &'static str) {
     let target = if cfg!(target_vendor = "win7") {

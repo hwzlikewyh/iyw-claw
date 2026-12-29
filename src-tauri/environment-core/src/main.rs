@@ -67,6 +67,11 @@ fn run() -> Result<u8> {
     let command = args.first().map(String::as_str).unwrap_or("diagnose");
     match command {
         "diagnose" => install::diagnose(),
+        "cache-release" => {
+            let version = option(&args, "--app-version").context("--app-version is required")?;
+            install::updates::cache_release(&version)?;
+            Ok(0)
+        }
         "check-updates" | "cache-update" | "apply-update" | "install-computer-driver" => {
             let version = option(&args, "--app-version").context("--app-version is required")?;
             let component = option(&args, "--components");

@@ -50,12 +50,13 @@ const belongs = (row: Entry, section: Section) => {
   return row.kind === "connector"
 }
 
+const PREFETCH_LIMIT = 2
 // 同一宿主共享检查和安装状态，关闭弹窗不会取消已经提交的操作。
 class UpdateController {
   private state = INITIAL
   private listeners = new Set<() => void>()
   private downloads = new Map<string, Promise<void>>()
-  private queue = Promise.resolve()
+  private pending = new Set<string>()
   private epoch = 0
   private preferencesEpoch = 0
   private refreshedAt = 0
@@ -145,12 +146,19 @@ class UpdateController {
     }
   }
   private prepare() {
-    if (!this.current() || this.state.active || this.state.checking) return
+    if (!this.current() || this.state.checking) return
     const epoch = this.epoch
-    for (const row of this.state.rows.filter(
-      (row) => row.status === "available" && row.canDownload
-    )) {
+    let environmentBusy = this.state.rows.some(
+      (row) => belongs(row, "environment") && this.downloads.has(keyFor(row))
+    )
+    for (const row of this.state.rows) {
+      if (this.downloads.size >= PREFETCH_LIMIT) break
+      if (row.status !== "available" || !row.canDownload) continue
       const key = keyFor(row)
+      // 安装时只提前准备同批后续项目，环境助手由安装流程独占。
+      if (this.state.active && !this.pending.has(key)) continue
+      const environment = belongs(row, "environment")
+      if (environment && (this.state.active || environmentBusy)) continue
       const mode = this.state.preferences?.[groupFor(row.kind)]
       if (
         !mode ||
@@ -159,34 +167,25 @@ class UpdateController {
         this.state.errors[key]
       )
         continue
-      const download = this.queue.then(() => this.download(row, epoch))
-      this.queue = download.finally(() => {
+      if (environment) environmentBusy = true
+      const download = this.download(row, epoch).finally(() => {
         this.downloads.delete(key)
-        if (this.epoch !== epoch) this.prepare()
+        this.prepare()
       })
-      this.downloads.set(key, this.queue)
+      this.downloads.set(key, download)
     }
   }
   private download = async (row: Entry, epoch: number) => {
-    const mode = this.state.preferences?.[groupFor(row.kind)]
-    if (
-      !this.current() ||
-      epoch !== this.epoch ||
-      !mode ||
-      mode === "manual" ||
-      this.state.active
-    )
-      return
     const key = keyFor(row)
     try {
       const result = await operate(this.transport, row, true)
-      if (
-        result === "downloaded" &&
-        this.current() &&
-        epoch === this.epoch &&
-        this.state.active !== key
-      )
-        this.replace(row, { status: "downloaded" })
+      if (this.current() && epoch === this.epoch && this.state.active !== key)
+        this.replace(
+          row,
+          result === "downloaded"
+            ? { status: "downloaded" }
+            : { canDownload: false }
+        )
     } catch {
       // 预下载失败仍保留手动更新入口，实际安装将重新申请票据。
       if (this.current() && epoch === this.epoch && this.state.active !== key)
@@ -205,7 +204,9 @@ class UpdateController {
     const key = keyFor(row)
     const errors = { ...this.state.errors }
     delete errors[key]
+    this.pending.delete(key)
     this.patch({ active: key, errors })
+    this.prepare()
     await this.downloads.get(key)
     if (!this.current()) return false
     try {
@@ -236,6 +237,7 @@ class UpdateController {
     if (rows.some((row) => row.kind !== "app" && !current.has(keyFor(row))))
       return false
     let ok = true
+    this.pending = new Set(rows.map(keyFor))
     try {
       for (const row of sorted(rows.filter(canUpdate))) {
         if (!this.current()) return false
@@ -251,6 +253,7 @@ class UpdateController {
       }
       return ok
     } finally {
+      this.pending.clear()
       this.patch({ active: null })
       this.prepare()
     }

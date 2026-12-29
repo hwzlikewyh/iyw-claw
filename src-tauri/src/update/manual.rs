@@ -71,7 +71,7 @@ async fn run(task: &mut Task, identity: &offer::Identity, mode: InstallMode) -> 
     let settings = current_settings(task, identity).await?;
     let mut update = desktop::checked_update(task, identity, &settings).await?;
 
-    let mut bytes = desktop::load_or_download(task, &mut update).await?;
+    let mut bytes = desktop::load_or_download(task, &update).await?;
     let _claim = if mode == InstallMode::AfterTasks {
         drop(bytes);
         let Some(claim) = super::manual_wait::wait(task, identity).await? else {
@@ -81,7 +81,7 @@ async fn run(task: &mut Task, identity: &offer::Identity, mode: InstallMode) -> 
         // 等待可能很久，重新确认发布仍可用，并按当前清单重新校验磁盘缓存。
         let latest = current_settings(task, identity).await?;
         update = desktop::checked_update(task, identity, &latest).await?;
-        bytes = desktop::load_or_download(task, &mut update).await?;
+        bytes = desktop::load_or_download(task, &update).await?;
         Some(claim)
     } else {
         None
