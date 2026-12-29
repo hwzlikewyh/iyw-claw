@@ -243,22 +243,20 @@ def verify_running(installed):
 
 def verify_gpui_install():
     from contextlib import ExitStack
-    import win32api
-    import win32con
-    import win32event
-    import win32process
+    from gpui_upgrade import check_exit, prepare_previous
 
     root, exe, _, data = paths("iyw", "原助理")
     installer = INPUT / "YuanAssistant-Setup-windows.exe"
-    assert list(INPUT.iterdir()) == [installer], "Only the signed wizard may be present"
-    upgrade = os.environ["GPUI_SCENARIO"] == "upgrade"
+    scenario = os.environ["GPUI_SCENARIO"]
+    if scenario != "hidden":
+        assert list(INPUT.iterdir()) == [installer], "Only the signed wizard may be present"
+    upgrade = scenario != "fresh"
     prior_stages = set(Path(tempfile.gettempdir()).glob("yuan-setup-*"))
     with ExitStack() as cleanup:
         if upgrade:
-            pid = int(os.environ["GPUI_PREVIOUS_PID"])
-            previous = win32api.OpenProcess(win32con.SYNCHRONIZE | win32con.PROCESS_QUERY_INFORMATION, False, pid)
-            cleanup.callback(previous.Close)
-            assert win32event.WaitForSingleObject(previous, 0) == win32event.WAIT_TIMEOUT, "Old service exited too early"
+            root = Path(os.environ["GPUI_PREVIOUS_ROOT"])
+            exe = root / "app/iyw-claw.exe"
+            previous = prepare_previous(cleanup, scenario)
             marker = root / "data/upgrade-check.txt"
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text("preserve-existing-data", encoding="utf-8")
@@ -267,17 +265,17 @@ def verify_gpui_install():
         cleanup.callback(output.close)
         wait_installed(process, root, exe, data, prior_stages, started)
         if upgrade:
-            assert win32event.WaitForSingleObject(previous, 0) == win32event.WAIT_OBJECT_0, "Legacy service still running"
-            assert win32process.GetExitCodeProcess(previous) == 0, "Legacy service did not exit normally"
+            check_exit(previous)
             assert marker.read_text(encoding="utf-8") == "preserve-existing-data"
-            print("PASS GPUI 0.1.433: service exit 0 and user data preserved")
+            print(f"PASS GPUI 0.1.433: {scenario}, user data preserved")
         assert not (root / "app/iyw-claw-server.exe").exists(), "Unexpected standalone service"
         assert not (root / "staging/direct-install.json").exists(), "Unfinished install transaction"
         receipt = json.loads((root / "installer/direct-current.json").read_text(encoding="utf-8-sig"))
         assert receipt["version"] == VERSION and receipt["sha256"] == os.environ["GPUI_PAYLOAD_SHA256"]
         runtime = json.loads(command([str(root / "app/iyw-gpui-desktop.exe"), "--internal-xinghe-runtime-info"]))
         assert runtime["mode"] == "in-process" and runtime["helpers"] == "same-executable"
-        print(f"PASS GPUI {VERSION}: single EXE, online payload, matching receipt and embedded runtime")
+        source = "local package" if scenario == "hidden" else "single EXE, online payload"
+        print(f"PASS GPUI {VERSION}: {source}, matching receipt and embedded runtime")
 
 
 try:
