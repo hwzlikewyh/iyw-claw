@@ -118,29 +118,44 @@ fn arguments(command: &mut Command, task: &Task, update: &Update) -> Result<(), 
     Ok(())
 }
 
+async fn read_receipt(ready: &Path, pid: u64) -> Result<bool, String> {
+    const MAX_RECEIPT: u64 = 64 * 1024;
+    if !tokio::fs::symlink_metadata(ready)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() < MAX_RECEIPT)
+    {
+        return Ok(false);
+    }
+    let Ok(bytes) = tokio::fs::read(ready).await else {
+        return Ok(false);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(false);
+    };
+    if value["protocol"] != 2 {
+        return Ok(false);
+    }
+    if value["error_pid"].as_u64() == Some(pid) {
+        return Err(value["error"]
+            .as_str()
+            .unwrap_or("Installer preparation failed")
+            .to_owned());
+    }
+    Ok(value["pid"].as_u64() == Some(pid))
+}
+
 async fn wait_ready(child: &mut Child, ready: &Path) -> Result<(), String> {
+    let pid = u64::from(child.id().ok_or("Installer did not start")?);
     let deadline = tokio::time::Instant::now() + HANDOFF_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
-        if tokio::fs::metadata(ready)
-            .await
-            .is_ok_and(|m| m.len() < 64 * 1024)
-        {
-            if let Ok(bytes) = tokio::fs::read(ready).await {
-                let value = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
-                if value["protocol"] == 2
-                    && value["error_pid"].as_u64() == child.id().map(u64::from)
-                {
-                    if let Some(error) = value["error"].as_str() {
-                        return Err(error.into());
-                    }
-                }
-                if value["protocol"] == 2 && value["pid"].as_u64() == child.id().map(u64::from) {
-                    return Ok(());
-                }
-            }
-        }
+        let accepted = read_receipt(ready, pid).await?;
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            // 子进程可在两次轮询间写完失败回执并退出。此时只接收错误，不允许退出主程序。
+            read_receipt(ready, pid).await?;
             return Err("Installer exited before accepting the update".into());
+        }
+        if accepted {
+            return Ok(());
         }
         tokio::time::sleep(HANDOFF_POLL).await;
     }
@@ -187,12 +202,21 @@ pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result
         .map_err(|e| e.to_string())?;
     let ready = directory.path().join("ready.json");
     let mut command = crate::process::tokio_command(&installer.path);
+    command.current_dir(
+        installer
+            .path
+            .parent()
+            .ok_or("Invalid installer directory")?,
+    );
     command.arg(if silent {
         "--update-silent"
     } else {
         "--update-mode"
     });
-    command.env("IYW_UPDATE_DISPLAY_PERCENT", crate::commands::app_update::update_display_percent().to_string());
+    command.env(
+        "IYW_UPDATE_DISPLAY_PERCENT",
+        crate::commands::app_update::update_display_percent().to_string(),
+    );
     arguments(&mut command, task, update)?;
     let mut child = spawn_installer(&mut command, &ready)?;
     wait_ready(&mut child, &ready).await?;

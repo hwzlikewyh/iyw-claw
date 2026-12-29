@@ -3,10 +3,12 @@ import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
 import { APP_NAME } from "@/lib/brand"
 import { isAgentType } from "@/lib/types"
 import {
+  getLifecycleErrorKind,
   getVisibleUpdate,
   type UpdateDialogState,
 } from "../title-bar-update-model"
 
+export const INVENTORY_TTL_MS = 60_000
 export const sections = [
   "agents",
   "environment",
@@ -58,6 +60,7 @@ export interface Entry {
     | "pinned"
     | "checking"
     | "downloading"
+    | "verifying"
     | "restart"
     | "waiting"
     | "installing"
@@ -66,6 +69,7 @@ export interface Entry {
   canDownload?: boolean
   note?: string | null
   releaseId?: string
+  channel?: string
 }
 export type Inventory = {
   items: Entry[]
@@ -82,9 +86,18 @@ export const groupFor = (kind: Kind): Group =>
     ? "extensions"
     : "system"
 export const canUpdate = (row: Entry) =>
-  row.status === "available" || row.status === "downloaded"
+  row.status === "available" ||
+  row.status === "downloaded" ||
+  (row.kind === "app" && row.status === "failed" && Boolean(row.version))
 export const keyFor = (row: Entry) =>
-  JSON.stringify([row.kind, row.id, row.installed, row.version, row.releaseId])
+  JSON.stringify([
+    row.kind,
+    row.id,
+    row.installed,
+    row.version,
+    row.releaseId,
+    row.channel,
+  ])
 export function rowName(row: Entry) {
   if (row.kind === "app") return APP_NAME
   if (row.kind === "agent" && isAgentType(row.id))
@@ -117,15 +130,19 @@ function appStatus(
   if (device?.appUpdate === false) return "external"
   if (status === "ready_to_restart") return "restart"
   if (status === "waiting_for_tasks") return "waiting"
-  if (status === "verifying" || status === "downloading") return "downloading"
+  if (status === "verifying" || status === "downloading") return status
   if (
     update.isRestarting ||
     ["restarting", "preparing_restart", "installing"].includes(status)
   )
     return "installing"
-  if (dialog.checking || status === "checking" || !dialog.details.loaded)
-    return "checking"
-  if (dialog.checkErrorKind || status === "error") return "failed"
+  if (dialog.checking || status === "checking") return "checking"
+  if (
+    dialog.checkErrorKind ||
+    getLifecycleErrorKind(update.state, dialog.details)
+  )
+    return "failed"
+  if (!dialog.details.loaded) return "checking"
   if (!getVisibleUpdate(update.state, dialog.details))
     return dialog.details.checked || update.state.lastCheckedAt
       ? "current"
@@ -135,7 +152,14 @@ function appStatus(
 }
 export function appRow(props: CenterProps, device?: Device | null): Entry {
   const { update, dialog } = props
-  const offer = getVisibleUpdate(update.state, dialog.details)
+  const failure = getLifecycleErrorKind(update.state, dialog.details)
+  const retryCheck =
+    dialog.checkErrorKind ||
+    failure === "offer_changed" ||
+    (update.state.status === "error" && !dialog.details.canInstall)
+  const offer = retryCheck
+    ? null
+    : getVisibleUpdate(update.state, dialog.details)
   return {
     kind: "app",
     id: "app",
@@ -145,6 +169,7 @@ export function appRow(props: CenterProps, device?: Device | null): Entry {
     status: appStatus(props, device),
     note: offer?.body,
     releaseId: offer?.releaseId,
+    channel: offer?.channel,
   }
 }
 export const versionText = (version: string) =>

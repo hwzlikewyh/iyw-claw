@@ -8,7 +8,7 @@
   flex-direction: column;
   width: min(746px, calc(100vw - 32px));
   max-width: none;
-  --offset: max(0px, (100dvh - 528px) / 2);
+  --offset: max(0px, (100dvh - 632px) / 2);
   align-self: start;
   margin-top: var(--offset);
   max-height: min(680px, calc(100dvh - var(--offset) - 40px));
@@ -137,8 +137,8 @@
 .subhead {
   justify-content: space-between;
   gap: 10px;
-  min-height: 34px;
-  margin-bottom: 11px;
+  min-height: 32px;
+  margin-bottom: 12px;
 }
 .subhead h3 {
   font-size: 15px;
@@ -191,6 +191,7 @@
   align-items: center;
   gap: 8px;
   padding: 12px 0 0;
+  flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
 @media (max-height: 680px) {

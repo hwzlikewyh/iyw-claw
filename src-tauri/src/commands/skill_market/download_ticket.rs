@@ -5,6 +5,7 @@ use sea_orm::DatabaseConnection;
 use serde::Deserialize;
 
 use crate::app_error::AppCommandError;
+use crate::commands::update_center::cache;
 
 use super::client;
 use super::install_plan::MAX_PACKAGE_BYTES;
@@ -45,15 +46,24 @@ pub(super) async fn download_package(
     for attempt in 1..=DOWNLOAD_ATTEMPTS {
         let ticket = request_ticket(conn, item).await?;
         let size = validate_ticket(item, &ticket)?;
-        if attempt == 1 && expected.artifact_size > 0 {
-            if let Some(bytes) = super::update_cache::read(item, size).await {
-                progress(size, size);
+        let digest = &ticket.artifact.artifact_sha256;
+        let _guard = cache::claim(digest).await;
+        if let Some(bytes) = super::update_cache::read(digest, size).await {
+            tracing::debug!(skill_id = %item.skill_id, "[skill-market] reusing verified artifact");
+            return Ok(bytes);
+        }
+        match download_once(&ticket.url, size, &mut progress).await {
+            Ok(bytes) => {
+                if !crate::acp::skill_package::hash_bytes(&bytes).eq_ignore_ascii_case(digest) {
+                    return Err(AppCommandError::invalid_input("更新包校验失败"));
+                }
+                if size <= cache::CAPACITY {
+                    if let Err(error) = super::update_cache::save(digest, &bytes).await {
+                        tracing::warn!(code=?error.code, "[skill-market] could not retain verified artifact");
+                    }
+                }
                 return Ok(bytes);
             }
-        }
-        progress(0, size);
-        match download_once(&ticket.url, size, &mut progress).await {
-            Ok(bytes) => return Ok(bytes),
             Err(error) if attempt < DOWNLOAD_ATTEMPTS => {
                 tracing::warn!(skill_id = %item.skill_id, version = %item.version, attempt,
                     error = %error, "[skill-market] direct artifact download interrupted; retrying");
@@ -131,6 +141,7 @@ async fn download_once(
         .await
         .map_err(|_| AppCommandError::network("Skill artifact download failed"))?;
     validate_response(&response, expected_size)?;
+    progress(0, expected_size);
     read_response(response, expected_size, progress).await
 }
 

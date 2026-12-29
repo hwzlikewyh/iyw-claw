@@ -9,6 +9,7 @@ import { Choices, Layer, groups } from "./dialogs"
 
 interface SettingsProps {
   center: CenterState
+  runCheck: () => Promise<void>
   close: () => void
   preferences: Preferences
 }
@@ -53,7 +54,12 @@ function ModeFields({
     </>
   )
 }
-export function Settings({ center, close, preferences }: SettingsProps) {
+export function Settings({
+  center,
+  close,
+  preferences,
+  runCheck,
+}: SettingsProps) {
   const t = useTranslations("UpdateCenter")
   const [values, setValues] = useState(preferences)
   const [saving, setSaving] = useState(false)
@@ -62,6 +68,12 @@ export function Settings({ center, close, preferences }: SettingsProps) {
     setSaving(true)
     try {
       await center.controller.save(values)
+      if (
+        desktop &&
+        preferences.system === "manual" &&
+        values.system !== "manual"
+      )
+        void runCheck()
       close()
     } catch {
       toast.error(t("prefError"))
@@ -69,7 +81,21 @@ export function Settings({ center, close, preferences }: SettingsProps) {
     }
   }
   return (
-    <Layer close={close} title={t("settings")}>
+    <Layer
+      close={close}
+      title={t("settings")}
+      actions={
+        <Choices>
+          <Button
+            className="rounded-lg"
+            onClick={() => void save()}
+            disabled={saving}
+          >
+            {t("save")}
+          </Button>
+        </Choices>
+      }
+    >
       <ModeFields
         desktop={desktop}
         values={values}
@@ -83,15 +109,6 @@ export function Settings({ center, close, preferences }: SettingsProps) {
         )}
         <p>{t("marketHint")}</p>
       </div>
-      <Choices>
-        <Button
-          className="rounded-lg"
-          onClick={() => void save()}
-          disabled={saving}
-        >
-          {t("save")}
-        </Button>
-      </Choices>
     </Layer>
   )
 }

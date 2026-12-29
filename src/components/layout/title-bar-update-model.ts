@@ -1,4 +1,9 @@
+import { extractAppCommandError } from "@/lib/app-error"
 import {
+  type AppUpdateCheckResult,
+  getCurrentAppVersion,
+  getServerUpdateStatus,
+  usesTauriUpdater,
   normalizeAppUpdateError,
   type AppUpdateErrorKind,
   type AppUpdateInfo,
@@ -32,7 +37,84 @@ export interface UpdateDialogState {
   runCheck: () => Promise<void>
 }
 
+function isMissingUpdateStatusRoute(error: unknown): boolean {
+  const outer = extractAppCommandError(error)
+  if (outer?.code === "not_implemented") return true
+  if (!outer?.detail) return false
+  return (
+    extractAppCommandError(new Error(outer.detail))?.code === "not_implemented"
+  )
+}
+
+export async function loadUpdateDetails(): Promise<UpdateDetails> {
+  if (usesTauriUpdater()) {
+    return {
+      currentVersion: await getCurrentAppVersion(),
+      canInstall: true,
+      checked: false,
+      checkedSeq: null,
+      liveProgress: true,
+      loaded: true,
+      availableUpdate: null,
+    }
+  }
+  let liveProgress: boolean | null = null
+  try {
+    const status = await getServerUpdateStatus()
+    if (status) {
+      return {
+        currentVersion: status.currentVersion,
+        canInstall: status.selfUpdateSupported && Boolean(status.liveProgress),
+        checked: false,
+        checkedSeq: null,
+        liveProgress: Boolean(status.liveProgress),
+        loaded: true,
+        runtime: status.runtime,
+        availableUpdate: null,
+      }
+    }
+  } catch (error) {
+    if (isMissingUpdateStatusRoute(error)) liveProgress = false
+    console.warn("[TitleBarUpdate] failed to load server capability:", error)
+  }
+  return {
+    currentVersion: await getCurrentAppVersion(),
+    canInstall: false,
+    checked: false,
+    checkedSeq: null,
+    liveProgress,
+    loaded: true,
+    availableUpdate: null,
+  }
+}
+
+export function detailsFromCheck(
+  result: AppUpdateCheckResult,
+  checkedSeq: number
+): UpdateDetails {
+  return {
+    currentVersion: result.currentVersion,
+    canInstall:
+      usesTauriUpdater() ||
+      Boolean(result.selfUpdateSupported && result.liveProgress),
+    checked: true,
+    checkedSeq,
+    liveProgress: usesTauriUpdater() || Boolean(result.liveProgress),
+    loaded: true,
+    runtime: result.runtime,
+    availableUpdate: result.update,
+  }
+}
+
 export type UpdateErrorKey =
+  | "updateErrors.installerOpen"
+  | "updateErrors.installerHandoff"
+  | "updateErrors.filesInUse"
+  | "updateErrors.installPath"
+  | "updateErrors.permission"
+  | "updateErrors.integrity"
+  | "updateErrors.offerChanged"
+  | "updateErrors.storage"
   | "updateErrors.sourceUnavailable"
   | "updateErrors.network"
   | "updateErrors.downloadFailed"
@@ -87,6 +169,22 @@ export function getUpdateErrorKey(
   action: "check" | "install"
 ): UpdateErrorKey {
   switch (kind) {
+    case "installer_open":
+      return "updateErrors.installerOpen"
+    case "installer_handoff":
+      return "updateErrors.installerHandoff"
+    case "files_in_use":
+      return "updateErrors.filesInUse"
+    case "install_path":
+      return "updateErrors.installPath"
+    case "permission":
+      return "updateErrors.permission"
+    case "integrity":
+      return "updateErrors.integrity"
+    case "offer_changed":
+      return "updateErrors.offerChanged"
+    case "storage":
+      return "updateErrors.storage"
     case "tasks_active":
       return "updateErrors.tasksActive"
     case "source_unreachable":

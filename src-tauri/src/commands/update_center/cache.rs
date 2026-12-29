@@ -1,11 +1,27 @@
 //! 仅缓存完整的已校验制品。安装时仍重新申请授权并验证内容，不保存票据或下载链接。
 use crate::app_error::AppCommandError;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, LazyLock, Weak};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
-const RETENTION: Duration = Duration::from_secs(3 * 24 * 60 * 60);
-const CAPACITY: u64 = 1024 * 1024 * 1024;
-static PUBLISH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) const CAPACITY: u64 = 1024 * 1024 * 1024;
+static PUBLISH: Mutex<()> = Mutex::const_new(());
+type Transfers = HashMap<String, Weak<Mutex<()>>>;
+static TRANSFERS: LazyLock<Mutex<Transfers>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// 后台预下载和手动安装只在处理同一摘要时互相等待。取得锁后重新查缓存。
+pub(crate) async fn claim(digest: &str) -> OwnedMutexGuard<()> {
+    let transfer = {
+        let mut active = TRANSFERS.lock().await;
+        active.retain(|_, value| value.strong_count() > 0);
+        let slot = active.entry(digest.to_ascii_lowercase()).or_default();
+        let lock = slot.upgrade().unwrap_or_else(|| Arc::new(Mutex::new(())));
+        *slot = Arc::downgrade(&lock);
+        lock
+    };
+    transfer.lock_owned().await
+}
 
 fn root() -> PathBuf {
     crate::system_skills::data_dir_from_env()
@@ -30,16 +46,29 @@ pub(crate) fn staging() -> Result<tempfile::TempDir, AppCommandError> {
 pub(crate) async fn lookup(digest: &str, size: u64) -> Option<PathBuf> {
     let path = cache_file(digest)?;
     let info = tokio::fs::symlink_metadata(&path).await.ok()?;
-    let age = info.modified().ok()?.elapsed().ok()?;
-    (info.is_file() && info.len() == size && age < RETENTION).then_some(path)
+    (info.is_file() && size > 0 && info.len() == size).then_some(path)
 }
 
-pub(crate) async fn restore(digest: &str, archive: &Path, size: u64) {
-    if let Some(file) = lookup(digest, size).await {
-        if let Err(error) = tokio::fs::copy(file, archive).await {
-            tracing::debug!(%error, "[update-center] cached artifact unavailable");
-        }
+pub(crate) async fn restore(digest: &str, archive: &Path, size: u64) -> bool {
+    let Some(file) = lookup(digest, size).await else {
+        return false;
+    };
+    let Some(parent) = archive.parent() else {
+        return false;
+    };
+    let result = async {
+        tokio::fs::create_dir_all(parent).await?;
+        let temp = tempfile::NamedTempFile::new_in(parent)?;
+        tokio::fs::copy(file, temp.path()).await?;
+        temp.persist(archive).map_err(|error| error.error)?;
+        Ok::<_, std::io::Error>(())
     }
+    .await;
+    if let Err(error) = result {
+        tracing::debug!(kind=?error.kind(), "[update-center] cached artifact unavailable");
+        return false;
+    }
+    true
 }
 
 pub(crate) async fn publish(digest: &str, file: &Path) -> Result<(), AppCommandError> {
@@ -64,15 +93,14 @@ fn prune(keep: &Path, mut total: u64) -> std::io::Result<()> {
         if entry.path() == keep || cache_file(&entry.file_name().to_string_lossy()).is_none() {
             continue;
         }
-        let meta = entry.metadata()?;
+        let meta = std::fs::symlink_metadata(entry.path())?;
         if meta.is_file() {
             files.push((meta.modified()?, meta.len(), entry.path()));
         }
     }
     files.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-    for (date, size, path) in files {
-        let expired = SystemTime::now().duration_since(date).unwrap_or_default() > RETENTION;
-        if expired || total.saturating_add(size) > CAPACITY {
+    for (_, size, path) in files {
+        if total.saturating_add(size) > CAPACITY {
             std::fs::remove_file(path)?;
         } else {
             total += size;

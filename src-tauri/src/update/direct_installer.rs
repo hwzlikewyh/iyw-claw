@@ -154,20 +154,17 @@ fn installed(metadata: &release::DirectArtifact) -> Option<Installer> {
     None
 }
 
-async fn cache_path(task: &Task, metadata: &release::DirectArtifact) -> Result<PathBuf, String> {
+fn cache_path(task: &Task, metadata: &release::DirectArtifact) -> Result<PathBuf, String> {
     let directory = task
         .app
         .path()
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("direct-installer");
-    tokio::fs::create_dir_all(&directory)
-        .await
-        .map_err(|e| e.to_string())?;
     Ok(directory.join(format!("{}.exe", metadata.sha256.to_ascii_lowercase())))
 }
 
-pub(super) async fn prepare(task: &Task, update: &Update) -> Result<Installer, String> {
+fn metadata(update: &Update) -> Result<release::DirectArtifact, String> {
     let ext = release::extensions(update).map_err(|e| e.to_string())?;
     let metadata = ext.bootstrapper.ok_or("Installer metadata is missing")?;
     direct_payload::validate(
@@ -177,30 +174,54 @@ pub(super) async fn prepare(task: &Task, update: &Update) -> Result<Installer, S
     )?;
     let limit = download_policy::installer_limit(ext.max_artifact_bytes)?;
     download_policy::validate_size(metadata.size, limit)?;
-    let installed_metadata = metadata.clone();
-    let installed = tokio::task::spawn_blocking(move || installed(&installed_metadata))
-        .await
-        .map_err(|error| error.to_string())?;
-    if let Some(installer) = installed {
+    Ok(metadata)
+}
+
+async fn local(
+    task: &Task,
+    metadata: release::DirectArtifact,
+) -> Result<Option<Installer>, String> {
+    let path = cache_path(task, &metadata)?;
+    tokio::task::spawn_blocking(move || {
+        if let Some(installer) = installed(&metadata) {
+            return Ok(Some(installer));
+        }
+        if cached(&path, &metadata).is_none() {
+            return Ok(None);
+        }
+        seal(path, metadata).map(Some)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+pub(super) async fn available_locally(task: &Task, update: &Update) -> Result<bool, String> {
+    Ok(local(task, metadata(update)?).await?.is_some())
+}
+
+pub(super) async fn prepare(task: &Task, update: &Update) -> Result<Installer, String> {
+    let metadata = metadata(update)?;
+    if let Some(installer) = local(task, metadata.clone()).await? {
         return Ok(installer);
     }
-    let path = cache_path(task, &metadata).await?;
-    if cached(&path, &metadata).is_none() {
-        let bytes = tokio::time::timeout(download_policy::TOTAL_TIMEOUT, download(task, &metadata))
-            .await
-            .map_err(|_| "Installer download timed out")??;
-        if !valid_bytes(&bytes, &metadata) {
-            return Err("Installer digest mismatch".into());
-        }
-        verify::verify_release_signature(&bytes, &metadata.signature)?;
-        let temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid installer cache")?)
-            .map_err(|e| e.to_string())?;
-        tokio::fs::write(temp.path(), &bytes)
-            .await
-            .map_err(|e| e.to_string())?;
-        temp.as_file().sync_all().map_err(|e| e.to_string())?;
-        temp.persist(&path).map_err(|e| e.to_string())?;
+    let path = cache_path(task, &metadata)?;
+    let directory = path.parent().ok_or("Invalid installer cache")?;
+    tokio::fs::create_dir_all(directory)
+        .await
+        .map_err(|e| e.to_string())?;
+    let bytes = tokio::time::timeout(download_policy::TOTAL_TIMEOUT, download(task, &metadata))
+        .await
+        .map_err(|_| "Installer download timed out")??;
+    if !valid_bytes(&bytes, &metadata) {
+        return Err("Installer digest mismatch".into());
     }
+    verify::verify_release_signature(&bytes, &metadata.signature)?;
+    let temp = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
+    tokio::fs::write(temp.path(), &bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(&path).map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || seal(path, metadata))
         .await
         .map_err(|e| e.to_string())?

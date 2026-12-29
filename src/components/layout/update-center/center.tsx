@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, type ReactNode } from "react"
-import { Tabs } from "radix-ui"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
 import { DialogContent } from "@/components/ui/dialog"
@@ -17,10 +16,11 @@ import {
   type Entry,
   type Tab,
 } from "./model"
-import { Confirm, Detail, Repair } from "./dialogs"
+import { Confirm, Detail, Repair, Layer } from "./dialogs"
+import { actionLabel } from "./rows"
 import { Settings } from "./settings"
-import { Panel } from "./panels"
-import { visibleTabs, Navigation, Header, Footer } from "./toolbar"
+import { Categories } from "./panels"
+import { visibleTabs, Header, Footer } from "./toolbar"
 import css from "./center.module.css"
 
 interface Props extends CenterProps {
@@ -33,17 +33,19 @@ export type Popup =
   | { view: "confirm"; rows: Entry[] }
   | { view: "detail"; row: Entry }
   | null
+class ChangedOffer extends Error {}
 async function startApp(update: Props["update"], row: Entry) {
   if (usesTauriUpdater()) {
     const live = await getAppUpdateState()
     if (
       live.version !== row.version ||
       live.releaseId !== row.releaseId ||
-      !["ready_to_install", "available"].includes(live.status)
+      live.channel !== row.channel ||
+      !["ready_to_install", "available", "error"].includes(live.status)
     )
-      throw new Error("changed")
+      throw new ChangedOffer()
   }
-  await update.startUpdate()
+  return update.startUpdate()
 }
 function useActions(
   props: Props,
@@ -58,16 +60,20 @@ function useActions(
       const ok = await center.controller.run(rows, (row) =>
         startApp(props.update, row)
       )
+      if (ok === null) return
       if (!ok) toast.error(t("partial"))
       else if (!rows.some((row) => row.kind === "app"))
         toast.success(t("updated"))
-    } catch {
-      toast.error(t("changed"))
-      void center.controller.check()
+    } catch (error) {
+      toast.error(t(error instanceof ChangedOffer ? "changed" : "startFailed"))
+      if (error instanceof ChangedOffer) void props.dialog.runCheck()
     }
   }
   const action = (row: Entry) => {
-    if (row.status === "review") {
+    if (row.kind === "app" && row.status === "failed" && !row.version) {
+      setPopup(null)
+      void props.dialog.runCheck()
+    } else if (row.status === "review") {
       setPopup(null)
       props.close()
       if (row.kind === "connector") route.openConnectorMarket()
@@ -90,15 +96,39 @@ function useActions(
 }
 interface OverlayProps {
   popup: Popup
+  rows: Entry[]
   close: () => void
   center: CenterState
   actions: ReturnType<typeof useActions>
   busy: boolean
   appDetails: ReactNode
+  runCheck: Props["dialog"]["runCheck"]
 }
 function Overlay(props: OverlayProps) {
   const { popup, close, center, actions, busy } = props
+  const t = useTranslations("UpdateCenter")
   if (!popup) return null
+  const current = new Map(props.rows.map((row) => [keyFor(row), row]))
+  const detail =
+    popup.view === "detail"
+      ? props.rows.find(
+          (row) => row.kind === popup.row.kind && row.id === popup.row.id
+        )
+      : null
+  const changed =
+    popup.view === "confirm" &&
+    popup.rows.some((row) => {
+      const live = current.get(keyFor(row))
+      return !live || !canUpdate(live)
+    })
+  if ((popup.view === "detail" && !detail) || changed)
+    return (
+      <Layer title={t("title")} close={close}>
+        <p role="status" className="text-sm">
+          {t("changed")}
+        </p>
+      </Layer>
+    )
   if (popup.view === "confirm")
     return (
       <Confirm
@@ -117,20 +147,20 @@ function Overlay(props: OverlayProps) {
       <Settings
         center={center}
         preferences={center.preferences}
+        runCheck={props.runCheck}
         close={close}
       />
     )
   if (popup.view !== "detail") return null
-  return <ItemDetails {...props} row={popup.row} />
+  return detail ? <ItemDetails {...props} row={detail} /> : null
 }
 function ItemDetails(props: OverlayProps & { row: Entry }) {
   const { row, center, busy, close, actions, appDetails } = props
   const t = useTranslations("UpdateCenter")
-  const actionable =
-    row.kind !== "app" && (canUpdate(row) || row.status === "review") && !busy
+  const actionable = actionLabel(row) !== "details" && !busy
   return (
     <Detail
-      row={row}
+      row={center.errors[keyFor(row)] ? { ...row, status: "failed" } : row}
       close={close}
       action={actionable ? () => actions.action(row) : undefined}
     >
@@ -151,6 +181,7 @@ function ItemDetails(props: OverlayProps & { row: Entry }) {
 function useCenterView(props: Props) {
   const { update, dialog } = props
   const center = useUpdateCenter(props.open)
+  const t = useTranslations("UpdateCenter")
   const [current, select] = useState<Tab>("overview")
   const [popup, setPopup] = useState<Popup>(null)
   const actions = useActions(props, center, setPopup)
@@ -159,12 +190,15 @@ function useCenterView(props: Props) {
   const checking =
     dialog.checking || center.checking || update.state.status === "checking"
   const busy =
+    checking ||
     !!center.active ||
     (update.isBusy &&
       !["checking", "downloading", "verifying"].includes(update.state.status))
   const check = () => {
-    void dialog.runCheck()
-    void center.controller.check()
+    if (center.device?.appUpdate !== false) void dialog.runCheck()
+    void center.controller.check().then((failed) => {
+      if (failed?.length) toast.warning(t("checkFailed"))
+    })
   }
   const batch = (group: "system" | "extensions") =>
     setPopup({
@@ -189,45 +223,7 @@ function useCenterView(props: Props) {
     batch,
   }
 }
-type CenterView = ReturnType<typeof useCenterView>
-function Categories({ model }: { model: CenterView }) {
-  const { props, tab, select, rows, center, busy, batch, setPopup, actions } =
-    model
-  const t = useTranslations("UpdateCenter")
-  return (
-    <Tabs.Root
-      value={tab}
-      onValueChange={(v) => select(v as Tab)}
-      className="flex min-h-0 flex-col"
-    >
-      <Navigation rows={rows} />
-      <Tabs.Content key={tab} value={tab} className={css.panel}>
-        <Panel
-          {...props}
-          tab={tab}
-          select={select}
-          rows={rows}
-          center={center}
-          busy={busy}
-          batch={batch}
-          onOpen={(row) => setPopup({ view: "detail", row })}
-          onAction={actions.action}
-        />
-        {tab === "overview" && props.appProgress}
-        {!center.checking && center.failed.length > 0 && (
-          <p className={css.hint} role="status">
-            {t("checkFailed")}
-          </p>
-        )}
-        {!center.checking && !center.preferences && (
-          <p className={css.hint} role="status">
-            {t("prefError")}
-          </p>
-        )}
-      </Tabs.Content>
-    </Tabs.Root>
-  )
-}
+export type CenterView = ReturnType<typeof useCenterView>
 export function UpdateCenter(props: Props) {
   const model = useCenterView(props)
   const {
@@ -255,7 +251,9 @@ export function UpdateCenter(props: Props) {
         count={rows.filter(canUpdate).length}
         check={check}
         checking={checking}
-        disabled={busy || update.isBusy}
+        disabled={
+          busy || update.isBusy || update.state.status === "waiting_for_tasks"
+        }
       />
       <Categories model={model} />
       <Footer
@@ -265,12 +263,14 @@ export function UpdateCenter(props: Props) {
         onPopup={setPopup}
       />
       <Overlay
+        rows={rows}
         center={center}
         popup={props.open ? popup : null}
         close={() => setPopup(null)}
         actions={actions}
         busy={busy}
         appDetails={props.appDetails}
+        runCheck={props.dialog.runCheck}
       />
     </DialogContent>
   )

@@ -94,14 +94,14 @@ function Progress({ center, rows }: FooterProps) {
   const t = useTranslations("UpdateCenter")
   const name = useName()
   const progress = rows.find(
-    (row) => keyFor(row) === (center.active || center.fetching)
+    (row) => keyFor(row) === center.active && row.kind !== "app"
   )
   return progress ? (
     <span
       role="status"
       className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block"
     >
-      {t(center.active ? "updating" : "preparing", {
+      {t("updating", {
         name: name(progress),
       })}
     </span>
@@ -119,7 +119,7 @@ export function Footer(props: FooterProps) {
         variant="ghost"
         size="sm"
         className={css.preference}
-        disabled={!prefs || !!center.active}
+        disabled={!prefs || !!center.active || center.checking}
         onClick={() => onPopup({ view: "settings" })}
       >
         <Settings2 />

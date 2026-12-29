@@ -24,6 +24,7 @@ pub(super) async fn install(
     {
         return Err(AppCommandError::configuration_invalid("连接器制品摘要无效"));
     }
+    let _transfer = crate::commands::update_center::cache::claim(digest).await;
     let root = crate::system_skills::data_dir_from_env()
         .join("connectors")
         .join("artifacts");
@@ -54,7 +55,7 @@ fn activate(
     digest: &str,
     source: (&str, tempfile::NamedTempFile),
 ) -> Result<PathBuf, AppCommandError> {
-    std::fs::create_dir_all(root).map_err(storage_error)?;
+    super::market_cache::prepare_root(root)?;
     let staging = root.join(format!(".staging-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&staging).map_err(storage_error)?;
     let result =
@@ -64,13 +65,45 @@ fn activate(
         return Err(error);
     }
     let destination = root.join(digest);
-    if let Err(error) = std::fs::rename(&staging, &destination) {
+    let result = publish(&staging, &destination, digest);
+    if result.is_err() || staging.exists() {
         let _ = std::fs::remove_dir_all(&staging);
-        if !super::market_cache::valid(&destination, digest) {
+    }
+    result.map(|()| destination)
+}
+
+fn publish(staging: &Path, destination: &Path, digest: &str) -> Result<(), AppCommandError> {
+    if super::market_cache::valid(destination, digest) {
+        return Ok(());
+    }
+    let old = match std::fs::symlink_metadata(destination) {
+        Ok(_) if super::market_cache::managed(destination) => {
+            let backup = destination.with_file_name(format!(".replaced-{}", uuid::Uuid::new_v4()));
+            std::fs::rename(destination, &backup).map_err(storage_error)?;
+            Some(backup)
+        }
+        Ok(_) => {
+            return Err(AppCommandError::io_error(
+                "连接器缓存目录无效或缺少受管标记，已保留原目录",
+            ))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(storage_error(error)),
+    };
+    if let Err(error) = std::fs::rename(staging, destination) {
+        if !super::market_cache::valid(destination, digest) {
+            if let Some(path) = old.as_ref() {
+                std::fs::rename(path, destination).map_err(storage_error)?;
+            }
             return Err(storage_error(error));
         }
     }
-    Ok(destination)
+    if let Some(path) = old {
+        if let Err(error) = std::fs::remove_dir_all(path) {
+            tracing::warn!(kind=?error.kind(), "[MCP] 损坏的连接器缓存暂未清理");
+        }
+    }
+    Ok(())
 }
 
 fn write_artifact(

@@ -130,7 +130,18 @@ async fn checked_silent_update(task: &Task, identity: &Identity) -> Result<Updat
     Ok(update)
 }
 
-pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), _silent: bool) {
+async fn already_prepared(task: &Task, update: &Update) -> Result<bool, String> {
+    if desktop_cache::load(&task.app, update).await?.is_none() {
+        return Ok(false);
+    }
+    #[cfg(target_os = "windows")]
+    if super::direct_payload::uses_installer(update) {
+        return super::direct_installer::available_locally(task, update).await;
+    }
+    Ok(true)
+}
+
+pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), auto_download: bool) {
     let (info, mut update) = checked;
     let identity = Identity {
         version: info.version,
@@ -141,12 +152,15 @@ pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), _silent: bool) {
         return;
     }
     tauri::async_runtime::spawn(async move {
-        tracing::info!(version = %identity.version, "[app-update] preparing update in background");
-        match load_or_download(&task, &mut update).await {
-            Ok(_) => {
-                offer::set_downloaded(&task.handle, &task.emitter());
-                tracing::info!("[app-update] download ready; waiting for user to install");
-            }
+        tracing::info!(version = %identity.version, auto_download, "[app-update] checking prepared update");
+        let ready = if auto_download {
+            load_or_download(&task, &mut update).await.map(|_| true)
+        } else {
+            // 仅提醒也识别之前下载好的主包和向导。缺少文件时等待用户确认。
+            already_prepared(&task, &update).await
+        };
+        match ready {
+            Ok(prepared) => offer::finish_prefetch(&task.handle, &task.emitter(), prepared),
             Err(error) => task.fail(error),
         }
     });
@@ -172,7 +186,6 @@ pub(super) async fn checked_update(
 }
 
 pub(super) async fn load_or_download(task: &Task, update: &mut Update) -> Result<Vec<u8>, String> {
-    state::set_verifying(&task.handle, &task.emitter());
     #[cfg(target_os = "windows")]
     if super::direct_payload::uses_installer(update) {
         // 向导也在预下载阶段准备，避免退出应用后再请求网络。
