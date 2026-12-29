@@ -37,7 +37,7 @@ for (const name of [...windows, ...unix]) {
   checksums.set(name, digest)
 }
 
-// 统一向导按同目录查找签名载荷，提供一个可直接解压的独立下载项。
+// 独立向导在测试版公开后可直接联网安装，完整包同时支持本地验签。
 const wizard = `iyw-claw-gpui_${version}_windows-x64.zip`
 const files = windows.filter((name) => !name.includes("-setup.exe"))
 execFileSync("zip", ["-0", "-q", wizard, ...files], { cwd: "dist" })
@@ -52,7 +52,8 @@ checksums.set(manifest, await sha256(`dist/${manifest}`))
 const assets = requireDraft(context).assets
 const summary = [
   `## [GPUI ${version}](${draft.html_url})`, "", `Source \`${source}\``, "",
-  `Windows 用户请解压 \`${wizard}\`，运行其中的 \`-bootstrapper.exe\`。应用包及其签名需与向导放在同一目录。`, "",
+  `测试版公开后，Windows x64 用户可直接运行 \`iyw-claw_${version}_x64-bootstrapper.exe\` 联网安装。`,
+  `使用随附应用包时，解压 \`${wizard}\`，运行其中的向导。`, "",
 ]
 for (const [name, digest] of checksums) {
   const asset = assets.find((item) => item.name === name)

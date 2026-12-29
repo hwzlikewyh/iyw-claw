@@ -18,8 +18,12 @@ on:
 permissions:
   contents: read
 jobs:
-  gpui-upgrade:
+  gpui-online:
     if: inputs.gpui_sign_run && github.ref == 'refs/heads/feat/gpui-desktop'
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, upgrade]
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -29,7 +33,8 @@ jobs:
     env:
       ACCEPTANCE_VERSION: ${{ inputs.version }}
       ACCEPTANCE_RELEASE_ID: ${{ inputs.gpui_sign_run }}
-      ACCEPTANCE_INPUT: ${{ github.workspace }}/inputs
+      ACCEPTANCE_INPUT: ${{ github.workspace }}/standalone
+      GPUI_SCENARIO: ${{ matrix.scenario }}
       SOURCE_REF: ${{ inputs.source_sha }}
       PYTHONUTF8: '1'
     steps:
@@ -37,7 +42,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts/release
-      - name: Resolve the signed wizard and the two GPUI payloads
+      - name: Resolve the signed wizard and expected GPUI digest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -47,8 +52,14 @@ jobs:
           $tag = "test-$env:ACCEPTANCE_VERSION-gpui-$($env:SOURCE_REF.Substring(0,12))"
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
           if ($LASTEXITCODE -or $release.draft -or !$release.prerelease -or $release.target_commitish -cne $env:SOURCE_REF) { throw 'GPUI test release mismatch' }
-          gh release download $tag --pattern '*_x64-app-payload.zip*' --dir inputs --repo $env:GITHUB_REPOSITORY
-          if ($LASTEXITCODE) { throw 'Failed to download GPUI payload' }
+          $payload = @($release.assets | Where-Object name -CEQ "iyw-claw_$($env:ACCEPTANCE_VERSION)_x64-app-payload.zip")
+          if ($payload.Count -ne 1 -or $payload[0].state -ne 'uploaded' -or $payload[0].digest -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing GPUI payload digest' }
+          "GPUI_PAYLOAD_SHA256=$($payload[0].digest.Substring(7))" >> $env:GITHUB_ENV
+      - name: Download the legacy installation for upgrade
+        if: matrix.scenario == 'upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/859324724" -H 'Accept: application/octet-stream' > old.zip
           if ($LASTEXITCODE -or (Get-FileHash old.zip).Hash -ne '55ef52b25d9764661534dbf5d43e22ee4c4297777c682949ae5402c43ed80498') { throw 'Legacy GPUI 0.1.433 digest mismatch' }
       - uses: actions/download-artifact@v4
@@ -57,18 +68,24 @@ jobs:
           github-token: ${{ github.token }}
           name: signed-installer-windows-iyw
           path: inputs
-      - name: Check the wizard and start the legacy background service
+      - name: Place only the signed EXE in a clean download folder
         env:
           PUBLISHER: ${{ vars.WINDOWS_SIGN_THUMBPRINT }}
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a disposable Windows runner' }
           $root = Join-Path $env:LOCALAPPDATA '原助理'
-          if ((Test-Path $root) -or (Test-Path "$env:USERPROFILE/.iyw-claw")) { throw 'Expected a clean profile' }
-          $wizard = (Get-Item inputs/YuanAssistant-Setup-windows.exe).FullName
+          $cache = Join-Path $env:LOCALAPPDATA 'app.iywclaw/app-updates'
+          if ((Test-Path $root) -or (Test-Path "$env:USERPROFILE/.iyw-claw") -or (Test-Path $cache)) { throw 'Expected a clean profile' }
+          New-Item -ItemType Directory -Path $env:ACCEPTANCE_INPUT | Out-Null
+          $wizard = (Copy-Item -LiteralPath inputs/YuanAssistant-Setup-windows.exe -Destination $env:ACCEPTANCE_INPUT -PassThru).FullName
           $signature = Get-AuthenticodeSignature -LiteralPath $wizard
           if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or $signature.SignerCertificate.Thumbprint -ne ($env:PUBLISHER -replace '[\s:]','')) { throw 'Wizard signature mismatch' }
-          $source = (& $wizard --verify-gpui-package | Out-String).Trim()
-          if ($LASTEXITCODE -or $source -cne $env:SOURCE_REF) { throw 'Wizard rejected the signed payload' }
+          $info = (& $wizard --capabilities | Out-String) | ConvertFrom-Json
+          if ($LASTEXITCODE -or $info.gpui_source -cne $env:SOURCE_REF -or $info.gpui_version -cne $env:ACCEPTANCE_VERSION -or $info.gpui_online -ne 1) { throw 'Online wizard binding mismatch' }
+      - name: Start the legacy background service
+        if: matrix.scenario == 'upgrade'
+        run: |
+          $root = Join-Path $env:LOCALAPPDATA '原助理'
           [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path old.zip).Path, $root)
           $env:IYW_CLAW_INSTALL_ROOT = $root
           $start = Join-Path $root 'app/start-workspace.ps1'
@@ -81,11 +98,21 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install pywinauto==0.6.9
-      - name: Upgrade through the Windows wizard and check user data
+      - name: Install from the standalone Windows wizard
         run: python .github/scripts/release/verify-online-brands.py
-      - name: Assemble verified GPUI installer
+      - name: Verify the downloaded package locally and assemble the full bundle
+        if: matrix.scenario == 'upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $prefix = "iyw-claw_$($env:ACCEPTANCE_VERSION)_x64"
+          $tag = "test-$env:ACCEPTANCE_VERSION-gpui-$($env:SOURCE_REF.Substring(0,12))"
+          $cache = Join-Path $env:LOCALAPPDATA "app.iywclaw/app-updates/$env:GPUI_PAYLOAD_SHA256.package"
+          Copy-Item -LiteralPath $cache -Destination "inputs/$prefix-app-payload.zip"
+          gh release download $tag --pattern "$prefix-app-payload.zip.sig" --dir inputs --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE) { throw 'Failed to download GPUI signature' }
+          $source = (& ./inputs/YuanAssistant-Setup-windows.exe --verify-gpui-package | Out-String).Trim()
+          if ($LASTEXITCODE -or $source -cne $env:SOURCE_REF) { throw 'Wizard rejected the downloaded payload' }
           $files = @()
           foreach ($extension in '', '.sig') {
             Copy-Item -LiteralPath "inputs/YuanAssistant-Setup-windows.exe$extension" -Destination "inputs/$prefix-bootstrapper.exe$extension"
@@ -93,6 +120,7 @@ jobs:
           }
           Compress-Archive -LiteralPath $files -CompressionLevel NoCompression -DestinationPath "iyw-claw-gpui_$($env:ACCEPTANCE_VERSION)_windows-x64-repair.zip"
       - uses: actions/upload-artifact@v4
+        if: matrix.scenario == 'upgrade'
         with:
           name: gpui-windows-repair-${{ inputs.version }}
           path: iyw-claw-gpui_*_windows-x64-repair.zip
