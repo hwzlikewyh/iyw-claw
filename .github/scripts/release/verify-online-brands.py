@@ -243,7 +243,7 @@ def verify_running(installed):
 
 def verify_gpui_install():
     from contextlib import ExitStack
-    from gpui_upgrade import check_exit, prepare_previous
+    from gpui_upgrade import check_exit, launch_installed, prepare_previous
 
     root, exe, _, data = paths("iyw", "原助理")
     installer = INPUT / "YuanAssistant-Setup-windows.exe"
@@ -274,6 +274,9 @@ def verify_gpui_install():
         assert receipt["version"] == VERSION and receipt["sha256"] == os.environ["GPUI_PAYLOAD_SHA256"]
         runtime = json.loads(command([str(root / "app/iyw-gpui-desktop.exe"), "--internal-xinghe-runtime-info"]))
         assert runtime["mode"] == "in-process" and runtime["helpers"] == "same-executable"
+        assert command([str(root / "app/iyw-gpui-desktop.exe"), "--version"]) == VERSION
+        if scenario in ("visible", "hidden"):
+            launch_installed(exe, VERSION)
         source = "local package" if scenario == "hidden" else "single EXE, online payload"
         print(f"PASS GPUI {VERSION}: {source}, matching receipt and embedded runtime")
 

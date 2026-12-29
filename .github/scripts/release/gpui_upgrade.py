@@ -1,8 +1,10 @@
 """仅在临时 Windows 验收机上核对旧工作台及独立后台的实际退出状态。"""
 import ctypes
+from contextlib import ExitStack
 from ctypes import wintypes
 import os
 from pathlib import Path
+import subprocess
 import time
 
 import win32api
@@ -84,3 +86,29 @@ def check_exit(processes):
         code = win32process.GetExitCodeProcess(handle)
         assert code == 0, f"Old {name} exited with code {code}"
         print(f"PASS GPUI 0.1.433: {name} exit 0")
+
+
+def launch_installed(exe, version):
+    assert os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
+    subprocess.run([str(exe)], cwd=exe.parent.parent, timeout=30, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    marker = r"Local\app.iywclaw.gpui.workspace." + os.environ["GPUI_PREVIOUS_PORT"]
+    owners = []
+
+    def find_main(hwnd, _):
+        if win32gui.IsWindowVisible(hwnd) and get_prop(hwnd, marker) == 1:
+            owners.append(win32process.GetWindowThreadProcessId(hwnd)[1])
+        return True
+
+    deadline = time.monotonic() + 100
+    while time.monotonic() < deadline:
+        win32gui.EnumWindows(find_main, None)
+        if owners:
+            assert len(owners) == 1, "Multiple workspaces after upgrade"
+            with ExitStack() as cleanup:
+                handle = hold_process(cleanup, owners[0], "iyw-gpui-desktop.exe")
+                assert win32event.WaitForSingleObject(handle, 4000) == win32event.WAIT_TIMEOUT, "New workspace quit"
+            print(f"PASS GPUI {version}: installed launcher opened a visible workspace on the original port")
+            return
+        time.sleep(0.5)
+    raise RuntimeError("No visible workspace on the original port after upgrade")

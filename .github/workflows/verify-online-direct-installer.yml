@@ -15,6 +15,9 @@ on:
       gpui_sign_run:
         description: GPUI release or installer signing run to verify against the published GPUI test payload
         type: string
+      gpui_draft_id:
+        description: Verify the hidden workspace upgrade using the signed local package before GPUI publication
+        type: string
 permissions:
   contents: read
 jobs:
@@ -23,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, upgrade, visible, hidden]
+        scenario: ${{ fromJSON(inputs.gpui_draft_id && '["hidden"]' || '["fresh","upgrade","visible","hidden"]') }}
     runs-on: windows-2022
     timeout-minutes: 45
     permissions:
@@ -35,6 +38,7 @@ jobs:
       ACCEPTANCE_RELEASE_ID: ${{ inputs.gpui_sign_run }}
       ACCEPTANCE_INPUT: ${{ github.workspace }}/standalone
       GPUI_SCENARIO: ${{ matrix.scenario }}
+      GPUI_DRAFT_ID: ${{ inputs.gpui_draft_id }}
       SOURCE_REF: ${{ inputs.source_sha }}
       PYTHONUTF8: '1'
     steps:
@@ -53,23 +57,31 @@ jobs:
           $bundled = $run.path -in '.github/workflows/release-gpui.yml','.github/workflows/package-gpui-windows.yml'
           if (!$standalone -and !($bundled -and $run.head_branch -eq 'feat/gpui-desktop' -and $run.head_sha -ceq $env:SOURCE_REF)) { throw 'Unexpected wizard source' }
           $tag = "test-$env:ACCEPTANCE_VERSION-gpui-$($env:SOURCE_REF.Substring(0,12))"
-          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
-          if ($LASTEXITCODE -or $release.draft -or !$release.prerelease -or $release.target_commitish -cne $env:SOURCE_REF) { throw 'GPUI test release mismatch' }
+          $releasePath = "tags/$tag"
+          if ($env:GPUI_DRAFT_ID) {
+            if (!$bundled -or $env:GPUI_DRAFT_ID -notmatch '^[0-9]+$') { throw 'Expected a signed GPUI draft' }
+            $releasePath = $env:GPUI_DRAFT_ID
+          }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$releasePath" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $release.draft -ne [bool]$env:GPUI_DRAFT_ID -or !$release.prerelease -or $release.tag_name -cne $tag -or $release.target_commitish -cne $env:SOURCE_REF) { throw 'GPUI test release mismatch' }
           $payload = @($release.assets | Where-Object name -CEQ "iyw-claw_$($env:ACCEPTANCE_VERSION)_x64-app-payload.zip")
           if ($payload.Count -ne 1 -or $payload[0].state -ne 'uploaded' -or $payload[0].digest -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing GPUI payload digest' }
           "GPUI_PAYLOAD_SHA256=$($payload[0].digest.Substring(7))" >> $env:GITHUB_ENV
-          if ($bundled) {
-            $name = "iyw-claw_$($env:ACCEPTANCE_VERSION)_x64-bootstrapper.exe"
-            gh release download $tag --pattern $name --pattern "$name.sig" --dir inputs --repo $env:GITHUB_REPOSITORY
-            if ($LASTEXITCODE) { throw 'Failed to download the signed GPUI release wizard' }
+          if (!$bundled) { return }
+          New-Item -ItemType Directory inputs | Out-Null
+          $prefix = "iyw-claw_$($env:ACCEPTANCE_VERSION)_x64"
+          $files = @{"$prefix-bootstrapper.exe"='YuanAssistant-Setup-windows.exe'}
+          if ($env:GPUI_DRAFT_ID) { $files["$prefix-app-payload.zip"] = "$prefix-app-payload.zip" }
+          foreach ($file in $files.Keys) {
             foreach ($suffix in '', '.sig') {
-              $asset = @($release.assets | Where-Object name -CEQ "$name$suffix")
-              $digest = (Get-FileHash -LiteralPath "inputs/$name$suffix").Hash
-              if ($asset.Count -ne 1 -or $asset[0].digest -ne "sha256:$digest") { throw 'Wizard digest mismatch' }
-              Rename-Item -LiteralPath "inputs/$name$suffix" -NewName "YuanAssistant-Setup-windows.exe$suffix"
+              $asset = @($release.assets | Where-Object name -CEQ "$file$suffix")
+              if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded') { throw 'Missing signed GPUI release file' }
+              $path = "inputs/$($files[$file])$suffix"
+              gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset[0].id)" -H 'Accept: application/octet-stream' > $path
+              if ($LASTEXITCODE -or $asset[0].digest -ne "sha256:$((Get-FileHash -LiteralPath $path).Hash)") { throw 'GPUI release digest mismatch' }
             }
-            'GPUI_BUNDLED_WIZARD=1' >> $env:GITHUB_ENV
           }
+          'GPUI_BUNDLED_WIZARD=1' >> $env:GITHUB_ENV
       - name: Download the legacy installation for upgrade
         if: matrix.scenario != 'fresh'
         env:
@@ -105,6 +117,10 @@ jobs:
         run: |
           $tag = "test-$env:ACCEPTANCE_VERSION-gpui-$($env:SOURCE_REF.Substring(0,12))"
           $name = "iyw-claw_$($env:ACCEPTANCE_VERSION)_x64-app-payload.zip"
+          if ($env:GPUI_DRAFT_ID) {
+            Copy-Item -LiteralPath "inputs/$name","inputs/$name.sig" -Destination $env:ACCEPTANCE_INPUT
+            return
+          }
           gh release download $tag --pattern $name --pattern "$name.sig" --dir $env:ACCEPTANCE_INPUT --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -or (Get-FileHash "$env:ACCEPTANCE_INPUT/$name").Hash -ne $env:GPUI_PAYLOAD_SHA256) { throw 'Unexpected local payload' }
       - name: Start the installed 0.1.433 workspace or its standalone service
@@ -169,7 +185,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   resolve:
-    if: ${{ !inputs.gpui_sign_run }}
+    if: ${{ !inputs.gpui_sign_run && !inputs.gpui_draft_id }}
     runs-on: ubuntu-22.04
     outputs:
       source: ${{ steps.resolve.outputs.source }}
