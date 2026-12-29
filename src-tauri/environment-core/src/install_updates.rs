@@ -25,6 +25,64 @@ pub(super) fn request(
     })
 }
 
+// 只为即将安装的版本补齐基础组件缓存，不创建事务、不修改当前环境清单。
+pub fn cache_release(version: &str) -> Result<()> {
+    const REQUIRED: [&str; 3] = ["node", "git", "uv"];
+    const MAX_PRESET_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+    let layout = Layout::resolve()?;
+    layout.ensure()?;
+    let _lock = super::environment_lock(&layout)?;
+    if layout.pending_transaction().exists() || platform().0 == "windows7" {
+        return Ok(());
+    }
+    let current = inventory::load_current(&layout)?;
+    let inventory = inventory::installation_inventory(&layout, current.as_ref(), false);
+    let request = request(&layout, version, inventory)?;
+    let client = FusionClient::new()?;
+    let plan = client.resolve(&request)?;
+    super::validate_plan(&plan, &request)?;
+    let mut pending = Vec::new();
+    let mut digests = std::collections::BTreeSet::new();
+    for id in REQUIRED {
+        let mut matches = plan.actions.iter().filter(|item| item.component_id == id);
+        let action = matches
+            .next()
+            .context("missing required environment component")?;
+        super::validate_action(action)?;
+        if matches.next().is_some() || action.artifact.size_bytes > MAX_PRESET_BYTES {
+            bail!("invalid environment component: {id}")
+        }
+        if action.action != "keep" && digests.insert(&action.artifact.sha256) {
+            pending.push(action);
+        }
+    }
+    cache_presets(&client, &layout.runtime.join("cache/downloads"), pending)
+}
+
+// 最多两路，较大的包单独传输。持有环境锁直到两路都结束，向导接手时只补缺项。
+fn cache_presets(
+    client: &FusionClient,
+    root: &std::path::Path,
+    mut pending: Vec<&EnvironmentAction>,
+) -> Result<()> {
+    pending.sort_by_key(|item| std::cmp::Reverse(item.artifact.size_bytes));
+    let cache = |item: &EnvironmentAction| {
+        crate::download::ensure_cached(client.http(), root, &item.artifact, &item.component_id)
+            .map(|_| ())
+    };
+    if pending.len() < 2 {
+        return pending.into_iter().try_for_each(cache);
+    }
+    std::thread::scope(|scope| {
+        let largest = scope.spawn(|| cache(pending[0]));
+        let others = pending[1..].iter().copied().try_for_each(cache);
+        largest
+            .join()
+            .map_err(|_| anyhow::anyhow!("environment download worker failed"))??;
+        others
+    })
+}
+
 pub fn run(
     version: &str,
     command: &str,

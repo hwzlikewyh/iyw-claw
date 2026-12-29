@@ -130,19 +130,8 @@ async fn checked_silent_update(task: &Task, identity: &Identity) -> Result<Updat
     Ok(update)
 }
 
-async fn already_prepared(task: &Task, update: &Update) -> Result<bool, String> {
-    if desktop_cache::load(&task.app, update).await?.is_none() {
-        return Ok(false);
-    }
-    #[cfg(target_os = "windows")]
-    if super::direct_payload::uses_installer(update) {
-        return super::direct_installer::available_locally(task, update).await;
-    }
-    Ok(true)
-}
-
 pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), auto_download: bool) {
-    let (info, mut update) = checked;
+    let (info, update) = checked;
     let identity = Identity {
         version: info.version,
         release_id: info.release_id,
@@ -153,14 +142,13 @@ pub fn prefetch(task: Task, checked: (AppUpdateInfo, Update), auto_download: boo
     }
     tauri::async_runtime::spawn(async move {
         tracing::info!(version = %identity.version, auto_download, "[app-update] checking prepared update");
-        let ready = if auto_download {
-            load_or_download(&task, &mut update).await.map(|_| true)
+        let mode = if auto_download {
+            Preparation::Prefetch
         } else {
-            // 仅提醒也识别之前下载好的主包和向导。缺少文件时等待用户确认。
-            already_prepared(&task, &update).await
+            Preparation::Inspect
         };
-        match ready {
-            Ok(prepared) => offer::finish_prefetch(&task.handle, &task.emitter(), prepared),
+        match prepare(&task, &update, mode).await {
+            Ok(bytes) => offer::finish_prefetch(&task.handle, &task.emitter(), bytes.is_some()),
             Err(error) => task.fail(error),
         }
     });
@@ -185,33 +173,88 @@ pub(super) async fn checked_update(
     Ok(update)
 }
 
-pub(super) async fn load_or_download(task: &Task, update: &mut Update) -> Result<Vec<u8>, String> {
+pub(super) async fn load_or_download(task: &Task, update: &Update) -> Result<Vec<u8>, String> {
+    prepare(task, update, Preparation::Install)
+        .await?
+        .ok_or_else(|| "Update is not prepared".into())
+}
+
+enum Preparation {
+    Inspect,
+    Prefetch,
+    Install,
+}
+
+async fn prepare(
+    task: &Task,
+    update: &Update,
+    mode: Preparation,
+) -> Result<Option<Vec<u8>>, String> {
+    let ext = release::extensions(update).map_err(|error| error.to_string())?;
+    super::download_policy::validate_release(&ext)?;
     #[cfg(target_os = "windows")]
-    if super::direct_payload::uses_installer(update) {
-        // 向导也在预下载阶段准备，避免退出应用后再请求网络。
-        let _installer = super::direct_installer::prepare(task, update).await?;
+    let (cached, installer) = tokio::try_join!(
+        desktop_cache::load(&task.app, update),
+        super::direct_installer::pending(task, update),
+    )?;
+    #[cfg(target_os = "windows")]
+    let installer_size = installer.as_ref().map_or(0, |item| item.size);
+    #[cfg(not(target_os = "windows"))]
+    let (cached, installer_size) = (desktop_cache::load(&task.app, update).await?, 0_u64);
+    if matches!(mode, Preparation::Inspect) {
+        return Ok(cached.filter(|_| installer_size == 0));
     }
-    if let Some(bytes) = desktop_cache::load(&task.app, update).await? {
+    let complete = cached.is_some() && installer_size == 0;
+    #[cfg(target_os = "windows")]
+    if super::direct_payload::uses_installer(update)
+        && (!complete || matches!(mode, Preparation::Prefetch))
+    {
+        crate::managed_environment::updates::prefetch_release(&update.version);
+    }
+    if complete {
+        return Ok(cached);
+    }
+    let fusion = super::download_transport::is_artifact(update.download_url.as_str());
+    let Some(size) = ext.size.filter(|_| ext.sha256.is_some() && fusion) else {
+        #[cfg(target_os = "windows")]
+        if super::direct_payload::uses_installer(update) {
+            return Err("Invalid installer release download metadata".into());
+        }
+        return legacy_download(task, update).await.map(Some);
+    };
+    let total = installer_size + if cached.is_some() { 0 } else { size };
+    let transfer = super::download_transport::Transfer::new(task, update, total).await?;
+    let app = package((task, update), &transfer, (cached, size));
+    // 其中一个失败也让另一个完成验签落盘。重试时只补齐缺失的文件。
+    #[cfg(target_os = "windows")]
+    {
+        let installer = super::direct_installer::prepare(task, &transfer, installer);
+        let (bytes, ready) = tokio::join!(app, installer);
+        ready?;
+        bytes.map(Some)
+    }
+    #[cfg(not(target_os = "windows"))]
+    app.await.map(Some)
+}
+
+async fn package(
+    (task, update): (&Task, &Update),
+    transfer: &super::download_transport::Transfer<'_>,
+    (cached, size): (Option<Vec<u8>>, u64),
+) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = cached {
         return Ok(bytes);
     }
-    if let Some(access_token) =
-        crate::commands::iyw_account::iyw_account_access_token_core(&task.conn)
-            .await
-            .map_err(|error| error.to_string())?
-    {
-        update.headers.insert(
-            "token",
-            access_token
-                .expose()
-                .parse()
-                .map_err(|_| "Invalid update authorization header")?,
-        );
-    }
+    let bytes =
+        super::range_download::download(transfer, update.download_url.as_str(), size).await?;
+    desktop_cache::store(&task.app, update, &bytes).await?;
+    Ok(bytes)
+}
+
+async fn legacy_download(task: &Task, update: &Update) -> Result<Vec<u8>, String> {
     state::set_download_target(&task.handle, &task.emitter(), update.version.clone());
     let progress = state::ProgressEmitter::new(task.handle.clone(), task.emitter());
-    let result = super::download_policy::download(update, &progress).await;
-    update.headers.remove("token");
-    let bytes = result?;
+    let bytes = super::download_policy::download(update, &progress).await?;
     desktop_cache::store(&task.app, update, &bytes).await?;
     Ok(bytes)
 }

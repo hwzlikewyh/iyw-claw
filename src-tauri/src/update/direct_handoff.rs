@@ -192,9 +192,13 @@ async fn wait_for_draft_startup(task: &Task, silent: bool) {
 }
 
 pub(super) async fn launch(task: &Task, update: &Update, silent: bool) -> Result<(), String> {
-    let installer = direct_installer::prepare(task, update).await?;
+    let installer = direct_installer::prepared(task, update).await?;
     verify_capability(&installer.path, update).await?;
     wait_for_draft_startup(task, silent).await;
+    // 不让单项环境更新和向导同时使用同一组件缓存或创建待提交事务。
+    let _writer = tokio::time::timeout(HANDOFF_TIMEOUT, crate::managed_environment::lock_writer())
+        .await
+        .map_err(|_| "运行环境仍在准备，请稍后重试。当前应用将保持运行。")?;
     recheck(task, update, silent).await?;
     let directory = tempfile::Builder::new()
         .prefix("iyw-update-handoff-")

@@ -29,6 +29,10 @@ mod recovery_resume;
 mod desktop_cache;
 #[cfg(feature = "tauri-runtime")]
 mod download_policy;
+#[cfg(feature = "tauri-runtime")]
+mod download_transport;
+#[cfg(feature = "tauri-runtime")]
+mod range_download;
 #[cfg(all(feature = "tauri-runtime", target_os = "windows"))]
 mod direct_payload;
 #[cfg(all(feature = "tauri-runtime", target_os = "windows"))]

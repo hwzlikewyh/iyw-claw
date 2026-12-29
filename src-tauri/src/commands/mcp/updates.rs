@@ -110,15 +110,23 @@ pub(crate) async fn prepare_background(conn: &DatabaseConnection) {
     let Ok(result) = inventory(conn).await else {
         return;
     };
-    for item in result.items.into_iter().filter(|item| item.can_download) {
-        let _guard = crate::commands::update_center::PREFETCH.lock().await;
-        if !downloads_enabled(conn).await {
-            break;
-        }
-        if let Err(error) = operate(conn, &item.target, true).await {
-            tracing::warn!(code=?error.code,"[update-center] connector preparation failed");
-        }
-    }
+    let pending = result.items.into_iter().filter(|item| item.can_download);
+    stream::iter(pending)
+        .for_each_concurrent(
+            crate::commands::update_center::PREFETCH_LIMIT,
+            |item| async move {
+                let Ok(_guard) = crate::commands::update_center::prefetch_slot().await else {
+                    return;
+                };
+                if !downloads_enabled(conn).await {
+                    return;
+                }
+                if let Err(error) = operate(conn, &item.target, true).await {
+                    tracing::warn!(code=?error.code,"[update-center] connector preparation failed");
+                }
+            },
+        )
+        .await;
 }
 
 pub(crate) async fn operate(
