@@ -174,7 +174,9 @@ function InventoryList(props: Props) {
   const renderRow = (row: Entry) => (
     <Fragment key={keyFor(row)}>
       <UpdateRow {...props} row={row} overview={overview} />
-      {row.kind === "app" && props.appProgress}
+      {row.kind === "app" &&
+        center.device?.appUpdate !== false &&
+        props.appProgress}
     </Fragment>
   )
   const selected = rows.filter((row) =>

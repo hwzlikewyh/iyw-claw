@@ -33,7 +33,6 @@ interface Snapshot {
   checking: boolean
   failed: Section[]
   active: string | null
-  fetching: string | null
   errors: Record<string, string>
 }
 const INITIAL: Snapshot = {
@@ -41,7 +40,6 @@ const INITIAL: Snapshot = {
   checking: false,
   failed: [],
   active: null,
-  fetching: null,
   errors: {},
 }
 const belongs = (row: Entry, section: Section) => {
@@ -59,6 +57,7 @@ class UpdateController {
   private downloads = new Map<string, Promise<void>>()
   private queue = Promise.resolve()
   private epoch = 0
+  private preferencesEpoch = 0
   private refreshedAt = 0
   constructor(private transport: Transport) {}
   subscribe = (notify: () => void) => {
@@ -98,7 +97,7 @@ class UpdateController {
       this.state.preferences &&
       !this.state.failed.length
     )
-      return
+      return this.loadPreferences().then(() => this.prepare())
     return this.check()
   }
   check = async () => {
@@ -116,20 +115,28 @@ class UpdateController {
       this.prepare()
     }
   }
-  private loadPreferences = async () => {
+  loadSettings = async (checkDevice: boolean) => {
+    if (checkDevice && !this.state.device && !this.state.checking)
+      await this.refresh("environment")
+    await this.loadPreferences()
+  }
+  loadPreferences = async () => {
+    const request = ++this.preferencesEpoch
     try {
       const preferences = await readPreferences()
-      if (this.current()) this.patch({ preferences })
+      if (request === this.preferencesEpoch && this.current())
+        this.patch({ preferences })
     } catch {
-      if (this.current()) this.patch({ preferences: undefined })
+      if (request === this.preferencesEpoch && this.current())
+        this.patch({ preferences: undefined })
     }
   }
-  save = async (next: Preferences) => {
-    const before = this.state.preferences
-    if (!this.current() || !before || this.state.checking)
+  save = async (next: Preferences, before: Preferences) => {
+    if (!this.current() || this.state.checking || this.state.active)
       throw new Error("Update preferences unavailable")
     try {
       await savePreferences(this.transport, before, next)
+      if (!this.current()) throw new Error("host changed")
     } finally {
       if (this.current()) {
         await this.loadPreferences()
@@ -171,7 +178,6 @@ class UpdateController {
     )
       return
     const key = keyFor(row)
-    this.patch({ fetching: key })
     try {
       const result = await operate(this.transport, row, true)
       if (
@@ -185,8 +191,6 @@ class UpdateController {
       // 预下载失败仍保留手动更新入口，实际安装将重新申请票据。
       if (this.current() && epoch === this.epoch && this.state.active !== key)
         this.replace(row, { status: "available", canDownload: false })
-    } finally {
-      this.patch({ fetching: null })
     }
   }
   private replace(row: Entry, patch: Partial<Entry>) {

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { useBrandVisibility } from "@/lib/brand-visibility"
 import { usesTauriUpdater } from "@/lib/updater"
 import type { Mode, Preferences } from "./model"
 import type { CenterState } from "./controller"
@@ -13,7 +14,7 @@ interface SettingsProps {
   close: () => void
   preferences: Preferences
 }
-function ModeFields({
+export function UpdateModes({
   desktop,
   values,
   setValues,
@@ -25,18 +26,21 @@ function ModeFields({
   saving: boolean
 }) {
   const t = useTranslations("UpdateCenter")
+  const visible = useBrandVisibility()
+  const extensions = visible("skills")
+  const hint = (desktop && values.system !== "manual") || extensions
   return (
     <>
       {groups
-        .filter((group) => desktop || group === "extensions")
+        .filter((group) => (group === "system" ? desktop : extensions))
         .map((group) => (
           <label
-            className="flex items-center justify-between gap-4 text-sm"
+            className="flex flex-wrap items-center justify-between gap-2 text-sm"
             key={group}
           >
             {t(`groups.${group}`)}
             <select
-              className="h-8 rounded-lg border bg-background px-2 text-[13px]"
+              className="h-8 max-w-full rounded-lg border bg-background px-2 text-[13px]"
               value={values[group]}
               disabled={saving}
               onChange={(event) =>
@@ -51,8 +55,31 @@ function ModeFields({
             </select>
           </label>
         ))}
+      {hint && (
+        <div className="space-y-2 rounded-lg bg-muted/60 p-3 text-[13px] leading-relaxed text-muted-foreground">
+          {desktop && values.system === "auto" && <p>{t("autoHint")}</p>}
+          {((desktop && values.system === "download") ||
+            (extensions && values.extensions === "download")) && (
+            <p>{t("downloadHint")}</p>
+          )}
+          {extensions && <p>{t("marketHint")}</p>}
+        </div>
+      )}
     </>
   )
+}
+export async function saveModes(
+  { center, preferences, runCheck }: Omit<SettingsProps, "close">,
+  values: Preferences
+) {
+  await center.controller.save(values, preferences)
+  if (
+    usesTauriUpdater() &&
+    center.device?.appUpdate !== false &&
+    preferences.system === "manual" &&
+    values.system !== "manual"
+  )
+    void runCheck()
 }
 export function Settings({
   center,
@@ -61,21 +88,17 @@ export function Settings({
   runCheck,
 }: SettingsProps) {
   const t = useTranslations("UpdateCenter")
-  const [values, setValues] = useState(preferences)
+  const [initial, setInitial] = useState(preferences)
+  const [values, setValues] = useState(initial)
   const [saving, setSaving] = useState(false)
   const desktop = usesTauriUpdater() && center.device?.appUpdate !== false
   const save = async () => {
     setSaving(true)
     try {
-      await center.controller.save(values)
-      if (
-        desktop &&
-        preferences.system === "manual" &&
-        values.system !== "manual"
-      )
-        void runCheck()
+      await saveModes({ center, preferences: initial, runCheck }, values)
       close()
     } catch {
+      setInitial(center.controller.snapshot().preferences ?? initial)
       toast.error(t("prefError"))
       setSaving(false)
     }
@@ -96,19 +119,12 @@ export function Settings({
         </Choices>
       }
     >
-      <ModeFields
+      <UpdateModes
         desktop={desktop}
         values={values}
         setValues={setValues}
         saving={saving}
       />
-      <div className="space-y-2 rounded-lg bg-muted/60 p-3 text-[13px] leading-relaxed text-muted-foreground">
-        {desktop && values.system === "auto" && <p>{t("autoHint")}</p>}
-        {Object.values(values).includes("download") && (
-          <p>{t("downloadHint")}</p>
-        )}
-        <p>{t("marketHint")}</p>
-      </div>
     </Layer>
   )
 }

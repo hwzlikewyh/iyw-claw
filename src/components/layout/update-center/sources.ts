@@ -20,10 +20,12 @@ const mode = (enabled: boolean, download: boolean): Mode =>
 export async function readPreferences(): Promise<Preferences> {
   const [app, skill] = await Promise.all([
     usesTauriUpdater() ? getAppUpdatePreferences() : null,
-    getSkillAutoUpdateSettings() as Promise<{
-      enabled: boolean
-      downloadOnly?: boolean
-    }>,
+    brandVisible("skills")
+      ? (getSkillAutoUpdateSettings() as Promise<{
+          enabled: boolean
+          downloadOnly?: boolean
+        }>)
+      : null,
   ])
   return {
     system: app
@@ -32,7 +34,9 @@ export async function readPreferences(): Promise<Preferences> {
           app.autoCheck && app.autoDownload !== false
         )
       : "manual",
-    extensions: mode(skill.enabled, Boolean(skill.downloadOnly)),
+    extensions: skill
+      ? mode(skill.enabled, Boolean(skill.downloadOnly))
+      : "manual",
   }
 }
 export async function savePreferences(
@@ -49,7 +53,7 @@ export async function savePreferences(
     })
   }
   if (transport !== getTransport()) throw new Error("host changed")
-  if (before.extensions !== next.extensions) {
+  if (brandVisible("skills") && before.extensions !== next.extensions) {
     const settings = {
       enabled: next.extensions === "auto",
       downloadOnly: next.extensions === "download",
