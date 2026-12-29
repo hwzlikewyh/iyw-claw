@@ -24,6 +24,8 @@ import {
   effectiveMultiplier,
   groupHealth,
   groupMultiplierRange,
+  routeGroupIdFromModel,
+  routeGroupModelValue,
   type ChannelOptionModel,
   type RouteGroup,
   type RouteSelection,
@@ -59,7 +61,7 @@ interface ModelOptionListProps {
 
 const ROW_ESTIMATE_PX = 32
 const MAX_LIST_HEIGHT_PX = 320
-const EMPTY_SELECTION: RouteSelection = { routeGroup: null, channel: null }
+const EMPTY_SELECTION: RouteSelection = { channel: null }
 
 export function ModelOptionList({
   groups,
@@ -166,9 +168,10 @@ export function ModelOptionList({
 
   const activeIndexClamped =
     selectableCount === 0 ? 0 : Math.min(activeIndex, selectableCount - 1)
-  const selectedGroup = routeSelection.routeGroup
-    ? (routeGroups.find((group) => group.id === routeSelection.routeGroup) ??
-      null)
+  // 路由组就是一个模型名：与模型共用同一个单选位，组选中时模型行不再打勾。
+  const selectedGroupId = routeGroupIdFromModel(currentValue)
+  const selectedGroup = selectedGroupId
+    ? (routeGroups.find((group) => group.id === selectedGroupId) ?? null)
     : null
   const previewGroup = previewGroupId
     ? (routeGroups.find((group) => group.id === previewGroupId) ?? null)
@@ -323,7 +326,8 @@ export function ModelOptionList({
                             key={row.key}
                             group={row.group}
                             selected={
-                              routeSelection.routeGroup === row.group.id
+                              currentValue ===
+                              routeGroupModelValue(row.group.id)
                             }
                             active={selectableIndex === activeIndexClamped}
                             id={optionId(selectableIndex)}
@@ -345,7 +349,7 @@ export function ModelOptionList({
                       const active = selectableIndex === activeIndexClamped
                       const channelMultiplier =
                         channelOptions.length > 0 &&
-                        !routeSelection.routeGroup &&
+                        !selectedGroupId &&
                         routeSelection.channel
                           ? effectiveMultiplier(
                               row.option.value,
@@ -413,7 +417,6 @@ export function ModelOptionList({
           group={panelGroup}
           channelOptions={channelOptions}
           onEdit={onEditRouteGroups}
-          currentModel={currentValue}
         />
       ) : activeModel ? (
         <ModelBehaviorPreviewPanel

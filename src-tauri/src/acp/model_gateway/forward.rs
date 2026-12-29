@@ -115,6 +115,14 @@ async fn forward_http(
     let scope = super::auth::scope(&token)?;
     let retry_turn = RetryTurn::bind(&runtime.connections, binding.as_ref(), &path).await?;
     let route = retry_turn.as_ref().and_then(RetryTurn::route);
+    // 只有路由组需要上报实际模型：请求模型名只是组的入口，Fusion 决定这一轮真正用哪个模型。
+    // 其余情况沿用解析器从 agent transcript 读到的模型名，不改变既有展示。
+    let report_turn_model = route.is_some_and(|route| {
+        super::route_groups::is_route_group_model(&route.selected)
+            && reports_turn_model(&path)
+    });
+    // 上报实际模型用：重试与回退会把回合句柄带进 CloudRequest，这里先留一份。
+    let turn_notifier = retry_turn.as_ref().map(RetryTurn::notifier);
     if parts.method == Method::POST && route.is_some() && !rewritable(&parts.headers) {
         return Err(GatewayError::input(
             "Model routing requires uncompressed JSON",
@@ -174,6 +182,14 @@ async fn forward_http(
     let mut response =
         super::file_fallback::send(&runtime, request, (body.into_upload(), &path)).await?;
     headers::align_message_receipt(&path, &mut response);
+    // 路由组只是一个模型名，Fusion 决定这一轮真正用哪个模型；只有响应头知道答案。
+    if report_turn_model {
+        if let Some(model) = super::route_groups::response_model(response.headers()) {
+            if let Some(notifier) = turn_notifier {
+                notifier.notify_model(model).await;
+            }
+        }
+    }
     if let Some(key) = count_key {
         runtime.token_counts.observe(key, &response);
     }
@@ -236,6 +252,12 @@ fn log_forwarded(bytes: (u64, u64), started: Instant, status: u16) {
         tracing::debug!(target: "model_gateway", original_bytes, final_bytes, status,
             elapsed_ms = started.elapsed().as_millis(), "local model request forwarded");
     }
+}
+
+/// 只有真正产生回复的端点才回传实际模型；计数与压缩请求不代表这一轮用了什么模型。
+fn reports_turn_model(path: &str) -> bool {
+    let path = path.strip_prefix("/anthropic").unwrap_or(path);
+    matches!(path, "/v1/responses" | "/v1/chat/completions" | "/v1/messages")
 }
 
 pub(super) fn rewritable(headers: &axum::http::HeaderMap) -> bool {

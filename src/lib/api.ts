@@ -3945,20 +3945,17 @@ export async function listGatewayModels(
 }
 
 // ── Route groups / channel selection ──
-// 路由组与渠道选项随模型目录（`listGatewayModels`）一并下发，不再单独拉取。
+// 路由组就是一个模型名（`route-group:<id>`），随模型选择一起生效；渠道选项随模型
+// 目录（`listGatewayModels`）一并下发，不再单独拉取。
 
 export async function getRouteSelection(): Promise<unknown> {
   return getTransport().call("iyw_route_selection_get")
 }
 
 export async function setRouteSelection(
-  routeGroup: string | null,
   channel: string | null
 ): Promise<unknown> {
-  return getTransport().call("iyw_route_selection_set", {
-    routeGroup,
-    channel,
-  })
+  return getTransport().call("iyw_route_selection_set", { channel })
 }
 
 export async function iywAccountGetWechatQrcode(): Promise<IywWechatQrcode> {

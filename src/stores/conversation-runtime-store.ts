@@ -1106,6 +1106,11 @@ export function buildStreamingTurnsFromLiveMessage(
       role: group.role,
       blocks: group.blocks,
       timestamp: group.timestamp ?? timestamp,
+      // 本轮实际使用的模型来自 Fusion 的响应头；解析器从 agent transcript 读到的
+      // 是 native 模型名，路由组场景下不是实际模型，所以这里必须以网关回传为准。
+      ...(group.role === "assistant" && liveMessage.model
+        ? { model: liveMessage.model }
+        : {}),
     }))
 
   const result = { turns, inProgressToolCallIds }

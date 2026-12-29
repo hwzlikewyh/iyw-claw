@@ -170,6 +170,8 @@ pub async fn iyw_account_list_models_core(
             &payload,
         ),
     };
+    // 路由组与模型同一份来源，但它是账号级的：不随 agent 作用域区分。
+    crate::acp::model_gateway::route_groups::replace_from_payload(&payload);
     if catalog_changed || scoped_request.is_some() {
         let projection = match scoped_request {
             Some((agent_type, _)) => {

@@ -31,6 +31,10 @@ pub struct LiveMessage {
     pub role: MessageRole,
     pub content: Vec<LiveContentBlock>,
     pub started_at: DateTime<Utc>,
+    /// 本轮请求实际使用的模型，由本地网关从 Fusion 的响应头回传。
+    /// 选中路由组时请求模型名只是组的入口，只有这里知道真正用的是哪个模型。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// 流式 turn 的内容块。事件按到达顺序追加。
@@ -858,6 +862,9 @@ impl SessionState {
             AcpEvent::RuntimeTasksChanged { .. } => {}
             AcpEvent::BillingReceipt { .. } => {}
             AcpEvent::RuntimeObservation { .. } => {}
+            AcpEvent::TurnModel { model } => {
+                self.ensure_live_message().model = Some(model.clone());
+            }
             AcpEvent::SessionStarted { session_id } => {
                 let runtime_tasks_before = self.external_id.clone().filter(|id| id != session_id)
                     .map(|id| (self.agent_type, id, self.runtime_tasks.switch_session()));
@@ -1680,6 +1687,7 @@ impl SessionState {
                 started_at: self
                     .pending_user_message_started_at
                     .unwrap_or_else(Utc::now),
+                model: None,
             });
         }
         self.live_message

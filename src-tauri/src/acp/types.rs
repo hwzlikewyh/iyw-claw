@@ -93,6 +93,11 @@ pub enum AcpEvent {
     RuntimeObservation {
         observation: crate::acp::runtime_observation::RuntimeObservation,
     },
+    /// 本轮请求实际使用的模型，来自 Fusion 的 `x-iyw-model` 响应头。
+    /// 选中路由组时请求模型名只是组的入口，客户端只有从这里才知道这一轮真正用的是哪个模型。
+    TurnModel {
+        model: String,
+    },
     /// Agent returned text content (streaming delta)
     ContentDelta {
         text: String,

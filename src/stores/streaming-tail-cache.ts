@@ -76,6 +76,7 @@ function sameStablePrefix(
     previous.id !== current.id ||
     previous.startedAt !== current.startedAt ||
     previous.recoveredVersion !== current.recoveredVersion ||
+    previous.model !== current.model ||
     previous.content.length !== current.content.length
   )
     return false

@@ -106,7 +106,7 @@ pub(crate) fn prepare_launch(
     let selected = session
         .current_model
         .get_or_insert_with(|| native.to_owned());
-    if !ids.contains(&selected.as_str()) {
+    if !selectable(agent, selected) {
         tracing::warn!(agent = %agent, "[ACP] requested model missing from session catalog");
         return Err(AcpError::protocol(
             "Selected model is unavailable. Choose another model manually.",
@@ -132,7 +132,23 @@ fn model_option(options: &mut [SessionConfigOptionInfo]) -> Option<&mut SessionC
     Some(select)
 }
 
+/// 路由组不在模型目录里：它就是模型名，实际模型由 Fusion 决定。
+/// 组快照来自模型目录接口（`/v1/models` 的 `route_groups`），与模型同一份来源。
+///
+/// 快照是进程内的，重启后要等目录刷新。刷新之前不能因为「本机还没有组名单」
+/// 就拒绝已保存的选择，否则每次启动都会把用户的路由组挡在门外。
+fn selectable(agent: AgentType, model: &str) -> bool {
+    if super::route_groups::is_route_group_model(model) {
+        return !super::route_groups::loaded()
+            || super::route_groups::options()
+                .iter()
+                .any(|group| group.value == model);
+    }
+    model_catalog::model_ids_for(agent).contains(&model)
+}
+
 // SDK 每次更新权限或推理档位都会带回默认模型，界面继续显示网关已经确认的真实选择。
+// 路由组行由前端按同一份目录数据单独渲染，这里只列模型目录，避免同一个组出现两行。
 pub(crate) fn project(session: &SessionState, options: &mut [SessionConfigOptionInfo]) {
     if session.gateway_models.native().is_none() {
         return;
@@ -162,13 +178,13 @@ fn selection(session: &SessionState, target: &str) -> Result<AcpEvent, sacp::Err
     }
     let mut options = session.config_options.clone().unwrap_or_default();
     project(session, &mut options);
-    let model = model_option(&mut options)
-        .ok_or_else(|| sacp::util::internal_error("Missing model selector"))?;
-    if !model.options.iter().any(|choice| choice.value == target) {
+    if !selectable(session.agent_type, target) {
         return Err(sacp::util::internal_error(
             "Selected model is unavailable. Choose another model manually.",
         ));
     }
+    let model = model_option(&mut options)
+        .ok_or_else(|| sacp::util::internal_error("Missing model selector"))?;
     model.current_value = target.to_owned();
     super::budget::rebind(session, &mut options, target);
     Ok(AcpEvent::SessionConfigOptions {

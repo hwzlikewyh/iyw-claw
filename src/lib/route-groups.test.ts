@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest"
 import {
+  activeGroupChannels,
   effectiveMultiplier,
   formatMultiplier,
   formatMultiplierRange,
-  groupCoversModel,
   groupHealth,
-  groupMemberModels,
   groupMultiplierRange,
   modelHealth,
   normalizeRouteSelection,
   parseChannelOptions,
   parseRouteGroups,
   readRouteSelection,
+  routeGroupIdFromModel,
+  routeGroupModelValue,
   writeRouteSelection,
   type ChannelOptionModel,
   type RouteGroup,
@@ -232,34 +233,68 @@ describe("multiplication helpers", () => {
   })
 })
 
-describe("model coverage", () => {
-  const multiModel: RouteGroup = {
-    ...group,
-    members: [
-      { model: "claude-opus", channel: "ch-a" },
-      { model: "claude-opus", channel: "ch-c" },
-      { model: "claude-sonnet", channel: "ch-b" },
-      { model: "claude-haiku", channel: "ch-e", off: true },
-      { model: "gpt-5", channel: "ch-f", invalid: true },
-    ],
-  }
-
-  it("lists enabled member models once, in member order", () => {
-    expect(groupMemberModels(multiModel)).toEqual([
-      "claude-opus",
-      "claude-sonnet",
-    ])
-    expect(groupMemberModels({ ...group, members: [] })).toEqual([])
+describe("route group model names", () => {
+  it("builds and parses the model name a route group is selected as", () => {
+    expect(routeGroupModelValue("7")).toBe("route-group:7")
+    expect(routeGroupIdFromModel("route-group:7")).toBe("7")
+    expect(routeGroupIdFromModel("  ROUTE-GROUP:12 ")).toBe("12")
+    expect(routeGroupIdFromModel("claude-opus-5-6")).toBeNull()
+    expect(routeGroupIdFromModel("route-group:")).toBeNull()
+    expect(routeGroupIdFromModel("route-group:abc")).toBeNull()
+    expect(routeGroupIdFromModel("my-route-group:7")).toBeNull()
   })
+})
 
-  it("reports whether the group covers the requested model", () => {
-    expect(groupCoversModel(multiModel, "claude-opus")).toBe(true)
-    expect(groupCoversModel(multiModel, "claude-sonnet")).toBe(true)
-    expect(groupCoversModel(multiModel, "claude-haiku")).toBe(false)
-    expect(groupCoversModel(multiModel, "gpt-5")).toBe(false)
-    expect(groupCoversModel(group, "claude-opus")).toBe(true)
+describe("active member channels", () => {
+  it("matches channels per (model, channel) pair, not by channel id alone", () => {
+    const options: ChannelOptionModel[] = [
+      {
+        model: "claude-opus",
+        name: "Claude Opus",
+        defaultMultiplier: 0.4,
+        channels: [
+          {
+            id: "ch-a",
+            name: "Opus 官方",
+            provider: "Anthropic",
+            status: "ok",
+            latencyMs: 800,
+            successRate: 99,
+            multiplier: 0.2,
+          },
+        ],
+      },
+      {
+        model: "claude-sonnet",
+        name: "Claude Sonnet",
+        defaultMultiplier: 0.1,
+        channels: [
+          {
+            id: "ch-a",
+            name: "Sonnet 官方",
+            provider: "Anthropic",
+            status: "warn",
+            latencyMs: 400,
+            successRate: 98,
+            multiplier: 0.05,
+          },
+        ],
+      },
+    ]
+    const mixed: RouteGroup = {
+      ...group,
+      members: [
+        { model: "claude-opus", channel: "ch-a" },
+        { model: "claude-sonnet", channel: "ch-a" },
+      ],
+    }
+    expect(
+      activeGroupChannels(mixed, options).map((item) => item.name)
+    ).toEqual(["Opus 官方", "Sonnet 官方"])
   })
+})
 
+describe("model health", () => {
   it("reports model health by best channel status", () => {
     expect(modelHealth("claude-opus", channelOptions)).toBe("ok")
     const warnOnly: ChannelOptionModel[] = [
@@ -285,50 +320,40 @@ describe("selection", () => {
   it("uses the selected channel multiplier and falls back to model default", () => {
     expect(
       effectiveMultiplier("claude-opus", channelOptions, {
-        routeGroup: null,
         channel: "ch-c",
       })
     ).toBe(0.11)
     expect(
       effectiveMultiplier("claude-opus", channelOptions, {
-        routeGroup: null,
         channel: "unknown",
       })
     ).toBe(0.423958)
     expect(
       effectiveMultiplier("claude-opus", channelOptions, {
-        routeGroup: null,
         channel: null,
       })
     ).toBe(0.423958)
   })
 
-  it("hides per-model multiplier while a route group is selected", () => {
-    expect(
-      effectiveMultiplier("claude-opus", channelOptions, {
-        routeGroup: "daily-coding",
-        channel: "ch-c",
-      })
-    ).toBeNull()
-  })
-
-  it("route group wins over channel during normalization", () => {
+  it("drops a legacy persisted route group and keeps only the channel", () => {
     expect(
       normalizeRouteSelection({ routeGroup: "g1", channel: "ch-a" })
-    ).toEqual({ routeGroup: "g1", channel: null })
+    ).toEqual({ channel: "ch-a" })
     expect(
       normalizeRouteSelection({ route_group: " ", channel: "ch-a" })
-    ).toEqual({ routeGroup: null, channel: "ch-a" })
+    ).toEqual({ channel: "ch-a" })
+    expect(normalizeRouteSelection({ routeGroup: "g1" })).toEqual({
+      channel: null,
+    })
   })
 
   it("persists and restores the selection from localStorage", () => {
-    expect(readRouteSelection()).toEqual({ routeGroup: null, channel: null })
-    expect(writeRouteSelection({ routeGroup: null, channel: "ch-a" })).toEqual({
-      routeGroup: null,
+    expect(readRouteSelection()).toEqual({ channel: null })
+    expect(writeRouteSelection({ channel: "ch-a" })).toEqual({
       channel: "ch-a",
     })
-    expect(readRouteSelection()).toEqual({ routeGroup: null, channel: "ch-a" })
-    writeRouteSelection({ routeGroup: "g1", channel: null })
-    expect(readRouteSelection()).toEqual({ routeGroup: "g1", channel: null })
+    expect(readRouteSelection()).toEqual({ channel: "ch-a" })
+    writeRouteSelection({ channel: null })
+    expect(readRouteSelection()).toEqual({ channel: null })
   })
 })

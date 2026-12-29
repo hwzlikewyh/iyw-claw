@@ -1,23 +1,23 @@
-//! 客户端模型选择器里的路由组 / 渠道选择。
+//! 客户端模型选择器里的渠道选择。
 //!
-//! 选择属于本机用户设置：前端通过命令写入，本地网关转发 Fusion 时按当前选择
-//! 注入 `x-iyw-route-group` 或 `x-iyw-channel`。二者互斥，都不选则不带头，沿用
-//! 后端默认路由。选择同时落盘到用户目录，重启后继续生效。
+//! 路由组现在就是一个模型名（`route-group:<id>`，见 `route_groups`），随模型选择
+//! 一起生效，本地网关不再注入路由组请求头。选择属于本机用户设置：前端通过命令
+//! 写入，本地网关转发 Fusion 时按当前选择注入 `x-iyw-channel`；不选则不带头，
+//! 沿用后端默认路由。选择同时落盘到用户目录，重启后继续生效。
 use std::sync::{OnceLock, RwLock};
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const ROUTE_GROUP_HEADER: &str = "x-iyw-route-group";
 pub(crate) const CHANNEL_HEADER: &str = "x-iyw-channel";
+/// 调用方自带的路由组请求头一律剥离：路由组只能通过模型名生效。
+pub(crate) const ROUTE_GROUP_HEADER: &str = "x-iyw-route-group";
 const SELECTION_FILE_NAME: &str = "route-selection.json";
 const MAX_SELECTION_VALUE_BYTES: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteSelection {
-    #[serde(default)]
-    pub route_group: Option<String>,
     #[serde(default)]
     pub channel: Option<String>,
 }
@@ -34,25 +34,18 @@ fn normalize(value: Option<String>) -> Option<String> {
 }
 
 impl RouteSelection {
-    /// 路由组优先；同时传入时丢弃渠道，保证同一请求只有一个选择。
     pub fn normalized(mut self) -> Self {
-        self.route_group = normalize(self.route_group);
         self.channel = normalize(self.channel);
-        if self.route_group.is_some() {
-            self.channel = None;
-        }
         self
     }
 
     pub fn is_empty(&self) -> bool {
-        self.route_group.is_none() && self.channel.is_none()
+        self.channel.is_none()
     }
 
     /// 写入转发请求头；非法值（非 ASCII 标识）不注入。
     pub fn apply(&self, headers: &mut HeaderMap) {
-        if let Some(value) = self.route_group.as_deref() {
-            insert(headers, ROUTE_GROUP_HEADER, value);
-        } else if let Some(value) = self.channel.as_deref() {
+        if let Some(value) = self.channel.as_deref() {
             insert(headers, CHANNEL_HEADER, value);
         }
     }
@@ -107,14 +100,13 @@ pub(crate) fn current() -> RouteSelection {
     state().read().map(|value| value.clone()).unwrap_or_default()
 }
 
-pub(crate) fn update(route_group: Option<String>, channel: Option<String>) -> RouteSelection {
-    let next = RouteSelection { route_group, channel }.normalized();
+pub(crate) fn update(channel: Option<String>) -> RouteSelection {
+    let next = RouteSelection { channel }.normalized();
     if let Ok(mut state) = state().write() {
         *state = next.clone();
     }
     persist(&next);
     tracing::info!(
-        route_group = next.route_group.as_deref().unwrap_or_default(),
         channel = next.channel.as_deref().unwrap_or_default(),
         "[RouteSelection] updated"
     );
@@ -125,27 +117,14 @@ pub(crate) fn update(route_group: Option<String>, channel: Option<String>) -> Ro
 mod tests {
     use super::*;
 
-    fn header(headers: &HeaderMap, name: &str) -> Option<&str> {
+    fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         headers.get(name).and_then(|value| value.to_str().ok())
-    }
-
-    #[test]
-    fn route_group_injects_only_route_group_header() {
-        let mut headers = HeaderMap::new();
-        RouteSelection {
-            route_group: Some("daily-coding".into()),
-            channel: None,
-        }
-        .apply(&mut headers);
-        assert_eq!(header(&headers, ROUTE_GROUP_HEADER), Some("daily-coding"));
-        assert_eq!(header(&headers, CHANNEL_HEADER), None);
     }
 
     #[test]
     fn channel_injects_only_channel_header() {
         let mut headers = HeaderMap::new();
         RouteSelection {
-            route_group: None,
             channel: Some("ch-a".into()),
         }
         .apply(&mut headers);
@@ -161,25 +140,9 @@ mod tests {
     }
 
     #[test]
-    fn route_group_wins_when_both_are_given() {
-        let selection = RouteSelection {
-            route_group: Some("daily".into()),
-            channel: Some("ch-a".into()),
-        }
-        .normalized();
-        assert_eq!(selection.route_group.as_deref(), Some("daily"));
-        assert_eq!(selection.channel, None);
-        let mut headers = HeaderMap::new();
-        selection.apply(&mut headers);
-        assert_eq!(header(&headers, ROUTE_GROUP_HEADER), Some("daily"));
-        assert_eq!(header(&headers, CHANNEL_HEADER), None);
-    }
-
-    #[test]
     fn blank_values_normalize_to_none() {
         let selection = RouteSelection {
-            route_group: Some("   ".into()),
-            channel: Some("".into()),
+            channel: Some("   ".into()),
         }
         .normalized();
         assert!(selection.is_empty());
@@ -188,7 +151,6 @@ mod tests {
     #[test]
     fn invalid_header_values_are_rejected() {
         let selection = RouteSelection {
-            route_group: None,
             channel: Some("bad\nvalue".into()),
         }
         .normalized();
@@ -198,12 +160,19 @@ mod tests {
     #[test]
     fn selection_round_trips_json_as_camel_case() {
         let selection = RouteSelection::default().normalized();
-        assert_eq!(
-            serde_json::to_string(&selection).unwrap(),
-            r#"{"routeGroup":null,"channel":null}"#
-        );
+        assert_eq!(serde_json::to_string(&selection).unwrap(), r#"{"channel":null}"#);
+        let parsed: RouteSelection = serde_json::from_str(r#"{"channel":"ch-a"}"#).unwrap();
+        assert_eq!(parsed.channel.as_deref(), Some("ch-a"));
+    }
+
+    #[test]
+    fn legacy_route_group_field_is_dropped() {
+        // 旧版本落盘的选择带路由组；路由组改走模型名后必须整体丢弃，不能继续注入请求头。
         let parsed: RouteSelection =
-            serde_json::from_str(r#"{"routeGroup":"daily","channel":null}"#).unwrap();
-        assert_eq!(parsed.route_group.as_deref(), Some("daily"));
+            serde_json::from_str(r#"{"routeGroup":"7","channel":"ch-a"}"#).unwrap();
+        assert_eq!(parsed.channel.as_deref(), Some("ch-a"));
+        let mut headers = HeaderMap::new();
+        parsed.apply(&mut headers);
+        assert_eq!(header(&headers, ROUTE_GROUP_HEADER), None);
     }
 }

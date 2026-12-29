@@ -217,6 +217,8 @@ export interface LiveMessage {
   recoveredVersion?: number
   completedAt?: number | null
   stopReason?: string
+  /** 本轮请求实际使用的模型（来自 Fusion 的响应头）；路由组场景下与请求模型名不同。 */
+  model?: string | null
 }
 
 // ── Per-connection state ──
@@ -724,6 +726,12 @@ type Action =
       type: "TURN_TIMING_OBSERVED"
       contextKey: string
       event: EventEnvelope
+    }
+  | {
+      /** 本轮请求实际使用的模型（来自 Fusion 的 `x-iyw-model` 响应头）。 */
+      type: "TURN_MODEL"
+      contextKey: string
+      model: string
     }
   | {
       /**
@@ -1765,6 +1773,19 @@ function connectionsReducer(
       if (liveMessage === previous) return state
       const next = new Map(state)
       next.set(action.contextKey, { ...current, liveMessage })
+      return next
+    }
+
+    case "TURN_MODEL": {
+      const current = state.get(action.contextKey)
+      if (!current) return state
+      const previous = ensureLiveMessage(current.liveMessage, current.activity)
+      if (previous.model === action.model) return state
+      const next = new Map(state)
+      next.set(action.contextKey, {
+        ...current,
+        liveMessage: { ...previous, model: action.model },
+      })
       return next
     }
 
@@ -3905,6 +3926,13 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       }
       switch (e.type) {
         case "runtime_observation":
+          break
+        case "turn_model":
+          dispatch({
+            type: "TURN_MODEL",
+            contextKey,
+            model: e.model,
+          })
           break
         case "status_changed":
           flushStreamingQueue()

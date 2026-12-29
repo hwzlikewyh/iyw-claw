@@ -1512,6 +1512,8 @@ export type AcpEvent =
   | { type: "billing_receipt"; receipt: unknown }
   | { type: "content_recovered"; content: LiveContentBlock[] }
   | { type: "runtime_observation"; observation: unknown }
+  /** 本轮请求实际使用的模型，由本地网关从 Fusion 的 `x-iyw-model` 响应头回传。 */
+  | { type: "turn_model"; model: string }
   | { type: "content_delta"; text: string }
   | { type: "thinking"; text: string }
   | {
@@ -1920,6 +1922,8 @@ export interface LiveMessage {
   role: MessageRole
   content: LiveContentBlock[]
   started_at: string
+  /** 本轮请求实际使用的模型；由本地网关从 Fusion 的响应头回传。 */
+  model?: string | null
 }
 
 export interface PendingPermissionState {

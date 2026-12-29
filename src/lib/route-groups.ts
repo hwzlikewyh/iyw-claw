@@ -42,14 +42,31 @@ export interface RouteGroup {
   affinity: string | null
 }
 
+/**
+ * 路由组就是一个模型名：`route-group:<id>`。实际用哪个成员模型与渠道由 Fusion 决定，
+ * 客户端只负责把这个名字发出去，并从响应头 `x-iyw-model` 读回本轮真正用的模型。
+ */
+export const ROUTE_GROUP_MODEL_PREFIX = "route-group:"
+
+export function routeGroupModelValue(id: string): string {
+  return `${ROUTE_GROUP_MODEL_PREFIX}${id}`
+}
+
+/** 模型名是路由组时返回组 ID，否则返回 null。 */
+export function routeGroupIdFromModel(model: string): string | null {
+  const trimmed = model.trim()
+  if (!trimmed.toLowerCase().startsWith(ROUTE_GROUP_MODEL_PREFIX)) return null
+  const id = trimmed.slice(ROUTE_GROUP_MODEL_PREFIX.length).trim()
+  return id && /^\d+$/.test(id) ? id : null
+}
+
 export interface RouteSelection {
-  routeGroup: string | null
   channel: string | null
 }
 
 export const ROUTE_GROUPS_EDIT_URL = "https://ai.iyw.cn/#/route-groups"
 const SELECTION_STORAGE_KEY = "iyw-claw.route-selection.v1"
-const EMPTY_SELECTION: RouteSelection = { routeGroup: null, channel: null }
+const EMPTY_SELECTION: RouteSelection = { channel: null }
 
 type RawRecord = Record<string, unknown>
 
@@ -208,9 +225,8 @@ function normalizeId(value: unknown): string | null {
 
 export function normalizeRouteSelection(input: unknown): RouteSelection {
   const item = record(input) ?? {}
-  const routeGroup = normalizeId(item.routeGroup ?? item.route_group)
-  const channel = routeGroup ? null : normalizeId(item.channel)
-  return { routeGroup, channel }
+  // 旧版本落盘过路由组；路由组改走模型名后整体丢弃，只保留渠道。
+  return { channel: normalizeId(item.channel) }
 }
 
 export function readRouteSelection(): RouteSelection {
@@ -241,25 +257,29 @@ export function isSameSelection(
   left: RouteSelection,
   right: RouteSelection
 ): boolean {
-  return left.routeGroup === right.routeGroup && left.channel === right.channel
+  return left.channel === right.channel
 }
 
-/** 路由组中启用的成员渠道（排除被关闭或已失效的成员）。 */
+/**
+ * 路由组中启用成员对应的渠道。渠道按 (模型, 渠道) 成对匹配：同一个渠道 ID
+ * 在不同模型下是不同的候选，不能只按渠道 ID 命中。
+ */
 export function activeGroupChannels(
   group: RouteGroup,
   options: ChannelOptionModel[]
 ): RouteChannelOption[] {
-  const channels = new Map<string, RouteChannelOption>()
-  for (const model of options) {
-    for (const channel of model.channels) channels.set(channel.id, channel)
-  }
-  const seen = new Set<string>()
   const active: RouteChannelOption[] = []
+  const seen = new Set<string>()
   for (const member of group.members) {
     if (member.off || member.invalid) continue
-    const channel = channels.get(member.channel)
-    if (!channel || seen.has(channel.id)) continue
-    seen.add(channel.id)
+    const key = `${member.model}::${member.channel}`
+    if (seen.has(key)) continue
+    const channel = channelOptionsForModel(
+      member.model,
+      options
+    )?.channels.find((candidate) => candidate.id === member.channel)
+    if (!channel) continue
+    seen.add(key)
     active.push(channel)
   }
   return active
@@ -291,24 +311,6 @@ export function groupActiveMemberCount(group: RouteGroup): number {
   return group.members.filter((member) => !member.off && !member.invalid).length
 }
 
-/**
- * 路由组里启用成员覆盖的模型（去重，保持成员顺序）。
- * Fusion 只对「请求模型命中成员模型」的请求应用路由组，模型选择器据此提示或切换模型。
- */
-export function groupMemberModels(group: RouteGroup): string[] {
-  const models: string[] = []
-  for (const member of group.members) {
-    if (member.off || member.invalid) continue
-    if (!models.includes(member.model)) models.push(member.model)
-  }
-  return models
-}
-
-/** 该路由组是否覆盖某个模型；不覆盖时请求会走后端默认路由。 */
-export function groupCoversModel(group: RouteGroup, model: string): boolean {
-  return groupMemberModels(group).includes(model)
-}
-
 /** 模型开放渠道的整体健康：有 ok 就 ok，否则 warn / bad / off。 */
 export function modelHealth(
   model: string,
@@ -333,7 +335,7 @@ export function selectedChannelOption(
   options: ChannelOptionModel[],
   selection: RouteSelection
 ): RouteChannelOption | null {
-  if (selection.routeGroup || !selection.channel) return null
+  if (!selection.channel) return null
   const entry = channelOptionsForModel(model, options)
   return (
     entry?.channels.find((channel) => channel.id === selection.channel) ?? null
@@ -346,7 +348,6 @@ export function effectiveMultiplier(
   options: ChannelOptionModel[],
   selection: RouteSelection
 ): number | null {
-  if (selection.routeGroup) return null
   const channel = selectedChannelOption(model, options, selection)
   if (channel?.multiplier != null) return channel.multiplier
   return channelOptionsForModel(model, options)?.defaultMultiplier ?? null

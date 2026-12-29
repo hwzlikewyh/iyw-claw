@@ -71,6 +71,17 @@ impl RetryTurn {
         self.route.as_ref()
     }
 
+    /// 请求发出去之后仍可用的回合句柄：重试与回退会把 `RetryTurn` 一起交给
+    /// `CloudRequest`，响应回来时需要它上报本轮实际使用的模型。
+    pub(super) fn notifier(&self) -> TurnNotifier {
+        TurnNotifier {
+            state: Arc::clone(&self.state),
+            emitter: self.emitter.clone(),
+            external_id: self.external_id.clone(),
+            generation: self.generation,
+        }
+    }
+
     pub(super) async fn check_route(&self) -> Result<(), GatewayError> {
         if self.route.is_some() && !self.active().await {
             return Err(GatewayError::input("The selected model's turn has ended"));
@@ -114,6 +125,34 @@ impl RetryTurn {
         emit_with_state_gated(&self.state, &self.emitter, event, |state| {
             self.matches(state)
         })
+        .await
+    }
+}
+
+/// 已绑定回合的轻量句柄，只保留上报事件所需的四项。
+#[derive(Clone)]
+pub(super) struct TurnNotifier {
+    state: Arc<RwLock<SessionState>>,
+    emitter: EventEmitter,
+    external_id: String,
+    generation: i64,
+}
+
+impl TurnNotifier {
+    fn matches(&self, state: &SessionState) -> bool {
+        state.turn_in_flight
+            && state.turn_generation == self.generation
+            && state.external_id.as_deref() == Some(&self.external_id)
+    }
+
+    /// 上报本轮请求实际使用的模型；回合已经结束或换人时丢弃。
+    pub(super) async fn notify_model(&self, model: String) -> bool {
+        emit_with_state_gated(
+            &self.state,
+            &self.emitter,
+            AcpEvent::TurnModel { model },
+            |state| self.matches(state),
+        )
         .await
     }
 }

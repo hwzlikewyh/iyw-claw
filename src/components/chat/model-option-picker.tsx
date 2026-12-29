@@ -3,7 +3,6 @@
 import { useCallback, useMemo, useState } from "react"
 import { Box, ChevronDown } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
@@ -23,13 +22,13 @@ import {
 } from "@/lib/gateway-model-catalog"
 import { openUrl } from "@/lib/platform"
 import {
-  groupCoversModel,
-  groupMemberModels,
   isSameSelection,
   normalizeRouteSelection,
   parseChannelOptions,
   parseRouteGroups,
   readRouteSelection,
+  routeGroupIdFromModel,
+  routeGroupModelValue,
   ROUTE_GROUPS_EDIT_URL,
   writeRouteSelection,
   type ChannelOptionModel,
@@ -92,7 +91,7 @@ export function ModelOptionPicker({
   const reconcileSelection = useCallback(async () => {
     try {
       const stored = normalizeRouteSelection(await getRouteSelection())
-      if (!stored.routeGroup && !stored.channel) return
+      if (!stored.channel) return
       const local = readRouteSelection()
       if (isSameSelection(stored, local)) return
       writeRouteSelection(stored)
@@ -105,10 +104,7 @@ export function ModelOptionPicker({
   const applySelection = useCallback((next: RouteSelection) => {
     const normalized = writeRouteSelection(next)
     setRouteSelection(normalized)
-    void setRouteSelectionPreference(
-      normalized.routeGroup,
-      normalized.channel
-    ).catch((error) => {
+    void setRouteSelectionPreference(normalized.channel).catch((error) => {
       console.warn(
         "[ModelOptionPicker] failed to persist route selection",
         error
@@ -126,18 +122,11 @@ export function ModelOptionPicker({
     }
     return null
   }, [groups, currentValue])
-  const optionLabels = useMemo(() => {
-    const labels = new Map<string, string>()
-    for (const group of groups) {
-      for (const opt of group.options) {
-        if (!labels.has(opt.value)) labels.set(opt.value, opt.name || opt.value)
-      }
-    }
-    return labels
-  }, [groups])
-  const selectedGroup = routeSelection.routeGroup
-    ? (routeGroups.find((group) => group.id === routeSelection.routeGroup) ??
-      null)
+  // 路由组就是一个模型名，与模型共用同一个单选位：选中组时 currentValue 就是
+  // `route-group:<id>`，模型行自然不再打勾。
+  const selectedGroupId = routeGroupIdFromModel(currentValue)
+  const selectedGroup = selectedGroupId
+    ? (routeGroups.find((group) => group.id === selectedGroupId) ?? null)
     : null
   const currentLabel =
     selectedGroup?.name ??
@@ -146,66 +135,35 @@ export function ModelOptionPicker({
       ? t("modelPicker.unavailable", { model: currentValue })
       : t("noModels"))
 
+  /** 选中路由组：模型名换成 `route-group:<id>`，用哪个模型交给 Fusion。 */
   const handleRouteGroupSelect = useCallback(
     (groupId: string) => {
-      if (routeSelection.routeGroup === groupId) {
-        applySelection({ routeGroup: null, channel: null })
-        return
-      }
-      const group = routeGroups.find((item) => item.id === groupId)
-      if (!group) return
-      applySelection({ routeGroup: groupId, channel: null })
-      // Fusion 只对「请求模型命中成员模型」的请求应用路由组：
-      // 当前模型不在组内时切到组内模型，否则请求仍走后端默认路由。
-      if (groupCoversModel(group, currentValue)) return
-      const target = groupMemberModels(group).find((model) =>
-        optionLabels.has(model)
-      )
-      if (!target) return
-      onSelect(option.id, target)
-      toast(
-        t("modelPicker.routeGroupModelSwitched", {
-          model: optionLabels.get(target) ?? target,
-        })
-      )
+      const value = routeGroupModelValue(groupId)
+      if (currentValue === value) return
+      // 路由组自己决定渠道，账号级渠道选择对它不生效。
+      if (routeSelection.channel) applySelection({ channel: null })
+      onSelect(option.id, value)
     },
-    [
-      applySelection,
-      currentValue,
-      onSelect,
-      option.id,
-      optionLabels,
-      routeGroups,
-      routeSelection.routeGroup,
-      t,
-    ]
-  )
-
-  const handleChannelSelect = useCallback(
-    (channelId: string | null) => {
-      applySelection({ routeGroup: null, channel: channelId })
-    },
-    [applySelection]
+    [applySelection, currentValue, onSelect, option.id, routeSelection.channel]
   )
 
   /**
-   * 切换模型时退出路由组与渠道选择：路由组和模型在列表里是同一个单选位，
-   * 选中组时会自动切到组内模型，所以换模型后一律回到后端默认路由。
-   * 只调整当前模型的行为（思考等级等）不算换模型，路由组保持生效。
+   * 渠道选择属于具体模型：换模型后回到后端默认渠道，避免把上一个模型的渠道
+   * 带给新模型。路由组场景下渠道由组内策略决定，换模型不需要额外处理。
    */
   const handleModelChange = useCallback(
     (modelValue: string) => {
       if (modelValue === currentValue) return
-      if (selectedGroup) {
-        applySelection({ routeGroup: null, channel: null })
-        toast(t("modelPicker.routeGroupLeft", { name: selectedGroup.name }))
-        return
-      }
-      if (routeSelection.channel) {
-        applySelection({ routeGroup: null, channel: null })
-      }
+      if (routeSelection.channel) applySelection({ channel: null })
     },
-    [applySelection, currentValue, routeSelection.channel, selectedGroup, t]
+    [applySelection, currentValue, routeSelection.channel]
+  )
+
+  const handleChannelSelect = useCallback(
+    (channelId: string | null) => {
+      applySelection({ channel: channelId })
+    },
+    [applySelection]
   )
 
   const handleEditRouteGroups = useCallback(() => {
@@ -284,8 +242,12 @@ export function ModelOptionPicker({
           routeGroups={routeGroups}
           channelOptions={channelOptions}
           routeSelection={routeSelection}
-          onRouteGroupSelect={handleRouteGroupSelect}
-          onSelectChannel={handleChannelSelect}
+          onRouteGroupSelect={(groupId) => {
+            handleRouteGroupSelect(groupId)
+            setOpen(false)
+          }}
+          // 路由组生效时渠道由组内策略决定，模型详情面板不再提供渠道选择。
+          onSelectChannel={selectedGroupId ? undefined : handleChannelSelect}
           onEditRouteGroups={handleEditRouteGroups}
           autoFocus
         />

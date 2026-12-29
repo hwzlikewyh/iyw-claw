@@ -9,7 +9,6 @@ import {
   channelOptionsForModel,
   formatMultiplier,
   formatMultiplierRange,
-  groupCoversModel,
   groupHealth,
   groupMultiplierRange,
   selectedChannelOption,
@@ -95,20 +94,16 @@ function RouteGroupSummaryCard({
   group,
   channelOptions,
   onEdit,
-  currentModel,
 }: {
   group: RouteGroup
   channelOptions: ChannelOptionModel[]
   onEdit?: () => void
-  currentModel?: string
 }) {
   const t = useTranslations(
     "Folder.chat.messageInput.modelPicker"
   ) as unknown as Translate
   const health = groupHealth(group, channelOptions)
   const range = groupMultiplierRange(group, channelOptions)
-  const uncovered =
-    Boolean(currentModel) && !groupCoversModel(group, currentModel as string)
   return (
     <div className="space-y-2 rounded-2xl border border-primary/10 bg-popover p-4 text-popover-foreground shadow-lg">
       <div className="flex items-center gap-2">
@@ -152,11 +147,6 @@ function RouteGroupSummaryCard({
           />
         ) : null}
       </dl>
-      {uncovered ? (
-        <p className="m-0 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs leading-5 text-amber-700">
-          {t("routeGroupModelMismatch", { model: currentModel as string })}
-        </p>
-      ) : null}
       {onEdit ? (
         <>
           <div className="border-t border-primary/10" />

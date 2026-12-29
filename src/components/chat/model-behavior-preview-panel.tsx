@@ -41,7 +41,7 @@ interface ModelBehaviorPreviewPanelProps {
   onSelectChannel?: (channelId: string | null) => void
 }
 
-const EMPTY_SELECTION: RouteSelection = { routeGroup: null, channel: null }
+const EMPTY_SELECTION: RouteSelection = { channel: null }
 
 function ModelDetailSummary({
   model,
