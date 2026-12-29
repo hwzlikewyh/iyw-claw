@@ -123,7 +123,7 @@ jobs:
           [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path old.zip).Path, $root)
           $env:IYW_CLAW_INSTALL_ROOT = $root
           $start = Join-Path $root 'app/start-workspace.ps1'
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $start @options
+          $launch = powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $start @options
           if ($LASTEXITCODE) { throw 'Legacy GPUI service did not start' }
           $service = @(Get-Process iyw-claw-server | Where-Object Path -eq "$root\app\iyw-claw-server.exe")
           if ($service.Count -ne 1) { throw 'Expected one legacy service' }
@@ -132,9 +132,9 @@ jobs:
           if ($env:GPUI_SCENARIO -eq 'upgrade') { return }
           $desktop = @(Get-Process iyw-gpui-desktop | Where-Object Path -eq "$root\app\iyw-gpui-desktop.exe")
           if ($desktop.Count -ne 1) { throw 'Expected one legacy workspace' }
-          $connection = Import-Clixml -LiteralPath "$env:LOCALAPPDATA/iyw-claw-gpui-release/service.clixml"
+          if (($launch | Out-String) -notmatch 'Workspace backend PID (\d+), port (\d+)' -or [int]$Matches[1] -ne $service[0].Id) { throw 'Unexpected workspace service' }
           "GPUI_PREVIOUS_DESKTOP=$($desktop[0].Id)" >> $env:GITHUB_ENV
-          "GPUI_PREVIOUS_PORT=$($connection.Port)" >> $env:GITHUB_ENV
+          "GPUI_PREVIOUS_PORT=$($Matches[2])" >> $env:GITHUB_ENV
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
