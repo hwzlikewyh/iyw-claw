@@ -69,6 +69,31 @@ pub(crate) fn is_retryable_response_error(provider_name: &str, err: &CodexErr) -
     err.retry_delay(1).is_some()
 }
 
+pub(crate) fn can_skip_early_compaction(turn: &TurnContext, error: &CodexErr) -> bool {
+    // 仅放过提前摘要的传输故障。限流、拒绝、计费和取消继续由原回合处理。
+    if error.retry_after().is_some() {
+        return false;
+    }
+    let provider = turn.provider.info().name.as_str();
+    match error.details() {
+        CodexErrorDetails::Stream(_) => {
+            gateway_stream_timeout(error) || is_retryable_response_error(provider, error)
+        }
+        CodexErrorDetails::UnexpectedStatus(response) => {
+            response.status.is_server_error() && error.retry_delay(1).is_some()
+        }
+        CodexErrorDetails::ResponseStreamFailed(_) | CodexErrorDetails::ConnectionFailed(_) => {
+            error.http_status_code_value().is_none_or(|code| {
+                StatusCode::from_u16(code).is_ok_and(|status| status.is_server_error())
+            })
+        }
+        CodexErrorDetails::InternalServerError
+        | CodexErrorDetails::RequestTimeout
+        | CodexErrorDetails::Timeout => true,
+        _ => false,
+    }
+}
+
 fn gateway_stream_timeout(error: &CodexErr) -> bool {
     matches!(
         error.details(),
@@ -208,6 +233,13 @@ pub(crate) async fn handle_response_stream_error(
         return Err(CodexErr::InvalidRequest(
             "模型服务无法校验本次会话的加密上下文。请保留原会话，新建会话并附上必要的原始材料继续（invalid_encrypted_content）。".into(),
         ));
+    }
+    // 提前压缩仍在原预算内，可恢复的传输失败直接交给回合继续，避免额外等待重试。
+    if !matches!(request, ResponsesStreamRequest::Sampling)
+        && turn_context.is_early_compaction()
+        && can_skip_early_compaction(turn_context, &err)
+    {
+        return Err(err);
     }
     let managed_gateway = provider_name == MANAGED_GATEWAY_PROVIDER;
     if managed_gateway

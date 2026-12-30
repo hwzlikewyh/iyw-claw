@@ -6,6 +6,7 @@
 // the TUI or the tracing stack).
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+mod adaptive_compaction;
 mod apply_patch;
 mod apps;
 mod client;
@@ -293,6 +294,7 @@ mod tasks;
 mod user_shell_command;
 pub mod util;
 
+pub use adaptive_compaction::AdaptiveCompaction;
 pub use attestation::AttestationContext;
 pub use attestation::AttestationProvider;
 pub use attestation::GenerateAttestationFuture;

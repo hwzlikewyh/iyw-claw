@@ -10,6 +10,28 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
 
+struct EarlyCompaction;
+
+pub(super) struct EarlyCompactionGuard<'a>(&'a TurnContext);
+
+impl TurnContext {
+    // 提前压缩可跳过。仅在本次调用期间延迟展示，取消或失败时自动清除标记。
+    pub(super) fn begin_early_compaction(&self) -> EarlyCompactionGuard<'_> {
+        self.extension_data.insert(EarlyCompaction);
+        EarlyCompactionGuard(self)
+    }
+
+    pub(crate) fn is_early_compaction(&self) -> bool {
+        self.extension_data.get::<EarlyCompaction>().is_some()
+    }
+}
+
+impl Drop for EarlyCompactionGuard<'_> {
+    fn drop(&mut self) {
+        self.0.extension_data.remove::<EarlyCompaction>();
+    }
+}
+
 pub(super) async fn maybe_record_reminder(
     sess: &Session,
     turn_context: &TurnContext,
@@ -88,9 +110,11 @@ impl Session {
         turn: &TurnContext,
         phase: codex_analytics::CompactionPhase,
     ) -> bool {
-        self.services
-            .budget_policy
-            .defer_compaction_start(&turn.session_source, phase)
+        turn.is_early_compaction()
+            || self
+                .services
+                .budget_policy
+                .defer_compaction_start(&turn.session_source, phase)
     }
 
     pub(crate) fn finish_compaction(
@@ -108,6 +132,19 @@ impl Session {
                     self.inline_compaction_allowed(turn)?;
                 }
                 Ok(installed)
+            }
+            Err(err)
+                if turn.is_early_compaction()
+                    && !crate::tasks::ends_turn_as_interrupted(&err)
+                    && crate::responses_retry::can_skip_early_compaction(turn, &err) =>
+            {
+                self.check_rollout_budget()?;
+                let error_kind: &'static str =
+                    codex_protocol::error::CodexErrKind::from(&err).into();
+                tracing::warn!(thread_id = %self.thread_id, turn_id = %turn.sub_id,
+                    phase = ?phase, error_kind,
+                    "early compaction skipped after a transient failure");
+                Ok(false)
             }
             Err(err) => Err(err),
         }
