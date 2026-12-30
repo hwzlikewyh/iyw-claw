@@ -219,8 +219,7 @@ pub(crate) async fn handle_response_stream_error(
     let managed_gateway_timeout = is_managed_gateway_timeout(provider_name, &err);
     let empty_timeout = managed_gateway
         && matches!(request, ResponsesStreamRequest::Sampling)
-        && gateway_stream_timeout(&err)
-        && retry_state.empty_stream.take_retry();
+        && gateway_stream_timeout(&err);
     let pc_timeout = matches!(request, ResponsesStreamRequest::Sampling)
         && managed_gateway_timeout
         && matches!(err.details(), CodexErrorDetails::UnexpectedStatus(response) if response.url.is_some());
@@ -361,6 +360,9 @@ pub(crate) async fn handle_response_stream_error(
         let now = Instant::now();
         let retry_at = retry_after.map(RetryAfter::deadline).unwrap_or(now + delay);
         let delay = retry_at.saturating_duration_since(now);
+        if empty_timeout && !retry_state.empty_stream.schedule_retry(retry_at) {
+            return Err(err);
+        }
         if pc_timeout {
             retry_state.pc_timeout_retries = retry_number;
         } else {

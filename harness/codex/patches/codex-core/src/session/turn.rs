@@ -3770,6 +3770,8 @@ async fn try_run_sampling_request(
             )
             .await
     };
+    // 等待响应头也消耗首内容预算，创建事件和心跳不能重置计时。
+    let request_started = empty_stream.begin_request()?;
     let mut stream = match stream_request(prompt)
         .or_cancel(&cancellation_token)
         .await?
@@ -3794,7 +3796,7 @@ async fn try_run_sampling_request(
     let streaming = turn_context.config.response_process_mode
         == codex_config::config_toml::ResponseProcessMode::Streaming;
     if streaming && !wait_for_output {
-        empty_stream.opened(&turn_context, &stream);
+        empty_stream.opened(&turn_context, &stream, request_started);
     }
     let mut wait_for_bill_only = false;
     let mut in_flight = FuturesOrdered::new();

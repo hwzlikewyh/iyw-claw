@@ -8828,6 +8828,7 @@ async fn build_runtime_env_for_launch(
     target: (AgentType, Option<&str>),
     prepare_resources: bool,
 ) -> Result<BTreeMap<String, String>, AcpError> {
+    crate::acp::connection_tasks::ensure_not_quitting()?;
     let (db, data_dir) = context;
     let (agent_type, session_id) = target;
     let mut timing = runtime_timing::RuntimeTiming::new(agent_type, session_id.is_some());
@@ -9298,6 +9299,7 @@ pub async fn acp_connect(
     app_handle: tauri::AppHandle,
     window: tauri::WebviewWindow,
 ) -> Result<String, AcpError> {
+    crate::acp::connection_tasks::ensure_not_quitting()?;
     let startup_trace =
         crate::acp::startup_trace::StartupTrace::new(agent_type, session_id.is_some(), "tauri");
     // Resolve through the effective data dir so a custom `IYW_CLAW_DATA_DIR`
