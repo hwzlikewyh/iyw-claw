@@ -43,6 +43,7 @@ pub mod managed_skills;
 pub mod mcp;
 pub mod mcp_install;
 pub mod mcp_auth;
+pub mod model_availability;
 pub mod model_provider;
 pub mod network_diagnostics;
 pub mod office_tools;

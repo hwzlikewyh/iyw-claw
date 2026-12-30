@@ -18,6 +18,12 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(super::iyw_image::FUSION_TIME
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(15);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// 下载成品视频的传输超时。视频比图片大得多，单独给一个更宽的上限。
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// 单个成品视频的大小上限，防止异常响应把内存吃满。
+const MAX_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
+/// 落盘粒度：攒够这么多字节才写一次，避免每收到一个网络分片就切一次阻塞线程。
+const VIDEO_FLUSH_BYTES: usize = 8 * 1024 * 1024;
 
 mod image;
 
@@ -76,6 +82,13 @@ impl IywGatewayService {
         arguments: Value,
     ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
         super::iyw_image_models::list(self, arguments).await
+    }
+
+    pub(super) async fn list_video_models(
+        &self,
+        arguments: Value,
+    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+        super::iyw_video_models::list(self, arguments).await
     }
 
     pub(super) async fn search_knowledge(
@@ -220,8 +233,130 @@ impl IywGatewayService {
         super::iyw_delivery::deliver(self, authority, urls, display, register_artifact).await
     }
 
+    /// 提交视频任务。走 [`Self::post_fusion_remote`]：本机模型网关的白名单里没有
+    /// `videos`，必须直连 Fusion，否则提交会被本地网关按「不支持的端点」挡掉。
+    pub(super) async fn submit_video(&self, body: Value) -> Result<Value, rmcp::ErrorData> {
+        self.image_submission(self.image_io("submit", self.send_fusion_remote("videos", body)))
+            .await
+    }
+
+    /// 轮询视频任务。GET 是幂等的，慢一点也只是重试一次。
+    pub(super) async fn query_video(&self, video_id: &str) -> Result<Value, rmcp::ErrorData> {
+        self.image_io(
+            "poll",
+            self.fetch_fusion(&format!("videos/{video_id}"), &[]),
+        )
+        .await
+    }
+
+    /// 下载成品视频到本地文件。视频体积比图片大一个量级，所以边收边落盘：
+    /// 内存里最多攒 [`VIDEO_FLUSH_BYTES`]，超过 [`MAX_VIDEO_BYTES`] 直接放弃并删掉半截文件。
+    pub(super) async fn download_video(
+        &self,
+        video_id: &str,
+        destination: &std::path::Path,
+    ) -> Result<u64, rmcp::ErrorData> {
+        let token = self.token().await?;
+        let response = self
+            .client
+            .get(self.url(FUSION_PREFIX, &format!("videos/{video_id}/content")))
+            .timeout(DOWNLOAD_TIMEOUT)
+            .header("token", &token)
+            .send()
+            .await
+            .map_err(|error| image_transport_error("Fusion video download", &error, None))?;
+        let status = response.status();
+        let request_id = request_id(&response);
+        if !status.is_success() {
+            let payload =
+                response_payload(response, "Fusion video download", request_id.as_deref()).await?;
+            return Err(upstream_failure(UpstreamFailure {
+                source: "fusion",
+                operation: "videos/content",
+                status: status.as_u16(),
+                payload: &payload,
+                request_id,
+                token: &token,
+            }));
+        }
+        let mut file = create_video_file(destination).await?;
+        let mut pending: Vec<u8> = Vec::new();
+        let mut written: u64 = 0;
+        let mut response = response;
+        let outcome = async {
+            while let Some(chunk) = response.chunk().await.map_err(|error| {
+                image_transport_error("Fusion video download", &error, request_id.as_deref())
+            })? {
+                written += chunk.len() as u64;
+                if written > MAX_VIDEO_BYTES {
+                    return Err(super::iyw_image::invalid(
+                        "the generated video exceeds the download size limit",
+                    ));
+                }
+                pending.extend_from_slice(&chunk);
+                if pending.len() >= VIDEO_FLUSH_BYTES {
+                    flush_video_chunk(&mut file, &pending).await?;
+                    pending.clear();
+                }
+            }
+            if !pending.is_empty() {
+                flush_video_chunk(&mut file, &pending).await?;
+            }
+            Ok::<(), rmcp::ErrorData>(())
+        }
+        .await;
+        if let Err(error) = outcome {
+            // 半截文件不能留在用户的视频目录里：它看起来像个能播放的成片。
+            discard_video_file(file, destination).await;
+            return Err(error);
+        }
+        Ok(written)
+    }
+
     pub(super) fn listener(&self) -> &Arc<DelegationListener> {
         &self.listener
+    }
+
+    /// 直连 Fusion 的提交（不经过本机模型网关）。目前只有视频用：视频端点不在
+    /// `model_gateway::target` 的白名单里，绕开本地网关才能提交成功。
+    async fn send_fusion_remote(&self, path: &str, body: Value) -> Result<Value, rmcp::ErrorData> {
+        crate::commands::iyw_account::iyw_account_ensure_can_consume_core(&self.conn)
+            .await
+            .map_err(|error| rmcp::ErrorData::invalid_request(error.to_string(), None))?;
+        let token = self.token().await?;
+        let submission_id = uuid::Uuid::new_v4().to_string();
+        tracing::info!(target: "builtin_mcp", operation = path, request_id = %submission_id,
+            "[iyw-video] submitting Fusion video request");
+        let response = self
+            .client
+            .post(self.url(FUSION_PREFIX, path))
+            .timeout(self.image_timeout.unwrap_or(HTTP_TIMEOUT))
+            .header("x-request-id", &submission_id)
+            .header("token", &token)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| {
+                image_transport_error("Fusion video request", &error, Some(&submission_id))
+            })?;
+        let status = response.status();
+        let request_id = request_id(&response).unwrap_or(submission_id);
+        let mut payload =
+            response_payload(response, "Fusion video response", Some(&request_id)).await?;
+        if !status.is_success() {
+            return Err(upstream_failure(UpstreamFailure {
+                source: "fusion",
+                operation: path,
+                status: status.as_u16(),
+                payload: &payload,
+                request_id: Some(request_id),
+                token: &token,
+            }));
+        }
+        if let Some(object) = payload.as_object_mut() {
+            object.insert("_iyw_request_id".into(), serde_json::json!(request_id));
+        }
+        Ok(payload)
     }
 
     async fn post_enveloped(&self, url_path: &str, body: Value) -> Result<Value, rmcp::ErrorData> {
@@ -261,5 +396,37 @@ impl IywGatewayService {
         } else {
             format!("{GATEWAY_ORIGIN}/{prefix}/{path}")
         }
+    }
+}
+
+async fn create_video_file(path: &std::path::Path) -> Result<tokio::fs::File, rmcp::ErrorData> {
+    let failure = |error: std::io::Error| {
+        rmcp::ErrorData::internal_error(format!("cannot create the video file: {error}"), None)
+    };
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(failure)?;
+    }
+    tokio::fs::File::create(path).await.map_err(failure)
+}
+
+async fn flush_video_chunk(
+    file: &mut tokio::fs::File,
+    chunk: &[u8],
+) -> Result<(), rmcp::ErrorData> {
+    use tokio::io::AsyncWriteExt;
+    file.write_all(chunk).await.map_err(|error| {
+        rmcp::ErrorData::internal_error(format!("cannot write the video file: {error}"), None)
+    })
+}
+
+/// 丢弃下载到一半的文件。只关心删掉它：删除失败不能盖掉导致放弃的那个错误。
+/// 必须先关掉句柄再删，Windows 上还开着句柄的文件删不掉。
+async fn discard_video_file(file: tokio::fs::File, path: &std::path::Path) {
+    drop(file);
+    if let Err(error) = tokio::fs::remove_file(path).await {
+        tracing::warn!(
+            target: "builtin_mcp",
+            "[iyw-video] could not remove the partial video file: {error}"
+        );
     }
 }

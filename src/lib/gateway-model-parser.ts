@@ -46,6 +46,7 @@ export interface GatewayModelCapabilities {
   promptCache: boolean
   imageGeneration: boolean
   imageEditing: boolean
+  videoGeneration: boolean
 }
 
 export type GatewayImageInputMode = "native" | "fallback" | "none"
@@ -91,6 +92,7 @@ function parseCapabilities(value: unknown): GatewayModelCapabilities {
     promptCache: booleanField(capabilities, "prompt_cache"),
     imageGeneration: booleanField(capabilities, "image_generation"),
     imageEditing: booleanField(capabilities, "image_editing"),
+    videoGeneration: booleanField(capabilities, "video_generation"),
   }
 }
 

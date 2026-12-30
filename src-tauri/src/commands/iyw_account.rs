@@ -186,6 +186,44 @@ pub async fn iyw_account_list_models_core(
     Ok(payload)
 }
 
+/// 只读地取某一类模型目录（图片/视频），供设置页列出可选模型。
+///
+/// 刻意不写对话模型目录：`/v1/models?model_type=image|video` 返回的是生图/视频模型，
+/// 混进对话模型目录会让会话内选择器出现不能对话的模型。
+pub async fn iyw_account_models_by_type_core(
+    conn: &DatabaseConnection,
+    model_type: String,
+) -> Result<serde_json::Value, AppCommandError> {
+    let model_type = model_type.trim().to_ascii_lowercase();
+    if !matches!(model_type.as_str(), "image" | "video") {
+        return Err(AppCommandError::invalid_input(
+            "model type must be image or video",
+        ));
+    }
+    let token = iyw_account_access_token_core(conn)
+        .await?
+        .ok_or_else(|| AppCommandError::authentication_failed("Sign in to iyw-claw first"))?;
+    let response = http_client()?
+        .get(crate::acp::provider_overlay::model_gateway_models_url())
+        .query(&[("model_type", model_type.as_str())])
+        .header("token", token.expose())
+        .header("Content-Type", "application/json")
+        .send()
+        .await
+        .map_err(|error| {
+            AppCommandError::network("Failed to fetch gateway models")
+                .with_detail(error.to_string())
+        })?;
+    if !response.status().is_success() {
+        return Err(AppCommandError::network("Gateway model request failed")
+            .with_detail(response.status().to_string()));
+    }
+    response.json::<serde_json::Value>().await.map_err(|error| {
+        AppCommandError::network("Gateway model response was invalid")
+            .with_detail(error.to_string())
+    })
+}
+
 pub async fn iyw_account_get_wechat_qrcode_core() -> Result<IywWechatQrcode, AppCommandError> {
     auth::qrcode().await
 }
@@ -338,6 +376,15 @@ pub async fn iyw_account_list_models(
     let payload = iyw_account_list_models_core(&db.conn, agent_type).await?;
     manager.refresh_model_catalog_staleness(&db).await;
     Ok(payload)
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn iyw_account_models_by_type(
+    model_type: String,
+    db: State<'_, AppDatabase>,
+) -> Result<serde_json::Value, AppCommandError> {
+    iyw_account_models_by_type_core(&db.conn, model_type).await
 }
 
 #[cfg(feature = "tauri-runtime")]

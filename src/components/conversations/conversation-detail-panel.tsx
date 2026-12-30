@@ -184,6 +184,7 @@ import {
   reconcileModelConfigValues,
   resolveModelReasoningEffort,
 } from "@/lib/gateway-model-catalog"
+import { defaultModelFor, useModelAvailability } from "@/lib/model-availability"
 import {
   hasManagedGatewayModelProjection,
   modelReapplyTimeoutMs,
@@ -198,6 +199,24 @@ import { compareSessionControlInventory } from "@/lib/session-control-compat"
 import { isInsufficientBalanceError } from "@/lib/agent-runtime-error"
 import type { SessionConfigTranslator } from "@/lib/session-config-localization"
 import { usePluginWindowContext } from "@/hooks/use-plugin-window-context"
+
+/**
+ * 新会话的默认对话模型：只在草稿没有选过模型、且该模型在当前可选项里时种入。
+ * 已有会话和用户手动选过的值一律不动（选择器里保留原值，等用户自己改）。
+ */
+function seedDefaultChatModel(
+  snapshot: AgentOptionsSnapshot,
+  current: Record<string, string>,
+  preferred: string | null
+): Record<string, string> {
+  if (current.model || !preferred) return current
+  const option = snapshot.config_options.find((item) => item.id === "model")
+  if (option?.kind.type !== "select") return current
+  if (!option.kind.options.some((item) => item.value === preferred)) {
+    return current
+  }
+  return { ...current, model: preferred }
+}
 
 function reconcileConversationConfigValues(
   snapshot: AgentOptionsSnapshot,
@@ -1489,12 +1508,15 @@ const ConversationTabView = memo(function ConversationTabView({
   const canReconcileModelConfig =
     hasManagedGatewayModelProjection(selectedAgent) &&
     hasAuthoritativeFixedAgentOptions(selectedAgent)
+  // 默认对话模型来自设置页；它异步加载，到达后要让上面的草稿效果重跑一次。
+  const modelAvailability = useModelAvailability()
   useEffect(() => {
     // 存活会话保留当前选值；新目录只规范化尚未连接的草稿。
     if (!canReconcileModelConfig || conn.connectionId) return
-    const next = reconcileConversationConfigValues(
+    const next = seedDefaultChatModel(
       fixedOptions,
-      draftConfigValues
+      reconcileConversationConfigValues(fixedOptions, draftConfigValues),
+      defaultModelFor("chat")
     )
     if (next === draftConfigValues) return
     setDraftConfigValues(next)
@@ -1504,6 +1526,8 @@ const ConversationTabView = memo(function ConversationTabView({
     conn.connectionId,
     draftConfigValues,
     fixedOptions,
+    // 快照变化（含设置页刚保存）后重算默认对话模型；`defaultModelFor` 读的就是同一份快照。
+    modelAvailability,
     selectedAgent,
   ])
   const connectionCommands = useMemo(

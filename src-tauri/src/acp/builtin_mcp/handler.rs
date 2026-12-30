@@ -305,6 +305,24 @@ impl BuiltinMcpHandler {
                 log_direct_result(&trace, &result);
                 result
             }
+            GatewayAction::Video(arguments) => {
+                let result = tokio::select! {
+                    _ = request_cancel.cancelled() => Err(cancelled_error("MCP request cancelled")),
+                    _ = authority.cancellation().cancelled() => Err(cancelled_error("MCP authority revoked")),
+                    result = super::iyw_video::generate(&self.iyw, &authority, arguments) => result,
+                };
+                log_direct_result(&trace, &result);
+                result
+            }
+            GatewayAction::VideoModels(arguments) => {
+                let result = tokio::select! {
+                    _ = request_cancel.cancelled() => Err(cancelled_error("MCP request cancelled")),
+                    _ = authority.cancellation().cancelled() => Err(cancelled_error("MCP authority revoked")),
+                    result = self.iyw.list_video_models(arguments) => result,
+                };
+                log_direct_result(&trace, &result);
+                result
+            }
             GatewayAction::FetchUrl(arguments) => {
                 let result = tokio::select! {
                     biased;

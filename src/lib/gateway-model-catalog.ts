@@ -25,6 +25,7 @@ import {
   createGatewayModelCatalog,
   type GatewayModelCatalog,
 } from "@/lib/gateway-model-store"
+import { modelEnabled } from "@/lib/model-availability"
 
 export { parseGatewayModels } from "@/lib/gateway-model-parser"
 export type {
@@ -67,6 +68,21 @@ function buildReasoningOptions(
   )
 }
 
+/**
+ * 会话内可选模型：按用户设置过滤停用的模型，但当前选择始终保留。
+ *
+ * 保留当前选择是刻意的——停用一个正在使用的模型不能把界面上的值换掉，
+ * 否则用户会以为会话换了模型；改成在看到下一个模型时手动切走。
+ */
+function selectableChatModels(
+  models: GatewayModel[],
+  selectedId?: string
+): GatewayModel[] {
+  return models.filter(
+    (model) => model.id === selectedId || modelEnabled("chat", model.id)
+  )
+}
+
 function buildModelOption(
   selectedId: string,
   models: GatewayModel[],
@@ -81,7 +97,7 @@ function buildModelOption(
     kind: {
       type: "select",
       current_value: selectedId,
-      options: models.map((model) => ({
+      options: selectableChatModels(models, selectedId).map((model) => ({
         ...selectOption(model.id, model.name, model.description, model.iconUrl),
         displayGroup: model.displayGroup,
         priceMultiplier: model.priceMultiplier,

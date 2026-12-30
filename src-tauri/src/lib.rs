@@ -106,6 +106,7 @@ mod tauri_app {
         folders, idle_agent_settings,
         iyw_account as iyw_account_commands, logging as logging_commands,
         managed_skills as managed_skills_commands, mcp as mcp_commands,
+        model_availability as model_availability_commands,
         model_provider as model_provider_commands, notification,
         office_tools as office_tools_commands, performance as performance_commands,
         plugin_apps as plugin_apps_commands, question as question_commands,
@@ -567,6 +568,11 @@ mod tauri_app {
                 ) {
                     tracing::warn!("[startup] failed to initialize update preferences: {error}");
                 }
+
+                // 模型停用/默认模型要尽早进内存缓存：本地模型网关投影模型选择器时读它。
+                tauri::async_runtime::block_on(
+                    crate::acp::model_availability::initialize(&database.conn),
+                );
 
                 let initial_agent_root =
                     crate::desktop_bootstrap::initial_agent_storage_root(
@@ -1743,9 +1749,12 @@ mod tauri_app {
                 iyw_account_commands::iyw_account_login_with_password,
                 iyw_account_commands::iyw_account_get_profile,
                 iyw_account_commands::iyw_account_list_models,
+                iyw_account_commands::iyw_account_models_by_type,
                 iyw_account_commands::iyw_account_logout,
                 route_groups_commands::iyw_route_selection_get,
                 route_groups_commands::iyw_route_selection_set,
+                model_availability_commands::iyw_model_availability_get,
+                model_availability_commands::iyw_model_availability_set,
                 announcement_commands::iyw_announcements_list,
                 announcement_commands::iyw_announcements_state_get,
                 announcement_commands::iyw_announcements_mark_read,

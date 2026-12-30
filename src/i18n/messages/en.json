@@ -1264,8 +1264,64 @@
       "usage": "Usage",
       "user_memory": "User Memory",
       "performance": "Performance",
-      "runtime_environment": "Runtime environment"
+      "runtime_environment": "Runtime environment",
+      "default_models": "Default Models"
     }
+  },
+  "DefaultModelsSettings": {
+    "title": "Default Models",
+    "description": "Choose the models new conversations and built-in tools use by default. Changes save immediately.",
+    "refresh": "Refresh catalog",
+    "loadFailed": "Failed to load the model catalog: {message}. You can retry; saved choices are unaffected.",
+    "retry": "Retry",
+    "selection": {
+      "title": "Model Selection",
+      "description": "Each category is set separately; leave it unset to let the platform choose.",
+      "auto": "Auto select",
+      "chat": "Chat model",
+      "chatDescription": "The model new conversations start with. Existing conversations keep their current model.",
+      "image": "Image model",
+      "imageDescription": "Used when the built-in image tool has no explicit model. Auto select lets the platform choose among enabled models.",
+      "video": "Video model",
+      "videoDescription": "Used when the built-in video tool has no explicit model. Auto select lets the platform choose among enabled models.",
+      "removed": "No longer in catalog",
+      "disabled": "Disabled"
+    },
+    "enabled": {
+      "title": "Available Models",
+      "description": "Decide which models each category can select. Disabled models disappear from the selectors above and are never picked automatically.",
+      "auto": "Auto select",
+      "autoLocked": "Auto select is on: the platform decides which models are enabled, so the switches below are locked.",
+      "manual": "Turn off auto select to switch models individually; disabled models disappear from the selectors above.",
+      "enableAll": "Select all",
+      "disableAll": "Select none",
+      "count": "{enabled} / {total} enabled",
+      "noModels": "0 models",
+      "noModelsDescription": "The account catalog returned no {kind} models."
+    },
+    "kinds": {
+      "chat": "Chat model",
+      "image": "Image model",
+      "video": "Video model"
+    },
+    "capabilities": {
+      "vision": "Vision",
+      "tools": "Tools",
+      "web": "Web",
+      "audio": "Audio",
+      "structured": "JSON output",
+      "imageGeneration": "Image generation",
+      "imageEditing": "Image editing",
+      "videoGeneration": "Video generation",
+      "contextSuffix": "{wan}k context"
+    },
+    "saved": "Saved · {kind}: {name}",
+    "autoOn": "{kind}: auto select on",
+    "autoOff": "{kind}: auto select off",
+    "allEnabled": "{kind}: all enabled",
+    "allDisabled": "{kind}: all disabled",
+    "saveFailed": "Save failed: {message}",
+    "footnote": "Defaults apply only to new conversations and built-in tool calls without an explicit model. Models that leave the catalog or that you disable are never swapped out automatically — they are marked in the selector until you change them."
   },
   "SkillPacksSettings": {
     "tabs": {

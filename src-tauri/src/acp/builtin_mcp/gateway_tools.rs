@@ -31,7 +31,7 @@ pub(super) const MEMORY_CAPABILITIES: [(&str, &str); 17] = [
     ("documents.correct", "iyw.memory.documents.correct.v1"),
 ];
 
-pub(super) const TOOL_COUNT: usize = 14;
+pub(super) const TOOL_COUNT: usize = 16;
 
 // 只缓存编译时内置的定义。账号、会话授权和模型适配由每次 tools/list 单独投影。
 pub(super) fn tools() -> Result<&'static [Tool], &'static serde_json::Error> {
@@ -50,6 +50,8 @@ fn values() -> [Value; TOOL_COUNT] {
         invoke_tool(),
         super::iyw_image_schema::tool(),
         super::iyw_image_models::tool(),
+        super::iyw_video::tool(),
+        super::iyw_video_models::tool(),
         super::iyw_fetch::tool(),
         super::iyw_upload::tool(),
         knowledge_tool(),

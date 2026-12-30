@@ -19,6 +19,7 @@ import {
   BarChart3,
   Bot,
   Brain,
+  Cpu,
   GitBranch,
   Keyboard,
   Menu,
@@ -67,6 +68,7 @@ export interface SettingsNavItem {
   href: string
   labelKey:
     | "general"
+    | "default_models"
     | "storage"
     | "archive"
     | "appearance"
@@ -112,6 +114,11 @@ const NAV_GENERAL: SettingsNavItem = {
   href: "/settings/general",
   labelKey: "general",
   icon: SlidersHorizontal,
+}
+const NAV_DEFAULT_MODELS: SettingsNavItem = {
+  href: "/settings/default-models",
+  labelKey: "default_models",
+  icon: Cpu,
 }
 const NAV_AGENTS: SettingsNavItem = {
   href: "/settings/agents",
@@ -187,7 +194,7 @@ const NAV_GROUPS_BASE: SettingsNavGroup[] = [
   },
   {
     groupKey: "aiModels",
-    items: [NAV_AGENTS, NAV_SKILLS],
+    items: [NAV_DEFAULT_MODELS, NAV_AGENTS, NAV_SKILLS],
   },
   {
     groupKey: "productivity",

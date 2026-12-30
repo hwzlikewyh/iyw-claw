@@ -5,6 +5,7 @@ use super::super::iyw_image_models::{
 };
 use super::input::PreparedImage;
 use super::{invalid, required_prompt, ImageRequest, ImageResult, IywGatewayService};
+use crate::acp::model_availability::ModelKind;
 
 mod artwork;
 mod matching;
@@ -153,6 +154,15 @@ pub(super) fn resolve_model(
             tracing::warn!(editing, execution_status = "not_started", "[iyw-image] model reference unavailable for requested operation");
             invalid("parameters.model is unavailable for this image operation. No generation was started. Refresh list_iyw_image_models once and select its current model_ref supporting the operation; never use a raw model ID or display name")
         })?;
+    // 停用是全局的：设置页关掉的模型不能靠一个还没过期的引用绕过去。
+    if crate::acp::model_availability::entry_disabled(ModelKind::Image, model) {
+        tracing::warn!(
+            editing,
+            execution_status = "not_started",
+            "[iyw-image] model reference disabled in settings"
+        );
+        return Err(invalid("parameters.model was disabled by the user in Settings. No generation was started. Select another model_ref from list_iyw_image_models, or omit parameters.model to use the configured default image model"));
+    }
     let id = model
         .get("id")
         .and_then(Value::as_str)

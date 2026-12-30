@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::iyw_service::IywGatewayService;
 use super::tool_identity::IMAGE_MODELS_TOOL;
+use crate::acp::model_availability::ModelKind;
 
 const MODEL_REF_PREFIX: &str = "image_model_";
 const MODEL_REF_DIGEST_LENGTH: usize = 64;
@@ -63,6 +64,8 @@ pub(super) async fn list(
     let models = catalog
         .iter()
         .filter(|model| supports_operation(model, false) || supports_operation(model, true))
+        // 停用是全局的：设置页关掉的模型不出现在列表里，模型侧拿不到它的引用。
+        .filter(|model| !crate::acp::model_availability::entry_disabled(ModelKind::Image, model))
         .map(|model| model_summary(model, &catalog))
         .collect::<Vec<_>>();
     tracing::info!(target: "builtin_mcp", model_count = models.len(), "listed Fusion image models");
@@ -204,7 +207,7 @@ pub(super) fn is_model_ref(value: &str) -> bool {
     })
 }
 
-fn public_text<'a>(model: &'a Value, field: &str, catalog: &[Value]) -> Option<&'a str> {
+pub(super) fn public_text<'a>(model: &'a Value, field: &str, catalog: &[Value]) -> Option<&'a str> {
     let text = model.get(field).and_then(Value::as_str)?.trim();
     if text.is_empty() || contains_internal_identity(catalog, text) || contains_amount(text) {
         return None;
