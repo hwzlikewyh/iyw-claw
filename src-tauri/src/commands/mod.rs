@@ -72,6 +72,7 @@ pub mod route_groups;
 pub mod logging;
 pub mod managed_skills;
 pub mod mcp;
+pub mod model_availability;
 pub mod mcp_install;
 pub mod mcp_conversation;
 pub(crate) mod mcp_conversation_compatibility;

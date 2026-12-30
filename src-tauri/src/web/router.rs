@@ -173,6 +173,10 @@ pub fn build_router(
             "/iyw_account_list_models",
             post(handlers::iyw_account::list_models),
         )
+        .route(
+            "/iyw_account_models_by_type",
+            post(handlers::iyw_account::models_by_type),
+        )
         .route("/iyw_account_logout", post(handlers::iyw_account::logout))
         // ─── route groups ───
         .route(
@@ -182,6 +186,15 @@ pub fn build_router(
         .route(
             "/iyw_route_selection_set",
             post(handlers::route_groups::selection_set),
+        )
+        // ─── model availability / defaults ───
+        .route(
+            "/iyw_model_availability_get",
+            post(handlers::model_availability::get),
+        )
+        .route(
+            "/iyw_model_availability_set",
+            post(handlers::model_availability::set),
         )
         // ─── announcements ───
         .route(

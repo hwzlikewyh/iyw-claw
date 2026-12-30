@@ -9,6 +9,8 @@ pub(super) const READ_TOOL: &str = "read_iyw_capability";
 pub(super) const INVOKE_TOOL: &str = "invoke_iyw_capability";
 pub(super) const IMAGE_TOOL: &str = "generate_iyw_image";
 pub(super) const IMAGE_MODELS_TOOL: &str = "list_iyw_image_models";
+pub(super) const VIDEO_TOOL: &str = "generate_iyw_video";
+pub(super) const VIDEO_MODELS_TOOL: &str = "list_iyw_video_models";
 pub(super) const FETCH_URL_TOOL: &str = "fetch_iyw_url";
 pub(super) const UPLOAD_TOOL: &str = "upload_iyw_file";
 pub(super) const KNOWLEDGE_TOOL: &str = "search_iyw_knowledge";
@@ -30,6 +32,8 @@ pub(super) enum GatewayTool {
     Invoke,
     Image,
     ImageModels,
+    Video,
+    VideoModels,
     FetchUrl,
     Upload,
     Knowledge,
@@ -49,6 +53,8 @@ impl GatewayTool {
             Self::Invoke => INVOKE_TOOL,
             Self::Image => IMAGE_TOOL,
             Self::ImageModels => IMAGE_MODELS_TOOL,
+            Self::Video => VIDEO_TOOL,
+            Self::VideoModels => VIDEO_MODELS_TOOL,
             Self::FetchUrl => FETCH_URL_TOOL,
             Self::Upload => UPLOAD_TOOL,
             Self::Knowledge => KNOWLEDGE_TOOL,
@@ -178,6 +184,8 @@ fn bare_gateway_tool(name: &str) -> Option<GatewayTool> {
         INVOKE_TOOL => Some(GatewayTool::Invoke),
         IMAGE_TOOL => Some(GatewayTool::Image),
         IMAGE_MODELS_TOOL => Some(GatewayTool::ImageModels),
+        VIDEO_TOOL => Some(GatewayTool::Video),
+        VIDEO_MODELS_TOOL => Some(GatewayTool::VideoModels),
         FETCH_URL_TOOL => Some(GatewayTool::FetchUrl),
         UPLOAD_TOOL => Some(GatewayTool::Upload),
         KNOWLEDGE_TOOL => Some(GatewayTool::Knowledge),

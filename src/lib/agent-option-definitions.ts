@@ -29,6 +29,7 @@ const LOCAL_MODEL_CAPABILITY_DEFAULTS: Pick<
     promptCache: false,
     imageGeneration: false,
     imageEditing: false,
+    videoGeneration: false,
   },
   imageInputMode: "none",
   contextWindow: null,

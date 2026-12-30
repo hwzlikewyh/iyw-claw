@@ -269,7 +269,10 @@ fn safe_message(value: &str, token: &str) -> String {
     sanitize_diagnostic(&words)
 }
 
-pub(super) fn model_failure(mut error: rmcp::ErrorData, name: &str) -> rmcp::ErrorData {
+pub(in crate::acp::builtin_mcp) fn model_failure(
+    mut error: rmcp::ErrorData,
+    name: &str,
+) -> rmcp::ErrorData {
     let mut data = details(&error);
     data["model_name"] = json!(safe_message(name, ""));
     error.data = Some(data);

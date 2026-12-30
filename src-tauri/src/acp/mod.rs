@@ -86,6 +86,7 @@ pub mod manager;
 pub(crate) mod update_tasks;
 mod mcp_namespace;
 pub mod memory_turn;
+pub mod model_availability;
 pub mod model_budget;
 pub mod model_catalog;
 mod model_catalog_payload;

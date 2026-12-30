@@ -3958,6 +3958,46 @@ export async function setRouteSelection(
   return getTransport().call("iyw_route_selection_set", { channel })
 }
 
+/**
+ * 按类别取 Fusion 目录（`image` / `video`）。只读，不写对话模型目录。
+ * 设置页用它列出可选模型；不可用于会话内模型选择。
+ */
+export async function listModelsByType(
+  modelType: "image" | "video"
+): Promise<unknown> {
+  return getTransport().call("iyw_account_models_by_type", {
+    modelType,
+  })
+}
+
+// ── Model availability / default models ──
+// 停用要全局生效（会话内选择器、本地模型网关、内置生图/视频工具同一份状态），
+// 所以存数据库而不是 localStorage。
+
+export interface ModelAvailabilityPayload {
+  disabled: Record<GatewayModelKind, string[]>
+  auto: Record<GatewayModelKind, boolean>
+  defaults: Record<GatewayModelKind, string | null>
+}
+
+export type GatewayModelKind = "chat" | "image" | "video"
+
+export async function getModelAvailability(): Promise<ModelAvailabilityPayload> {
+  const result = await getTransport().call<{
+    settings: ModelAvailabilityPayload
+  }>("iyw_model_availability_get")
+  return result.settings
+}
+
+export async function setModelAvailability(
+  settings: ModelAvailabilityPayload
+): Promise<ModelAvailabilityPayload> {
+  const result = await getTransport().call<{
+    settings: ModelAvailabilityPayload
+  }>("iyw_model_availability_set", { settings })
+  return result.settings
+}
+
 export async function iywAccountGetWechatQrcode(): Promise<IywWechatQrcode> {
   return getTransport().call("iyw_account_get_wechat_qrcode")
 }

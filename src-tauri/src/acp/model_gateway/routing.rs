@@ -113,7 +113,9 @@ pub(crate) fn prepare_launch(
     let selected = session
         .current_model
         .get_or_insert_with(|| native.to_owned());
-    if !selectable(agent, selected) {
+    // 这里只校验模型在目录里：会话在启动/重连时重新走这一步，不能被「停用」拦下，
+    // 否则停用一个模型会把正在用它（或曾经用它）的会话搞断。停用只拦新选择。
+    if !in_catalog(agent, selected) {
         tracing::warn!(agent = %agent, "[ACP] requested model missing from session catalog");
         return Err(AcpError::protocol(
             "Selected model is unavailable. Choose another model manually.",
@@ -144,7 +146,7 @@ fn model_option(options: &mut [SessionConfigOptionInfo]) -> Option<&mut SessionC
 ///
 /// 快照是进程内的，重启后要等目录刷新。刷新之前不能因为「本机还没有组名单」
 /// 就拒绝已保存的选择，否则每次启动都会把用户的路由组挡在门外。
-fn selectable(agent: AgentType, model: &str) -> bool {
+fn in_catalog(agent: AgentType, model: &str) -> bool {
     if super::route_groups::is_route_group_model(model) {
         return !super::route_groups::loaded()
             || super::route_groups::options()
@@ -152,6 +154,14 @@ fn selectable(agent: AgentType, model: &str) -> bool {
                 .any(|group| group.value == model);
     }
     model_catalog::model_ids_for(agent).contains(&model)
+}
+
+/// 新选择还必须落在用户启用的模型里：停用的模型不出现在选择器里，也拒绝切过去。
+/// 重连/续跑走 [`in_catalog`]，不看停用设置。
+fn selectable(agent: AgentType, model: &str) -> bool {
+    in_catalog(agent, model)
+        && (super::route_groups::is_route_group_model(model)
+            || !super::super::model_availability::chat_model_disabled(model))
 }
 
 // SDK 每次更新权限或推理档位都会带回默认模型，界面继续显示网关已经确认的真实选择。
@@ -167,8 +177,18 @@ pub(crate) fn project(session: &SessionState, options: &mut [SessionConfigOption
         model.current_value.clone_from(selected);
     }
     model.groups.clear();
+    // 停用设置是进程级缓存（见 `model_availability`），每次投影都读最新值，
+    // 设置页改完不用重连会话就能生效。
+    let availability = super::super::model_availability::current();
     model.options = model_catalog::model_ids_for(session.agent_type)
         .into_iter()
+        // 停用的模型不出现在选择器里；当前选择被停用时单独补回一行，
+        // 否则界面会显示一个不在候选里的值（目录变化同样保留当前选择）。
+        .filter(|id| {
+            availability.auto.chat
+                || !availability.is_disabled(super::super::model_availability::ModelKind::Chat, id)
+                || session.current_model.as_deref() == Some(*id)
+        })
         .map(|id| SessionConfigSelectOptionInfo {
             value: id.to_owned(),
             name: id.to_owned(),

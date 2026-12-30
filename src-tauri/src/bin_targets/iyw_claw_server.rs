@@ -299,6 +299,7 @@ async fn async_main() -> ExitCode {
     // `logging.level` now that the DB is open. Phase 3 (wiring the emitter)
     // happens once AppState exists, below.
     iyw_claw_lib::logging::init::apply_persisted_level(&db.conn).await;
+    iyw_claw_lib::acp::model_availability::initialize(&db.conn).await;
 
     // Resolve the access token *after* the DB is up so a generated token can be
     // persisted and reused across restarts (a self-update restart must not

@@ -70,6 +70,25 @@ pub struct PollWechatLoginParams {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ModelsByTypeParams {
+    pub model_type: String,
+}
+
+pub async fn models_by_type(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(params): Json<ModelsByTypeParams>,
+) -> Result<Json<serde_json::Value>, AppCommandError> {
+    Ok(Json(
+        crate::commands::iyw_account::iyw_account_models_by_type_core(
+            &state.db.conn,
+            params.model_type,
+        )
+        .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PasswordLoginParams {
     pub username: String,
     pub password: String,
