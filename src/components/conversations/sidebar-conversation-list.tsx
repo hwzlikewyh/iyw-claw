@@ -12,6 +12,7 @@ import {
   useState,
   type Ref,
 } from "react"
+import { useArchive } from "@/stores/conversation-archive"
 import { useTranslations } from "next-intl"
 import { useTheme } from "next-themes"
 import { toast } from "sonner"
@@ -584,7 +585,12 @@ export function SidebarConversationList({
   useZoomLevel()
   const folders = useAppWorkspaceStore((s) => s.folders)
   const allFolders = useAppWorkspaceStore((s) => s.allFolders)
-  const allConversations = useAppWorkspaceStore((s) => s.conversations)
+  const source = useAppWorkspaceStore((s) => s.conversations)
+  const archived = useArchive((s) => s.archived)
+  const allConversations = useMemo(
+    () => source.filter((row) => !archived[row.id]),
+    [source, archived]
+  )
   const conversations = useFilteredSidebarConversations(
     allConversations,
     filters

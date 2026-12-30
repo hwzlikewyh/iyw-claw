@@ -11,6 +11,7 @@ use crate::models::DbConversationDetail;
 use super::conversation_history_cache_prune::{prune, remove_old_generations};
 
 mod scheduling;
+pub(crate) mod space;
 pub(super) use scheduling::schedule;
 mod reading;
 pub use reading::load;

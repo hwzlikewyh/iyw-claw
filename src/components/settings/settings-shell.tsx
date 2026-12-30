@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from "react"
 import {
+  HardDrive,
+  Archive,
   Activity,
   ArrowLeft,
   BarChart3,
@@ -65,6 +67,8 @@ export interface SettingsNavItem {
   href: string
   labelKey:
     | "general"
+    | "storage"
+    | "archive"
     | "appearance"
     | "usage"
     | "user_memory"
@@ -175,7 +179,11 @@ const NAV_VERSION_CONTROL: SettingsNavItem = {
 const NAV_GROUPS_BASE: SettingsNavGroup[] = [
   {
     groupKey: "personalization",
-    items: [NAV_APPEARANCE, NAV_GENERAL],
+    items: [
+      NAV_APPEARANCE,
+      NAV_GENERAL,
+      { href: "/settings/archive", labelKey: "archive", icon: Archive },
+    ],
   },
   {
     groupKey: "aiModels",
@@ -192,6 +200,7 @@ const NAV_GROUPS_BASE: SettingsNavGroup[] = [
   {
     groupKey: "system",
     items: [
+      { href: "/settings/storage", labelKey: "storage", icon: HardDrive },
       NAV_PERFORMANCE,
       NAV_USAGE,
       NAV_SYSTEM,

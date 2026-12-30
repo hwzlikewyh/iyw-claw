@@ -44,7 +44,7 @@ pub(crate) mod retired_computer_use;
 pub mod computer;
 pub mod computer_tools;
 pub mod conversation_context_primer;
-mod conversation_history_cache;
+pub(crate) mod conversation_history_cache;
 mod conversation_history_cache_prune;
 mod conversation_points;
 pub(crate) mod conversation_title;

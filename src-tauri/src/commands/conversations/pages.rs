@@ -11,6 +11,7 @@ pub(crate) async fn list_conversations_page_core(
     if params.cursor.is_none() {
         super::refresh_list_titles(context).await;
     }
+    let archived = conversation_service::archive::archived_ids(context.conn).await?;
     let search = params.search.take();
     let limit = params.limit() as usize;
     let mut items = Vec::with_capacity(limit);
@@ -18,8 +19,9 @@ pub(crate) async fn list_conversations_page_core(
     let mut failures = 0;
     loop {
         params.page_size = Some((limit - items.len()).min(SEARCH_SCAN_BUDGET - scanned) as u64);
-        let page = conversation_service::list_page(context.conn, &params).await?;
+        let mut page = conversation_service::list_page(context.conn, &params).await?;
         scanned += page.items.len();
+        page.items.retain(|row| !archived.contains(&row.id));
         let (matched, failed) =
             super::search::filter_page(context.conn, page.items, search.as_deref()).await?;
         items.extend(matched);

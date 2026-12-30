@@ -242,6 +242,14 @@ pub fn build_router(
         .route("/bot_group_get_run_history", post(handlers::bot_groups::run_history))
         .route("/bot_group_stop_run", post(handlers::bot_groups::stop_run))
         .route(
+            "/conversation_space",
+            post(handlers::conversations::conversation_space),
+        )
+        .route(
+            "/conversation_archive",
+            post(handlers::conversations::conversation_archive),
+        )
+        .route(
             "/list_conversations_page",
             post(handlers::conversations::list_conversations_page),
         )

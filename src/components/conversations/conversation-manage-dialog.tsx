@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { useTranslations } from "next-intl"
 import {
+  Archive,
   Check,
   ChevronDown,
   Loader2,
@@ -140,6 +141,7 @@ function ManagerToolbar({ manager }: { manager: ConversationManager }) {
   const t = useTranslations("SidebarDesign")
   const tm = useTranslations("Folder.sidebar.manageConversations")
   const ts = useTranslations("Folder.statusLabels")
+  const ta = useTranslations("ConversationArchive")
   const [confirmDelete, setConfirmDelete] = useState(false)
   const disabled =
     manager.loading || manager.pending || !manager.selectedRows.length
@@ -148,6 +150,18 @@ function ManagerToolbar({ manager }: { manager: ConversationManager }) {
       <span className="mr-auto text-xs text-muted-foreground">
         {tm("selectedCount", { count: manager.selectedRows.length })}
       </span>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={
+          disabled ||
+          manager.selectedRows.some((row) => row.status === "in_progress")
+        }
+        onClick={() => void manager.run("archive")}
+      >
+        <Archive className="size-3.5" />
+        {ta("archive")}
+      </Button>
       <Button
         size="sm"
         variant="ghost"

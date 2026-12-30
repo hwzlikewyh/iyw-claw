@@ -1,5 +1,6 @@
 "use client"
 
+import { useArchive, updateArchive } from "@/stores/conversation-archive"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
@@ -36,6 +37,7 @@ export function useConversationManager({
 }) {
   const t = useTranslations("SidebarDesign")
   const folders = useAppWorkspaceStore((s) => s.allFolders)
+  const archived = useArchive((s) => s.archived)
   const live = useAppWorkspaceStore((s) => s.conversations)
   const { closeConversationTab, openTab } = useTabActions()
   const { openConversations } = useWorkbenchRoute()
@@ -141,11 +143,12 @@ export function useConversationManager({
       window.clearTimeout(timer)
       invalidate()
     }
-  }, [open, fetchPage])
+  }, [open, fetchPage, archived])
   const visible = useMemo(() => {
     if (loadedKey !== key) return []
     const latest = new Map(live.map((row) => [row.id, row]))
     return rows
+      .filter((row) => !archived[row.id])
       .map((row) => {
         const current = latest.get(row.id)
         return current &&
@@ -154,7 +157,7 @@ export function useConversationManager({
           : row
       })
       .filter((row) => status === "all" || row.status === status)
-  }, [rows, live, loadedKey, key, status])
+  }, [rows, live, loadedKey, key, status, archived])
   const select = (id: number) =>
     setSelected((prev) => {
       const next = new Set(prev)
@@ -169,7 +172,11 @@ export function useConversationManager({
         ? new Set()
         : new Set(visible.map((row) => row.id))
     )
-  const run = async (action: ManagerAction, targets = selectedRows) => {
+  const ta = useTranslations("ConversationArchive")
+  const run = async (
+    action: ManagerAction | "archive",
+    targets = selectedRows
+  ) => {
     if (busy.current || !targets.length) return
     busy.current = true
     setPending(true)
@@ -177,6 +184,26 @@ export function useConversationManager({
     const controller = new AbortController()
     activeBatch.current = controller
     try {
+      if (action === "archive") {
+        const ids = targets.map((row) => row.id)
+        try {
+          await updateArchive({ action, ids })
+          setSelected(new Set())
+          setReload((value) => value + 1)
+          toast.success(ta("saved"), {
+            action: {
+              label: ta("undo"),
+              onClick: () =>
+                void updateArchive({ action: "restore", ids })
+                  .then(() => setReload((value) => value + 1))
+                  .catch(() => toast.error(ta("failed"))),
+            },
+          })
+        } catch {
+          toast.error(ta("failed"))
+        }
+        return
+      }
       const results = await runConversationBatch({
         action,
         rows: targets,

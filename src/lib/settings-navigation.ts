@@ -3,6 +3,8 @@ import type { AgentType } from "./types"
 export const OPEN_SETTINGS_DIALOG_EVENT = "app://open-settings-dialog"
 
 export type SettingsSection =
+  | "storage"
+  | "archive"
   | "appearance"
   | "general"
   | "usage"
@@ -41,6 +43,8 @@ export function normalizeSettingsSection(
   section?: string | null
 ): SettingsSection {
   switch (section) {
+    case "storage":
+    case "archive":
     case "appearance":
     case "general":
     case "usage":

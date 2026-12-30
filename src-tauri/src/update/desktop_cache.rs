@@ -75,6 +75,72 @@ fn prune(keep: &Path, mut total: u64) {
     }
 }
 
+// 应用包继续按容量回收。这里只清理下载目录中已被替代的安装向导。
+pub(super) fn prune_superseded(app: &tauri::AppHandle) {
+    let Ok(root) = app.path().app_cache_dir() else {
+        return;
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let installers = root.join("direct-installer");
+        if plain_dir(&root) && plain_dir(&installers) {
+            prune_installers(&installers);
+        }
+    });
+}
+
+fn plain_dir(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    meta.is_dir() && !meta.is_symlink()
+}
+
+fn prune_installers(dir: &Path) {
+    const KEEP: usize = 2;
+    const RETENTION: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "exe")
+            || !path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(valid_digest)
+        {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if let Ok(at) = meta.modified() {
+            files.push((at, path));
+        }
+    }
+    files.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    for (at, path) in files.into_iter().skip(KEEP) {
+        if !at.elapsed().is_ok_and(|age| age > RETENTION) {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_file(path) {
+            tracing::warn!(%error, "[app-update] expired installer retained");
+        }
+    }
+}
+
 fn matches_content(bytes: &[u8], ext: &release::ReleaseExtensions) -> bool {
     if ext.size.is_some_and(|size| size != bytes.len() as u64) {
         return false;

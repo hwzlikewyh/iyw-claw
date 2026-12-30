@@ -10,6 +10,7 @@ use crate::db::entities::{conversation, folder};
 use crate::db::error::DbError;
 use crate::models::{AgentType, DbConversationSummary};
 
+pub mod archive;
 mod listing;
 pub(crate) use listing::recent_memory_tasks;
 pub use listing::{list_page, ConversationCursor, ConversationPage, ConversationPageRequest};

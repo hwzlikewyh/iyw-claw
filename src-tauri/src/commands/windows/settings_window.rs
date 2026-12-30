@@ -22,6 +22,8 @@ fn settings_route(request: &SettingsWindowRequest) -> String {
         Some("mcp") => "connectors",
         Some(
             section @ ("appearance"
+            | "storage"
+            | "archive"
             | "general"
             | "usage"
             | "performance"

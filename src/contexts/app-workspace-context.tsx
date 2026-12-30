@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, type ReactNode } from "react"
+import { useArchiveSync } from "@/stores/conversation-archive"
 import { getGitHead } from "@/lib/api"
 import { onTransportReconnect, subscribe } from "@/lib/platform"
 import { useAcpEvent } from "@/contexts/acp-connections-context"
@@ -25,6 +26,7 @@ interface AppWorkspaceProviderProps {
  * poll.
  */
 export function AppWorkspaceProvider({ children }: AppWorkspaceProviderProps) {
+  useArchiveSync()
   useEffect(() => {
     void useAppWorkspaceStore.getState().fetchFolders()
   }, [])

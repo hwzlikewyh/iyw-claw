@@ -4,6 +4,8 @@ import { brandVisible, useBrandVisibility } from "@/lib/brand-visibility"
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslations } from "next-intl"
 import { AcpAgentSettings } from "@/components/settings/acp-agent-settings"
+import { SpaceSettings } from "./space-settings"
+import { ArchiveSettings } from "@/components/settings/archive-settings"
 import { AppearanceSettings } from "@/components/settings/appearance-settings"
 import { ChatChannelSettings } from "@/components/settings/chat-channel-settings"
 import { GeneralSettings } from "@/components/settings/general-settings"
@@ -39,6 +41,10 @@ interface NativeSettingsPayload {
 
 function SettingsDialogBody({ section, agentType }: SettingsDialogState) {
   switch (section) {
+    case "storage":
+      return <SpaceSettings />
+    case "archive":
+      return <ArchiveSettings />
     case "appearance":
       return <AppearanceSettings />
     case "agents":

@@ -25,6 +25,10 @@ use crate::web::event_bridge::{
 
 use super::conversation_title::{self, ConversationTitleContext};
 
+#[cfg(feature = "tauri-runtime")]
+mod archive;
+#[cfg(feature = "tauri-runtime")]
+pub use archive::*;
 mod pages;
 mod search;
 #[path = "conversation_prompt_receipts.rs"]

@@ -1514,6 +1514,8 @@ mod tauri_app {
                 conversations::list_conversations,
                 conversations::get_conversation,
                 conversations::list_all_conversations,
+                conversations::conversation_archive,
+                crate::commands::conversation_history_cache::space::conversation_space,
                 conversations::list_conversations_page,
                 conversations::list_child_conversations,
                 conversations::list_opened_tabs,

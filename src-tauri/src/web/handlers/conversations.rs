@@ -7,8 +7,36 @@ use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
 use crate::commands::conversation_title::ConversationTitleContext;
 use crate::commands::conversations as conv_commands;
+use crate::db::service::conversation_service::archive::{self, ArchiveRequest, ArchiveState};
 use crate::db::service::conversation_service::{ConversationPage, ConversationPageRequest};
 use crate::models::*;
+
+#[derive(Deserialize)]
+pub struct SpaceParams {
+    pub generations: Vec<String>,
+}
+
+pub async fn conversation_space(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(args): Json<SpaceParams>,
+) -> Result<Json<crate::commands::conversation_history_cache::space::Space>, AppCommandError> {
+    use crate::commands::conversation_history_cache::space::space_core;
+    Ok(Json(space_core(&state.db.conn, args.generations).await?))
+}
+
+#[derive(Deserialize)]
+pub struct ArchiveParams {
+    pub request: ArchiveRequest,
+}
+
+pub async fn conversation_archive(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(args): Json<ArchiveParams>,
+) -> Result<Json<ArchiveState>, AppCommandError> {
+    Ok(Json(
+        archive::execute(&state.db.conn, &state.emitter, args.request).await?,
+    ))
+}
 
 #[derive(Deserialize)]
 pub struct ConversationPageParams {

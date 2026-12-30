@@ -51,6 +51,7 @@ pub fn spawn(
             _ = tokio::time::sleep(std::time::Duration::from_secs(startup_delay)) => {}
             _ = SCHEDULER_WAKE.notified() => {}
         }
+        super::desktop_cache::prune_superseded(&app);
         loop {
             let delay = run_once(&app, &conn, &state).await;
             tokio::select! {

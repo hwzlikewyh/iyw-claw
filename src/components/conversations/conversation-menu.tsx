@@ -1,9 +1,11 @@
 "use client"
 
+import { updateArchive } from "@/stores/conversation-archive"
 import { useState } from "react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
 import {
+  Archive,
   ArrowDownToLine,
   ArrowUpToLine,
   Check,
@@ -82,6 +84,9 @@ export function ConversationMenu(props: ConversationMenuProps) {
           {t("details")}
         </Item>
         <Separator />
+        {props.conversation.parent_id == null && (
+          <ArchiveItem row={props.conversation} />
+        )}
         <Item icon={Trash} variant="destructive" onSelect={props.onDelete}>
           {t("delete")}
         </Item>
@@ -94,6 +99,33 @@ export function ConversationMenu(props: ConversationMenuProps) {
         />
       )}
     </>
+  )
+}
+
+function ArchiveItem({ row }: { row: DbConversationSummary }) {
+  const t = useTranslations("ConversationArchive")
+  const ids = [row.id]
+  const fail = () => toast.error(t("failed"))
+  const archive = () =>
+    void updateArchive({ action: "archive", ids })
+      .then(() => {
+        toast.success(t("saved"), {
+          action: {
+            label: t("undo"),
+            onClick: () =>
+              void updateArchive({ action: "restore", ids }).catch(fail),
+          },
+        })
+      })
+      .catch(fail)
+  return (
+    <Item
+      icon={Archive}
+      disabled={row.status === "in_progress"}
+      onSelect={archive}
+    >
+      {t("archive")}
+    </Item>
   )
 }
 
