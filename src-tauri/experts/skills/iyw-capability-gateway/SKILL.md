@@ -33,7 +33,7 @@ routing:
 
 ## 发现、调用、恢复
 
-选择同一宿主的一组 search_iyw_capabilities、read_iyw_capability、invoke_iyw_capability。缺失或歧义时改用明确可用的直连或专项工作流。已知当前准确 ID 可跳过搜索，否则按动作和对象搜索，主机用 source=local，远程用 source=remote，不确定时省略 source。空结果先检查相关组一次。用返回的组 capability_id 作 group_id，读取工作流和匹配成员，最多再读一个备选。schema_loaded=false 必须补读；完整 input_schema 和 usage 可复用。首次调用前须通过 read_iyw_capability 取得完整定义，直接工具的内联定义无需额外读取。仅调用可用成员，原样复制 ID，不猜参数，不在业务参数中添加版本或路由字段。
+选择同一宿主的一组 search_iyw_capabilities、read_iyw_capability、invoke_iyw_capability。缺失或歧义时改用明确可用的直连或专项工作流。已知当前准确 ID 可跳过搜索，否则按动作和对象搜索，主机用 source=local，远程用 source=remote，不确定时省略 source。空结果先检查相关组一次。用返回的组 capability_id 作 group_id，读取工作流和匹配成员，最多再读一个备选。首次调用前读完工具说明和 input_schema。直接工具、本地搜索中 schema_loaded=true 的完整定义、远程组内带完整定义和 usage 的成员均可复用。其余成员用 read_iyw_capability 补读，独立搜索或补读在同一条响应中发出。仅调用可用成员，原样复制 ID，不猜参数，不在业务参数中添加版本或路由字段。
 
 - TOOL_CHANGED 且 execution_status=not_started 时重读原 ID；remote_catalog_expired 重新发现一次。capability_schema_mismatch 且明确 not_started 时按已读定义修正一次，保留业务意图。失败后停止该恢复路径。空业务结果不是能力缺失。
 - 超时、断线、部分成功或结果未知，保留原任务 ID，先查原任务状态。按服务提示间隔等待，取消、终态或超时即停止轮询。不盲重放、不换工具重复发送或扣费。无状态查询时说明未确认的部分。权限失败只解决实际缺口。详见[调用约定](references/tool-usage.md)。

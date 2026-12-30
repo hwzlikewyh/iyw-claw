@@ -19,9 +19,10 @@ Reuse a matching advertised tool or complete current definition. Otherwise,
 before generic fetching, scraping, scripts or third-party CLIs for external
 data, call search_iyw_capabilities with focused object/action/source terms.
 Use source=remote for business data, local for host work or all if unsure.
-Narrow to a known group's opaque group_id. Check descriptions and usage,
-read plausible members and match use_when, avoid_when, required inputs and
-argument_sources before invoking. Confirm the full schema before invoking any ranked candidate.
+Narrow to a known group's opaque group_id. Reuse complete definitions marked
+schema_loaded=true. Request independent missing definitions together in one
+response. Check the full schema, description and usage of each candidate,
+including use_when, avoid_when, required inputs and argument_sources, before invoking it.
 
 Limit fallback to the affected subgoal after confirmed absence, disabled
 status, documented incompatibility or failure after bounded recovery.

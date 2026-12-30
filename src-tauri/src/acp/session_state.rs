@@ -644,8 +644,7 @@ impl SessionState {
         turn_nonce: u64,
         hermes_shared_home_connections: Option<u16>,
     ) {
-        self.gateway_models
-            .begin(self.turn_generation, self.agent_type, self.current_model.as_deref());
+        super::model_gateway::routing::SessionModels::begin(self);
         let input = crate::context_governor::ContextPlanStart {
             connection_id: &self.connection_id,
             conversation_id: self.conversation_id,

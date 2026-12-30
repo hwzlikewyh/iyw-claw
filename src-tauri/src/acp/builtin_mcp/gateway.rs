@@ -17,7 +17,7 @@ use super::gateway_tools;
 pub(super) use super::gateway_tools::tools;
 use super::plugin_catalog::PluginCapabilityRegistry;
 use super::plugin_control::{self, PluginControlRequest};
-use super::search_params::SearchParams;
+use super::search_params::{SearchParams, SearchSource};
 use super::tool_identity::{GatewayTool, CAPABILITY_ID_MAX_CHARS};
 
 pub(super) enum GatewayAction {
@@ -216,23 +216,27 @@ fn search_local(
     } else { vec![] };
     let mut values = channel_values.into_iter().take(limit.saturating_sub(controls.len())).collect::<Vec<_>>();
     let available_slots = limit.saturating_sub(controls.len() + values.len());
-    let plugin_slots = if plugin_values.is_empty() {
-        0
-    } else {
-        plugin_values.len().min((available_slots + 1) / 2)
-    };
+    let plugin_slots = plugin_values.len().min(available_slots.div_ceil(2));
     let builtin_slots = available_slots.saturating_sub(plugin_slots);
+    let builtin_start = values.len();
     values.extend(capabilities
         .drain(..)
         .take(builtin_slots)
         .map(|value| serde_json::to_value(value).map_err(serialize_error))
         .collect::<Result<Vec<_>, ErrorData>>()?);
+    let builtin_range = builtin_start..values.len();
     values.extend(plugin_values.into_iter().take(plugin_slots));
     values.extend(controls);
-    Ok(GatewayAction::Return(CallToolResult::structured(json!({
-        "capabilities": values,
-        "catalog_digest": catalog_digest(catalog),
-    }))))
+    let mut payload = json!({"capabilities": values, "catalog_digest": catalog_digest(catalog)});
+    if params.source == Some(SearchSource::Local) && !builtin_range.is_empty() {
+        super::capability_response::include_definitions(
+            &mut payload,
+            builtin_range,
+            (catalog, session.features),
+        )
+        .map_err(serialize_error)?;
+    }
+    Ok(GatewayAction::Return(CallToolResult::structured(payload)))
 }
 
 fn read(

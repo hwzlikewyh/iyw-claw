@@ -28,6 +28,7 @@ pub(crate) struct ModelRoute {
 pub(crate) struct SessionModels {
     native: Option<String>,
     pub(super) budget: Option<(u64, u64)>,
+    adaptive: Option<Arc<iyw_codex_harness::AdaptiveCompaction>>,
     turn: Option<(i64, ModelRoute)>,
 }
 
@@ -37,21 +38,27 @@ impl SessionModels {
     }
 
     pub(crate) fn compaction_threshold(&self) -> Option<u64> {
-        self.budget.map(|(_, compact)| compact)
+        self.budget.map(|(_, compact)| {
+            self.adaptive
+                .as_ref()
+                .map_or(compact, |policy| policy.threshold())
+        })
     }
 
-    pub(crate) fn begin(&mut self, generation: i64, agent: AgentType, selected: Option<&str>) {
-        self.turn = None;
-        let Some((native, selected)) = self.native().zip(selected) else {
+    pub(crate) fn begin(session: &mut SessionState) {
+        session.gateway_models.adaptive = super::budget::adaptive(session);
+        let models = &mut session.gateway_models;
+        models.turn = None;
+        let Some((native, selected)) = models.native().zip(session.current_model.as_deref()) else {
             return;
         };
         if native != selected {
             let route = ModelRoute {
                 native: native.to_owned(),
                 selected: selected.to_owned(),
-                capabilities: model_catalog::model_capabilities_for(agent, selected),
+                capabilities: model_catalog::model_capabilities_for(session.agent_type, selected),
             };
-            self.turn = Some((generation, route));
+            models.turn = Some((session.turn_generation, route));
         }
     }
 

@@ -923,7 +923,14 @@ pub(crate) async fn run_turn(
                 let reset_requested = auto_compaction_enabled
                     && (needs_follow_up || worker_self_stop)
                     && sess.take_new_context_window_request().await;
+                let compact_early = auto_summarization_enabled
+                    && needs_follow_up
+                    && !reset_requested
+                    && candidate.is_none()
+                    && token_status.early_compaction_due(&sess, &turn_context)
+                    && !should_defer_auto_compaction(&sess, &turn_context, 0).await;
                 let should_roll_over = reset_requested
+                    || compact_early
                     || (auto_compaction_enabled
                         && needs_follow_up
                         && (token_limit_reached || candidate.is_some()));
@@ -940,6 +947,7 @@ pub(crate) async fn run_turn(
 
                 // as long as compaction works well in getting us way below the token limit, we shouldn't worry about being in an infinite loop.
                 if should_roll_over {
+                    let early = compact_early.then(|| step_context.turn.begin_early_compaction());
                     let compacted = run_auto_compact(
                         &sess,
                         Arc::clone(&step_context),
@@ -950,6 +958,7 @@ pub(crate) async fn run_turn(
                         candidate,
                     )
                     .await;
+                    drop(early);
                     match compacted {
                         Ok(true) if needs_follow_up => {
                             if run_pending_session_start_hooks(
@@ -2037,17 +2046,22 @@ async fn run_pre_sampling_compact(
     // Compact if the configured auto-compaction budget or usable context window is exhausted.
     let incoming_reaches_limit = token_status.base_window_tokens_remaining
         .is_some_and(|remaining| pending_tokens >= remaining);
+    let compact_early = !incoming_reaches_limit
+        && candidate.is_none()
+        && token_status.early_compaction_due(sess, turn_context);
+    let compact = token_status.token_limit_reached || incoming_reaches_limit || compact_early;
     let token_source = sess.context_token_count_source().await;
     info!(thread_id = %sess.thread_id, turn_id = %turn_context.sub_id,
         token_source,
         model = %turn_context.model_info().slug, active_tokens = token_status.active_context_tokens,
         pending_tokens, threshold = ?token_status.auto_compact_scope_limit,
-        compact = token_status.token_limit_reached || incoming_reaches_limit, "pre-sampling compaction budget");
+        compact_early, compact, "pre-sampling compaction budget");
     if should_defer_auto_compaction(sess, turn_context, pending_tokens).await
-        || (!token_status.token_limit_reached && !incoming_reaches_limit && candidate.is_none())
+        || (!compact && candidate.is_none())
     {
         return Ok(());
     }
+    let _early = compact_early.then(|| turn_context.begin_early_compaction());
     run_pre_sampling_compaction_request(
         sess,
         turn_context,
@@ -2106,8 +2120,11 @@ async fn run_pre_sampling_compaction_request(
     )
     .await;
     let deferred = match result {
-        Ok(_) => {
+        Ok(installed) => {
             clear_deferred_auto_compaction(sess);
+            if !installed {
+                return Ok(());
+            }
             false
         }
         Err(error)
@@ -2162,6 +2179,10 @@ async fn can_defer_auto_compaction_failure(
     pending_tokens: i64,
     error: &CodexErr,
 ) -> bool {
+    // 提前压缩已在 finish_compaction 处理传输故障，其余错误必须继续上报。
+    if turn_context.is_early_compaction() {
+        return false;
+    }
     if !crate::responses_retry::is_retryable_response_error(
         turn_context.provider.info().name.as_str(),
         error,
@@ -2369,6 +2390,7 @@ async fn run_auto_compact(
         return Ok(true);
     }
 
+    crate::AdaptiveCompaction::pause(sess.thread_id, turn_context.is_early_compaction());
     match turn_context.provider.capabilities().remote_compaction {
         RemoteCompactionSupport::V2 => {
             let has_candidate = candidate.is_some();
@@ -2722,7 +2744,11 @@ async fn run_sampling_request(
         let mut draining_for_mailbox = false;
         let tool_cancellation = cancellation_token.child_token();
         let result = try_run_sampling_request(
-            (&mut sampling_request, &mut retry_state.empty_stream),
+            (
+                &mut sampling_request,
+                &mut retry_state.empty_stream,
+                first_attempt,
+            ),
             tool_runtime.clone(),
             Arc::clone(&sess),
             sampling_step_context,
@@ -3661,9 +3687,10 @@ async fn drain_in_flight(
     )
 )]
 async fn try_run_sampling_request(
-    (sampling_request, empty_stream): (
+    (sampling_request, empty_stream, first_attempt): (
         &mut SamplingRequest,
         &mut crate::responses_retry::EmptyStream,
+        bool,
     ),
     tool_runtime: ToolCallRuntime,
     sess: Arc<Session>,
@@ -3795,8 +3822,13 @@ async fn try_run_sampling_request(
     }
     let streaming = turn_context.config.response_process_mode
         == codex_config::config_toml::ResponseProcessMode::Streaming;
+    let mut latency = None;
     if streaming && !wait_for_output {
         empty_stream.opened(&turn_context, &stream, request_started);
+        if first_attempt && !turn_context.session_source.is_internal() {
+            latency =
+                crate::adaptive_compaction::SamplingLatency::start(sess.thread_id, request_started);
+        }
     }
     let mut wait_for_bill_only = false;
     let mut in_flight = FuturesOrdered::new();
@@ -3979,6 +4011,9 @@ async fn try_run_sampling_request(
         let Some(event) = resampling.filter(event, &step_context.tool_router) else {
             continue;
         };
+        if let Some(sample) = &mut latency {
+            sample.observe(&event);
+        }
         step_context
             .session_telemetry
             .record_responses(&handle_responses, &event);
@@ -4339,6 +4374,7 @@ async fn try_run_sampling_request(
                     stream.upstream_request_id.as_deref(),
                     &response_id,
                 );
+                let sample_input = token_usage.as_ref().map(|usage| usage.input_tokens);
                 if let Some(accepted) = pending_audio.take() {
                     sess.record_retained_context(
                         codex_history::RetainedContextEvent::AcceptedFileAudio {
@@ -4403,6 +4439,16 @@ async fn try_run_sampling_request(
                 should_emit_token_count = true;
                 if let Err(err) = budget_result {
                     break Err(err);
+                }
+                if let (Some(sample), Some(tokens)) = (latency.take(), sample_input)
+                    && retry_prompt.is_none()
+                    && !wait_for_bill_only
+                    && !stopping_tools
+                    && !*draining_for_mailbox
+                    && !tool_cancellation.is_cancelled()
+                    && !cancellation_token.is_cancelled()
+                {
+                    sample.complete(tokens);
                 }
                 if wait_for_bill_only {
                     break Ok(SamplingRequestResult {
@@ -4593,6 +4639,11 @@ async fn try_run_sampling_request(
     }
 
     if !in_flight.is_empty() || !completed_tools.is_empty() {
+        let tool_calls = in_flight.len() + completed_tools.len();
+        if tool_calls > 1 {
+            tracing::debug!(thread_id = %sess.thread_id, turn_id = %turn_context.sub_id,
+                tool_calls, "collecting multiple tool results from one model response");
+        }
         let _tool_blocking_timing_guard = turn_context
             .turn_timing_state
             .begin_tool_blocking(tool_runtime.batch_timing());

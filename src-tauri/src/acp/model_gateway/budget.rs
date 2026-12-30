@@ -1,5 +1,8 @@
 //! 模型选择由网关确认；只有原生上下文参数需要变更时才保留待应用的预算。
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use iyw_codex_harness::AdaptiveCompaction;
 
 use crate::acp::{
     compaction_threshold_config::is_budget_config,
@@ -13,6 +16,36 @@ pub(super) fn at_launch(environment: &BTreeMap<String, String>) -> Option<(u64, 
     let tokens = environment.get(TOKENS_ENV)?.parse().ok()?;
     let compact = environment.get(COMPACT_ENV)?.parse().ok()?;
     Some((tokens, compact))
+}
+
+pub(super) fn adaptive(session: &SessionState) -> Option<Arc<AdaptiveCompaction>> {
+    let (_, compact) = session.gateway_models.budget?;
+    let model = session.current_model.as_deref()?;
+    if session.agent_type != crate::models::AgentType::Codex
+        || super::route_groups::is_route_group_model(model)
+    {
+        return None;
+    }
+    // 切换模型后旧预算可能仍在等待重载，仅接受已确认属于本模型的 Auto 档。
+    let option = session
+        .config_options
+        .as_ref()?
+        .iter()
+        .find(|option| option.id == crate::acp::compaction_threshold_config::CONFIG_ID)?;
+    let SessionConfigKindInfo::Select(select) = &option.kind;
+    let auto = select
+        .options
+        .iter()
+        .find(|choice| choice.value == "auto")?;
+    if select.current_value != auto.value || auto.description.as_deref() != Some(model) {
+        return None;
+    }
+    let channel = super::route_selection::current().channel;
+    AdaptiveCompaction::bind(
+        session.external_id.as_deref()?,
+        (model, channel.as_deref()),
+        compact,
+    )
 }
 
 pub(super) fn rebind(

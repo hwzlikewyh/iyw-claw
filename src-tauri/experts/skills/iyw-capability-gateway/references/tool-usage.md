@@ -23,7 +23,9 @@ detailed reference before acting when the task matches one:
 You must read the full tool description and input schema before first use.
 Reuse a previous read in this conversation without another read. Direct tools
 include these instructions in their definitions. Capabilities
-behind the gateway require an explicit `read_iyw_capability`. Common direct
+with a complete local search definition marked `schema_loaded=true` or a full
+member definition in a group read can reuse it directly. Request other required
+definitions together via `read_iyw_capability` in a single response. Common direct
 memory operations (recall, append, propose, retire, documents.read) carry complete
 inline schemas and require no metadata, Skill or policy read. Other memory
 operations use one read of their advertised mapping.
@@ -159,7 +161,7 @@ Account switching invalidates the previous remote catalog.
    uses the browse sequence above; a general introduction uses the overview.
 3. Treat results as the current catalog index. Compare the returned summary,
    aliases, `when_to_use`, status, required inputs, and schema digest. Read the
-   best matching stable ID and its full description/schema; read at most one
+   best matching full description/schema inline or by stable ID. Read at most one
    same-result alternative.
 4. Invoke an available member ID from current search/read results, the current
    overview or an advertised mapping. Reuse its complete schema, examples and fields.

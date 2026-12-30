@@ -35,6 +35,8 @@ mod upstream_mcp;
 #[cfg(feature = "upstream")]
 mod upstream_start;
 
+#[cfg(feature = "upstream")]
+pub use codex_core::AdaptiveCompaction;
 pub use contracts::{
     Capability, CapabilitySet, OwnershipError, RequestClass, SessionAccess, SessionBinding,
     SessionOwner, SessionOwnership,

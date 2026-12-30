@@ -19,6 +19,25 @@ pub(crate) struct ContextWindowTokenStatus {
     pub(crate) turn_end_compaction_threshold_reached: bool,
 }
 
+impl ContextWindowTokenStatus {
+    // 仅提前总结已有历史。新增输入、输出预留和最终发送前的硬限额仍按原生预算判断。
+    pub(crate) fn early_compaction_due(&self, sess: &Session, turn: &TurnContext) -> bool {
+        let Some(base) = self.auto_compact_scope_limit else {
+            return false;
+        };
+        !self.token_limit_reached
+            && matches!(
+                turn.config.model_auto_compact_token_limit_scope,
+                AutoCompactTokenLimitScope::Total
+            )
+            && !turn
+                .config
+                .features
+                .enabled(codex_features::Feature::TokenBudget)
+            && crate::AdaptiveCompaction::due(sess.thread_id, base, self.active_context_tokens)
+    }
+}
+
 fn tokens_remaining(limit: Option<i64>, used: i64) -> Option<i64> {
     limit.map(|limit| limit.saturating_sub(used).max(0))
 }
