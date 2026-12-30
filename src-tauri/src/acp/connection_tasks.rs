@@ -35,10 +35,12 @@ impl Default for ConnectionTaskRegistry {
 
 impl ConnectionTaskRegistry {
     pub(crate) async fn begin_spawn(&self) -> Result<SpawnGate, AcpError> {
+        ensure_not_quitting()?;
         if self.closed.load(Ordering::Acquire) {
             return Err(shutdown_error());
         }
         let guard = Arc::clone(&self.lifecycle).read_owned().await;
+        ensure_not_quitting()?;
         if self.closed.load(Ordering::Acquire) {
             return Err(shutdown_error());
         }
@@ -106,6 +108,15 @@ impl ConnectionTaskRegistry {
         }
         complete
     }
+}
+
+// 更新退出先标记 QUITTING，连接管理器稍后才开始排空已登记的任务。
+pub(crate) fn ensure_not_quitting() -> Result<(), AcpError> {
+    #[cfg(feature = "tauri-runtime")]
+    if crate::desktop_shutdown::is_quitting() {
+        return Err(shutdown_error());
+    }
+    Ok(())
 }
 
 fn shutdown_error() -> AcpError {
