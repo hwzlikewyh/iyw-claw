@@ -4,6 +4,18 @@ import { draftPluginTab } from "./plugin-draft-context"
 import { useTabStore } from "@/stores/tab-store"
 
 export const OPENFILM_STUDIO_APP_KEY = "iyw-openfilm-studio"
+// 旧键同时用于会话、固定项、宿主授权和定时任务回跳，升级时保持稳定。
+export const SOCIAL_LEADS_INBOX_KEY = "workbench-single-window-inbox"
+export const isSocialLeadsSlug = (slug: string) =>
+  /^iyw-social-leads(?:-org-[a-f0-9]{16})?$/.test(slug)
+
+export function workbenchMode(appKey: string) {
+  if (appKey.startsWith("workbench-single-")) return "single"
+  if (appKey.startsWith("workbench-project-")) return "project"
+  if (appKey.startsWith("workbench-page-")) return "page"
+  return null
+}
+
 const PLUGIN_APP_REQUEST_TIMEOUT_MS = 660_000
 
 export const isRetiredPluginSlug = (slug: string) =>

@@ -6,6 +6,7 @@ import type { ComponentProps } from "react"
 import { useBotGroups } from "@/contexts/bot-groups-context"
 import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { isSocialLeadsSlug } from "@/lib/plugin-panel"
 import { cn } from "@/lib/utils"
 import type { AppEntry } from "./entries"
 import { useWorkbenchApps } from "./provider"
@@ -92,7 +93,7 @@ function PinnedButton({ entry }: { entry: AppEntry }) {
     ? entry.label
     : slug === "iyw-openfilm"
       ? t("filmShort")
-      : slug.startsWith("iyw-social-leads")
+      : isSocialLeadsSlug(slug)
         ? t("leadsShort")
         : entry.label
   const button = (

@@ -6,7 +6,7 @@ import { processCollection } from "./collection.mjs"
 const uri = "ui://social-leads/inbox.html"
 const mimeType = "text/html;profile=mcp-app"
 const name = "iyw-social-leads"
-const version = "1.1.0"
+const version = "1.1.1"
 const noArgs = { type: "object", properties: {}, additionalProperties: false }
 const appOnly = { ui: { visibility: ["app"] } }
 const origins = ["p3-byteindex-sign.byteimg.com", "p6-byteindex-sign.byteimg.com", "p9-byteindex-sign.byteimg.com",

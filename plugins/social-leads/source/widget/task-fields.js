@@ -73,8 +73,9 @@ function editField(target) {
 }
 
 function settleTags(key) {
-  collectTerms(key)
-  saveEditor()
+  const draft = structuredClone(ui.editor)
+  collectTerms(key, draft)
+  saveEditor(draft)
   draw()
   taskFocus(key)
 }
@@ -90,9 +91,15 @@ function tagKey(event) {
   settleTags(term)
 }
 
-function taskTyping(target) {
-  if (target.tagName === "SELECT" || !editField(target)) return
+function taskTyping({ target, isComposing }) {
+  if (isComposing || !target.isConnected || !target.closest("#job-form") || target.tagName === "SELECT") return
+  try { updateTaskInput(target) } catch (error) { handleError(error) }
+}
+
+function updateTaskInput(target) {
   const term = target.dataset.term
+  if (term && ui.editor.input[term] === target.value) return
+  if (!editField(target)) return
   if (term && /[,，、\n]/u.test(target.value)) return settleTags(term)
   refreshTaskSummary()
 }
@@ -102,10 +109,9 @@ document.addEventListener("keydown", (event) => {
   try { tagKey(event) } catch (error) { handleError(error) }
 })
 
-document.addEventListener("input", ({ target, isComposing }) => {
-  if (isComposing || !target.closest("#job-form")) return
-  try { taskTyping(target) } catch (error) { handleError(error) }
-})
+// WebView2 选词时最后一次 input 仍可能带 isComposing，结束后不再补发。
+document.addEventListener("input", taskTyping)
+document.addEventListener("compositionend", taskTyping)
 
 document.addEventListener("change", ({ target }) => {
   if (!target.closest("#job-form") || target.tagName !== "SELECT") return

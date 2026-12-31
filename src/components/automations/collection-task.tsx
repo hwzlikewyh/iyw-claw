@@ -2,10 +2,10 @@
 
 import { useTranslations } from "next-intl"
 import { PluginIcon } from "@/components/layout/plugin-icon"
+import { isSocialLeadsSlug } from "@/lib/plugin-panel"
 import type { Automation } from "@/lib/types"
 import { ScheduleLabel } from "./schedule-label"
 
-const socialPlugin = /^iyw-social-leads(?:-org-[a-f0-9]{16})?$/
 const hourlyPattern = /^0 \*\/(1|2|3|4|6|8|12) \* \* \*$/
 const slotPattern = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|1)$/
 
@@ -15,7 +15,7 @@ export function collectionBinding(task: Automation) {
   const value = config.social_collection
   if (!value || typeof value !== "object" || !("slug" in value)) return null
   const { slug } = value
-  if (typeof slug !== "string" || !socialPlugin.test(slug)) return null
+  if (typeof slug !== "string" || !isSocialLeadsSlug(slug)) return null
   const slots =
     "slots" in value && Array.isArray(value.slots) ? value.slots : []
   return {

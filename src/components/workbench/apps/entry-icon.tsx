@@ -2,6 +2,7 @@
 
 import { Clapperboard, FolderClosed, MessagesSquare } from "lucide-react"
 import { PluginIcon } from "@/components/layout/plugin-icon"
+import { isSocialLeadsSlug } from "@/lib/plugin-panel"
 import { cn } from "@/lib/utils"
 import type { AppEntry } from "./entries"
 
@@ -39,7 +40,7 @@ export function EntryIcon({ entry, compact }: IconProps) {
   const slug = entry.app.pluginSlug
   const size = compact ? "size-6" : "size-[30px]"
   const film = slug === "iyw-openfilm"
-  const leads = /^iyw-social-leads(?:-org-[a-f0-9]{16})?$/.test(slug)
+  const leads = isSocialLeadsSlug(slug)
   const Icon = film ? Clapperboard : MessagesSquare
   if (entry.project) return <FolderMark entry={entry} compact={compact} />
   if (!film && !leads)

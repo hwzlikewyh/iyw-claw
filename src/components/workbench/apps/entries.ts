@@ -1,5 +1,6 @@
 import {
   OPENFILM_STUDIO_APP_KEY,
+  workbenchMode,
   type PluginPanelChoice,
 } from "@/lib/plugin-panel"
 
@@ -25,10 +26,7 @@ function entryMode(app: PluginPanelChoice) {
     app.pluginSlug === "iyw-openfilm"
   )
     return "project"
-  if (app.appKey.startsWith("workbench-single-")) return "single"
-  if (app.appKey.startsWith("workbench-project-")) return "project"
-  if (app.appKey.startsWith("workbench-page-")) return "page"
-  return null
+  return workbenchMode(app.appKey)
 }
 
 export function appEntry(app: PluginPanelChoice): AppEntry | null {

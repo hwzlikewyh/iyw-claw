@@ -3,11 +3,23 @@ import {
   getShellTransport,
   isDesktop,
 } from "./transport"
-import { OPENFILM_STUDIO_APP_KEY, type PluginPanelChoice } from "./plugin-panel"
+import {
+  isSocialLeadsSlug,
+  OPENFILM_STUDIO_APP_KEY,
+  SOCIAL_LEADS_INBOX_KEY,
+  type PluginPanelChoice,
+} from "./plugin-panel"
 import { createPluginWindowRelay } from "./plugin-window-relay"
 
-// 独立窗口由插件声明，旧面板仍由使用者主动移窗。
-export function prefersPluginWindow(app: Pick<PluginPanelChoice, "appKey">) {
+// 只决定自动开窗。社媒线索沿用历史入口键，和 OpenFilm 一样默认在主窗口整页打开。
+export function prefersPluginWindow(
+  app: Pick<PluginPanelChoice, "appKey" | "pluginSlug">
+) {
+  if (
+    app.appKey === SOCIAL_LEADS_INBOX_KEY &&
+    isSocialLeadsSlug(app.pluginSlug)
+  )
+    return false
   return (
     isDesktop() && /^workbench-(single|project|page)-window-.+/.test(app.appKey)
   )

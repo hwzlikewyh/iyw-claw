@@ -123,7 +123,7 @@ function jobBar(task) {
   const on = activePlan(task)?.enabled
   const scheduled = ui.editor.schedule.days !== "manual"
   if (planUnknown(task)) return `<div class="job-bar row"><span class="meta grow">定时任务待同步</span><button data-action="sync" class="outline">重新同步</button></div>`
-  const remove = canEdit(task) && task ? `<button class="erase" data-erase="${id}">删除任务</button>` : ""
+  const remove = canEdit(task) ? `<button class="erase" data-erase="${id}" ${task ? "" : "hidden"}>删除任务</button>` : ""
   const save = on ? `<button data-toggle-plan="${id}" class="outline">暂停定时</button>` : '<button data-action="storeTask">保存草稿</button>'
   const enable = scheduled && !on ? '<button class="primary" data-action="enable">启用定时</button>' : ""
   return jobButtons({task, id, remove, save, enable})
@@ -147,7 +147,15 @@ function importedTask(task) {
 function refreshTaskSummary() {
   if ($("#estimate")) $("#estimate").innerHTML = estimate(ui.editor)
   if ($("#job-rows")) $("#job-rows").innerHTML = inbox.tasks.map(taskRow).join("")
-  if ($(".job-bar")) $(".job-bar").outerHTML = jobBar(currentTask())
+  // 中文选词可能在按钮按下和松开之间结束，保留正在点击的保存按钮。
+  const task = currentTask()
+  if (!task) return
+  $("#task-name").placeholder = task.keyword
+  const remove = $(".job-bar [data-erase]")
+  if (remove) {
+    remove.dataset.erase = task.id
+    remove.hidden = false
+  }
 }
 
 function tasksView() {

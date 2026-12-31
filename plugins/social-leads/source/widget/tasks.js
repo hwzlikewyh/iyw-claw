@@ -44,7 +44,7 @@ function targetStep(recipe) {
   const post = recipe.action === "post"
   const labels = { search:"关键词", index:"指数关键词", account:"要跟踪的账号", post:"帖子链接" }
   const placeholder = account ? "输入完整昵称、主页链接或 @账号标识" : post ? "粘贴原帖的 HTTPS 分享链接" : "例如 工厂老板做外贸"
-  const hint = account ? "按昵称只跟踪唯一同名账号。重名时请用主页或 @账号标识。" : "回车或逗号添加，退格移除最后一项。每组最多 10 项。"
+  const hint = account ? "按昵称只跟踪唯一同名账号。重名时请用主页或 @账号标识。" : "回车、逗号或点加号添加，每组最多 10 项。保存时会一起添加输入框里的内容。"
   const exclude = account || post ? "" : termBox("exclude", "排除词", "例如 招聘、培训课")
   return step(2, hint, modePicker(recipe) + termBox("targets", labels[recipe.action], placeholder) + exclude)
 }

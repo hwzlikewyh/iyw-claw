@@ -16,6 +16,7 @@ import {
 import {
   OPENFILM_STUDIO_APP_KEY,
   readPluginPanels,
+  workbenchMode,
   type PluginPanelChoice,
 } from "@/lib/plugin-panel"
 import { onPluginApplicationOpen } from "@/lib/plugin-preparation-events"
@@ -89,7 +90,8 @@ export function useInstalledPluginOpen(tabs: Tabs) {
   const open = async (app: PluginPanelChoice, intent?: WorkbenchIntent) => {
     const tabId = useTabStore.getState().activeTabId
     if (!tabId || state.running.current) return
-    if (!intent && prefersPluginWindow(app) && apps) {
+    // 市场、插件栏与工作台共用入口。工作台内部的第二次调用带 intent，继续准备页面。
+    if (!intent && workbenchMode(app.appKey) && apps) {
       const item = appEntry(app)
       const bound = item && apps.entries.get(item.id)
       if (bound && sameApp(bound.app, app)) return apps.openEntry(bound)

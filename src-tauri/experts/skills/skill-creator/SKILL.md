@@ -15,6 +15,8 @@ routing:
 
 This skill provides guidance for creating effective skills.
 
+For 原助理, follow the [workbench extension guide](../iyw-capability-gateway/references/create-extensions.md). State when the skill applies, when to skip it, which session or project owns the inputs and where results return. Keep the original target when users switch projects. Describe missing permissions and the evidence of success. A skill alone needs no page key. A plugin owns its page and a connector checks its own account and tool permissions.
+
 ## About Skills
 
 Skills are modular, self-contained folders that extend Codex's capabilities by providing
@@ -359,7 +361,7 @@ Write the YAML frontmatter with `name` and `description`:
   - Include all "when to use" information here - Not in the body. The body is only loaded after triggering, so "When to Use This Skill" sections in the body are not helpful to Codex.
   - Example description for a `docx` skill: "Comprehensive document creation, editing, and analysis with support for tracked changes, comments, formatting preservation, and text extraction. Use when Codex needs to work with professional documents (.docx files) for: (1) Creating new documents, (2) Modifying or editing content, (3) Working with tracked changes, (4) Adding comments, or any other document tasks"
 
-Do not include any other fields in YAML frontmatter.
+For portable skills, keep these two fields. When updating a built-in 原助理 skill, preserve its existing `routing` and `short-description` when present. A routing card requires non-empty `capability` and `invocation` strings, a non-empty list of `coreTriggers`, and lists of `exclusions` and `aliases`. Use the bundled validator for these host fields.
 
 ##### Body
 

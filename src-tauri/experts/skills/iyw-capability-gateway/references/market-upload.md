@@ -157,6 +157,12 @@ manifest 是 JSON 字符串 {"files":[{"path":"SKILL.md","field":"file0"}]}；fi
 
 每项为 {"slug":"<已有技能slug>","version":"<已发布精确SemVer>"}。最多16直接依赖、依赖深度16、安装计划最多64项。拒绝自引用、循环、同一项目多个冲突版本、不可读／缺失依赖。公开市场的整个依赖图都必须 global_market。
 
+## 组织定向发行
+
+使用授权的管理台维护官方组织副本。首次先建立私有记录，回读受众与未完结状态后再指定组织。记录缺少受众或被默认为全市场时停止上传，核对并修正范围。多个组织分别建档，保留原包，不手改组织后缀。
+
+版本升级沿用目标组织已有的 `skillId` 和发行标识，不重新建档。上传前、完结前及发布后回读 `audience=organization` 与 `audienceCaihongId`。核对原发布者、最低客户端版本、当前版本、文件清单和制品就绪状态。检查目标组织筛选可见且全市场筛选不可见。记录 ID 或组织不符时停止。用户包仍用用户发布流程。
+
 ## 修改、更新和删除
 
 - POST /skills/update：id 加需要修改的 displayName、summary、category、iconUrl、tags、visibility、audience；省略字段保持原值，iconUrl:null 清空图标。回读 data.skill。

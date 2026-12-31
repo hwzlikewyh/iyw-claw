@@ -122,7 +122,10 @@ async function syncSources() {
 }
 
 async function showTasks() {
-  if (!ui.editor || (ui.editing && !currentTask())) newCollection()
+  if (!ui.editor || (ui.editing && !currentTask())) {
+    const latest = liveTasks().sort((a, b) => b.updated - a.updated)[0]
+    editCollection(latest?.id)
+  }
   ui.view = "tasks"
   if (previewMode) return
   await refreshInbox()

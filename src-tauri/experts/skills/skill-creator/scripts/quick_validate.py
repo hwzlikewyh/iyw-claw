@@ -10,6 +10,31 @@ from pathlib import Path
 import yaml
 
 MAX_SKILL_NAME_LENGTH = 64
+MAX_DESCRIPTION_LENGTH = 1024
+
+
+def validate_routing(card):
+    """按原助理 SkillRoutingCard 校验可选的技能路由声明。"""
+    if not isinstance(card, dict):
+        return False, "routing must be a mapping"
+    for key in ("capability", "invocation"):
+        value = card.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return False, f"routing.{key} must be a non-empty string"
+    if "coreTriggers" in card and "core_triggers" in card:
+        return False, "Specify routing.coreTriggers only once"
+    triggers = card.get("coreTriggers", card.get("core_triggers"))
+    lists = {
+        "coreTriggers": triggers,
+        "exclusions": card.get("exclusions"),
+        "aliases": card.get("aliases"),
+    }
+    for key, items in lists.items():
+        if not isinstance(items, list) or not all(isinstance(v, str) for v in items):
+            return False, f"routing.{key} must be a list of strings"
+    if not any(value.strip() for value in triggers):
+        return False, "routing.coreTriggers must contain at least one trigger"
+    return True, "Skill is valid!"
 
 
 def validate_skill(skill_path):
@@ -20,7 +45,7 @@ def validate_skill(skill_path):
     if not skill_md.exists():
         return False, "SKILL.md not found"
 
-    content = skill_md.read_text()
+    content = skill_md.read_text(encoding="utf-8-sig")
     if not content.startswith("---"):
         return False, "No YAML frontmatter found"
 
@@ -37,7 +62,14 @@ def validate_skill(skill_path):
     except yaml.YAMLError as e:
         return False, f"Invalid YAML in frontmatter: {e}"
 
-    allowed_properties = {"name", "description", "license", "allowed-tools", "metadata"}
+    return validate_fields(frontmatter)
+
+
+def validate_fields(frontmatter):
+    allowed_properties = {
+        "name", "description", "license", "allowed-tools", "metadata",
+        "short-description", "routing",
+    }
 
     unexpected_keys = set(frontmatter.keys()) - allowed_properties
     if unexpected_keys:
@@ -48,46 +80,26 @@ def validate_skill(skill_path):
             f"Unexpected key(s) in SKILL.md frontmatter: {unexpected}. Allowed properties are: {allowed}",
         )
 
-    if "name" not in frontmatter:
-        return False, "Missing 'name' in frontmatter"
-    if "description" not in frontmatter:
-        return False, "Missing 'description' in frontmatter"
+    for key in ("name", "description"):
+        value = frontmatter.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return False, f"{key} must be a non-empty string"
+    if not isinstance(frontmatter.get("short-description", ""), str):
+        return False, "short-description must be a string"
 
-    name = frontmatter.get("name", "")
-    if not isinstance(name, str):
-        return False, f"Name must be a string, got {type(name).__name__}"
-    name = name.strip()
-    if name:
-        if not re.match(r"^[a-z0-9-]+$", name):
-            return (
-                False,
-                f"Name '{name}' should be hyphen-case (lowercase letters, digits, and hyphens only)",
-            )
-        if name.startswith("-") or name.endswith("-") or "--" in name:
-            return (
-                False,
-                f"Name '{name}' cannot start/end with hyphen or contain consecutive hyphens",
-            )
-        if len(name) > MAX_SKILL_NAME_LENGTH:
-            return (
-                False,
-                f"Name is too long ({len(name)} characters). "
-                f"Maximum is {MAX_SKILL_NAME_LENGTH} characters.",
-            )
+    name = frontmatter["name"].strip()
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+        return False, "Name must use lowercase letters, digits and single hyphens"
+    if len(name) > MAX_SKILL_NAME_LENGTH:
+        return False, f"Name exceeds {MAX_SKILL_NAME_LENGTH} characters"
 
-    description = frontmatter.get("description", "")
-    if not isinstance(description, str):
-        return False, f"Description must be a string, got {type(description).__name__}"
-    description = description.strip()
-    if description:
-        if "<" in description or ">" in description:
-            return False, "Description cannot contain angle brackets (< or >)"
-        if len(description) > 1024:
-            return (
-                False,
-                f"Description is too long ({len(description)} characters). Maximum is 1024 characters.",
-            )
-
+    description = frontmatter["description"].strip()
+    if "<" in description or ">" in description:
+        return False, "Description cannot contain angle brackets (< or >)"
+    if len(description) > MAX_DESCRIPTION_LENGTH:
+        return False, f"Description exceeds {MAX_DESCRIPTION_LENGTH} characters"
+    if "routing" in frontmatter:
+        return validate_routing(frontmatter["routing"])
     return True, "Skill is valid!"
 
 

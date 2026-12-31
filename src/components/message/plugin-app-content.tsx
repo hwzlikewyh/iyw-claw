@@ -11,7 +11,7 @@ import {
 import { useTranslations } from "next-intl"
 import { useOptionalApps } from "@/components/workbench/apps/provider"
 import type { PluginAppLaunch } from "@/lib/api"
-import { prefersPluginWindow } from "@/lib/plugin-panel-window"
+import { workbenchMode } from "@/lib/plugin-panel"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import {
   usePluginPanelRegistry,
@@ -89,8 +89,8 @@ export function PluginAppContent({
   }
 
   // 历史消息只提供入口，避免回看时弹窗或挂载第二份编辑器。
-  if (prefersPluginWindow(state.launch))
-    return <PluginWindowLink launch={state.launch} />
+  if (workbenchMode(state.launch.appKey))
+    return <PluginWorkbenchLink launch={state.launch} />
 
   // 已开始使用的消息内编辑器继续保留，避免新面板挂载时丢失未保存内容。
   if (matchingPanel && !inlineReady) {
@@ -148,7 +148,7 @@ export function PluginAppContent({
   )
 }
 
-function PluginWindowLink({ launch }: { launch: PluginAppLaunch }) {
+function PluginWorkbenchLink({ launch }: { launch: PluginAppLaunch }) {
   const t = useTranslations("PluginPanels")
   const apps = useOptionalApps()
   const entry = apps?.catalog.apps.find(
@@ -173,7 +173,7 @@ function PluginWindowLink({ launch }: { launch: PluginAppLaunch }) {
       onClick={() => void apps.openEntry(entry)}
     >
       <AppWindow className="size-4" />
-      {opening ? t("openingWindow") : t("openNamed", { name: entry.label })}
+      {t(opening ? "openingApp" : "openNamed", { name: entry.label })}
     </Button>
   )
 }

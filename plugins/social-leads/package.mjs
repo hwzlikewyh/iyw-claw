@@ -18,7 +18,7 @@ const file = join(output, ".iyw-plugin.json")
 const manifest = JSON.parse(await readFile(file, "utf8"))
 const pages = manifest.components.apps
 if (pages.length !== 1 || pages[0].resourceUri !== "ui://social-leads/inbox.html") throw Error("线索页面声明与运行时不符")
-// 固定会话和独立窗口均由插件声明，页面、工具和资源随包交付。
+// 沿用已发行的页面键，保留固定项、会话和采集授权校验。打开方式由宿主管理。
 pages[0].key = "workbench-single-window-inbox"
 await writeFile(file, JSON.stringify(manifest, null, 2) + "\n")
 run("validate_plugin_preparation.mjs", [output])

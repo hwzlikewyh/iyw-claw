@@ -1,19 +1,24 @@
 const PLAN_RESERVE = 4096
 const planUnknown = (task) => !!task?.plan && (!syncedPlans || !!planError)
 const canEdit = (task) => !task?.running && !activePlan(task)?.enabled && !planUnknown(task)
-const taskTitle = (editor) => editor.title.trim() || [PLATFORMS[editor.recipe.platform], editor.recipe.targets[0] || "新的采集任务"].join(" · ").slice(0, MAX_WORDS)
+function taskTitle({ title, recipe, input }) {
+  const first = recipe.targets[0] || splitTerms(input.targets || "")[0] || "新的采集任务"
+  const subject = originalLink(first) ? sourceActions[recipe.action] : first
+  return title.trim() || [PLATFORMS[recipe.platform], subject].join(" · ").slice(0, MAX_WORDS)
+}
 const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/u
 const splitTerms = (text) => text.split(/[,，、\n]+/u).map((word) => word.trim()).filter(Boolean)
 
-function saveEditor() {
+function saveEditor(editor = ui.editor) {
   const old = currentTask()
   if (!canEdit(old)) throw Error("请先暂停任务并等本次运行结束")
   if (!old && inbox.tasks.length >= MAX_TASKS) throw Error("任务已满，请先整理历史任务")
-  const { recipe, title, schedule, input } = structuredClone(ui.editor)
-  const task = { ...old, id:old?.id || taskId(), source:"local", updated:Date.now(), title, keyword:taskTitle(ui.editor),
+  const { recipe, title, schedule, input } = structuredClone(editor)
+  const task = { ...old, id:old?.id || taskId(), source:"local", updated:Date.now(), title, keyword:taskTitle(editor),
     platform:recipe.platform, action:recipe.action, recipe, schedule, input, next:null }
   const tasks = old ? inbox.tasks.map((item) => item === old ? task : item) : [task, ...inbox.tasks]
   commitPage({ tasks })
+  ui.editor = editor
   ui.editing = task.id
   return task
 }
@@ -23,10 +28,11 @@ function normalizeTarget(value, platform) {
   return publicLink(value, platform).href
 }
 
-function collectTerms(key) {
-  const { input, recipe } = ui.editor
+function collectTerms(key, editor = ui.editor) {
+  const { input, recipe } = editor
+  const text = document.getElementById(KEY_IDS[key])?.value ?? input[key] ?? ""
   const link = key === "targets" && ["account", "post"].includes(recipe.action)
-  const raw = splitTerms(input[key] || "").map((value) => link ? normalizeTarget(value, recipe.platform) : value)
+  const raw = splitTerms(text).map((value) => link ? normalizeTarget(value, recipe.platform) : value)
   const max = link ? URL_LIMIT : MAX_WORDS
   if (raw.some((item) => item.length > max)) throw Error("每项最多 " + max + " 个字符")
   const list = [...new Set([...recipe[key], ...raw])]
@@ -35,8 +41,8 @@ function collectTerms(key) {
   input[key] = ""
 }
 
-function addTime() {
-  const { schedule, input } = ui.editor
+function addTime(editor = ui.editor) {
+  const { schedule, input } = editor
   const time = input.time ?? "12:00"
   if (!timePattern.test(time)) throw Error("请填写时间")
   if (schedule.times.includes(time)) throw Error("这个时间已经添加")
@@ -68,10 +74,14 @@ function planSettings(task, once) {
 
 function finalizeEditor() {
   if (!canEdit(currentTask())) return currentTask()
-  for (const key of ["targets", "exclude"]) collectTerms(key)
-  const { input, schedule } = ui.editor
-  if (input.time && ["daily", "weekdays", "monday"].includes(schedule.days)) addTime()
-  return saveEditor()
+  // 在副本中收齐两组词和时间。任一校验失败时，原输入和已添加项都保留。
+  const draft = structuredClone(ui.editor)
+  for (const key of ["targets", "exclude"]) collectTerms(key, draft)
+  if (draft.input.time && ["daily", "weekdays", "monday"].includes(draft.schedule.days)) addTime(draft)
+  const task = saveEditor(draft)
+  // 立即呈现已收齐的标签。等待写入时用户可以继续输入，回执不再替换输入框。
+  draw()
+  return task
 }
 
 async function previewPlan(task, once) {
@@ -129,9 +139,10 @@ async function bindPlan(task, plan) {
 }
 
 async function saveOnly() {
-  finalizeEditor()
+  if (!canEdit(currentTask())) throw Error("请先暂停任务并等本次运行结束")
+  const task = finalizeEditor()
   await flush()
-  notify(HOSTED ? "已保存任务，尚未启用" : "已保存在当前页面")
+  if (ui.view === "tasks" && task === currentTask()) notify(HOSTED ? "已保存任务，尚未启用" : "已保存在当前页面")
 }
 
 async function planAction(task, operation) {
@@ -152,7 +163,10 @@ async function togglePlan(id) {
     await planAction(task, "pause")
     return notify("已暂停定时任务")
   }
-  if (id && id !== ui.editing) editCollection(id)
+  if (id && id !== ui.editing) {
+    editCollection(id)
+    draw()
+  }
   if (ui.editor.schedule.days === "manual") {
     ui.editor.schedule.days = "daily"
     saveEditor()

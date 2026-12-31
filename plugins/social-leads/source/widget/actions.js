@@ -125,7 +125,7 @@ async function click(button) {
 }
 
 const selectingJob = (data) => data.editTask || data.action === "new"
-const handledInside = (data) => data.fillRef || data.commitTerm || ["copy", "export", "assist", "link", "import"].includes(data.action)
+const handledInside = (data) => data.fillRef || data.commitTerm || ["copy", "export", "assist", "link", "import", "storeTask"].includes(data.action)
 
 function focusAction(data) {
   const target = { new: "#task-name", search: "#query", author: "#draft" }[data.action]

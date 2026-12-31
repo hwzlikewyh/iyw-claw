@@ -54,7 +54,7 @@ window.addEventListener("message", ({ source, data }) => {
 async function connect() {
   if (window.parent === window) throw Error("请在原助理中打开插件，连接授权后再读取线索。")
   const host = await request("ui/initialize", {
-    protocolVersion: "2026-01-26", appInfo: { name: "iyw-social-leads", version: "1.1.0" },
+    protocolVersion: "2026-01-26", appInfo: { name: "iyw-social-leads", version: "1.1.1" },
     appCapabilities: {},
   })
   previewMode = host?.hostInfo?.name === "social-leads-studio"

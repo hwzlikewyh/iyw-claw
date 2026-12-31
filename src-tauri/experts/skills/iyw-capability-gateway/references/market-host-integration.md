@@ -6,6 +6,12 @@
 
 `skill_market_publish` / `skill_market_add_version` 接收本地文件参数后，计算摘要、初始化清单并逐文件直传 TOS，最后只向 Fusion 提交 uploadId；不再组装 multipart。新建 request 支持可选 audience。Agent 已有本地目录时可直接按 [市场上传](market-upload.md) 的脚本与 JSON API 发布，不依赖文件夹选择框。连接器目录发布的宿主命令是 `connector_market_user_request`，请求 `{request:{action,body}}`，action 与 [连接器用户接口](connector-publishing.md) 对应，最终同样走用户登录态和 TOS 直传。
 
+## 工作台打开与升级
+
+从当前组织、账号和后端读取已授权的页面目录。保持插件 ID、页面键和版本一致，再进入工作台。单会话复用绑定，项目先选择目录，展示页沿用当前标签。缺少权限时走准备流程，不能因固定或首页自动同意。工作台默认主窗整页，用户可以主动移窗。历史消息只保留打开入口。
+
+插件升级与宿主升级分别核对。保留已发布页面键和资源 URI，检查原固定项、任务回跳、会话、草稿与项目恢复。插件包更新不会替换宿主的窗口逻辑或内置技能。参见[插件打包](plugin-packaging.md)。
+
 ## 技能／插件市场：12个接口
 
 下表花括号是请求JSON，尖括号表示真实值占位。完整枚举以项目当前类型为准。

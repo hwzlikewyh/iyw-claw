@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { useAutomationsView } from "@/contexts/automations-view-context"
 import { useOptionalApps } from "@/components/workbench/apps/provider"
 import { collectionBinding } from "./collection-task"
+import { SOCIAL_LEADS_INBOX_KEY } from "@/lib/plugin-panel"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import {
   automationCreate,
@@ -103,7 +104,7 @@ export function useAutomationWorkspace() {
       const entry = apps?.catalog.apps.find(
         ({ app }) =>
           app.pluginSlug === binding?.slug &&
-          app.appKey === "workbench-single-window-inbox"
+          app.appKey === SOCIAL_LEADS_INBOX_KEY
       )
       if (!apps || !entry) return void toast.info(t("collectionUnavailable"))
       void apps.openEntry(entry)
