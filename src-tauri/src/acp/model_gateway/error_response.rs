@@ -12,6 +12,10 @@ const SESSION_BINDING_UNAVAILABLE: &str = "strict_session_binding_unavailable";
 #[derive(Clone)]
 pub(super) struct PointError(pub &'static str);
 
+// 仅标记 Fusion 在模型调用前明确拒绝的余额查询。
+#[derive(Clone)]
+pub(super) struct BalanceCheckFailed;
+
 #[derive(Clone)]
 pub(super) struct FileInputError(pub &'static str);
 
@@ -19,7 +23,7 @@ pub(super) struct FileInputError(pub &'static str);
 pub(super) async fn inspect(
     mut response: Response,
     deadline: Instant,
-    first_attempt: bool,
+    can_recover_session_image: bool,
 ) -> Response {
     if !matches!(
         response.status(),
@@ -45,7 +49,7 @@ pub(super) async fn inspect(
     let mut response = replay(response, prefix);
     let Some(error) = error else { return response };
     if session_binding_unavailable(&error) || input_image_failure(&error) {
-        if first_attempt {
+        if can_recover_session_image {
             inspect_session_image(&mut response, &error, deadline);
         }
         // 旧版 Fusion 可能只在 message 中保留图片准备错误。不要触发文档回退或整轮重放。
@@ -55,13 +59,32 @@ pub(super) async fn inspect(
             response.extensions_mut().insert(location);
         }
     } else if let Some(code) = known_code(&error) {
-        if code.starts_with("points_") || code == "insufficient_points" {
-            response.extensions_mut().insert(PointError(code));
-        } else {
-            response.extensions_mut().insert(FileInputError(code));
-        }
+        mark_known_error(&mut response, &error, code);
     }
     response
+}
+
+fn mark_known_error(response: &mut Response, error: &serde_json::Value, code: &'static str) {
+    if !code.starts_with("points_") && code != "insufficient_points" {
+        response.extensions_mut().insert(FileInputError(code));
+        return;
+    }
+    response.extensions_mut().insert(PointError(code));
+    if response.status() == StatusCode::SERVICE_UNAVAILABLE
+        && code == "points_balance_unavailable"
+        && error["error"]["type"] == "service_unavailable"
+        && error["error"]["message"] == "点数余额暂时无法查询"
+        && relay_error_envelope(error)
+    {
+        response.extensions_mut().insert(BalanceCheckFailed);
+    }
+}
+
+fn relay_error_envelope(value: &serde_json::Value) -> bool {
+    value.as_object().is_some_and(|fields| fields.len() == 1)
+        && value["error"]
+            .as_object()
+            .is_some_and(|fields| fields.len() == 3)
 }
 
 fn inspect_session_image(response: &mut Response, error: &serde_json::Value, deadline: Instant) {
@@ -70,10 +93,7 @@ fn inspect_session_image(response: &mut Response, error: &serde_json::Value, dea
             .headers()
             .get("x-should-retry")
             .is_none_or(|value| value != "false")
-        || error.as_object().is_none_or(|fields| fields.len() != 1)
-        || error["error"]
-            .as_object()
-            .is_none_or(|fields| fields.len() != 3)
+        || !relay_error_envelope(error)
     {
         return;
     }

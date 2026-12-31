@@ -30,13 +30,13 @@ pub(crate) async fn validate_path(
     scoped_path(&scope, source).await
 }
 
-pub(crate) async fn attachment_roots(
+pub(crate) async fn recovery_roots(
     data_dir: &Path,
     session: CodexImageScope,
-) -> Result<Vec<PathBuf>, AcpError> {
+) -> Result<(Vec<PathBuf>, Option<PathBuf>), AcpError> {
     let scope = prepare_scope(data_dir, session).await?;
     let mut roots = Vec::new();
-    if let Some(chat) = scope.chat_dir {
+    if let Some(chat) = &scope.chat_dir {
         roots.push(chat.join(super::ATTACHMENTS_DIR));
     }
     let base = scope.data_dir.join(super::CONVERSATION_ATTACHMENTS_DIR);
@@ -46,7 +46,7 @@ pub(crate) async fn attachment_roots(
             .into_iter()
             .map(|bucket| base.join(bucket)),
     );
-    Ok(roots)
+    Ok((roots, scope.chat_dir))
 }
 
 pub(super) async fn scoped_path(

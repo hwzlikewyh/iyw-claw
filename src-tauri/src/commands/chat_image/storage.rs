@@ -21,7 +21,11 @@ pub(crate) fn read_candidate(path: &Path, root: &Path, digest: Option<&str>) -> 
     if relative.components().count() != 2 || uuid::Uuid::parse_str(id).is_err() || !path.is_file() {
         return None;
     }
-    let file = std::fs::File::open(path).ok()?;
+    read_image_file(std::fs::File::open(path).ok()?, digest)
+}
+
+// 路径归属由调用方校验，附件与历史工具图片共用文件内容校验。
+pub(crate) fn read_image_file(file: std::fs::File, digest: Option<&str>) -> Option<Vec<u8>> {
     let metadata = file.metadata().ok()?;
     let limit = CHAT_IMAGE_INPUT_MAX_BYTES as u64;
     if !metadata.is_file() || metadata.len() > limit {

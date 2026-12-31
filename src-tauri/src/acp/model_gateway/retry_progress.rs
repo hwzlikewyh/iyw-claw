@@ -99,16 +99,17 @@ impl RetryTurn {
         self.matches(&*self.state.read().await)
     }
 
-    pub(super) async fn image_scope(&self) -> Option<CodexImageScope> {
+    pub(super) async fn image_scope(&self) -> Option<(CodexImageScope, String)> {
         let state = self.state.read().await;
         if !self.matches(&state) || state.agent_type != crate::models::AgentType::Codex {
             return None;
         }
-        Some(CodexImageScope {
+        let scope = CodexImageScope {
             connection_id: state.connection_id.clone(),
             conversation_id: state.conversation_id,
             working_dir: state.working_dir.clone(),
-        })
+        };
+        Some((scope, self.external_id.clone()))
     }
 
     pub(super) async fn working_dir(&self) -> Option<std::path::PathBuf> {

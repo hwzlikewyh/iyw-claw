@@ -7,8 +7,13 @@ use reqwest::{Client, Response, Url};
 use tokio::time::{sleep_until, timeout_at, Instant};
 
 use super::{
-    auth, diagnostics::CloudAttempt, error::GatewayError, limits::HEADER_TIMEOUT,
-    retry_progress::RetryTurn, spool::UploadBody,
+    auth,
+    diagnostics::CloudAttempt,
+    error::GatewayError,
+    error_response::{self, BalanceCheckFailed},
+    limits::HEADER_TIMEOUT,
+    retry_progress::RetryTurn,
+    spool::UploadBody,
 };
 
 const MAX_RETRIES: u32 = 10;
@@ -38,11 +43,12 @@ impl CloudRequest<'_> {
         let deadline = Instant::now() + HEADER_TIMEOUT;
         let mut previous_delay = Duration::ZERO;
         let mut remaining_limit = max_retries(&self.method, path);
+        let mut can_recover_image = true;
         for attempt in 1..=remaining_limit {
             let started = Instant::now();
             let response = self.send_once(body.open(), deadline).await?;
             let elapsed = started.elapsed();
-            let response = super::error_response::inspect(response, deadline, attempt == 1).await;
+            let response = error_response::inspect(response, deadline, can_recover_image).await;
             if self.forward_response_timeout(path, response.status()) {
                 tracing::warn!(target: "model_gateway", attempt, elapsed_ms = elapsed.as_millis() as u64,
                     "forwarding final Fusion upstream timeout without another gateway retry");
@@ -56,6 +62,8 @@ impl CloudRequest<'_> {
             let Some(delay) = retry_delay(&response, attempt, previous_delay) else {
                 return Ok(response);
             };
+            // 余额查询先于模型调用。只要有一次执行状态不明，后续就不能再补发原图。
+            can_recover_image &= response.extensions().get::<BalanceCheckFailed>().is_some();
             let progress = RetryProgress {
                 attempt: Some(attempt),
                 max_attempts: Some(remaining_limit),
@@ -74,7 +82,7 @@ impl CloudRequest<'_> {
         let response = self
             .send_once(async move { body.open().await }, deadline)
             .await?;
-        Ok(super::error_response::inspect(response, deadline, false).await)
+        Ok(error_response::inspect(response, deadline, can_recover_image).await)
     }
 
     // Fusion 已完成本轮上游选择，最终 504 交给星河按具体错误处理。
@@ -90,7 +98,7 @@ impl CloudRequest<'_> {
         deadline: Instant,
     ) -> Result<Response, GatewayError> {
         let response = self.send_once(body.open(), deadline).await?;
-        Ok(super::error_response::inspect(response, deadline, false).await)
+        Ok(error_response::inspect(response, deadline, false).await)
     }
 
     async fn wait_for_retry(

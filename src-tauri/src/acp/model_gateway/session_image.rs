@@ -14,6 +14,8 @@ use super::{
 };
 use crate::acp::{agent_image_input::access, capability_policy};
 
+mod tool_source;
+
 const MAX_RECOVERY_BODY_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(super) async fn recover(
@@ -57,29 +59,52 @@ pub(super) async fn prepare(
     let Some(turn) = request.retry_turn.as_ref() else {
         return Ok(None);
     };
-    let Some(scope) = turn.image_scope().await else {
+    let Some((scope, session)) = turn.image_scope().await else {
         return Ok(None);
     };
     let Ok(directory) = runtime.connections.agent_image_data_dir() else {
         return Ok(None);
     };
-    let Ok(roots) = access::attachment_roots(directory, scope).await else {
+    let Ok(roots) = access::recovery_roots(directory, scope).await else {
         return Ok(None);
     };
     super::work::blocking(runtime, move || {
-        let Some((digest, mime)) = super::transport::image_identity(&id) else {
-            return Ok(None);
-        };
-        let Some(bytes) = find_original(roots, digest, mime) else {
-            tracing::warn!(target: "model_gateway", "no verified session image for recovery");
-            return Ok(None);
-        };
-        replace_original(value, &id, (mime, bytes))
+        match find_original(roots, &session, &id) {
+            Ok(original) => replace_original(value, &id, original),
+            Err(reason) => {
+                tracing::warn!(target: "model_gateway", reason, "no verified session image for recovery");
+                Ok(None)
+            }
+        }
     })
     .await
 }
 
-fn find_original(roots: Vec<PathBuf>, digest: &str, mime: &str) -> Option<Vec<u8>> {
+fn find_original(
+    (roots, chat): (Vec<PathBuf>, Option<PathBuf>),
+    session: &str,
+    id: &str,
+) -> Result<(&'static str, Vec<u8>), &'static str> {
+    let (digest, mime) = super::transport::image_identity(id).ok_or("invalid_image_id")?;
+    let (source, bytes) = match find_attachment(roots, digest) {
+        Some(bytes) => ("attachment", bytes),
+        None => {
+            let chat = chat.as_deref().ok_or("no_managed_chat_directory")?;
+            (
+                "view_image",
+                tool_source::read(chat, session, (id, digest))?,
+            )
+        }
+    };
+    if super::media::detect_mime(&bytes) != Some(mime) {
+        return Err("image_mime_mismatch");
+    }
+    tracing::info!(target: "model_gateway", source, image_bytes = bytes.len(),
+        "verified session image for recovery");
+    Ok((mime, bytes))
+}
+
+fn find_attachment(roots: Vec<PathBuf>, digest: &str) -> Option<Vec<u8>> {
     let mut remaining = limits::MAX_BODY_BYTES;
     let mut inspected = 0;
     for root in roots {
@@ -104,10 +129,8 @@ fn find_original(roots: Vec<PathBuf>, digest: &str, mime: &str) -> Option<Vec<u8
                 continue;
             }
             remaining = remaining.checked_sub(metadata.len())?;
-            let bytes =
-                crate::commands::chat_image::read_candidate(entry.path(), &root, Some(digest));
             if let Some(bytes) =
-                bytes.filter(|bytes| super::media::detect_mime(bytes) == Some(mime))
+                crate::commands::chat_image::read_candidate(entry.path(), &root, Some(digest))
             {
                 return Some(bytes);
             }

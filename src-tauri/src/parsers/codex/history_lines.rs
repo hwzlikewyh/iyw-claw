@@ -39,6 +39,23 @@ fn open(path: &Path) -> io::Result<Reader> {
     Ok(BufReader::new(reader))
 }
 
+impl super::CodexParser {
+    /// 只打开当前会话自己的记录，工具图片溯源不沿书签进入其他线程。
+    pub(crate) fn open_active_rollout(&self, session: &str) -> Option<impl BufRead> {
+        let id = Uuid::parse_str(session).ok()?;
+        let path = super::billing_sources::cached_path(&self.base_dir, session).or_else(|| {
+            let (path, owner) = ancestor(&self.base_dir, id).ok()?;
+            (owner == id).then_some(path)
+        })?;
+        let relative = path.strip_prefix(&self.base_dir).ok()?;
+        let expected = self.base_dir.canonicalize().ok()?.join(relative);
+        if path.canonicalize().ok()? != expected || !expected.is_file() {
+            return None;
+        }
+        open(&expected).ok()
+    }
+}
+
 fn header(path: &Path) -> Result<Option<Header>, ParseError> {
     let mut line = String::new();
     open(path)?.read_line(&mut line)?;
