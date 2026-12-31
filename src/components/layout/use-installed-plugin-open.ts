@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { useTabStore } from "@/stores/tab-store"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
+import { appEntry, sameApp } from "@/components/workbench/apps/entries"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import { useInteractivePage } from "@/contexts/interactive-page-context"
@@ -17,6 +19,10 @@ import {
   type PluginPanelChoice,
 } from "@/lib/plugin-panel"
 import { onPluginApplicationOpen } from "@/lib/plugin-preparation-events"
+import {
+  openPluginPanelWindow,
+  prefersPluginWindow,
+} from "@/lib/plugin-panel-window"
 import { getTransport } from "@/lib/transport"
 import {
   draftPluginContext,
@@ -28,7 +34,13 @@ import type { PluginPreparation } from "@/lib/plugin-preparation"
 import type { usePluginPanelTabs } from "./use-plugin-panel-tabs"
 
 type Tabs = ReturnType<typeof usePluginPanelTabs>
+type WorkbenchIntent = {
+  current: () => boolean
+  page: boolean
+  review: (view: PluginPreparation) => Promise<boolean>
+}
 interface PluginOpenContext {
+  intent?: WorkbenchIntent
   tabId: string | null
   transport: ReturnType<typeof getTransport>
   current: () => boolean
@@ -38,49 +50,71 @@ interface PluginOpenContext {
   unavailable: string
 }
 
+function sourceContext(
+  tabId: string,
+  alive: { current: boolean },
+  intent?: WorkbenchIntent
+) {
+  const transport = getTransport()
+  const sourceTab = useTabStore.getState().tabs.find((tab) => tab.id === tabId)
+  const current = () =>
+    alive.current &&
+    (!intent || intent.current()) &&
+    getTransport() === transport &&
+    useTabStore.getState().activeTabId === tabId &&
+    useTabStore
+      .getState()
+      .tabs.some(
+        (tab) =>
+          tab.id === tabId &&
+          tab.agentType === sourceTab?.agentType &&
+          tab.isChat === sourceTab?.isChat &&
+          (tab.folderId === sourceTab?.folderId ||
+            (sourceTab?.isChat &&
+              sourceTab.conversationId == null &&
+              tab.conversationId != null &&
+              tab.workingDir === draftPluginContext(tabId)?.directory)) &&
+          (!sourceTab?.workingDir || tab.workingDir === sourceTab.workingDir)
+      )
+  return { transport, sourceTab, current }
+}
+
 export function useInstalledPluginOpen(tabs: Tabs) {
+  const apps = useOptionalApps()
   const t = useTranslations("PluginPreparation")
   const route = useWorkbenchRoute()
   const { setOpen } = useAuxPanelContext()
   const page = useInteractivePage()
   const state = useOpenState(tabs)
-  const open = async (app: PluginPanelChoice) => {
+  const open = async (app: PluginPanelChoice, intent?: WorkbenchIntent) => {
     const tabId = useTabStore.getState().activeTabId
     if (!tabId || state.running.current) return
-    const transport = getTransport()
-    const sourceTab = useTabStore
-      .getState()
-      .tabs.find((tab) => tab.id === tabId)
-    const current = () =>
-      state.alive.current &&
-      getTransport() === transport &&
-      useTabStore.getState().activeTabId === tabId &&
-      useTabStore
-        .getState()
-        .tabs.some(
-          (tab) =>
-            tab.id === tabId &&
-            tab.agentType === sourceTab?.agentType &&
-            tab.isChat === sourceTab?.isChat &&
-            (tab.folderId === sourceTab?.folderId ||
-              (sourceTab?.isChat &&
-                sourceTab.conversationId == null &&
-                tab.conversationId != null &&
-                tab.workingDir === draftPluginContext(tabId)?.directory)) &&
-            (!sourceTab?.workingDir || tab.workingDir === sourceTab.workingDir)
-        )
+    if (!intent && prefersPluginWindow(app) && apps) {
+      const item = appEntry(app)
+      const bound = item && apps.entries.get(item.id)
+      if (bound && sameApp(bound.app, app)) return apps.openEntry(bound)
+    }
+    const { transport, sourceTab, current } = sourceContext(
+      tabId,
+      state.alive,
+      intent
+    )
     state.running.current = true
     state.setBusy(true)
     state.setError("")
-    state.setOpeningApp({
-      app,
-      tabId,
-      conversationId: sourceTab?.conversationId ?? null,
-    })
+    if (!prefersPluginWindow(app)) {
+      state.setOpeningApp({
+        app,
+        tabId,
+        conversationId: sourceTab?.conversationId ?? null,
+      })
+    }
     route.openConversations()
-    setOpen(true)
+    // 工作台等待授权通过再展开，避免移动端原生面板遮住权限确认。
+    if (!intent && !prefersPluginWindow(app)) setOpen(true)
     try {
       await openPluginChoice(app, {
+        intent,
         tabId,
         transport,
         current,
@@ -114,7 +148,7 @@ async function openPluginChoice(
   app: PluginPanelChoice,
   context: PluginOpenContext
 ) {
-  context.page.closePanel()
+  if (!prefersPluginWindow(app)) context.page.closePanel()
   if (!context.current()) return
   if (app.appKey === OPENFILM_STUDIO_APP_KEY) {
     if (!context.tabId) return
@@ -137,7 +171,7 @@ async function openPluginChoice(
     .getState()
     .tabs.find((item) => item.id === context.tabId)
   if (!tab) return
-  if (tab.conversationId == null) {
+  if (!context.intent && tab.conversationId == null) {
     deferComposerPlugin(context.tabId, app)
   }
   await openPreparedApp(
@@ -148,6 +182,7 @@ async function openPluginChoice(
       current: context.current,
     },
     {
+      intent: context.intent,
       open: (choice, id) => context.tabs.open(choice, id),
       stateMessage: context.stateMessage,
       unavailable: context.unavailable,
@@ -208,6 +243,7 @@ async function openPreparedApp(
   app: PluginPanelChoice,
   context: PluginUseContext,
   options: {
+    intent?: WorkbenchIntent
     open: Tabs["open"]
     stateMessage: (state: PluginPreparation["state"]) => string
     unavailable: string
@@ -215,7 +251,8 @@ async function openPreparedApp(
 ) {
   const ready = await preparePluginUse(
     { id: app.pluginId, version: app.version, label: app.label },
-    context
+    context,
+    options.intent?.review
   )
   if (!ready || !context.current()) return
   if (ready.view.state !== "unchecked")
@@ -229,12 +266,24 @@ async function openPreparedApp(
     (entry) =>
       entry.pluginSlug === app.pluginSlug && entry.appKey === app.appKey
   )
-  if (!choice || choice.state !== "available") throw Error(options.unavailable)
+  if (
+    !choice ||
+    choice.state !== "available" ||
+    choice.pluginId !== app.pluginId ||
+    choice.version !== app.version
+  )
+    throw Error(options.unavailable)
   const tab = useTabStore
     .getState()
     .tabs.find((item) => item.id === context.tabId)
-  if (tab?.conversationId == null) deferComposerPlugin(context.tabId, choice)
-  else selectComposerPlugin(context.tabId, choice)
+  if (!options.intent?.page) {
+    if (tab?.conversationId == null) deferComposerPlugin(context.tabId, choice)
+    else selectComposerPlugin(context.tabId, choice)
+  }
+  if (prefersPluginWindow(choice)) {
+    await openPluginPanelWindow(choice, ready.conversationId)
+    return
+  }
   await options.open(choice, ready.conversationId)
 }
 

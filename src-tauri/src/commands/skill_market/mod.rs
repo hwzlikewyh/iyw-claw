@@ -3,6 +3,7 @@ pub(crate) mod updates;
 mod update_cache;
 mod availability;
 mod availability_snapshot;
+pub(crate) mod workbench_access;
 pub(crate) mod client;
 mod download_ticket;
 mod install;

@@ -21,6 +21,7 @@ import {
 import type { BotGroup, BotProfile } from "@/lib/types"
 import { useBotGroupRunner } from "./use-bot-group-runner"
 import { ConversationBotDialog } from "./conversation-bot-dialog"
+import { useBoundBotId } from "./direct-conversation"
 
 export interface ConversationBotOptions {
   conversationId: number | null
@@ -31,7 +32,11 @@ export interface ConversationBotOptions {
   onSent: () => void
 }
 
-type Props = ConversationBotOptions & { children: ReactNode }
+type Props = ConversationBotOptions & {
+  children: ReactNode
+  tabId?: string
+  directId?: number
+}
 
 function useRoom(conversationId: number | null, enabled: boolean) {
   const [room, setRoom] = useState<BotGroup | null>(null)
@@ -118,6 +123,9 @@ function useParticipants(props: Props) {
   }
   return {
     ...catalog,
+    directId: props.directId,
+    enabled,
+    ensureConversation,
     conversationId,
     group,
     runner,
@@ -145,7 +153,7 @@ function Participants(props: Props) {
   return (
     <ParticipantContext.Provider value={value}>
       {props.children}
-      {value.open && props.visible && !props.readOnly && (
+      {!props.directId && value.open && props.visible && !props.readOnly && (
         <ConversationBotDialog participants={value} />
       )}
     </ParticipantContext.Provider>
@@ -153,5 +161,10 @@ function Participants(props: Props) {
 }
 
 export function ConversationBotsProvider(props: Props) {
-  return props.enabled ? <Participants {...props} /> : <>{props.children}</>
+  const directId = useBoundBotId(props.tabId, props.conversationId)
+  return props.enabled || directId ? (
+    <Participants {...props} directId={directId} />
+  ) : (
+    <>{props.children}</>
+  )
 }

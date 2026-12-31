@@ -23,7 +23,12 @@ pub async fn launch_core(
     registry::reconcile_global(&db.conn).await?;
     let prepared = prepare_launch(db, &request).await?;
     check_capacity(db, apps, request.conversation_id).await?;
+    let managed = crate::commands::skill_market::workbench_access::managed(&prepared.plugin);
     let launch = create_launch(db, apps, (&request, prepared)).await?;
+    // 在线复核在 open_core 的资源读取之前完成，等待网络时不占用安装和卸载锁。
+    if managed {
+        drop(_operation);
+    }
     let result = super::plugin_app_open::open_core(
         db,
         apps,

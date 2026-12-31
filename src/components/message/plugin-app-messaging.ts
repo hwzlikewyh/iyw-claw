@@ -1,5 +1,5 @@
 import type { pluginAppMessage, PluginAppResourceMeta } from "@/lib/api"
-import type { getTransport } from "@/lib/transport"
+import { getTransport } from "@/lib/transport"
 import type { PluginDownloadHandler } from "@/lib/plugin-app-download"
 import {
   PluginAppBridge,
@@ -22,6 +22,10 @@ import {
   windowToolResult,
   WINDOW_CONTEXT_TOOL,
 } from "./plugin-app-window"
+import { confirmSocialRead } from "./plugin-social-confirm"
+import { socialPlan } from "./plugin-social-plan"
+import { socialCatalog, suggestWithModel } from "./plugin-social-models"
+import { notifyPluginAssistantMessage } from "@/lib/plugin-preparation-events"
 type DisplayMode = "inline" | "fullscreen"
 export type MessageContext = {
   message: PluginAppMessage
@@ -122,9 +126,40 @@ async function routeMessage(
       message: { ...context.message, method: AUTHORIZE_WINDOW_MESSAGE },
     })
     if (authorized.error || !authorized.accepted) return authorized
-    return sendWindowMessage(context, window)
+    const sent = await sendWindowMessage(context, window)
+    notifyPluginAssistantMessage(context.launch.instanceId)
+    return sent
   }
   const params = context.message.params as { name?: string } | undefined
+  if (
+    context.message.method === "tools/call" &&
+    params?.name === "iyw_social_suggest"
+  ) {
+    return suggestWithModel(context, authorizeMessage)
+  }
+  if (
+    context.message.method === "tools/call" &&
+    params?.name === "iyw_social_models"
+  ) {
+    return socialCatalog(context, authorizeMessage)
+  }
+  if (
+    context.message.method === "tools/call" &&
+    params?.name === "iyw_social_schedule"
+  ) {
+    return socialPlan(context, authorizeMessage)
+  }
+  if (
+    context.message.method === "tools/call" &&
+    params?.name === "iyw_social_read"
+  ) {
+    if (!(await confirmSocialRead(context.message.params))) {
+      return unsupported("已取消社媒查询", -32000)
+    }
+    if (getTransport() !== context.transport || !context.iframe.isConnected) {
+      return unsupported("插件页面或连接已变化，请重新确认查询", -32000)
+    }
+  }
   if (
     context.message.method === "tools/call" &&
     params?.name === "infinite_canvas_model_request"
@@ -143,6 +178,13 @@ async function routeMessage(
     }
   }
   const authorized = await authorizeMessage(context)
+  if (
+    context.message.method === "ui/message" &&
+    authorized.accepted &&
+    !authorized.error
+  ) {
+    notifyPluginAssistantMessage(context.launch.instanceId)
+  }
   if (!authorized.error) resizeFrame(context.iframe, context.message)
   return authorized
 }
@@ -151,17 +193,32 @@ function authorizeMessage(
   context: MessageContext,
   params: unknown = context.message.params
 ): ReturnType<typeof pluginAppMessage> {
-  return context.transport.call("plugin_app_message", {
-    request: {
-      instanceId: context.launch.instanceId,
-      leaseToken: context.launch.leaseToken,
-      nonce: context.launch.nonce,
-      method: context.message.method,
-      id: context.message.id,
-      params,
+  const social =
+    context.message.method === "tools/call" &&
+    [
+      "iyw_social_read",
+      "iyw_social_suggest",
+      "iyw_social_schedule",
+      "iyw_social_models",
+      "iyw_social_sources",
+    ].includes((params as { name?: string } | null)?.name ?? "")
+  return context.transport.call(
+    "plugin_app_message",
+    {
+      request: {
+        instanceId: context.launch.instanceId,
+        leaseToken: context.launch.leaseToken,
+        nonce: context.launch.nonce,
+        method: context.message.method,
+        id: context.message.id,
+        params,
+      },
     },
-  })
+    social ? { timeoutMs: SOCIAL_PAGE_TIMEOUT_MS } : undefined
+  )
 }
+
+const SOCIAL_PAGE_TIMEOUT_MS = 190_000
 
 export function attachBridge(
   bridge: PluginAppBridge,

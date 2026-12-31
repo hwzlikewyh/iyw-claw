@@ -62,6 +62,13 @@ pub async fn automation_runs_core(
     automation_service::list_runs(&db.conn, automation_id, limit).await
 }
 
+// 插件使用已获授权的原会话目录，创建计划不应再生成空项目。
+fn needs_default_folder(draft: &AutomationDraft) -> bool {
+    draft.root_folder_id.is_none()
+        && draft.config.get("bot_target").is_none()
+        && draft.config.get("social_collection").is_none()
+}
+
 pub async fn automation_create_core(
     emitter: &EventEmitter,
     db: &AppDatabase,
@@ -69,10 +76,9 @@ pub async fn automation_create_core(
     draft: AutomationDraft,
 ) -> Result<AutomationInfo, DbError> {
     let draft = enforce_automatic_mode(draft);
-    let needs_default_folder =
-        draft.root_folder_id.is_none() && draft.config.get("bot_target").is_none();
+    let create_folder = needs_default_folder(&draft);
     let created = automation_service::create(&db.conn, draft).await?;
-    let folder = if needs_default_folder {
+    let folder = if create_folder {
         match ensure_default_folder(db, data_dir, created.id).await {
             Ok(folder) => Some(folder),
             Err(error) => {
@@ -112,7 +118,7 @@ pub async fn automation_update_core(
     draft: AutomationDraft,
 ) -> Result<AutomationInfo, DbError> {
     let mut draft = enforce_automatic_mode(draft);
-    let folder = if draft.root_folder_id.is_none() && draft.config.get("bot_target").is_none() {
+    let folder = if needs_default_folder(&draft) {
         let folder = ensure_default_folder(db, data_dir, id).await?;
         draft.root_folder_id = Some(folder.id);
         Some(folder)

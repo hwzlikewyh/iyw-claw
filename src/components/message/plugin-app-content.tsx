@@ -1,8 +1,17 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Maximize2, Minimize2, PanelRightOpen, RefreshCw } from "lucide-react"
+import {
+  AppWindow,
+  Maximize2,
+  Minimize2,
+  PanelRightOpen,
+  RefreshCw,
+} from "lucide-react"
 import { useTranslations } from "next-intl"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
+import type { PluginAppLaunch } from "@/lib/api"
+import { prefersPluginWindow } from "@/lib/plugin-panel-window"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import {
   usePluginPanelRegistry,
@@ -79,6 +88,10 @@ export function PluginAppContent({
     )
   }
 
+  // 历史消息只提供入口，避免回看时弹窗或挂载第二份编辑器。
+  if (prefersPluginWindow(state.launch))
+    return <PluginWindowLink launch={state.launch} />
+
   // 已开始使用的消息内编辑器继续保留，避免新面板挂载时丢失未保存内容。
   if (matchingPanel && !inlineReady) {
     return <PluginPanelLink panel={matchingPanel} />
@@ -132,6 +145,36 @@ export function PluginAppContent({
         </TooltipContent>
       </Tooltip>
     </div>
+  )
+}
+
+function PluginWindowLink({ launch }: { launch: PluginAppLaunch }) {
+  const t = useTranslations("PluginPanels")
+  const apps = useOptionalApps()
+  const entry = apps?.catalog.apps.find(
+    ({ app }) =>
+      app.pluginSlug === launch.pluginSlug &&
+      app.appKey === launch.appKey &&
+      app.version === launch.pluginVersion
+  )
+  if (!apps || !entry) {
+    return (
+      <span className="text-xs text-muted-foreground" role="status">
+        {apps?.catalog.loading ? t("loading") : t("openUnavailable")}
+      </span>
+    )
+  }
+  const opening = apps.launch?.entry.id === entry.id
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={opening}
+      onClick={() => void apps.openEntry(entry)}
+    >
+      <AppWindow className="size-4" />
+      {opening ? t("openingWindow") : t("openNamed", { name: entry.label })}
+    </Button>
   )
 }
 

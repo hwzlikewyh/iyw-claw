@@ -507,6 +507,45 @@ function focusTab(tabId: string): void {
   applyGroupInvariants()
 }
 
+// 入口拥有独立草稿，避免替换普通会话或上一个项目中尚未发送的内容。
+export function openWorkbenchDraft(
+  id: string,
+  title: string,
+  target: { folderId?: number; workingDir?: string; agent?: AgentType }
+) {
+  const state = useTabStore.getState()
+  if (state.rawTabs.some((tab) => tab.id === id)) return false
+  if (!canOpenConversationTab(state.rawTabs.length)) return false
+  const folderId = target.folderId ?? 0
+  const { agentType, provisional } = resolveAgentForFolder(
+    folderId,
+    target.agent ?? null,
+    undefined
+  )
+  const tab: TabItemInternal = {
+    id,
+    title,
+    folderId,
+    kind: "conversation",
+    conversationId: null,
+    agentType: target.agent ?? agentType,
+    agentTypeProvisional: target.agent ? false : provisional,
+    isPinned: true,
+    isIndependentDraft: true,
+    isChat: !folderId,
+    workingDir: target.workingDir,
+  }
+  useTabStore.setState({
+    rawTabs: [...state.rawTabs, tab],
+    activeTabId: id,
+    groupOf: { ...state.groupOf, [id]: resolveTargetGroup(state) },
+  })
+  recomputeTabs()
+  runtime.activateConversationPane()
+  notifyNewConversationOpened(id)
+  return true
+}
+
 function initialTabState() {
   return {
     rawTabs: [] as TabItemInternal[],

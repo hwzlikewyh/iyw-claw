@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { useBrandVisibility } from "@/lib/brand-visibility"
 import { cn } from "@/lib/utils"
 import { useProjectActions } from "./use-new-project"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
 
 export function NewFolderDropdown({
   showLabel = false,
@@ -18,6 +19,7 @@ export function NewFolderDropdown({
 }) {
   const t = useTranslations("SidebarDesign")
   const { pending, addProject } = useProjectActions()
+  const apps = useOptionalApps()
   if (!useBrandVisibility()("projects.add")) return null
   return (
     <Button
@@ -33,6 +35,7 @@ export function NewFolderDropdown({
       aria-busy={pending}
       disabled={pending}
       onClick={async () => {
+        if (apps) return apps.setDialog({ kind: "project" })
         if (await addProject()) onOpened?.()
       }}
     >

@@ -1,0 +1,7 @@
+{
+  "name": "iyw-social-leads",
+  "version": "1.1.0",
+  "description": "查询社媒帖子及评论，筛选线索、起草回复并复盘。",
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/"
+}

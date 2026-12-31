@@ -7,6 +7,16 @@ interface PreparationEvent {
 }
 
 const applicationListeners = new Set<(app: PluginPanelChoice) => void>()
+const assistantEvents = new EventTarget()
+
+export function notifyPluginAssistantMessage(instanceId: string) {
+  assistantEvents.dispatchEvent(new Event(instanceId))
+}
+
+export function onPluginAssistantMessage(instanceId: string, show: () => void) {
+  assistantEvents.addEventListener(instanceId, show)
+  return () => assistantEvents.removeEventListener(instanceId, show)
+}
 
 export function requestPluginApplicationOpen(app: PluginPanelChoice) {
   for (const listener of applicationListeners) listener(app)

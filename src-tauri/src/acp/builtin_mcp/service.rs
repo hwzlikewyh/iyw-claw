@@ -38,6 +38,14 @@ pub struct BuiltinMcpClient {
 }
 
 impl BuiltinMcpClient {
+    pub(crate) async fn read_social_page(
+        &self,
+        request: serde_json::Value,
+        scope: &str,
+    ) -> Result<serde_json::Value, (&'static str, bool)> {
+        self.remote.social_page(request, scope).await
+    }
+
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }

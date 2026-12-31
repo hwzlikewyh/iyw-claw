@@ -45,6 +45,15 @@ use crate::web::event_bridge::{
     emit_event, AutomationChange, EventEmitter, AUTOMATION_CHANGED_EVENT,
 };
 
+#[path = "social_execution.rs"]
+mod social_execution;
+#[path = "social_job.rs"]
+mod social_job;
+#[path = "social_policy.rs"]
+mod social_policy;
+#[path = "social_schedule.rs"]
+mod social_schedule;
+
 /// Generous absolute cap before a run we are no longer tracking (lost index, or
 /// another process) is force-failed by the reconcile sweep. Not a turn timeout —
 /// owned, live runs are never force-failed here.
@@ -388,7 +397,12 @@ impl AutomationEngine {
             run_id: run.id,
         });
 
-        match self.launch(&auto, run.id).await {
+        let launched = if auto.config.get(social_schedule::KEY).is_some() {
+            Self::start_collection(auto, &run, _operation_guard)
+        } else {
+            self.launch(&auto, run.id).await
+        };
+        match launched {
             Ok(()) => Ok(run.id),
             Err(e) => {
                 let settled = automation_service::settle_run(

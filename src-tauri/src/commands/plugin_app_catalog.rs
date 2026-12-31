@@ -1,5 +1,6 @@
 use super::plugin_app_context::{self, PluginAppWorkspace};
 use crate::app_error::AppCommandError;
+use crate::commands::skill_market::workbench_access;
 use crate::plugin_runtime::{policy, registry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -65,6 +66,16 @@ pub async fn catalog_core(
             });
         }
     }
+    let managed = snapshot.plugins.values()
+        .filter(|plugin| workbench_access::managed(plugin))
+        .map(|plugin| plugin.market_skill_id).collect::<Vec<_>>();
+    let allowed = workbench_access::available(&db.conn, &managed).await.unwrap_or_else(|_| {
+        tracing::warn!(count = managed.len(), "[workbench] 无法核对市场授权，隐藏受管入口");
+        Default::default()
+    });
+    apps.retain(|app| snapshot.plugins.get(&app.plugin_slug).is_some_and(|plugin| {
+        !workbench_access::managed(plugin) || (plugin.available && allowed.contains(&plugin.market_skill_id))
+    }));
     if crate::commands::mcp_cli_config::account_scope(&db.conn).await? != scope {
         return Err(AppCommandError::permission_denied(
             "账号范围已变化，请刷新应用列表",

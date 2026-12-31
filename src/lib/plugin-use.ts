@@ -4,6 +4,7 @@ import { prepareDraftPluginContext } from "./plugin-draft-context"
 import {
   changePluginPreparation,
   readPluginPreparation,
+  type PluginPreparation,
 } from "./plugin-preparation"
 import {
   inventoryPluginChoices,
@@ -24,7 +25,8 @@ export interface PluginUseContext {
 
 export async function preparePluginUse(
   plugin: { id: string; version: string; label: string },
-  context: PluginUseContext
+  context: PluginUseContext,
+  review?: (view: PluginPreparation) => Promise<boolean>
 ) {
   const tab = useTabStore
     .getState()
@@ -44,6 +46,7 @@ export async function preparePluginUse(
     ["permission_required", "disabled"].includes(view.state) &&
     view.contextToken
   ) {
+    if (review && (!(await review(view)) || !context.current())) return null
     view = await changePluginPreparation(
       {
         marketSkillId: plugin.id,

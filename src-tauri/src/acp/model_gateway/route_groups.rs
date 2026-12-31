@@ -88,7 +88,7 @@ pub(crate) fn replace_from_payload(payload: &Value) -> bool {
 }
 
 /// 解析目录响应里的路由组；缺字段、已关闭或 id 非法的条目直接丢弃。
-fn parse_groups(payload: &Value) -> Vec<RouteGroupOption> {
+pub(crate) fn parse_groups(payload: &Value) -> Vec<RouteGroupOption> {
     payload
         .get("route_groups")
         .and_then(Value::as_array)

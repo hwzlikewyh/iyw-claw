@@ -210,6 +210,27 @@ pub fn compute_next_run(
     Ok(next.map(|dt| dt.with_timezone(&Utc)))
 }
 
+// 同一插件任务的多个时间点分别计算，避免把 09:10 和 15:40 展开成四次执行。
+fn next_configured_run(
+    (cron, timezone): (&str, &str),
+    config: &serde_json::Value,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, DbError> {
+    let mut next = compute_next_run(cron, timezone, now)?;
+    let Some(slots) = config.pointer("/social_collection/slots").and_then(|v| v.as_array()) else {
+        return Ok(next);
+    };
+    const MAX_EXTRA_TIMES: usize = 11;
+    if slots.len() > MAX_EXTRA_TIMES {
+        return Err(DbError::Validation("社媒任务每天最多设置 12 个时间点".into()));
+    }
+    for slot in slots {
+        let candidate = compute_next_run(slot.as_str().unwrap_or_default(), timezone, now)?;
+        next = next.into_iter().chain(candidate).min();
+    }
+    Ok(next)
+}
+
 fn validate_draft(draft: &AutomationDraft) -> Result<(), DbError> {
     if draft.name.trim().is_empty() {
         return Err(DbError::Validation("name is required".into()));
@@ -234,7 +255,7 @@ fn validate_draft(draft: &AutomationDraft) -> Result<(), DbError> {
             ));
         }
         // Parses cron + timezone (and surfaces an error before we ever store it).
-        compute_next_run(cron, &draft.timezone, Utc::now())?;
+        next_configured_run((cron, &draft.timezone), &draft.config, Utc::now())?;
     }
     Ok(())
 }
@@ -248,7 +269,11 @@ fn next_run_for(
     if !draft.enabled || draft.trigger_kind != TriggerKind::Schedule {
         return Ok(None);
     }
-    compute_next_run(draft.cron.as_deref().unwrap_or(""), &draft.timezone, now)
+    next_configured_run(
+        (draft.cron.as_deref().unwrap_or(""), &draft.timezone),
+        &draft.config,
+        now,
+    )
 }
 
 // ── CRUD ───────────────────────────────────────────────────────────────────
@@ -417,7 +442,7 @@ pub async fn set_enabled(
     let txn = crate::db::begin_sqlite_write(conn).await?;
     let row = find_active(&txn, id).await?;
     let now = Utc::now();
-    if enabled {
+    let next_run_at = if enabled {
         let config: serde_json::Value = serde_json::from_str(&row.config)
             .map_err(|_| DbError::Validation("Invalid automation config".into()))?;
         if let Some(target) = config.get("bot_target") {
@@ -425,9 +450,11 @@ pub async fn set_enabled(
                 .await
                 .map_err(DbError::Validation)?;
         }
-    }
-    let next_run_at = if enabled && row.trigger_kind == TriggerKind::Schedule {
-        compute_next_run(row.cron.as_deref().unwrap_or(""), &row.timezone, now)?
+        if row.trigger_kind == TriggerKind::Schedule {
+            next_configured_run((row.cron.as_deref().unwrap_or(""), &row.timezone), &config, now)?
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -781,7 +808,8 @@ pub async fn claim_due(
         return Ok(None);
     }
 
-    let next = compute_next_run(row.cron.as_deref().unwrap_or(""), &row.timezone, now)?;
+    let config = serde_json::from_str(&row.config).unwrap_or_default();
+    let next = next_configured_run((row.cron.as_deref().unwrap_or(""), &row.timezone), &config, now)?;
     let res = automation::Entity::update_many()
         .col_expr(automation::Column::NextRunAt, Expr::value(next))
         .filter(automation::Column::Id.eq(automation_id))

@@ -14,6 +14,7 @@ import { useIywAccount } from "@/contexts/iyw-account-context"
 import { isDesktop, onTransportChange } from "@/lib/transport"
 import { isPluginPanelVisibleForConversation } from "@/lib/plugin-panel"
 import { usePluginPanels } from "./use-plugin-panels"
+import { useWorkbenchPanel } from "@/components/workbench/apps/stage"
 import { PluginPanelFrame } from "./plugin-panel-frame"
 import { AuxPanelNavigation } from "./plugin-panel-navigation"
 import { CollapsedPluginRail } from "./collapsed-plugin-rail"
@@ -55,6 +56,7 @@ function AuxWorkspace({ railSlot }: { railSlot: HTMLElement | null }) {
       `app:${tab.id}` === activeTab &&
       isPluginPanelVisibleForConversation(tab, panels.conversationId)
   )
+  const { full, waiting, prompt } = useWorkbenchPanel(panels, activeApp)
   const opening =
     panels.openingApp?.tabId === panels.tabId ? panels.openingApp : null
   const preparing =
@@ -64,18 +66,20 @@ function AuxWorkspace({ railSlot }: { railSlot: HTMLElement | null }) {
 
   return (
     <>
-      <CollapsedPluginRail slot={railSlot} panels={panels} />
+      {prompt}
+      {!full && <CollapsedPluginRail slot={railSlot} panels={panels} />}
       <aside
         hidden={!isOpen}
         className="group/aux-panel h-full min-h-0 min-w-0 flex-col overflow-hidden bg-sidebar text-sidebar-foreground select-none"
         style={isOpen ? { display: "flex" } : undefined}
       >
-        <AuxPanelNavigation label={t("label")} panels={panels} />
+        {!full && <AuxPanelNavigation label={t("label")} panels={panels} />}
         <div className="relative flex min-h-0 flex-1 flex-col">
-          {(activeTab === "home" ||
-            (activeTab.startsWith("app:") && !activeApp)) && (
-            <AuxPanelHome panels={panels} />
-          )}
+          {!waiting &&
+            (activeTab === "home" ||
+              (activeTab.startsWith("app:") && !activeApp)) && (
+              <AuxPanelHome panels={panels} />
+            )}
           {activeTab === "artifacts" && (
             <ArtworkSidebar>
               <TaskArtifactsTab />
@@ -96,7 +100,7 @@ function AuxWorkspace({ railSlot }: { railSlot: HTMLElement | null }) {
               onOpenComplete={() => panels.finishOpening(tab)}
             />
           ))}
-          {preparing && opening && (
+          {(waiting || (preparing && opening)) && (
             <div
               className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-sidebar text-sm text-muted-foreground"
               role="status"
@@ -105,7 +109,7 @@ function AuxWorkspace({ railSlot }: { railSlot: HTMLElement | null }) {
               <Loader2 className="size-5 animate-spin" aria-hidden="true" />
               <span>
                 {pluginText("pluginOpening", {
-                  name: opening.app.label,
+                  name: opening?.app.label ?? "",
                 })}
               </span>
             </div>

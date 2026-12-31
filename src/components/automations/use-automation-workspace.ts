@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
 import { useAutomationsView } from "@/contexts/automations-view-context"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
+import { collectionBinding } from "./collection-task"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import {
   automationCreate,
@@ -31,6 +33,7 @@ type Editing = {
 
 export function useAutomationWorkspace() {
   const t = useTranslations("Automations")
+  const apps = useOptionalApps()
   const errorMessage = useAutomationErrorMessage()
   const { automations, unseenFailures, refetch } = useAutomationsView()
   const folders = useAppWorkspaceStore((store) => store.folders)
@@ -95,6 +98,18 @@ export function useAutomationWorkspace() {
     setView("detail")
   }
   const editTask = (task: Automation) => {
+    if (task.config && "social_collection" in task.config) {
+      const binding = collectionBinding(task)
+      const entry = apps?.catalog.apps.find(
+        ({ app }) =>
+          app.pluginSlug === binding?.slug &&
+          app.appKey === "workbench-single-window-inbox"
+      )
+      if (!apps || !entry) return void toast.info(t("collectionUnavailable"))
+      void apps.openEntry(entry)
+      toast.info(t("collectionEditHint"))
+      return
+    }
     setEditing({ task, seed: null, key: task.id })
     setView("editor")
   }

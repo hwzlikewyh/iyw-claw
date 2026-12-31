@@ -49,6 +49,9 @@ pub async fn sync_core(
         .map(|source| update(&source, &plugin.permissions_digest))
         .transpose()?
         .flatten();
+    if update.is_some() {
+        crate::commands::skill_market::workbench_access::require(&db.conn, &plugin).await?;
+    }
     let (_, current) = authorize(db, apps, &request).await?;
     if current.version != plugin.version || current.permissions_digest != plugin.permissions_digest
     {

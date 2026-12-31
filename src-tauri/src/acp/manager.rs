@@ -726,7 +726,7 @@ impl ConnectionManager {
         self.delegation_injection.get().cloned()
     }
 
-    fn builtin_mcp_snapshot(&self) -> Option<crate::acp::builtin_mcp::BuiltinMcpClient> {
+    pub(crate) fn builtin_mcp_snapshot(&self) -> Option<crate::acp::builtin_mcp::BuiltinMcpClient> {
         self.builtin_mcp.get().cloned()
     }
 

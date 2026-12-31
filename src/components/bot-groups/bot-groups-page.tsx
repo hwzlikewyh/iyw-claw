@@ -11,6 +11,10 @@ import { quoteBotMessage } from "./bot-message-actions"
 import { BotGroupCreateDialog } from "./bot-group-create-dialog"
 import { BotGroupHeader } from "./bot-group-chat-view"
 import { TopicMessages } from "./topic-messages"
+import {
+  GroupShortcuts,
+  GroupWelcome,
+} from "@/components/workbench/apps/group-shortcuts"
 import { BotGroupComposer } from "./bot-group-composer"
 import { BotGroupRunPanel } from "./bot-group-run-panel"
 import { BotGroupSettingsDialog } from "./bot-group-settings-dialog"
@@ -79,6 +83,7 @@ function Topic({ workspace, group, topic }: TopicProps) {
         onMention={(name) => setMention(groupMention(name))}
       />
       <TopicMessages
+        empty={<GroupWelcome group={group} insert={setMention} />}
         runner={runner}
         workspace={workspace}
         onQuote={(message) =>
@@ -113,6 +118,7 @@ function Topic({ workspace, group, topic }: TopicProps) {
           onQuestion={runner.answerQuestion}
           onConfirmation={runner.respondConfirmation}
         />
+        <GroupShortcuts group={group} insert={setMention} />
         <BotGroupComposer
           group={group}
           topicId={topic.id}

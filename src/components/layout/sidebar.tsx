@@ -13,13 +13,14 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Crosshair,
-  UsersRound,
   Folder,
   SquarePen,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { useSidebarContext } from "@/contexts/sidebar-context"
-import { useBotGroups } from "@/contexts/bot-groups-context"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
+import { WorkspacePins } from "@/components/workbench/apps/rail"
+import { BotDirectory } from "@/components/workbench/apps/bot-directory"
 import { useSidebarViewOptions } from "@/contexts/sidebar-view-options-context"
 import { useProjectActions } from "./use-new-project"
 import {
@@ -57,7 +58,8 @@ export function Sidebar() {
   const td = useTranslations("SidebarDesign")
   const tTitleBar = useTranslations("Folder.folderTitleBar")
   const { isOpen, toggle, width } = useSidebarContext()
-  const botGroups = useBotGroups()
+  const apps = useOptionalApps()
+  const directory = apps && apps.section !== "work"
   const visible = useBrandVisibility()
   const { newConversation } = useProjectActions()
   const isMac = useIsMac()
@@ -139,76 +141,84 @@ export function Sidebar() {
                 : "pointer-events-none -translate-x-1 opacity-0")
           )}
         >
-          <div className="flex h-14 shrink-0 items-center gap-2 px-4 pr-12">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
-              <Folder className="size-3.5" />
-            </span>
-            <span className="truncate text-xs font-semibold">
-              {td("workspace")}
-            </span>
-          </div>
-          <div className="grid shrink-0 gap-2 px-3 pb-4 pt-1">
-            {visible("conversations.new") && <SidebarNavButton
-              icon={SquarePen}
-              label={t("newChat")}
-              onClick={handleNewConversation}
-              tone="primary"
-            />}
-            <SidebarProjectActions />
-          </div>
-          <SidebarWorkbench />
-          <div className="flex h-10 shrink-0 items-center justify-between px-3">
-            <span className="text-xs font-medium">{t("title")}</span>
-            <div className="flex gap-1">
+          {directory && <BotDirectory key={apps.section} />}
+          <div
+            className={directory ? "hidden" : "flex min-h-0 flex-1 flex-col"}
+          >
+            <div className="flex h-14 shrink-0 items-center gap-2 px-4 pr-12">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
+                <Folder className="size-3.5" />
+              </span>
+              <span className="truncate text-xs font-semibold">
+                {td("workspace")}
+              </span>
+            </div>
+            <div className="grid shrink-0 gap-2 px-3 pb-4 pt-1">
+              {visible("conversations.new") && (
+                <SidebarNavButton
+                  icon={SquarePen}
+                  label={t("newChat")}
+                  onClick={handleNewConversation}
+                  tone="primary"
+                />
+              )}
+              <SidebarProjectActions />
+            </div>
+            <SidebarWorkbench />
+            {apps && <WorkspacePins />}
+            <div className="flex h-10 shrink-0 items-center justify-between px-3">
+              <span className="text-xs font-medium">{t("title")}</span>
+              <div className="flex gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 text-muted-foreground"
+                  title={toggleExpandLabel}
+                  aria-label={toggleExpandLabel}
+                  onClick={handleToggleExpandAll}
+                >
+                  {allExpanded ? (
+                    <ChevronsDownUp className="size-3.5" />
+                  ) : (
+                    <ChevronsUpDown className="size-3.5" />
+                  )}
+                </Button>
+                <SidebarFilterControl value={filters} onChange={setFilters} />
+              </div>
+            </div>
+            <div
+              className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+              onClick={
+                isMobile
+                  ? (event) => {
+                      if (
+                        (event.target as HTMLElement).closest(
+                          "[data-conversation-id]"
+                        )
+                      )
+                        toggle()
+                    }
+                  : undefined
+              }
+            >
+              <SidebarConversationList
+                ref={listRef}
+                showCompleted={filters.status === "all" ? showCompleted : true}
+                sortMode={sortMode}
+                sectionOrder={sectionOrder}
+                filters={filters}
+              />
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-7 text-muted-foreground"
-                title={toggleExpandLabel}
-                aria-label={toggleExpandLabel}
-                onClick={handleToggleExpandAll}
+                className="absolute bottom-3 right-3 z-20 size-8 rounded-md border border-sidebar-border/80 bg-sidebar/95 text-muted-foreground shadow-sm hover:bg-sidebar-accent"
+                onClick={locateActive}
+                title={t("locateActiveConversation")}
+                aria-label={t("locateActiveConversation")}
               >
-                {allExpanded ? (
-                  <ChevronsDownUp className="size-3.5" />
-                ) : (
-                  <ChevronsUpDown className="size-3.5" />
-                )}
+                <Crosshair className="size-3.5" />
               </Button>
-              <SidebarFilterControl value={filters} onChange={setFilters} />
             </div>
-          </div>
-          <div
-            className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
-            onClick={
-              isMobile
-                ? (event) => {
-                    if (
-                      (event.target as HTMLElement).closest(
-                        "[data-conversation-id]"
-                      )
-                    )
-                      toggle()
-                  }
-                : undefined
-            }
-          >
-            <SidebarConversationList
-              ref={listRef}
-              showCompleted={filters.status === "all" ? showCompleted : true}
-              sortMode={sortMode}
-              sectionOrder={sectionOrder}
-              filters={filters}
-            />
-            <Button
-              variant="ghost"
-              size="icon"
-              className="absolute bottom-3 right-3 z-20 size-8 rounded-md border border-sidebar-border/80 bg-sidebar/95 text-muted-foreground shadow-sm hover:bg-sidebar-accent"
-              onClick={locateActive}
-              title={t("locateActiveConversation")}
-              aria-label={t("locateActiveConversation")}
-            >
-              <Crosshair className="size-3.5" />
-            </Button>
           </div>
           <div className="shrink-0 border-t border-sidebar-border/70 px-2 py-0.5">
             <SidebarAccountSettings />
@@ -228,21 +238,15 @@ export function Sidebar() {
         >
           <div className="h-14 w-full shrink-0" />
           <div className="flex shrink-0 flex-col items-center gap-2 py-2">
-            {visible("conversations.new") && <SidebarRailButton
-              icon={SquarePen}
-              label={t("newChat")}
-              onClick={handleNewConversation}
-              tone="primary"
-            />}
-            <SidebarProjectActions compact />
-            {botGroups.enabled && (
+            {visible("conversations.new") && (
               <SidebarRailButton
-                icon={UsersRound}
-                label={t("botGroups")}
-                active={botGroups.active}
-                onClick={() => botGroups.open()}
+                icon={SquarePen}
+                label={t("newChat")}
+                onClick={handleNewConversation}
+                tone="primary"
               />
             )}
+            <SidebarProjectActions compact />
           </div>
           <SidebarWorkbench compact />
           <div className="mt-auto w-full border-t border-sidebar-border/70 py-2">

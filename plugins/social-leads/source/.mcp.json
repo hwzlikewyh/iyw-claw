@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "leads": { "command": "node", "args": ["server.mjs"] }
+  }
+}

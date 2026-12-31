@@ -3,7 +3,7 @@ use serde_json::Value;
 use crate::models::{AgentType, AutomationDraft};
 
 pub fn enforce_automatic_mode(mut draft: AutomationDraft) -> AutomationDraft {
-    if draft.config.get("bot_target").is_some() {
+    if draft.config.get("bot_target").is_some() || draft.config.get("social_collection").is_some() {
         return draft;
     }
     let Ok(agent) = serde_json::from_value::<AgentType>(Value::String(draft.agent_type.clone()))

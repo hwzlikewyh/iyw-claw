@@ -413,7 +413,12 @@ impl BuiltinMcpHandler {
         let routed = tokio::select! {
             _ = request_cancel.cancelled() => return Err(cancelled_error("MCP request cancelled")),
             _ = authority_cancel.cancelled() => return Err(cancelled_error("MCP authority revoked")),
-            result = router.invoke(invocation) => result,
+            result = async {
+                crate::commands::skill_market::workbench_access::require_invocation(
+                    &self.iyw.conn, &invocation.context.plugin_slug,
+                ).await?;
+                router.invoke(invocation).await
+            } => result,
         }.map_err(|error| {
             ErrorData::internal_error(
                 error.message,

@@ -1,0 +1,19 @@
+.model-button { margin-right:8px; max-width:175px; color:var(--muted); }
+.model-button span { overflow:hidden; text-overflow:ellipsis; }
+.model-button svg { color:var(--blue); }
+.model-intro { margin:7px 0 15px; font-size:13px; }
+#model-list { max-height:36dvh; overflow:auto; padding:4px 1px; margin-top:8px; }
+#model-list h3 { font-size:12px; color:var(--muted); margin:11px 12px 5px; }
+.model-row { width:100%; text-align:left; padding:10px; gap:12px; white-space:normal; overflow-wrap:anywhere; }
+.model-row small { display:block; font-size:12px; color:var(--muted); }
+.model-help { background:var(--surface); color:var(--muted); padding:12px; border-radius:10px; font-size:12px; display:flex; gap:10px; margin:10px 0 18px; }
+.model-help b { color:var(--ink); }
+#model-state { margin:6px 0; }
+#single-model { width:100%; margin:5px 0 12px; }
+@media(max-width:1050px){ .model-button { margin-right:2px; padding:5px; } .model-button span { display:none; } }
+@media(max-width:720px){ header:has(.model-button) { padding:0 8px; } #tools { font-size:12px; } }
+#model-filter { margin-top:10px; gap:10px; justify-content:space-between; }
+#model-filter .switch { flex-shrink:0; }
+#model-value { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#model-list>.hint { padding:12px; line-height:1.7; font-size:13px; }
+@media(max-width:480px){ #model-filter { flex-wrap:wrap; gap:4px; } }

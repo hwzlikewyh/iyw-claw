@@ -39,6 +39,7 @@ async fn prepare_open(
     request: &PluginAppOpenRequest,
 ) -> Result<PreparedOpen, AppCommandError> {
     let (instance, plugin) = load_instance(db, request).await?;
+    crate::commands::skill_market::workbench_access::require(&db.conn, &plugin).await?;
     let workspace = load_workspace(db, instance.conversation_id, &instance.workspace_key).await?;
     let config = plugin_app_config(&plugin, &instance.app_key)?;
     let payload = serde_json::from_str(&instance.launch_payload_json)
@@ -74,7 +75,8 @@ pub(super) async fn load_instance(
             "Plugin app instance is not active for this conversation",
         ));
     }
-    plugin_app_tools::authorize_app_message(db, &instance.instance_id, "resources/read")
+    // 只校验本地租约上下文，读取资源或返回同步内容前再核对组织许可。
+    plugin_app_tools::authorize_app_message(db, &instance.instance_id, "ping")
         .await
         .map_err(|error| AppCommandError::permission_denied(error.message))?;
     let plugin = crate::plugin_runtime::registry::global_snapshot()

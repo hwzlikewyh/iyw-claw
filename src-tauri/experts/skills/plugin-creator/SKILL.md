@@ -26,6 +26,18 @@ directly to TOS, then submit the manifest and completion reference to Fusion.
 The workflow includes a directory CLI and does not require a folder picker or
 an administrator token. Creating a package alone does not authorize publication.
 
+## 原助理工作台入口
+
+先区分会话范围与窗口。页面需要自己的桌面窗口时，在模式后加 `window-`，例如 `workbench-single-window-inbox`、`workbench-project-window-editor`、`workbench-page-window-report`。页面、样式和业务处理随包交付，沿用 MCP App 资源、宿主会话消息与关闭前保存。Web 保留面板。参考 OpenFilm 的独立打开方式，避免复用其专用服务或硬编码业务界面到宿主。
+
+使用 AI 前核对宿主明确提供的能力。引用用户审阅的材料可用 `ui/message` 交给原会话的 Agent SDK。就地生成走宿主受限的本地模型网关。需要模型选择时，按当前账号读取支持的模型和已启用路由组，区分跟随原会话、插件默认值与本次覆盖。路由组保留稳定 ID，由服务端选路。目录缺失或选择失效时提示重选，禁止在插件中配置凭证或套用其他插件的专属工具。
+
+后台执行接入原助理定时任务。草稿、到点提醒和自动执行分别处理。确认前展示数据范围、频率、时区、模型或组、查询和模型用量上限。绑定宿主回读的版本与任务设置。执行时复核授权、取消、范围和预算。复制或导入不继承授权，改默认模型不改变已有计划。
+
+生成 Plugin v2 后，只在产品确实需要固定页面时，为对应的 `components.apps[].key` 使用稳定前缀。`workbench-single-` 复用一个会话，`workbench-project-` 按项目进入独立目录和会话，`workbench-page-` 是当前标签的独立页面。保留旧包原键。用真实资源标题，核对组件引用和声明后重新校验。不要给纯技能或连接器虚构页面。
+
+入口不赋予发布、业务数据或 Bot 权限。模型可见工具与仅页面可用的读写工具分开。需按组织开放时先私有建档，在管理台选择目标组织，不能默认面向全市场。交互插件正式上传前必须核验 `minClientVersion`。
+
 ## Quick Start
 
 1. Run the scaffold script:

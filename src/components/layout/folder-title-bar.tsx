@@ -37,6 +37,7 @@ import { BrowserTitleButton } from "./folder-title-bar-browser-button"
 import { NetworkStatusBar } from "./network-status-bar"
 import { SearchCommandDialog } from "@/components/conversations/search-command-dialog"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
 import { useBrowser } from "@/contexts/browser-context"
 import { useBrowserVisibility } from "@/hooks/use-browser-visibility"
 import {
@@ -53,6 +54,7 @@ const APP_BRAND_WITH_VERSION = `${APP_NAME} v${packageJson.version}`
 export function FolderTitleBar() {
   const tTitleBar = useTranslations("Folder.folderTitleBar")
   const { addProject: handleOpenFolder, newConversation } = useProjectActions()
+  const showDialog = useOptionalApps()?.setDialog
   const { activeFolder } = useActiveFolder()
   const { toggle } = useSidebarContext()
   const { isOpen: auxPanelOpen, toggle: toggleAuxPanel } = useRightPanelToggle()
@@ -108,7 +110,8 @@ export function FolderTitleBar() {
       }
       if (matchShortcutEvent(e, shortcuts.open_folder)) {
         e.preventDefault()
-        void handleOpenFolder()
+        if (showDialog) showDialog({ kind: "project" })
+        else void handleOpenFolder()
         return
       }
       if (matchShortcutEvent(e, shortcuts.open_settings)) {
@@ -120,6 +123,7 @@ export function FolderTitleBar() {
     return () => document.removeEventListener("keydown", handleKeyDown)
   }, [
     handleOpenFolder,
+    showDialog,
     handleOpenSettings,
     newConversation,
     setSearchOpen,
@@ -246,16 +250,18 @@ export function FolderTitleBar() {
                   onClick={() => void toggleBrowser()}
                 />
               ) : null}
-              {visible("search") && <Button
-                variant="ghost"
-                size="icon"
-                className="h-6 w-6 hover:text-foreground/80"
-                onClick={() => setSearchOpen(true)}
-                title={searchLabel}
-                aria-label={searchLabel}
-              >
-                <Search className="h-3.5 w-3.5" />
-              </Button>}
+              {!showDialog && visible("search") && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-6 w-6 hover:text-foreground/80"
+                  onClick={() => setSearchOpen(true)}
+                  title={searchLabel}
+                  aria-label={searchLabel}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                </Button>
+              )}
               <NetworkStatusBar />
             </div>
           )

@@ -34,13 +34,16 @@ pub(super) async fn authorize_app_message(
             "Plugin permissions are not granted",
         ));
     }
-    if matches!(
-        method,
-        "ui/open-link" | "ui/message" | "ui/iyw/authorize-message" | "ui/download-file"
-    ) {
+    if matches!(method, "ui/open-link" | "ui/message" | "ui/iyw/authorize-message" | "ui/download-file")
+        || (method == "tools/call" && crate::commands::skill_market::workbench_access::managed(plugin)) {
         authorize_host_action(db, (&instance, plugin, &snapshot.plugins), true).await?;
     }
-    authorize_method(plugin, method)
+    authorize_method(plugin, method)?;
+    if matches!(method, "tools/call" | "resources/read" | "ui/message" | "ui/iyw/authorize-message" | "ui/open-link" | "ui/download-file") {
+        crate::commands::skill_market::workbench_access::require(&db.conn, plugin)
+            .await.map_err(|error| plugin_error("plugin_app_unauthorized", error.message))?;
+    }
+    Ok(())
 }
 
 async fn authorize_host_action(
@@ -145,6 +148,15 @@ pub(super) async fn route_app_tool(
                 "tools/call arguments must be an object",
             )
         })?;
+    if name == "scheduled_lead_page"
+        && super::plugin_app_social::approved_slug(&instance.plugin_slug)
+        && arguments.get("operation").and_then(serde_json::Value::as_str) != Some("stop")
+    {
+        return Err(plugin_error(
+            "plugin_app_unauthorized",
+            "采集进度只能由原助理任务服务写入",
+        ));
+    }
     if matches!(
         name,
         "infinite_canvas_model_request"

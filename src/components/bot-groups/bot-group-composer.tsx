@@ -187,6 +187,34 @@ function collectAttachments(blocks: PromptInputBlock[]) {
   })
 }
 
+export function useReadBotDraft(onError: (message: string) => void) {
+  const t = useTranslations("BotGroups")
+  return (draft: PromptDraft) => {
+    const attachments = collectAttachments(draft.blocks)
+    if (
+      draft.skillPackage ||
+      attachments.some(
+        (block) =>
+          block.type === "resource_link" ||
+          (block.type === "image" && !block.data) ||
+          (block.type === "resource" && !block.text && !block.blob)
+      )
+    ) {
+      onError(t("unsupportedReference"))
+      return false
+    }
+    const text = draft.blocks
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join("\n")
+      .trim()
+    const content =
+      text || (attachments.length ? t("attachments") : draft.displayText.trim())
+    if (!content) return false
+    return { content, attachments }
+  }
+}
+
 export function useBotSubmission({
   group,
   runner,
@@ -198,7 +226,7 @@ export function useBotSubmission({
   runner: ReturnType<typeof useBotGroupRunner>
   bot: BotProfile | null
 }) {
-  const t = useTranslations("BotGroups")
+  const readDraft = useReadBotDraft(runner.setError)
   return function submit(
     draft: PromptDraft,
     mode?: string | null,
@@ -206,27 +234,9 @@ export function useBotSubmission({
   ) {
     if (!group || !topicId || !bot || !runner.ready || runner.activeRuns.length)
       return false
-    const attachments = collectAttachments(draft.blocks)
-    if (
-      draft.skillPackage ||
-      attachments.some(
-        (block) =>
-          block.type === "resource_link" ||
-          (block.type === "image" && !block.data) ||
-          (block.type === "resource" && !block.text && !block.blob)
-      )
-    ) {
-      runner.setError(t("unsupportedReference"))
-      return false
-    }
-    const text = draft.blocks
-      .filter((block) => block.type === "text")
-      .map((block) => block.text)
-      .join("\n")
-      .trim()
-    const content =
-      text || (attachments.length ? t("attachments") : draft.displayText.trim())
-    if (!content) return false
+    const payload = readDraft(draft)
+    if (!payload) return false
+    const { content, attachments } = payload
     const preferences = enabledGroupBots(group)
       .filter(
         (item) =>

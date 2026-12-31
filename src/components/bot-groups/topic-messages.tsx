@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import { useTranslations } from "next-intl"
 import type { BotGroupMessage } from "@/lib/types"
 import type { useBotGroupRunner } from "./use-bot-group-runner"
@@ -10,6 +10,7 @@ import { BotGroupMessageRow, BotGroupEmptyTopic } from "./bot-group-chat-view"
 import { DiscussionLimit, RunOutcome } from "./bot-group-run-panel"
 
 interface TopicMessagesProps {
+  empty?: ReactNode
   runner: ReturnType<typeof useBotGroupRunner>
   workspace: BotGroupsWorkspace
   onQuote: (message: BotGroupMessage) => void
@@ -46,7 +47,10 @@ export function TopicMessages(props: TopicMessagesProps) {
           {t("loading")}
         </p>
       )}
-      {!loading && !messages.length && !runner.error && <BotGroupEmptyTopic />}
+      {!loading &&
+        !messages.length &&
+        !runner.error &&
+        (props.empty ?? <BotGroupEmptyTopic />)}
       <div
         role="log"
         aria-live="polite"

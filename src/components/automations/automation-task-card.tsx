@@ -16,7 +16,11 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
 import type { Automation, ChatChannelInfo } from "@/lib/types"
-import { ScheduleLabel } from "./schedule-label"
+import {
+  collectionBinding,
+  CollectionIcon,
+  TaskSchedule,
+} from "./collection-task"
 import { AutomationStatus, dateTime } from "./automation-presentation"
 import styles from "./automation-workspace.module.css"
 
@@ -44,6 +48,8 @@ export function AutomationTaskCard({
   const t = useTranslations("Automations")
   const locale = useLocale()
   const channelId = task.config?.notification_channel_id
+  const collection = collectionBinding(task)
+  const editLabel = t(collection ? "openCollection" : "edit")
   const channel = channels.find((item) => item.id === channelId)
   return (
     <article
@@ -64,7 +70,9 @@ export function AutomationTaskCard({
     >
       <div className={styles.cardTop}>
         <span className={styles.agentIcon}>
-          {task.config?.bot_target ? (
+          {collection ? (
+            <CollectionIcon slug={collection.slug} size="size-5" />
+          ) : task.config?.bot_target ? (
             <BotAvatar index={task.config.label_snapshot?.bot_avatar} />
           ) : (
             <AgentIcon agentType={task.agent_type} className="size-5" />
@@ -94,11 +102,7 @@ export function AutomationTaskCard({
       <div className={styles.schedule}>
         <span className="flex min-w-0 items-center gap-2 text-[13px] font-medium">
           <Clock className="size-3.5 shrink-0 opacity-60" />
-          {task.cron ? (
-            <ScheduleLabel cron={task.cron} emphasizeTime />
-          ) : (
-            t("manual")
-          )}
+          <TaskSchedule task={task} compact />
         </span>
         <div className="shrink-0 text-right">
           <span className="block text-[9px] text-muted-foreground">
@@ -144,7 +148,11 @@ export function AutomationTaskCard({
             size="icon-sm"
             title={t("runNow")}
             aria-label={t("runNow")}
-            disabled={busy || task.last_run_status === "running"}
+            disabled={
+              busy ||
+              task.last_run_status === "running" ||
+              (!!collection && !task.enabled)
+            }
             onClick={onRun}
           >
             <Play className="size-3.5" />
@@ -152,8 +160,8 @@ export function AutomationTaskCard({
           <Button
             variant="ghost"
             size="icon-sm"
-            title={t("edit")}
-            aria-label={t("edit")}
+            title={editLabel}
+            aria-label={editLabel}
             onClick={onEdit}
           >
             <Pencil className="size-3.5" />

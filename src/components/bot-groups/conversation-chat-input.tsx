@@ -8,6 +8,7 @@ import { BotAvatar } from "./bot-avatar"
 import { ChatInput } from "@/components/chat/chat-input"
 import { GroupComposerContext } from "@/components/chat/composer/group-composer-context"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
+import { useMemberInput, ConversationBotActivity } from "./member-input"
 import {
   draftRecipients,
   groupMention,
@@ -20,9 +21,8 @@ import {
   type ConversationParticipants,
 } from "./conversation-bots-context"
 import { useBotSubmission, useGroupMentions } from "./bot-group-composer"
-import { useBotAgentOptions } from "./bot-group-run-prompt"
-import { BotGroupRunPanel } from "./bot-group-run-panel"
 import { useConversationSuggestions } from "./bot-mention-suggestions"
+import { DirectConversationInput } from "./direct-input"
 
 type InputProps = ComponentProps<typeof ChatInput>
 
@@ -115,36 +115,6 @@ function ParticipantStrip(props: ParticipantStripProps) {
   )
 }
 
-function ConversationBotActivity({
-  participants,
-  stale,
-}: {
-  participants: ConversationParticipants
-  stale: boolean
-}) {
-  const t = useTranslations("BotGroups")
-  const { runner } = participants
-  if (participants.saving && !participants.open)
-    return (
-      <p role="status" className="px-1 py-1 text-xs text-muted-foreground">
-        {t("joining")}
-      </p>
-    )
-  if (!participants.topicId) return null
-  return (
-    <BotGroupRunPanel
-      readOnly={participants.readOnly}
-      runs={runner.activeRuns}
-      snapshots={runner.snapshots}
-      error={stale ? t("checkRecipients") : runner.error}
-      onStop={runner.stop}
-      onPermission={runner.respondPermission}
-      onQuestion={runner.answerQuestion}
-      onConfirmation={runner.respondConfirmation}
-    />
-  )
-}
-
 function useSubmission(
   participants: ConversationParticipants,
   bot: BotProfile | null,
@@ -189,38 +159,13 @@ function useSubmission(
 
 export function ConversationChatInput(props: InputProps) {
   const participants = useConversationBots()
+  if (participants?.directId)
+    return <DirectConversationInput input={props} participants={participants} />
   return participants ? (
     <InputWithBots {...props} participants={participants} />
   ) : (
     <ChatInput {...props} />
   )
-}
-
-function useMemberInput(
-  bot: BotProfile | null,
-  { topicId, runner }: ConversationParticipants
-): Partial<InputProps> {
-  const options = useBotAgentOptions(bot, topicId ?? 0)
-  if (!bot) return {}
-  const active = runner.activeRuns[0]
-  return {
-    ...options,
-    agentType: bot.agentType,
-    agentName: getAgentDisplayName(bot.agentType),
-    status: active ? "prompting" : "connected",
-    blockOfflineSend: false,
-    onCancel: () => {
-      if (active) void runner.stop(active.id)
-    },
-    onForkSend: undefined,
-    onSideQuestion: undefined,
-    availableCommands: [],
-    defaultPath: undefined,
-    stageAttachmentsInWorkingDir: false,
-    promptCapabilities: { image: true, audio: false, embedded_context: true },
-    usageStats: null,
-    onAddFeedback: undefined,
-  }
 }
 
 function submissionProps(

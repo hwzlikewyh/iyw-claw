@@ -6,6 +6,11 @@ use tauri::{Manager, WebviewWindow};
 use tokio::sync::oneshot;
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(780);
+const WINDOW_PREFIXES: [&str; 3] = [
+    "workbench-single-window-",
+    "workbench-project-window-",
+    "workbench-page-window-",
+];
 type Ready = oneshot::Sender<Result<(), String>>;
 #[derive(Default)]
 pub struct PluginWindowState(Mutex<HashMap<String, Ready>>);
@@ -29,14 +34,13 @@ pub async fn open_plugin_panel_window(
 ) -> Result<String, AppCommandError> {
     let route = route(&request)?;
     let app = window.app_handle();
-    let label = format!("plugin-{}", uuid::Uuid::new_v4());
+    let label = window_label(&window, &request, remote_connection_id).await;
+    if reveal_existing(app, &label)? {
+        return Ok(label);
+    }
     let (route, remote_id) = route_with_new_remote_window(route, remote_connection_id);
     let (sender, receiver) = oneshot::channel();
-    app.state::<PluginWindowState>()
-        .0
-        .lock()
-        .unwrap()
-        .insert(label.clone(), sender);
+    register_open(app, &label, sender)?;
     let result = async {
         build_window(app, &label, (route, remote_id.as_deref()))?;
         let target = app
@@ -69,6 +73,82 @@ pub async fn open_plugin_panel_window(
     }
     tracing::info!(plugin = %request.plugin_slug, conversation_id = ?request.conversation_id, "[plugin-window] ready");
     Ok(label)
+}
+
+fn reveal_existing(app: &tauri::AppHandle, label: &str) -> Result<bool, AppCommandError> {
+    let state = app.state::<PluginWindowState>();
+    if state.0.lock().unwrap().contains_key(label) {
+        return Err(invalid("此插件正在启动"));
+    }
+    let Some(existing) = app.get_webview_window(label) else {
+        return Ok(false);
+    };
+    existing
+        .unminimize()
+        .and_then(|_| existing.show())
+        .and_then(|_| existing.set_focus())
+        .map_err(|error| invalid(&error.to_string()))?;
+    Ok(true)
+}
+
+// 只有本机能核实账号和安装范围。远程连接及普通面板继续使用独立的随机窗口。
+async fn window_label(
+    window: &WebviewWindow,
+    request: &PluginPanelWindowRequest,
+    remote: Option<i32>,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let fresh = || format!("plugin-{}", uuid::Uuid::new_v4());
+    if remote.is_some()
+        || !WINDOW_PREFIXES
+            .iter()
+            .any(|prefix| request.app_key.starts_with(*prefix))
+    {
+        return fresh();
+    }
+    let Some(scope) = local_scope(request).await else {
+        return fresh();
+    };
+    let identity = serde_json::json!([
+        window.label(),
+        scope,
+        request.conversation_id,
+        request.plugin_slug,
+        request.app_key,
+        request.expected_version
+    ]);
+    format!(
+        "plugin-{:x}",
+        Sha256::digest(identity.to_string().as_bytes())
+    )
+}
+
+async fn local_scope(request: &PluginPanelWindowRequest) -> Option<(String, String)> {
+    use crate::plugin_runtime::{global, recovery, registry};
+    let db = global::database()?;
+    let scope = crate::commands::mcp_cli_config::account_scope(&db)
+        .await
+        .ok()?;
+    let snapshot = registry::global_snapshot()?;
+    let plugin = snapshot.plugins.get(&request.plugin_slug)?;
+    let pointer = recovery::read_pointer(std::path::Path::new(&plugin.install_root))?;
+    if !plugin.available
+        || pointer.account_scope != scope
+        || pointer.version != request.expected_version
+    {
+        return None;
+    }
+    Some((scope, plugin.permissions_digest.clone()))
+}
+
+fn register_open(app: &tauri::AppHandle, label: &str, sender: Ready) -> Result<(), AppCommandError> {
+    let state = app.state::<PluginWindowState>();
+    let mut requests = state.0.lock().unwrap();
+    if requests.contains_key(label) {
+        return Err(invalid("此插件正在启动"));
+    }
+    requests.insert(label.to_owned(), sender);
+    Ok(())
 }
 
 fn route(request: &PluginPanelWindowRequest) -> Result<String, AppCommandError> {

@@ -220,7 +220,10 @@ export function ConversationShell(props: ConversationShellProps) {
             conversationId={props.shareConversationId}
             agentType={props.agentType}
           >
-            <ConversationBotsProvider {...props.bots}>
+            <ConversationBotsProvider
+              {...props.bots}
+              tabId={props.activityContextKey}
+            >
               <ConversationShellContent {...props} />
             </ConversationBotsProvider>
           </ConversationShareProvider>

@@ -8,7 +8,11 @@ import { AgentIcon } from "@/components/agent-icon"
 import { BotAvatar } from "@/components/bot-groups/bot-avatar"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
 import type { Automation } from "@/lib/types"
-import { ScheduleLabel } from "./schedule-label"
+import {
+  collectionBinding,
+  CollectionIcon,
+  TaskSchedule,
+} from "./collection-task"
 import { dateTime } from "./automation-presentation"
 import { AutomationHistory } from "./automation-history"
 import styles from "./automation-workspace.module.css"
@@ -40,6 +44,7 @@ export function AutomationTaskDetail({
 }) {
   const t = useTranslations("Automations")
   const locale = useLocale()
+  const collection = collectionBinding(task)
   return (
     <div className={styles.detail}>
       <Button
@@ -53,7 +58,9 @@ export function AutomationTaskDetail({
       </Button>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
-          {task.config?.bot_target ? (
+          {collection ? (
+            <CollectionIcon slug={collection.slug} size="size-7" />
+          ) : task.config?.bot_target ? (
             <BotAvatar
               index={task.config.label_snapshot?.bot_avatar}
               className="size-7"
@@ -72,11 +79,15 @@ export function AutomationTaskDetail({
           />
           <Button variant="outline" size="sm" onClick={onEdit}>
             <Pencil className="size-3.5" />
-            {t("edit")}
+            {t(collection ? "openCollection" : "edit")}
           </Button>
           <Button
             size="sm"
-            disabled={busy || task.last_run_status === "running"}
+            disabled={
+              busy ||
+              task.last_run_status === "running" ||
+              (!!collection && !task.enabled)
+            }
             onClick={onRun}
           >
             <Play className="size-3.5" />
@@ -99,7 +110,7 @@ export function AutomationTaskDetail({
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <Clock className="size-3" />
-            {task.cron ? <ScheduleLabel cron={task.cron} /> : t("manual")}
+            <TaskSchedule task={task} />
           </span>
           <span>{task.timezone}</span>
           <span className="inline-flex items-center gap-1.5">

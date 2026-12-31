@@ -37,6 +37,7 @@ import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { useTabActions, useTabStore } from "@/contexts/tab-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useBotGroups } from "@/contexts/bot-groups-context"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
 import {
   BotGroupEmptyRow,
   BotGroupSidebarRow,
@@ -621,6 +622,8 @@ export function SidebarConversationList({
     useTabActions()
   const { setRoute, openConversations } = useWorkbenchRoute()
   const botGroups = useBotGroups()
+  const separateDirectory = !!useOptionalApps()
+  const showInlineGroups = botGroups.enabled && !separateDirectory
   const { requestCreateFromConversation } = useAutomationsView()
   const { addTask, updateTask } = useTaskContext()
 
@@ -1003,7 +1006,7 @@ export function SidebarConversationList({
   const rows = useMemo(
     () =>
       buildRows({
-        botGroups: botGroups.enabled
+        botGroups: showInlineGroups
           ? {
               rows: botGroups.rows,
               expanded: botGroupsExpanded,
@@ -1025,7 +1028,7 @@ export function SidebarConversationList({
         childrenLoading,
       }),
     [
-      botGroups.enabled,
+      showInlineGroups,
       botGroups.rows,
       botGroups.groups.length,
       botGroupsExpanded,
@@ -1838,7 +1841,7 @@ export function SidebarConversationList({
   const showEmptyWorkspaceActions =
     folders.length === 0 &&
     allConversations.length === 0 &&
-    !botGroups.groups.length
+    (!showInlineGroups || !botGroups.groups.length)
 
   const folderThemeColor = (folderId: number): FolderThemeColor =>
     normalizeFolderThemeColor(folderIndex.get(folderId)?.color)
@@ -2059,14 +2062,14 @@ export function SidebarConversationList({
         </div>
       ) : showEmptyWorkspaceActions && visible("projects.add") ? (
         <div className="flex-1 px-3 py-3">
-          {botGroups.enabled && (
+          {showInlineGroups && (
             <SidebarSectionHeader
               section="botGroups"
               expanded={botGroupsExpanded}
               onToggle={toggleSection}
             />
           )}
-          {botGroups.enabled && botGroupsExpanded && <BotGroupEmptyRow />}
+          {showInlineGroups && botGroupsExpanded && <BotGroupEmptyRow />}
           <div className="rounded-2xl border border-dashed border-sidebar-border/80 bg-sidebar-accent/35 p-3">
             <div className="mb-2 flex items-center gap-2 text-[0.75rem] font-semibold text-sidebar-foreground/85">
               <FolderOpenDot className="h-3.5 w-3.5" aria-hidden />

@@ -88,6 +88,12 @@ import { cn } from "@/lib/utils"
 import { scalePanelPixels, unscalePanelPixels } from "@/lib/panel-sizing"
 import { useZoomLevel } from "@/hooks/use-appearance"
 import { useIsMobile } from "@/hooks/use-mobile"
+import {
+  useWorkbenchApps,
+  WorkbenchAppsProvider,
+} from "@/components/workbench/apps/provider"
+import { WorkbenchRail } from "@/components/workbench/apps/rail"
+import { AppActions, AssistantHeading } from "@/components/workbench/apps/stage"
 import { usePanelSlideOnToggle } from "@/hooks/use-panel-slide-on-toggle"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { IywAccountProvider } from "@/contexts/iyw-account-context"
@@ -274,8 +280,9 @@ function WorkspaceContent({
   const browserLayoutRef = useRef<[number, number]>([50, 50])
   const desiredLayoutRef = useRef<[number, number]>(DEFAULT_FUSION_LAYOUT)
   const appliedLayoutRef = useRef<[number, number] | null>(null)
-  const fusionVisible = pageOpen || browserOpen || mode === "fusion"
-  const filesOverlay = !pageOpen && !browserOpen && filesMaximized
+  const { full, assistant, setSlot } = useWorkbenchApps()
+  const fusionVisible = !full && (pageOpen || browserOpen || mode === "fusion")
+  const filesOverlay = !full && !pageOpen && !browserOpen && filesMaximized
   const isConversationSplit = useTabStore(
     (state) => state.groupLayout.type === "split"
   )
@@ -353,6 +360,7 @@ function WorkspaceContent({
     />
   )
   const fileWorkspaceVisible =
+    !full &&
     isConversations &&
     !pageOpen &&
     !browserOpen &&
@@ -379,18 +387,35 @@ function WorkspaceContent({
             <section
               className={cn(
                 "relative flex h-full min-h-0 flex-col overflow-hidden",
-                !pageOpen &&
-                  !browserOpen &&
-                  mode === "conversation" &&
+                (full ||
+                  (!pageOpen && !browserOpen && mode === "conversation")) &&
                   "absolute inset-0 z-30 bg-background"
               )}
               onPointerDownCapture={markConversationActive}
               onFocusCapture={markConversationActive}
               inert={filesOverlay || undefined}
             >
-              {!isConversationSplit && <TabBar />}
-              <div className="relative flex-1 min-h-0 overflow-hidden">
-                {children}
+              <div className="flex min-w-0 shrink-0">
+                <div className="min-w-0 flex-1">
+                  {!isConversationSplit && <TabBar />}
+                </div>
+                {full && <AppActions />}
+              </div>
+              <div className="relative flex min-h-0 flex-1 overflow-hidden">
+                <div ref={setSlot} hidden={!full} className="min-w-0 flex-1" />
+                <div
+                  className={cn(
+                    "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+                    full && "max-w-[min(42%,27rem)] border-l",
+                    full && !assistant && "hidden"
+                  )}
+                  inert={(full && !assistant) || undefined}
+                >
+                  {full && assistant && <AssistantHeading />}
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
+                    {children}
+                  </div>
+                </div>
               </div>
               {railInConversation && railSlot}
             </section>
@@ -427,7 +452,10 @@ function WorkspaceContent({
               )}
               onPointerDownCapture={markFileActive}
               onFocusCapture={markFileActive}
-              aria-hidden={!pageOpen && !browserOpen && mode === "conversation"}
+              inert={full || undefined}
+              aria-hidden={
+                full || (!pageOpen && !browserOpen && mode === "conversation")
+              }
             >
               {pageOpen ? (
                 <InteractivePagePanel />
@@ -529,7 +557,12 @@ function MobileFolderWorkspaceShell({
           className="w-[85%] max-w-[360px] p-0"
         >
           <SheetTitle className="sr-only">Sidebar</SheetTitle>
-          <Sidebar />
+          <div className="flex h-full min-h-0">
+            <WorkbenchRail />
+            <div className="min-w-0 flex-1">
+              <Sidebar />
+            </div>
+          </div>
         </SheetContent>
       </Sheet>
 
@@ -564,7 +597,7 @@ function FolderWorkspaceShell({
 }) {
   const { zoomLevel } = useZoomLevel()
   const {
-    isOpen: sidebarOpen,
+    isOpen: sidebarRequested,
     restored: sidebarRestored,
     width: sidebarWidth,
     minWidth: sidebarMinWidth,
@@ -572,7 +605,7 @@ function FolderWorkspaceShell({
     setWidth: setSidebarWidth,
   } = useSidebarContext()
   const {
-    isOpen: auxOpen,
+    isOpen: auxRequested,
     restored: auxRestored,
     width: auxWidth,
     minWidth: auxMinWidth,
@@ -580,13 +613,17 @@ function FolderWorkspaceShell({
     setWidth: setAuxWidth,
   } = useAuxPanelContext()
   const {
-    isOpen: terminalOpen,
+    isOpen: terminalRequested,
     height: terminalHeight,
     minHeight: terminalMinHeight,
     maxHeight: terminalMaxHeight,
     setHeight: setTerminalHeight,
   } = useTerminalContext()
 
+  const { full } = useWorkbenchApps()
+  const sidebarOpen = !full && sidebarRequested
+  const auxOpen = !full && auxRequested
+  const terminalOpen = !full && terminalRequested
   usePanelSlideOnToggle(
     FOLDER_SHELL_GROUP_ID,
     `${sidebarOpen}:${auxOpen}`,
@@ -603,7 +640,7 @@ function FolderWorkspaceShell({
   const [shellWidth, setShellWidth] = useState(0)
   const [mainHeight, setMainHeight] = useState(0)
   const collapsedSidebarWidth = scalePanelPixels(
-    COLLAPSED_SIDEBAR_WIDTH_PX,
+    full ? 0 : COLLAPSED_SIDEBAR_WIDTH_PX,
     zoomLevel
   )
   const scaledSidebarWidth = scalePanelPixels(sidebarWidth, zoomLevel)
@@ -958,7 +995,10 @@ function FolderWorkspaceShell({
               : collapsedSidebarSizeRange.maxSize
           }
         >
-          <div className="h-full min-h-0 overflow-hidden">
+          <div
+            className="h-full min-h-0 overflow-hidden"
+            inert={full || undefined}
+          >
             <Sidebar />
           </div>
         </ResizablePanel>
@@ -1049,6 +1089,7 @@ function FolderWorkspaceShell({
 }
 
 function FolderLayoutShell({ children }: { children: React.ReactNode }) {
+  const apps = useWorkbenchApps()
   const isMobile = useIsMobile()
   const [auxSlot, setAuxSlot] = useState<HTMLDivElement | null>(null)
   const [auxRailSlot, setAuxRailSlot] = useState<HTMLDivElement | null>(null)
@@ -1065,17 +1106,20 @@ function FolderLayoutShell({ children }: { children: React.ReactNode }) {
       {isMobile ? (
         <MobileFolderWorkspaceShell>{children}</MobileFolderWorkspaceShell>
       ) : (
-        <FolderWorkspaceShell
-          auxSlotRef={setAuxSlot}
-          railSlotRef={setAuxRailSlot}
-        >
-          {children}
-        </FolderWorkspaceShell>
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <WorkbenchRail />
+          <FolderWorkspaceShell
+            auxSlotRef={setAuxSlot}
+            railSlotRef={setAuxRailSlot}
+          >
+            {children}
+          </FolderWorkspaceShell>
+        </div>
       )}
       <MobileAuxPanel
         mobile={isMobile}
-        desktopSlot={auxSlot}
-        railSlot={auxRailSlot}
+        desktopSlot={apps.full ? apps.slot : auxSlot}
+        railSlot={apps.full ? null : auxRailSlot}
       />
       <AppToaster
         position="bottom-right"
@@ -1160,9 +1204,11 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                                                 <TrayActionBridge />
                                                 <PluginPresentationProvider>
                                                   <BotGroupsProvider>
-                                                    <FolderLayoutShell>
-                                                      {children}
-                                                    </FolderLayoutShell>
+                                                    <WorkbenchAppsProvider>
+                                                      <FolderLayoutShell>
+                                                        {children}
+                                                      </FolderLayoutShell>
+                                                    </WorkbenchAppsProvider>
                                                   </BotGroupsProvider>
                                                 </PluginPresentationProvider>
                                               </WorkbenchRouteProvider>

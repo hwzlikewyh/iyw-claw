@@ -38,6 +38,12 @@ mod plugin_app_resource_meta;
 mod plugin_app_storage;
 #[path = "plugin_app_tools.rs"]
 mod plugin_app_tools;
+#[path = "plugin_app_social.rs"]
+pub(crate) mod plugin_app_social;
+#[path = "plugin_social_suggestions.rs"]
+pub(crate) mod plugin_social_suggestions;
+#[path = "plugin_social_models.rs"]
+pub(crate) mod plugin_social_models;
 pub(crate) use plugin_app_open::open_core;
 pub use plugin_app_resource_meta::{
     PluginAppResourceCsp, PluginAppResourceMeta, PluginAppResourcePermissions,
@@ -73,7 +79,12 @@ pub async fn message_core(
         return Ok(plugin_error_response(error));
     }
     let result = if request.method == "tools/call" {
-        match plugin_app_tools::route_app_tool(db, router, &request.instance_id, params).await {
+        let result = if plugin_app_social::handles(&params["name"]) {
+            plugin_app_social::dispatch((db, manager), &request.instance_id, params).await
+        } else {
+            plugin_app_tools::route_app_tool(db, router, &request.instance_id, params).await
+        };
+        match result {
             Ok(result) => Some(result),
             Err(error) => return Ok(plugin_error_response(error)),
         }

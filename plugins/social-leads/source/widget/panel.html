@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>社媒线索</title>
+<style>/*styles*/</style>
+</head>
+<body>
+<header>
+  <nav aria-label="作业台">
+    <button data-view="inbox" aria-current="page">线索</button>
+    <button data-view="tasks">采集任务</button>
+    <button data-view="review">复盘</button>
+  </nav>
+  <div class="grow"></div>
+  <span id="status" role="status">正在读取…</span>
+  <div id="tools" class="row"></div>
+</header>
+<div id="issue" role="alert" hidden></div>
+<main id="body" aria-busy="true"></main>
+<input type="file" id="upload" accept="application/json,.json" multiple hidden>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="notice" role="status" hidden></div>
+<script>"use strict";
+/*scripts*/
+</script>
+</body></html>

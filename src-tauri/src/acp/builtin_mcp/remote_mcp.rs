@@ -19,6 +19,7 @@ mod display;
 mod overview;
 mod request;
 mod resources;
+mod social;
 
 use catalog::RemoteRoute;
 use connection::RemoteConnection;
