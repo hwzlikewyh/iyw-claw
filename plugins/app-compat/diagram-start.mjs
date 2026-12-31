@@ -84,8 +84,14 @@ export async function boardStart(dir) {
   const render =
     "!a.document&&(0,Pi.jsx)(IywBoardStart,{ui:Pi,t:U,busy:x,documents:j,create:()=>void H(()=>q()),open:id=>void H(()=>T.open(id)),upload:()=>N.current?.click()}),"
   const anchor = "function _kr("
+  // 画板文件由保存队列写入。最近标签只在宿主支持会话状态时同步。
+  const adapted = replaceOnce(
+    source,
+    "m.current.then(()=>P0().setWidgetState(Qe))",
+    'm.current.then(()=>P0().app.getHostCapabilities()?.experimental?.["zcode/widgetState"]?P0().setWidgetState(Qe):void 0)'
+  )
   const code = replaceOnce(
-    replaceOnce(source, anchor, IywBoardStart.toString() + "\n" + anchor),
+    replaceOnce(adapted, anchor, IywBoardStart.toString() + "\n" + anchor),
     start,
     render + start
   )

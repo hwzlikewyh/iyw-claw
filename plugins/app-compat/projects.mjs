@@ -46,7 +46,7 @@ function target(name) {
   if (name === "cowart")
     return { title, old: "0.1.29", version: "0.1.31", canvas: true }
   if (key === "excalidraw")
-    return { title, old: "0.3.7", version: "0.3.8", diagram: true }
+    return { title, old: "0.3.7", version: "0.3.9", diagram: true }
   if (key === "image-editor" || key === "pdfcraft")
     return { title, old: "0.1.0", version: "0.1.1", storage: true }
   return { title, old: "0.2.6", version: "0.2.7" }
@@ -201,7 +201,7 @@ async function stagePackage(root, manifest, { config, minimum }) {
   const info = config.canvas
     ? "侧栏进入当前项目画布，启动时不依赖聊天工具输出。关闭页面和服务端的自动使用统计。"
     : config.diagram
-      ? "侧栏可新建画板、导入文件或打开项目内已有画板。"
+      ? "宿主未提供会话状态时跳过最近标签同步，保留项目文件保存和失败提示。\n\n# 0.3.8\n\n侧栏可新建画板、导入文件或打开项目内已有画板。"
       : "侧栏可启动编辑器，按宿主会话隔离编辑连接，草稿可接续首次正式会话。"
   const file = path.join(root, "IYW_COMPAT_CHANGES.md")
   const prior = await readFile(file, "utf8").catch((e) => {

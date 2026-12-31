@@ -9,7 +9,7 @@
 
 | 制包入口 | 输入 | 产物 |
 | --- | --- | --- |
-| `projects.mjs` | 11 个已核对的旧市场包，共用一个父目录，每包按市场名分目录 | 七个 Craft 0.2.6 → 0.2.7，图像编辑、PDFCraft 0.1.0 → 0.1.1，Excalidraw 0.3.7 → 0.3.8，Cowart 0.1.29 → 0.1.31 |
+| `projects.mjs` | 11 个已核对的旧市场包，共用一个父目录，每包按市场名分目录 | 七个 Craft 0.2.6 → 0.2.7，图像编辑、PDFCraft 0.1.0 → 0.1.1，Excalidraw 0.3.7 → 0.3.9，Cowart 0.1.29 → 0.1.31 |
 | `blender.mjs` | Blender 插件 0.5.2 解压后的插件根目录 | iyw-blender 0.5.2，新增工作区只读权限，需按宿主提示授权 |
 | `skills.mjs` | 八个市场技能包、同源上游快照 | Word、Excel、PowerPoint 0.2.10，PDF 工具 0.2.11，Unity 0.1.10，Visualize 0.1.5，插件制作 0.1.8，技能制作 0.1.5 |
 | `skills.mjs` 的 `--guides` 模式 | 配置指南、Godot、Hyper3D Rodin、配图检索、KiCad、飞书、LibTV、旧会话、Tripo、Unreal 的十个旧市场包 | 校对 21 份技能说明与触发描述，沿用原上游、许可与工具契约 |
@@ -32,6 +32,8 @@ node plugins/office-ports/build.mjs --cache "$snapshots" --output "$out/office" 
 七个 Craft 为 CADCraft、DeckCraft、DesignCraft、GridCraft、SoundCraft、VectorCraft 和
 WordCraft。保留原应用键和会话入口。空项目可以打开编辑器，白板可新建、导入或重新打开。
 按项目切换两次并重开，核对已保存内容、草稿接续和后台结果的归属。关闭保存失败时保留页面。
+白板 0.3.9 仅在宿主声明支持会话状态时同步最近标签。新建、打开、切换或关闭画板后检查页面提示区，
+确认未支持该能力时不报错。拒绝实际文件写入时仍须提示、阻止关闭并允许保存副本。
 技能与工具保留原有调用方式。`--guides` 的十包仅允许更新 SKILL.md、来源记录和版本，
 须比对原包全文件清单与摘要，尤其检查 Tripo 连接器、CLI 安装脚本与旧会话脚本。
 旧会话查找使用隔离样本预演，不得向当前原助理数据库写入。社媒线索请按[独立的定向发行流程](../social-leads/README.md)验收。
