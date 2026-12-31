@@ -25,8 +25,9 @@ import css from "./center.module.css"
 
 interface Props extends CenterProps {
   close: () => void
-  appDetails: ReactNode
-  appProgress: ReactNode
+  appPrompt: ReactNode
+  appDetails: (queueActive: boolean) => ReactNode
+  appProgress: (queueActive: boolean) => ReactNode
 }
 export type Popup =
   | { view: "settings" | "repair" }
@@ -226,30 +227,19 @@ function useCenterView(props: Props) {
 export type CenterView = ReturnType<typeof useCenterView>
 export function UpdateCenter(props: Props) {
   const model = useCenterView(props)
-  const {
-    select,
-    setPopup,
-    rows,
-    check,
-    checking,
-    busy,
-    update,
-    center,
-    popup,
-    actions,
-  } = model
+  const { setPopup, rows, checking, busy, update, center, popup } = model
   return (
     <DialogContent
       className={css.center}
       closeButtonClassName="top-3.5 right-4"
       onCloseAutoFocus={() => {
-        select("overview")
+        model.select("overview")
         setPopup(null)
       }}
     >
       <Header
         count={rows.filter(canUpdate).length}
-        check={check}
+        check={model.check}
         checking={checking}
         disabled={
           busy || update.isBusy || update.state.status === "waiting_for_tasks"
@@ -267,11 +257,15 @@ export function UpdateCenter(props: Props) {
         center={center}
         popup={props.open ? popup : null}
         close={() => setPopup(null)}
-        actions={actions}
+        actions={model.actions}
         busy={busy}
-        appDetails={props.appDetails}
+        appDetails={props.appDetails(!!center.active)}
         runCheck={props.dialog.runCheck}
       />
+      {!popup &&
+        !center.active &&
+        center.device?.appUpdate !== false &&
+        props.appPrompt}
     </DialogContent>
   )
 }

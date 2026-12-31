@@ -1446,6 +1446,7 @@
     "preparing": "Preparing {name}",
     "releaseNotes": "What's new",
     "restartOptions": "Other update options",
+    "chooseUpdateTime": "When should we update to {version}?",
     "transferReady": "Ready to install. Files will be verified again before installation.",
     "startFailed": "Could not start the update. Try again.",
     "checkSources": "Could not check {names}. Try again.",

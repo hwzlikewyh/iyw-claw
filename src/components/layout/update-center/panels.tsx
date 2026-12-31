@@ -27,7 +27,7 @@ import css from "./center.module.css"
 
 interface Props extends CenterProps {
   close: () => void
-  appProgress: ReactNode
+  appProgress: (queueActive: boolean) => ReactNode
   center: CenterState
   tab: Tab
   rows: Entry[]
@@ -176,7 +176,7 @@ function InventoryList(props: Props) {
       <UpdateRow {...props} row={row} overview={overview} />
       {row.kind === "app" &&
         center.device?.appUpdate !== false &&
-        props.appProgress}
+        props.appProgress(!!center.active)}
     </Fragment>
   )
   const selected = rows.filter((row) =>

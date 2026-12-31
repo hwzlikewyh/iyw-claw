@@ -1,5 +1,6 @@
 "use client"
 
+import { useId } from "react"
 import { Clock3, Loader2, RotateCcw } from "lucide-react"
 import { useTranslations } from "next-intl"
 
@@ -64,8 +65,58 @@ export function hasUpdateTaskStatus(update: UpdateContextValue) {
   )
 }
 
-export function UpdateTaskActions({ update }: { update: UpdateContextValue }) {
+interface TaskActionProps {
+  update: UpdateContextValue
+  onLater?: () => void
+}
+
+function TaskButtons({
+  update,
+  onLater,
+  hintId,
+}: TaskActionProps & { hintId: string }) {
   const t = useTranslations("SystemSettings")
+  const center = useTranslations("UpdateCenter")
+  const waiting = update.state.status === "waiting_for_tasks"
+  return (
+    <div
+      className={
+        onLater
+          ? "grid grid-cols-1 gap-2 [&>button]:h-auto [&>button]:min-h-9 [&>button]:rounded-lg [&>button]:whitespace-normal"
+          : "flex flex-wrap justify-end gap-2"
+      }
+    >
+      <Button
+        variant={onLater ? "default" : "outline"}
+        disabled={!waiting && Boolean(update.state.recoveringTasks)}
+        onClick={() =>
+          void update.startUpdate(waiting ? "cancel_waiting" : "after_tasks")
+        }
+      >
+        {!waiting && <Clock3 />}
+        {t(waiting ? "updateTasks.cancel" : "updateTasks.afterTasks")}
+      </Button>
+      <Button
+        variant={onLater ? "destructive" : "outline"}
+        aria-describedby={hintId}
+        onClick={() => void update.startUpdate("force_resume")}
+      >
+        <RotateCcw />
+        {t("updateTasks.force")}
+      </Button>
+      {onLater && (
+        <Button variant="ghost" onClick={onLater}>
+          {center("later")}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+export function UpdateTaskActions(props: TaskActionProps) {
+  const t = useTranslations("SystemSettings")
+  const hintId = useId()
+  const { update } = props
   if (!usesTauriUpdater()) return null
   const { state } = update
   const waiting = state.status === "waiting_for_tasks"
@@ -76,28 +127,10 @@ export function UpdateTaskActions({ update }: { update: UpdateContextValue }) {
   if (update.isBusy && !state.recoveringTasks) return null
   return (
     <div className="w-full space-y-2">
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button
-          variant="outline"
-          disabled={!waiting && Boolean(state.recoveringTasks)}
-          onClick={() =>
-            void update.startUpdate(waiting ? "cancel_waiting" : "after_tasks")
-          }
-        >
-          {!waiting && <Clock3 />}
-          {t(waiting ? "updateTasks.cancel" : "updateTasks.afterTasks")}
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => void update.startUpdate("force_resume")}
-        >
-          <RotateCcw />
-          {t("updateTasks.force")}
-        </Button>
-      </div>
-      <p className="text-sm text-muted-foreground">
+      <p id={hintId} className="text-sm text-muted-foreground">
         {t("updateTasks.forceHint")}
       </p>
+      <TaskButtons {...props} hintId={hintId} />
     </div>
   )
 }

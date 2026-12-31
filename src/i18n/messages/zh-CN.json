@@ -1446,6 +1446,7 @@
     "preparing": "正在准备 {name}",
     "releaseNotes": "本次更新",
     "restartOptions": "其他更新时间",
+    "chooseUpdateTime": "何时更新到 {version}？",
     "transferReady": "已准备好，安装前会再次校验文件。",
     "startFailed": "未能开始更新，请重试。",
     "checkSources": "未能检查{names}，请重试。",
