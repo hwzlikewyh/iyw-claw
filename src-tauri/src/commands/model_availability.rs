@@ -11,6 +11,11 @@ use crate::acp::model_availability::{self, ModelAvailability};
 use crate::app_error::AppCommandError;
 #[cfg(feature = "tauri-runtime")]
 use crate::db::AppDatabase;
+use crate::web::event_bridge::{emit_event, EventEmitter};
+
+const CHANGED_EVENT: &str = "model-availability://changed";
+// 读写都会更新进程缓存，旧查询不能在新设置保存后覆盖生图工具正在使用的值。
+static SETTINGS_IO: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn payload(value: &ModelAvailability) -> Value {
     json!({
@@ -20,15 +25,25 @@ fn payload(value: &ModelAvailability) -> Value {
 }
 
 pub async fn get_core(conn: &DatabaseConnection) -> Result<Value, AppCommandError> {
+    let _guard = SETTINGS_IO.lock().await;
     let value = model_availability::load(conn).await?;
     Ok(payload(&value))
 }
 
 pub async fn set_core(
     conn: &DatabaseConnection,
+    emitter: &EventEmitter,
     settings: ModelAvailability,
 ) -> Result<Value, AppCommandError> {
+    let _guard = SETTINGS_IO.lock().await;
     let value = model_availability::save(conn, settings).await?;
+    emit_event(emitter, CHANGED_EVENT, &value);
+    tracing::info!(
+        chat = value.defaults.chat.is_some(),
+        image = value.defaults.image.is_some(),
+        video = value.defaults.video.is_some(),
+        "[ModelAvailability] saved and broadcast model settings"
+    );
     Ok(payload(&value))
 }
 
@@ -45,6 +60,7 @@ pub async fn iyw_model_availability_get(
 pub async fn iyw_model_availability_set(
     settings: ModelAvailability,
     db: State<'_, AppDatabase>,
+    app: tauri::AppHandle,
 ) -> Result<Value, AppCommandError> {
-    set_core(&db.conn, settings).await
+    set_core(&db.conn, &EventEmitter::Tauri(app), settings).await
 }

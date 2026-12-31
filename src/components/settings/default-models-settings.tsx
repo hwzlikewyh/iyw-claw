@@ -34,6 +34,8 @@ import {
 import { parseGatewayModels } from "@/lib/gateway-model-parser"
 import { listModelsByType } from "@/lib/api"
 import {
+  loadModelAvailability,
+  modelAvailabilityStatus,
   useModelAvailability,
   saveModelAvailability,
   type GatewayModelKind,
@@ -133,18 +135,17 @@ function modelLabel(
 export function DefaultModelsSettings() {
   const t = useTranslations("DefaultModelsSettings")
   const stored = useModelAvailability()
-  const [settings, setSettings] = useState<ModelAvailabilityPayload>(stored)
+  const status = modelAvailabilityStatus()
+  const [pending, setPending] = useState<ModelAvailabilityPayload | null>(null)
+  const settings = pending ?? stored
   const [chat, setChat] = useState<SettingModel[]>([])
   const [image, setImage] = useState<SettingModel[]>([])
   const [video, setVideo] = useState<SettingModel[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-
-  // 设置页加载后以服务端为准：其它窗口可能改过。
-  useEffect(() => {
-    setSettings(stored)
-  }, [stored])
+  // 完整读取设置后才能整份保存，避免用空快照清掉其他类别的默认值。
+  const readOnly =
+    loading || pending !== null || error !== null || status !== "ready"
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -160,6 +161,7 @@ export function DefaultModelsSettings() {
           console.warn("[DefaultModels] video catalog failed", cause)
           return null
         }),
+        loadModelAvailability(),
       ])
       setChat(chatModels(t))
       setImage(imagePayload ? mediaModels(t, "image", imagePayload) : [])
@@ -184,21 +186,19 @@ export function DefaultModelsSettings() {
   // 否则失败时用户会同时看到一条成功和一条失败提示。
   const persist = useCallback(
     async (next: ModelAvailabilityPayload): Promise<boolean> => {
-      const previous = settings
-      setSettings(next)
-      setSaving(true)
+      if (readOnly) return false
+      setPending(next)
       try {
         await saveModelAvailability(next)
         return true
       } catch (cause) {
-        setSettings(previous)
         toast.error(t("saveFailed", { message: toErrorMessage(cause) }))
         return false
       } finally {
-        setSaving(false)
+        setPending(null)
       }
     },
-    [settings, t]
+    [readOnly, t]
   )
 
   const enabledFor = useCallback(
@@ -302,7 +302,7 @@ export function DefaultModelsSettings() {
             variant="ghost"
             size="sm"
             type="button"
-            disabled={loading}
+            disabled={loading || pending !== null}
             onClick={() => void load()}
           >
             {t("refresh")}
@@ -343,7 +343,7 @@ export function DefaultModelsSettings() {
               description={t(`selection.${kind}Description`)}
             >
               <div className="flex items-center gap-2">
-                {current && !known && (
+                {current && !known && !loading && (
                   <span className="text-[11px] text-amber-600 dark:text-amber-500">
                     {t("selection.removed")}
                   </span>
@@ -354,12 +354,16 @@ export function DefaultModelsSettings() {
                   </span>
                 )}
                 <Select
-                  value={current ?? AUTO}
-                  disabled={loading || saving}
-                  onValueChange={(value) => setDefault(kind, value)}
+                  value={status === "ready" ? (current ?? AUTO) : ""}
+                  disabled={readOnly}
+                  onValueChange={(value) => {
+                    if (value) void setDefault(kind, value)
+                  }}
                 >
                   <SelectTrigger className="h-8 w-56 text-xs" size="sm">
-                    <SelectValue />
+                    <SelectValue
+                      placeholder={status === "loading" ? "…" : "—"}
+                    />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={AUTO}>{t("selection.auto")}</SelectItem>
@@ -413,7 +417,7 @@ export function DefaultModelsSettings() {
                   </span>
                   <Switch
                     checked={auto}
-                    disabled={loading || saving}
+                    disabled={readOnly}
                     onCheckedChange={(checked) => setAuto(kind, checked)}
                   />
                 </div>
@@ -434,7 +438,7 @@ export function DefaultModelsSettings() {
                     <button
                       type="button"
                       className="ml-auto underline underline-offset-2 disabled:opacity-50"
-                      disabled={auto || saving}
+                      disabled={auto || readOnly}
                       onClick={() => setAll(kind, true)}
                     >
                       {t("enabled.enableAll")}
@@ -442,7 +446,7 @@ export function DefaultModelsSettings() {
                     <button
                       type="button"
                       className="underline underline-offset-2 disabled:opacity-50"
-                      disabled={auto || saving}
+                      disabled={auto || readOnly}
                       onClick={() => setAll(kind, false)}
                     >
                       {t("enabled.disableAll")}
@@ -470,7 +474,7 @@ export function DefaultModelsSettings() {
                           </div>
                           <Switch
                             checked={auto || on}
-                            disabled={loading || saving || auto}
+                            disabled={readOnly || auto}
                             onCheckedChange={(checked) =>
                               setModelEnabled(kind, model.id, checked)
                             }

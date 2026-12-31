@@ -184,7 +184,12 @@ import {
   reconcileModelConfigValues,
   resolveModelReasoningEffort,
 } from "@/lib/gateway-model-catalog"
-import { defaultModelFor, useModelAvailability } from "@/lib/model-availability"
+import {
+  defaultModelFor,
+  modelAvailabilityStatus,
+  modelEnabled,
+  useModelAvailability,
+} from "@/lib/model-availability"
 import {
   hasManagedGatewayModelProjection,
   modelReapplyTimeoutMs,
@@ -199,24 +204,6 @@ import { compareSessionControlInventory } from "@/lib/session-control-compat"
 import { isInsufficientBalanceError } from "@/lib/agent-runtime-error"
 import type { SessionConfigTranslator } from "@/lib/session-config-localization"
 import { usePluginWindowContext } from "@/hooks/use-plugin-window-context"
-
-/**
- * 新会话的默认对话模型：只在草稿没有选过模型、且该模型在当前可选项里时种入。
- * 已有会话和用户手动选过的值一律不动（选择器里保留原值，等用户自己改）。
- */
-function seedDefaultChatModel(
-  snapshot: AgentOptionsSnapshot,
-  current: Record<string, string>,
-  preferred: string | null
-): Record<string, string> {
-  if (current.model || !preferred) return current
-  const option = snapshot.config_options.find((item) => item.id === "model")
-  if (option?.kind.type !== "select") return current
-  if (!option.kind.options.some((item) => item.value === preferred)) {
-    return current
-  }
-  return { ...current, model: preferred }
-}
 
 function reconcileConversationConfigValues(
   snapshot: AgentOptionsSnapshot,
@@ -1408,14 +1395,22 @@ const ConversationTabView = memo(function ConversationTabView({
   // Present "connecting" to the composer while the session or selectors are
   // still settling. The composer remains usable and the send handler queues
   // submissions until this tab's connection is fully attached.
+  const modelAvailability = useModelAvailability()
   const fixedOptions = useMemo(() => {
     void catalogVersion
+    void modelAvailability
     return getFixedAgentOptions(
       selectedAgent,
       draftConfigValues,
       tConfig as unknown as SessionConfigTranslator
     )
-  }, [selectedAgent, draftConfigValues, tConfig, catalogVersion])
+  }, [
+    selectedAgent,
+    draftConfigValues,
+    tConfig,
+    catalogVersion,
+    modelAvailability,
+  ])
   const connectionModes = useMemo(
     () => fixedOptions.modes?.available_modes ?? [],
     [fixedOptions.modes]
@@ -1507,16 +1502,18 @@ const ConversationTabView = memo(function ConversationTabView({
   ])
   const canReconcileModelConfig =
     hasManagedGatewayModelProjection(selectedAgent) &&
+    (dbConversationId != null || modelAvailabilityStatus() !== "loading") &&
     hasAuthoritativeFixedAgentOptions(selectedAgent)
-  // 默认对话模型来自设置页；它异步加载，到达后要让上面的草稿效果重跑一次。
-  const modelAvailability = useModelAvailability()
   useEffect(() => {
-    // 存活会话保留当前选值；新目录只规范化尚未连接的草稿。
-    if (!canReconcileModelConfig || conn.connectionId) return
-    const next = seedDefaultChatModel(
+    if (
+      !canReconcileModelConfig ||
+      conn.connectionId ||
+      dbConversationId != null
+    )
+      return
+    const next = reconcileConversationConfigValues(
       fixedOptions,
-      reconcileConversationConfigValues(fixedOptions, draftConfigValues),
-      defaultModelFor("chat")
+      draftConfigValues
     )
     if (next === draftConfigValues) return
     setDraftConfigValues(next)
@@ -1524,10 +1521,9 @@ const ConversationTabView = memo(function ConversationTabView({
   }, [
     canReconcileModelConfig,
     conn.connectionId,
+    dbConversationId,
     draftConfigValues,
     fixedOptions,
-    // 快照变化（含设置页刚保存）后重算默认对话模型；`defaultModelFor` 读的就是同一份快照。
-    modelAvailability,
     selectedAgent,
   ])
   const connectionCommands = useMemo(
@@ -1575,55 +1571,99 @@ const ConversationTabView = memo(function ConversationTabView({
   const sessionModelSeedTargetRef = useRef<string | null>(null)
   const liveModelOption = conn.configOptions?.find(isModelConfigOption)
   const fixedModelOption = fixedOptions.config_options.find(isModelConfigOption)
+  const setDraftModel = useCallback(
+    (model: string) => {
+      const reasoning = resolveModelReasoningConfig(
+        selectedAgent,
+        fixedOptions.config_options,
+        model
+      )
+      const saved = getSavedModelConfigPreferences(selectedAgent)[model]
+      setDraftConfigValues((current) => {
+        const next: Record<string, string> = {
+          ...current,
+          model,
+          [CONTEXT_WINDOW_CONFIG_ID]:
+            saved?.[CONTEXT_WINDOW_CONFIG_ID] ?? "auto",
+          [COMPACTION_THRESHOLD_CONFIG_ID]:
+            saved?.[COMPACTION_THRESHOLD_CONFIG_ID] ?? "auto",
+        }
+        if (reasoning?.value) next[reasoning.configId] = reasoning.value
+        else if (reasoning) delete next[reasoning.configId]
+        return next
+      })
+    },
+    [selectedAgent, fixedOptions.config_options]
+  )
+  // 空白草稿可能已完成预热。只有明确的手选或历史会话可以优先于设置页。
+  const draftChoices = useMemo(() => {
+    if (dbConversationId != null || !canReconcileModelConfig) return null
+    return (fixedModelOption?.kind.options ?? []).filter(({ value }) =>
+      modelEnabled("chat", value)
+    )
+  }, [dbConversationId, canReconcileModelConfig, fixedModelOption])
+  const preferredChat = defaultModelFor("chat")?.toLowerCase()
+  const configuredDefault = draftChoices?.find(
+    ({ value }) => value.toLowerCase() === preferredChat
+  )?.value
+  const [appliedDefault, setAppliedDefault] = useState<string>()
+  // 切回自动选择时，草稿和首条消息同时改用目录首个可用项。
+  const draftDefault =
+    configuredDefault ??
+    (appliedDefault && appliedDefault === draftConfigValues.model
+      ? draftChoices?.[0]?.value
+      : undefined)
   useEffect(() => {
     if (
       dbConversationId != null ||
-      !conn.selectorsReady ||
       requestedModel !== null ||
       manualModelSelectionRef.current !== null ||
-      (hasManagedGatewayModelProjection(selectedAgent) &&
-        !canReconcileModelConfig) ||
-      liveModelOption?.kind.type !== "select"
-    ) {
+      (hasManagedGatewayModelProjection(selectedAgent) && !draftChoices)
+    )
       return
-    }
-    // 新会话只能采纳后台目录内的默认值，不能回填运行时的旧兜底模型。
-    const choices = hasManagedGatewayModelProjection(selectedAgent)
-      ? (fixedModelOption?.kind.options ?? [])
-      : liveModelOption.kind.options
+    const live = conn.selectorsReady ? liveModelOption : undefined
+    if (!draftDefault && !live) return
+    const choices = draftChoices ?? live?.kind.options
     const selected = draftConfigValues.model
-    const actual = liveModelOption.kind.current_value
-    const target = choices.some((option) => option.value === selected)
-      ? selected
-      : choices.some((option) => option.value === actual)
-        ? actual
-        : choices[0]?.value
+    const actual = live?.kind.current_value
+    const target =
+      draftDefault ??
+      choices?.find(({ value }) => value === selected)?.value ??
+      choices?.find(({ value }) => value === actual)?.value ??
+      choices?.[0]?.value
+    if (appliedDefault !== configuredDefault)
+      setAppliedDefault(configuredDefault)
     if (
       !target ||
       failedModel === target ||
-      (selected === target && actual === target)
+      (selected === target && (!live || actual === target))
     )
       return
     console.info("[ConversationTabView] resolved new session model", {
       agentType: selectedAgent,
       runtimeModel: actual,
       model: target,
+      configured: Boolean(configuredDefault),
     })
     if (selected !== target) {
-      setDraftConfigValues((current) => ({ ...current, model: target }))
+      if (draftDefault) setDraftModel(target)
+      else setDraftConfigValues((current) => ({ ...current, model: target }))
     }
-    updateRequestedModel(actual === target ? null : target)
+    updateRequestedModel(live && actual !== target ? target : null)
     setFailedModel(null)
   }, [
-    canReconcileModelConfig,
+    appliedDefault,
+    configuredDefault,
     conn.selectorsReady,
     dbConversationId,
+    draftChoices,
     draftConfigValues.model,
+    draftDefault,
     failedModel,
-    fixedModelOption,
     liveModelOption,
     requestedModel,
     selectedAgent,
+    setDraftModel,
     updateRequestedModel,
   ])
   useEffect(() => {
@@ -1813,6 +1853,17 @@ const ConversationTabView = memo(function ConversationTabView({
 
   useEffect(() => {
     if (!connectionReady || connStatus === "prompting") return
+    // 预热完成后才读到默认值，且连接无法切换或确认时，让队首显示失败并允许重试。
+    if (
+      draftDefault &&
+      !manualModelSelectionRef.current &&
+      draftConfigValues.model === draftDefault &&
+      conn.modelSwitchCapability !== "interactive" &&
+      liveModelOption?.kind.current_value !== draftDefault
+    ) {
+      if (failedModel !== draftDefault) handleModelSwitchFailure(draftDefault)
+      return
+    }
     const seededTarget = sessionModelSeedTargetRef.current
     if (seededTarget && draftConfigValues.model !== seededTarget) return
     sessionModelSeedTargetRef.current = null
@@ -1897,6 +1948,7 @@ const ConversationTabView = memo(function ConversationTabView({
   }, [
     conn.configOptions,
     conn.connectionId,
+    conn.modelSwitchCapability,
     connStatus,
     connectionConfigOptions,
     connectionReady,
@@ -1905,6 +1957,8 @@ const ConversationTabView = memo(function ConversationTabView({
     restartForModel,
     gatewayModelSwitch,
     fixedModelOption,
+    liveModelOption,
+    draftDefault,
     draftConfigValues,
     fixedOptions,
     failedModel,
@@ -2097,14 +2151,11 @@ const ConversationTabView = memo(function ConversationTabView({
     selectedAgent,
   ])
   const draftModelUnavailable =
-    dbConversationId == null &&
-    canReconcileModelConfig &&
-    (!fixedModelOption?.kind.options.length ||
+    draftChoices !== null &&
+    (!draftChoices.length ||
       Boolean(
         draftConfigValues.model &&
-        !fixedModelOption.kind.options.some(
-          (option) => option.value === draftConfigValues.model
-        )
+        !draftChoices.some((option) => option.value === draftConfigValues.model)
       ))
   const ensureSelectedModelReady = useCallback(() => {
     if (contextWindowPending || conn.replacementPending || modelReapplyAttempt)
@@ -2117,9 +2168,11 @@ const ConversationTabView = memo(function ConversationTabView({
       hasManagedGatewayModelProjection(selectedAgent) &&
       (!canReconcileModelConfig ||
         draftModelUnavailable ||
-        (!target &&
-          (!conn.selectorsReady ||
-            conn.modelSwitchCapability === "interactive")))
+        !conn.selectorsReady ||
+        (draftDefault &&
+          !manualModelSelectionRef.current &&
+          target !== draftDefault) ||
+        (!target && conn.modelSwitchCapability === "interactive"))
     )
       return false
     if (!target) return true
@@ -2149,6 +2202,7 @@ const ConversationTabView = memo(function ConversationTabView({
     contextWindowPending,
     dbConversationId,
     draftConfigValues.model,
+    draftDefault,
     draftModelUnavailable,
     failedModel,
     modelReapplyAttempt,
@@ -3743,31 +3797,7 @@ const ConversationTabView = memo(function ConversationTabView({
         })
         setFailedModel(null)
         updateRequestedModel(valueId)
-        const reasoning = resolveModelReasoningConfig(
-          selectedAgent,
-          fixedOptions.config_options,
-          valueId
-        )
-        const context =
-          getSavedModelConfigPreferences(selectedAgent)[valueId]?.[
-            CONTEXT_WINDOW_CONFIG_ID
-          ] ?? "auto"
-        setDraftConfigValues((current) => {
-          const next: Record<string, string> = {
-            ...current,
-            model: valueId,
-            [CONTEXT_WINDOW_CONFIG_ID]: context,
-            [COMPACTION_THRESHOLD_CONFIG_ID]:
-              getSavedModelConfigPreferences(selectedAgent)[valueId]?.[
-                COMPACTION_THRESHOLD_CONFIG_ID
-              ] ?? "auto",
-          }
-          if (reasoning) {
-            if (reasoning.value) next[reasoning.configId] = reasoning.value
-            else delete next[reasoning.configId]
-          }
-          return next
-        })
+        setDraftModel(valueId)
         return
       }
       setDraftConfigValues((current) => ({
@@ -3800,6 +3830,7 @@ const ConversationTabView = memo(function ConversationTabView({
       fixedOptions.config_options,
       retryContextWindow,
       selectedAgent,
+      setDraftModel,
       updateRequestedModel,
     ]
   )

@@ -36,6 +36,11 @@ pub(crate) async fn prepare_core(
                 .ok_or_else(|| AcpError::protocol("Conversation has no recoverable session"))?,
         );
         request.working_dir = Some(folder.path);
+    } else if request.session_id.is_none() {
+        crate::acp::model_catalog::apply_new_chat_default(
+            request.agent_type,
+            &mut request.preferred_config_values,
+        );
     }
     manager.prepare_session(request, (owner, emitter)).await
 }

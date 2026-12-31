@@ -314,6 +314,41 @@ pub fn model_ids_for(agent: AgentType) -> Vec<&'static str> {
         .unwrap_or_else(all_model_ids)
 }
 
+/// 预热与正式连接共用会话偏好，不改 SDK 的原生默认模型。目录未就绪时由草稿稍后确认。
+pub(crate) fn apply_new_chat_default(
+    agent: AgentType,
+    preferences: &mut std::collections::BTreeMap<String, String>,
+) {
+    use super::model_availability::{self, ModelKind};
+
+    if preferences.contains_key("model") || !super::provider_overlay::uses_managed_gateway(agent) {
+        return;
+    }
+    let settings = model_availability::current();
+    let preferred = settings.effective_default(ModelKind::Chat);
+    if preferred.is_none() && !settings.has_disabled(ModelKind::Chat) {
+        return;
+    }
+    let Some(models) = active_layer(agent).map(|layer| layer.ids) else {
+        return;
+    };
+    let configured = preferred.as_deref().and_then(|id| {
+        models
+            .iter()
+            .copied()
+            .find(|item| item.eq_ignore_ascii_case(id))
+    });
+    let selected = configured.or_else(|| {
+        models
+            .into_iter()
+            .find(|id| !settings.is_disabled(ModelKind::Chat, id))
+    });
+    if let Some(model) = selected {
+        preferences.insert("model".into(), model.to_owned());
+        tracing::info!(agent = %agent, configured = configured.is_some(), "[ACP] resolved new chat model");
+    }
+}
+
 /// 与模型列表使用同一个 Agent 目录；权威空目录也不得退回全局。
 pub fn model_capabilities_for(agent: AgentType, model: &str) -> Option<ModelCapabilitySnapshot> {
     let current = catalog().read().expect("catalog poisoned");
