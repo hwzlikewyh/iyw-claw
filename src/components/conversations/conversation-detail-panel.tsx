@@ -2158,13 +2158,6 @@ const ConversationTabView = memo(function ConversationTabView({
     persistConfirmedModel,
     selectedAgent,
   ])
-  const draftModelUnavailable =
-    draftChoices !== null &&
-    (!draftChoices.length ||
-      Boolean(
-        draftConfigValues.model &&
-        !draftChoices.some((option) => option.value === draftConfigValues.model)
-      ))
   const ensureSelectedModelReady = useCallback(() => {
     if (contextWindowPending || conn.replacementPending || modelReapplyAttempt)
       return false
@@ -2175,7 +2168,6 @@ const ConversationTabView = memo(function ConversationTabView({
       dbConversationId == null &&
       hasManagedGatewayModelProjection(selectedAgent) &&
       (!canReconcileModelConfig ||
-        draftModelUnavailable ||
         !conn.selectorsReady ||
         (draftDefault &&
           !manualModelSelectionRef.current &&
@@ -2211,7 +2203,6 @@ const ConversationTabView = memo(function ConversationTabView({
     dbConversationId,
     draftConfigValues.model,
     draftDefault,
-    draftModelUnavailable,
     failedModel,
     modelReapplyAttempt,
     requestedModel,
@@ -2248,8 +2239,7 @@ const ConversationTabView = memo(function ConversationTabView({
       : undefined
   const needsAgentList = !hasPersistedConversation && !canStartDraft
   const needsModelList =
-    hasManagedGatewayModelProjection(selectedAgent) &&
-    (!canReconcileModelConfig || draftModelUnavailable)
+    hasManagedGatewayModelProjection(selectedAgent) && !canReconcileModelConfig
   const canRecoverConnection =
     canAutoConnect &&
     !conn.loadError &&
@@ -2265,7 +2255,6 @@ const ConversationTabView = memo(function ConversationTabView({
       : null
   function queueSetupStage(): QueueActivity["stage"] {
     if (needsAgentList && agentsLoaded) return "agentUnavailable"
-    if (draftModelUnavailable) return "modelUnavailable"
     if (connStatus === "error" || autoConnectError || detailError)
       return "connectionFailed"
     if (!workingDirForConnection || !canAutoConnect) return "preparing"
@@ -3027,7 +3016,7 @@ const ConversationTabView = memo(function ConversationTabView({
       }
       if (!ensureSelectedModelReady()) {
         reportSendEvent("config_wait", dbConvIdRef.current ?? undefined)
-        const modelFailed = modelSelectionFailed || draftModelUnavailable
+        const modelFailed = modelSelectionFailed
         if (fromQueueFlush && opts?.queuedMessage) {
           mqRequeueItemFront(opts.queuedMessage)
         } else if (!modelFailed) {
@@ -3458,7 +3447,6 @@ const ConversationTabView = memo(function ConversationTabView({
       ensureConnected,
       ensureSelectedModelReady,
       contextWindowPending,
-      draftModelUnavailable,
       modelSelectionFailed,
       forkPendingRef,
       draftStorageKey,
