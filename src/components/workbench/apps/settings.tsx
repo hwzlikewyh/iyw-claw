@@ -1,7 +1,7 @@
 "use client"
 
-import { useState } from "react"
-import { ArrowUp, House, Plus, Search } from "lucide-react"
+import { useRef, useState } from "react"
+import { Check, ChevronDown, Search, X } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,121 +13,21 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
-import { HomeChoice, HomePreview } from "./home-preview"
 import { useBrandVisibility } from "@/lib/brand-visibility"
-import { notifySkillMarketInstallationsChanged } from "@/lib/skill-market-installation-events"
+import { useIywAccount } from "@/contexts/iyw-account-context"
 import { cn } from "@/lib/utils"
-import type { AppEntry, Placement } from "./entries"
-import { EntryIcon } from "./rail"
+import type { AppEntry } from "./entries"
+import { HomeChoice, HomePreview } from "./home-preview"
 import { useWorkbenchApps } from "./provider"
+import { EntryResults } from "./shortcut-row"
+import { ShortcutOrder } from "./shortcut-order"
 
-const selectStyle =
-  "min-w-0 truncate rounded-lg border bg-background px-2 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
 const canStart = (entry: AppEntry) =>
   entry.mode !== "project" || !!entry.project
-const placements = ["rail", "workspace", "none"] as const
-
-function EntryRow({ entry }: { entry: AppEntry }) {
-  const t = useTranslations("WorkbenchApps")
-  const { openEntry } = useWorkbenchApps()
-  const { label } = entry
-  return (
-    <div className="flex flex-wrap items-center gap-2 py-3 sm:flex-nowrap">
-      <button
-        type="button"
-        title={label}
-        onClick={() => void openEntry(entry)}
-        className="flex min-w-28 flex-1 items-center gap-2.5 rounded-md text-left hover:text-primary"
-      >
-        <EntryIcon entry={entry} />
-        <span className="min-w-0">
-          <span className="block truncate text-[13px] font-medium">
-            {label}
-          </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {entry.project
-              ? t("item", { name: entry.app.label })
-              : t(entry.mode)}
-          </span>
-        </span>
-      </button>
-      <EntryPlacement entry={entry} />
-      <EntryHome entry={entry} />
-    </div>
-  )
-}
-
-function EntryPlacement({ entry }: { entry: AppEntry }) {
-  const t = useTranslations("WorkbenchApps")
-  const { pinned, preferences: prefs } = useWorkbenchApps()
-  const { id, label } = entry
-  const place = prefs.pins.find((pin) => pin.id === id)?.placement ?? "none"
-  const options = placements.filter((mode) => !entry.project || mode !== "rail")
-  const peers = pinned(place)
-  const previous = peers[peers.findIndex((item) => item.id === id) - 1]
-
-  return (
-    <>
-      {" "}
-      {previous && (
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={t("up", { name: label })}
-          onClick={() => prefs.moveBefore(id, previous.id)}
-        >
-          <ArrowUp />
-        </Button>
-      )}
-      <select
-        className={selectStyle}
-        aria-label={t("where", { name: label })}
-        value={place}
-        onChange={(e) => prefs.place(id, e.target.value as Placement)}
-      >
-        {options.map((mode) => (
-          <option key={mode} value={mode}>
-            {t(mode === "workspace" ? "pinned" : mode)}
-          </option>
-        ))}
-      </select>
-    </>
-  )
-}
-
-function EntryHome({ entry }: { entry: AppEntry }) {
-  const t = useTranslations("WorkbenchApps")
-  const { openEntry, preferences: prefs } = useWorkbenchApps()
-  const { id } = entry
-  const selected = prefs.home === id
-  return canStart(entry) ? (
-    <Button
-      variant={selected ? "secondary" : "ghost"}
-      size="sm"
-      className={cn(
-        "min-w-20 text-xs",
-        selected && "bg-primary/10 text-primary"
-      )}
-      aria-pressed={selected}
-      title={selected ? t("noHome") : t("home")}
-      onClick={() => prefs.setHome(selected ? null : id)}
-    >
-      <House className="size-3.5" />
-      {t(selected ? "isHome" : "home")}
-    </Button>
-  ) : (
-    <Button
-      size="sm"
-      variant="ghost"
-      title={t("homeProject")}
-      className="min-w-20 text-xs"
-      onClick={() => void openEntry(entry)}
-    >
-      <Plus />
-      {t("create")}
-    </Button>
-  )
-}
+const filters = ["all", "plugins", "projects"] as const
+type Filter = (typeof filters)[number]
+const normalize = (name: string) =>
+  name.trim().normalize("NFC").toLocaleLowerCase()
 
 export function GoToMarket() {
   const t = useTranslations("WorkbenchApps")
@@ -147,68 +47,177 @@ export function GoToMarket() {
   )
 }
 
-function EntryList({ items }: { items: AppEntry[] }) {
+function EntryFilters({
+  groups,
+  filter,
+  change,
+}: {
+  groups: Record<Filter, AppEntry[]>
+  filter: Filter
+  change: (value: Filter) => void
+}) {
   const t = useTranslations("WorkbenchApps")
-  const { catalog } = useWorkbenchApps()
-  const [query, setQuery] = useState("")
-  const matches = items.filter((entry) =>
-    [entry.label, entry.app.label].some((label) =>
-      label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-    )
-  )
-  if (catalog.loading) return <p role="status">{t("loading")}</p>
-  if (catalog.failed)
-    return (
-      <Button variant="outline" onClick={notifySkillMarketInstallationsChanged}>
-        {t("failed")}
-      </Button>
-    )
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-base font-semibold">{t("positions")}</h3>
-        <label className="relative min-w-28">
-          <Search className="absolute top-2.5 left-3 size-3.5 text-muted-foreground" />
-          <Input
-            type="search"
-            className="h-9 pl-9 text-xs"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("filter")}
-            aria-label={t("filter")}
-          />
-        </label>
-      </div>
-      <p className="text-xs text-muted-foreground">{t("help")}</p>
-      <div className="divide-y border-y">
-        {matches.map((entry) => (
-          <EntryRow key={entry.id} entry={entry} />
-        ))}
-      </div>
-      {!matches.length && (
-        <p className="py-5 text-center text-sm text-muted-foreground">
-          {t(items.length ? "noMatches" : "noApps")}
-        </p>
-      )}
-      <GoToMarket />
+    <div
+      role="group"
+      aria-label={t("entryName")}
+      className="flex w-fit items-center gap-1 rounded-lg bg-muted/75 p-1 max-sm:w-full"
+    >
+      {filters.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={filter === id}
+          onClick={() => change(id)}
+          className="h-7 max-sm:min-w-0 max-sm:flex-1 rounded-md px-3 max-sm:px-1 text-[13px] whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-xs max-sm:h-9"
+        >
+          {t(id)}{" "}
+          <span className="ml-1 text-xs tabular-nums text-muted-foreground max-[380px]:hidden">
+            {groups[id].length}
+          </span>
+        </button>
+      ))}
     </div>
   )
 }
 
-export function EntrySettings() {
+function EntrySearch({
+  query,
+  setQuery,
+}: {
+  query: string
+  setQuery: (value: string) => void
+}) {
   const t = useTranslations("WorkbenchApps")
-  const { entries, preferences, setDialog, pinned } = useWorkbenchApps()
-  const allowCreate = useBrandVisibility()("projects.add")
-  const items = [
-    ...new Set([
-      ...pinned("rail"),
-      ...pinned("workspace"),
-      ...entries.values(),
-    ]),
-  ].filter((e) => allowCreate || canStart(e))
-  const home = items.find(
-    (item) => item.id === preferences.home && canStart(item)
+  const field = useRef<HTMLInputElement>(null)
+  return (
+    <div className="relative min-w-0 max-sm:w-full">
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        ref={field}
+        type="search"
+        className="h-9 w-full rounded-lg pr-9 pl-9 text-[13px] max-sm:h-11 sm:w-52 md:text-[13px] [&::-webkit-search-cancel-button]:hidden"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder={t("filter")}
+        aria-label={t("filter")}
+      />
+      {query && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="absolute top-1/2 right-1.5 -translate-y-1/2"
+          aria-label={t("clearSearch")}
+          onClick={() => {
+            setQuery("")
+            field.current?.focus()
+          }}
+        >
+          <X />
+        </Button>
+      )}
+    </div>
   )
+}
+
+function EntryList({ items }: { items: AppEntry[] }) {
+  const t = useTranslations("WorkbenchApps")
+  const [filter, change] = useState<Filter>("all")
+  const [query, setQuery] = useState("")
+  const search = normalize(query)
+  const all = search
+    ? items.filter((item) =>
+        [item.label, item.app.label].some((name) =>
+          normalize(name).includes(search)
+        )
+      )
+    : items
+  const groups = {
+    all,
+    plugins: all.filter((item) => !item.project),
+    projects: all.filter((item) => item.project),
+  }
+  return (
+    <section
+      aria-label={t("entryName")}
+      className="flex min-h-0 min-w-0 flex-col gap-3 px-5 pb-4 sm:px-7"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <EntryFilters groups={groups} filter={filter} change={change} />
+        <EntrySearch query={query} setQuery={setQuery} />
+      </div>
+      <EntryResults
+        resetKey={filter + ":" + search}
+        items={groups[filter]}
+        emptyProjects={filter === "projects" && !search}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+        <span className="text-xs text-muted-foreground">{t("help")}</span>
+        <GoToMarket />
+      </div>
+    </section>
+  )
+}
+
+function PreviewContent({ home }: { home?: AppEntry }) {
+  const t = useTranslations("WorkbenchApps")
+  const [open, setOpen] = useState(false)
+  return (
+    <aside className="mx-5 min-h-0 min-w-0 rounded-lg border bg-sidebar px-3 sm:mx-7 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mx-0 lg:overflow-y-auto lg:rounded-none lg:border-0 lg:border-l lg:px-5 lg:py-5">
+      <button
+        type="button"
+        aria-controls="workbench-preview"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-11 w-full items-center justify-between gap-2 text-sm font-medium lg:hidden"
+      >
+        {t("previewAndOrder")}
+        <ChevronDown className={cn("size-4", open && "rotate-180")} />
+      </button>
+      <div
+        id="workbench-preview"
+        className={cn("space-y-5 max-lg:pb-4", !open && "max-lg:hidden")}
+      >
+        <HomePreview home={home} />
+        <ShortcutOrder />
+      </div>
+    </aside>
+  )
+}
+
+function WorkspaceHeading() {
+  const org = useIywAccount().profile?.org_name
+  const t = useTranslations("WorkbenchApps")
+  const { preferences } = useWorkbenchApps()
+  return (
+    <DialogHeader className="flex flex-wrap items-center justify-between gap-x-4 border-b px-5 py-4 sm:px-7">
+      <DialogTitle className="text-xl font-semibold">
+        {t("customize")}
+      </DialogTitle>
+      <DialogDescription
+        className="mr-3 flex items-center gap-1.5 text-xs"
+        role="status"
+      >
+        {org && (
+          <span className="mr-2 hidden max-w-40 truncate sm:block" title={org}>
+            {org}
+          </span>
+        )}
+        {!preferences.temporary && <Check className="size-3.5 shrink-0" />}
+        {t(preferences.temporary ? "temporary" : "saved")}
+      </DialogDescription>
+    </DialogHeader>
+  )
+}
+
+export function EntrySettings() {
+  const { entries, preferences, setDialog } = useWorkbenchApps()
+  const allowCreate = useBrandVisibility()("projects.add")
+  const items = [...entries.values()].filter(
+    (item) => allowCreate || canStart(item)
+  )
+  const choices = items.filter(canStart)
+  const home = choices.find((item) => item.id === preferences.home)
   return (
     <Dialog
       open
@@ -216,19 +225,14 @@ export function EntrySettings() {
         if (!open) setDialog(null)
       }}
     >
-      <DialogContent className="max-h-[90dvh] max-w-5xl overflow-y-auto rounded-2xl sm:p-7">
-        <DialogHeader>
-          <DialogTitle className="text-xl">{t("customize")}</DialogTitle>
-          <DialogDescription>
-            {t(preferences.temporary ? "temporary" : "saved")}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid min-h-0 gap-7 overflow-y-auto px-0.5 pb-1 lg:grid-cols-[1fr_18rem]">
-          <section className="min-w-0 space-y-5">
-            <HomeChoice home={home} items={items.filter(canStart)} />
-            <EntryList items={items} />
-          </section>
-          <HomePreview home={home} />
+      <DialogContent className="max-w-[1080px] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0 lg:h-[min(800px,90dvh)]">
+        <WorkspaceHeading />
+        <div className="grid min-h-0 min-w-0 grid-cols-1 content-start gap-y-5 overflow-y-auto overscroll-contain lg:grid-cols-[minmax(0,1fr)_21.5rem] lg:grid-rows-[auto_minmax(15rem,1fr)]">
+          <div className="min-w-0 px-5 pt-5 sm:px-7">
+            <HomeChoice home={home} items={choices} />
+          </div>
+          <PreviewContent home={home} />
+          <EntryList items={items} />
         </div>
       </DialogContent>
     </Dialog>

@@ -157,6 +157,7 @@ function PanelContent({
     <>
       {sync?.error && <SyncError refresh={refresh} />}
       <PanelToolbar
+        visible={visible}
         label={tab.label}
         fullscreen={fullscreen}
         toggle={() => setFullscreen(!fullscreen)}

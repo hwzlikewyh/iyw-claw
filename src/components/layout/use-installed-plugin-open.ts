@@ -163,7 +163,7 @@ async function openPluginChoice(
     const target =
       conversationId ?? (await prepareDraftPluginContext(context.tabId))
     if (!context.current()) return
-    await context.tabs.open(app, target)
+    await context.tabs.open(app, target, context.intent?.current)
     return
   }
   if (!context.tabId) return
@@ -183,7 +183,8 @@ async function openPluginChoice(
     },
     {
       intent: context.intent,
-      open: (choice, id) => context.tabs.open(choice, id),
+      open: (choice, id) =>
+        context.tabs.open(choice, id, context.intent?.current),
       stateMessage: context.stateMessage,
       unavailable: context.unavailable,
     }

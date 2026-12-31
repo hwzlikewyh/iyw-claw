@@ -1,6 +1,8 @@
 "use client"
 
 import "./conversation-presentation.css"
+import { DirectChatIntro } from "@/components/bot-groups/direct-input"
+import { useProjectChat } from "@/components/workbench/apps/project-chat"
 import { EditSentMessage, type EditablePrompt } from "./edit-sent-message"
 import {
   ConversationBotTurn,
@@ -833,11 +835,11 @@ export function MessageListView({
   )
   const t = useTranslations("Folder.chat.messageList")
   const gatewayModels = useAgentModelCatalog(agentType)
-  const {
-    mode: conversationDisplayMode,
-    collapseCompletedTurn,
-    autoOpenErrors,
-  } = useConversationDisplayPreferences()
+  const projectChat = useProjectChat()
+  const { mode, collapseCompletedTurn, autoOpenErrors } =
+    useConversationDisplayPreferences()
+  const conversationDisplayMode =
+    projectChat && !projectChat.quick ? "full" : mode
   const sharedT = useTranslations("Folder.chat.shared")
   const backendErrorT = useTranslations(
     "Folder.chat.acpConnections.backendErrors"
@@ -1291,6 +1293,7 @@ export function MessageListView({
                   enableUserMemoryActions={enableUserMemoryActions}
                   dimmed={item.phase === "optimistic"}
                   showStats={
+                    !projectChat &&
                     item.showStats &&
                     (item.phase !== "streaming" ||
                       item.key === lastAssistantItem?.key)
@@ -1336,6 +1339,7 @@ export function MessageListView({
           )
         }
         case "typing":
+          if (projectChat?.quick) return null
           return (
             <MessageEntrance
               conversationId={conversationId}
@@ -1366,6 +1370,7 @@ export function MessageListView({
       conversationId,
       resolvedArtifactConversationId,
       enableUserMemoryActions,
+      projectChat,
       conversationDisplayMode,
       collapseCompletedTurn,
       autoOpenErrors,
@@ -1386,11 +1391,13 @@ export function MessageListView({
   const emptyState = useMemo(
     () =>
       hideEmptyState ? null : (
-        <div className="px-4 py-12 text-center">
-          <p className="text-muted-foreground text-sm">
-            {t("emptyConversation")}
-          </p>
-        </div>
+        <DirectChatIntro>
+          <div className="px-4 py-12 text-center">
+            <p className="text-muted-foreground text-sm">
+              {t("emptyConversation")}
+            </p>
+          </div>
+        </DirectChatIntro>
       ),
     [hideEmptyState, t]
   )
@@ -1593,15 +1600,17 @@ export function MessageListView({
               scrollApiRef={scrollApiRef}
             />
           )}
-          <ConversationProgressButton
-            key={conversationId}
-            version={liveMessage}
-            latestId={lastAssistantGroup?.id}
-            prompting={connStatus === "prompting"}
-            onReturnToReply={returnToActivity}
-          />
+          {!projectChat?.quick && (
+            <ConversationProgressButton
+              key={conversationId}
+              version={liveMessage}
+              latestId={lastAssistantGroup?.id}
+              prompting={connStatus === "prompting"}
+              onReturnToReply={returnToActivity}
+            />
+          )}
         </MessageThread>
-        {connStatus === "prompting" && (
+        {!projectChat && connStatus === "prompting" && (
           <LiveTurnStats
             onReturnToActivity={returnToActivity}
             agentType={agentType}

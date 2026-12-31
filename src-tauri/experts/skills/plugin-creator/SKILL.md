@@ -36,6 +36,8 @@ an administrator token. Creating a package alone does not authorize publication.
 
 生成 Plugin v2 后，只在产品确实需要固定页面时，为对应的 `components.apps[].key` 使用稳定前缀。`workbench-single-` 复用一个会话，`workbench-project-` 按项目进入独立目录和会话，`workbench-page-` 是当前标签的独立页面。保留旧包原键。用真实资源标题，核对组件引用和声明后重新校验。不要给纯技能或连接器虚构页面。
 
+整页应用由宿主提供导航、项目切换、助手和协作群。页面保留自己的业务界面，不重复绘制工作台标签。每个项目按发起会话、工作目录和实例保存状态。切到后台继续原任务，晚到的结果仍交给发起实例。关闭时先完成本实例的保存协议。验证两个项目交替切换、退出其中一个、撤权和保存失败。
+
 入口不赋予发布、业务数据或 Bot 权限。模型可见工具与仅页面可用的读写工具分开。需按组织开放时先私有建档，在管理台选择目标组织，不能默认面向全市场。交互插件正式上传前必须核验 `minClientVersion`。
 
 ## Quick Start

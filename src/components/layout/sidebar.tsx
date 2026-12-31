@@ -13,7 +13,6 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Crosshair,
-  Folder,
   SquarePen,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -89,9 +88,11 @@ export function Sidebar() {
     if (!isOpen)
       focusSidebarToggleAfterCollapse(
         expandedLayerRef.current,
-        toggleButtonRef.current
+        apps
+          ? document.querySelector<HTMLButtonElement>("[data-expand-list]")
+          : toggleButtonRef.current
       )
-  }, [isOpen])
+  }, [apps, isOpen])
   const handleNewConversation = useCallback(async () => {
     if ((await newConversation()) && isMobile && isOpen) toggle()
   }, [newConversation, isMobile, isOpen, toggle])
@@ -146,10 +147,7 @@ export function Sidebar() {
             className={directory ? "hidden" : "flex min-h-0 flex-1 flex-col"}
           >
             <div className="flex h-14 shrink-0 items-center gap-2 px-4 pr-12">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
-                <Folder className="size-3.5" />
-              </span>
-              <span className="truncate text-xs font-semibold">
+              <span className="truncate text-sm font-semibold">
                 {td("workspace")}
               </span>
             </div>
@@ -220,12 +218,10 @@ export function Sidebar() {
               </Button>
             </div>
           </div>
-          <div className="shrink-0 border-t border-sidebar-border/70 px-2 py-0.5">
-            <SidebarAccountSettings />
-          </div>
+          {!apps && <SidebarAccountSettings />}
         </div>
       )}
-      {presentation.renderRail && (
+      {!apps && presentation.renderRail && (
         <div
           inert={!presentation.railInteractive || undefined}
           aria-hidden={!presentation.railInteractive}

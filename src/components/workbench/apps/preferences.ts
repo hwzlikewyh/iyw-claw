@@ -157,18 +157,21 @@ export function usePreferences(key: string) {
       if (placement !== "none") draft.pins.push({ id, placement })
     })
   }
-  function moveBefore(id: string, before: string) {
+  function moveTo(id: string, targetId: string, placement: Placement) {
+    let moved = false
     updatePreferences(key, ({ pins }) => {
-      const source = pins.findIndex((item) => item.id === id)
-      const target = pins.findIndex((item) => item.id === before)
-      if (
-        source <= target ||
-        target < 0 ||
-        pins[source].placement !== pins[target].placement
+      const source = pins.findIndex(
+        (pin) => pin.id === id && pin.placement === placement
       )
-        return
+      const target = pins.findIndex(
+        (pin) => pin.id === targetId && pin.placement === placement
+      )
+      if (source < 0 || target < 0 || source === target) return
+      // 落点是目标原来的位置。向下移到其后，向上移到其前。
       pins.splice(target, 0, ...pins.splice(source, 1))
+      moved = true
     })
+    return moved
   }
   function home(id: string | null) {
     updatePreferences(key, (draft) => {
@@ -178,7 +181,7 @@ export function usePreferences(key: string) {
   return {
     ...data,
     place,
-    moveBefore,
+    moveTo,
     setHome: home,
     temporary: volatile.has(key),
   }

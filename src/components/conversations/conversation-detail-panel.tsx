@@ -54,6 +54,11 @@ import { useIywAccount } from "@/contexts/iyw-account-context"
 import { useAccountChatRequestsBlocked } from "@/components/account/use-account-request-guard"
 import { isLocalDesktop } from "@/lib/platform"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
+import {
+  ProjectChat,
+  useProjectChat,
+  useProjectInput,
+} from "@/components/workbench/apps/project-chat"
 import { useProjectActions } from "@/components/layout/use-new-project"
 import { cn, copyTextFromMenu, randomUUID } from "@/lib/utils"
 import { useConnectionLifecycle } from "@/hooks/use-connection-lifecycle"
@@ -93,6 +98,7 @@ import { useSessionFeedback } from "@/hooks/use-session-feedback"
 import { EditSendError, useSessionFork } from "@/hooks/use-session-fork"
 import { AgentSelector } from "@/components/chat/agent-selector"
 import { ConversationChatInput } from "@/components/bot-groups/conversation-chat-input"
+import { useBoundBotId } from "@/components/bot-groups/direct-conversation"
 import {
   captureConversationWindowDraft,
   seedConversationWindowDraft,
@@ -551,6 +557,8 @@ const ConversationTabView = memo(function ConversationTabView({
     number | null
   >(null)
   const dbConversationId = conversationId ?? createdConversationId
+  // 单聊从草稿起就固定使用同一个输入框。首次建会话时切换欢迎页会使在途身份校验失效。
+  const directChat = !!useBoundBotId(tabId, dbConversationId)
   const {
     sortedTypes: usableAgentTypes,
     fresh: agentsLoaded,
@@ -2900,9 +2908,10 @@ const ConversationTabView = memo(function ConversationTabView({
   // 首次发送和邀请 Bot 共用同一套对话创建、目录绑定和运行时标识。
   const createAndBind = useCallback(
     async (title: string, preserveDraft = false) => {
-      const snapshot = preserveDraft
-        ? captureConversationWindowDraft(tabId, draftStorageKey)
-        : null
+      const snapshot =
+        preserveDraft && !directChat
+          ? captureConversationWindowDraft(tabId, draftStorageKey)
+          : null
       const chat = ownTab?.isChat
         ? await createChatConversation(selectedAgent, title, ownTab.workingDir)
         : null
@@ -2923,7 +2932,7 @@ const ConversationTabView = memo(function ConversationTabView({
         moveMessageInputDraft(draftStorageKey, key)
         if (snapshot?.doc)
           saveMessageInputDraftV2(key, stripEmbeddedReferences(snapshot.doc))
-        seedConversationWindowDraft(tabId, snapshot)
+        if (snapshot) seedConversationWindowDraft(tabId, snapshot)
       }
       setCreatedConversationId(id)
       bindConversationTab(
@@ -2943,6 +2952,7 @@ const ConversationTabView = memo(function ConversationTabView({
       tabId,
       draftStorageKey,
       ownTab,
+      directChat,
       selectedAgent,
       folderId,
       effectiveConversationId,
@@ -2967,7 +2977,7 @@ const ConversationTabView = memo(function ConversationTabView({
     createConversationPendingRef.current = true
     try {
       const saved = await createAndBind(
-        tBots("conversationTitle", { name }),
+        directChat ? name : tBots("conversationTitle", { name }),
         true
       )
       if (!saved) throw new Error(tBots("inviteFailed"))
@@ -3981,12 +3991,16 @@ const ConversationTabView = memo(function ConversationTabView({
   )
 
   const showDraftHeader =
+    !directChat &&
     (!hasPersistedConversation ||
       (pluginPreparedDraft &&
         !detail?.turns.length &&
         !hasLiveResponseContent)) &&
     !hasSentMessage
-  const isWelcomeMode = showDraftHeader
+  const chat = useProjectChat()
+  const inProject = chat?.tabId === tabId
+  const isWelcomeMode = showDraftHeader && !inProject
+  const assistantVisible = !inProject || chat.visible
 
   const handleQuickAction = useCallback(
     (payload: ComposerInjectContent) => {
@@ -4101,6 +4115,7 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const messageListNode = isVisible ? (
     <MessageListView
+      showMessageNav={!inProject}
       verificationEntries={
         brandFeatures("side-question") ? verificationEntries : undefined
       }
@@ -4119,13 +4134,15 @@ const ConversationTabView = memo(function ConversationTabView({
       modelName={currentModelName(connectionConfigOptions)}
       modelOptions={connectionConfigOptions}
       connStatus={connStatus}
-      isActive={isActive}
+      isActive={isActive && assistantVisible}
       sendSignal={sendSignal}
       sessionStats={effectiveSessionStats}
       detailLoading={detailLoading}
       detailError={detailError}
       acpLoadError={acpLoadError}
-      hideEmptyState={!hasPersistedConversation || hasSentMessage}
+      hideEmptyState={
+        !directChat && (!hasPersistedConversation || hasSentMessage)
+      }
       onReload={canShowDetailErrorActions ? handleReloadDetail : undefined}
       onNewSession={
         canShowDetailErrorActions ? handleOpenNewSession : undefined
@@ -4271,6 +4288,10 @@ const ConversationTabView = memo(function ConversationTabView({
   }
 
   const retainHiddenInput = hasEphemeralDraft || mqEditingItemId != null
+  useProjectInput(tabId, {
+    queued: msgQueue.length > 0 || outboxFlushPending != null,
+    ephemeral: retainHiddenInput || hasUnsavedDraft,
+  })
   if (!isVisible && !retainHiddenInput) {
     return <div className="h-full" aria-hidden="true" />
   }
@@ -4283,7 +4304,7 @@ const ConversationTabView = memo(function ConversationTabView({
     <ConversationShell
       bots={{
         enabled: supportsBots,
-        visible: isVisible && isDocumentVisible,
+        visible: isVisible && isDocumentVisible && assistantVisible,
         readOnly:
           !!conn.isViewer ||
           mqEditingItemId != null ||
@@ -4292,6 +4313,7 @@ const ConversationTabView = memo(function ConversationTabView({
         conversationId: dbConversationId,
         ensureConversation: ensureBotConversation,
         onSent: () => {
+          if (inProject && chat.quick) chat.sent()
           pinTab(tabId)
           setSendSignal((prev) => prev + 1)
           void refreshConversations()
@@ -4395,7 +4417,7 @@ const ConversationTabView = memo(function ConversationTabView({
       onReorderAgentInputs={handleReorderAgentInputs}
       onForceAgentInputsThrough={handleForceAgentInputsThrough}
       onSendAgentInputNow={conn.isViewer ? undefined : handleSendAgentInputNow}
-      isActive={isActive}
+      isActive={isActive && assistantVisible}
       showActiveFlow={showActiveFlow}
       queue={queueForDisplay}
       submittingInput={outboxFlushPending}
@@ -4498,20 +4520,6 @@ const ConversationTabView = memo(function ConversationTabView({
             />
           </div>
         </WelcomeLayout>
-      ) : showDraftHeader ? (
-        <div className="flex h-full min-h-0 flex-col">
-          <div className="px-4 pt-3 pb-2">
-            <AgentSelector
-              defaultAgentType={selectedAgent}
-              onSelect={handleAgentSelect}
-              onFallback={handleAgentFallback}
-              onOpenAgentsSettings={handleOpenAgentsSettings}
-              disabled={hasSentMessage || dbConversationId != null}
-              variant="settings"
-            />
-          </div>
-          <div className="min-h-0 flex-1">{messageListNode}</div>
-        </div>
       ) : (
         messageListNode
       )}
@@ -4560,6 +4568,7 @@ function ConversationTabMount({
 }: ConversationTabMountProps) {
   const t = useTranslations("Folder.conversation")
   const active = tab.id === activeTabId
+  const chat = useProjectChat()
   const visible = canTile || tab.id === selectedTabId
   return (
     <div
@@ -4581,17 +4590,19 @@ function ConversationTabMount({
       {multipleVisible && active && (
         <span className="sr-only">{t("activeConversationIndicator")}</span>
       )}
-      <ConversationTabView
-        tabId={tab.id}
-        conversationId={tab.conversationId}
-        agentType={tab.agentType}
-        workingDir={tab.workingDir ?? folderPath}
-        isActive={active}
-        isVisible={groupVisible && visible}
-        showActiveFlow={multipleVisible && active}
-        reloadSignal={reloadSignal}
-        groupId={groupId}
-      />
+      <ProjectChat.Provider value={chat?.tabId === tab.id ? chat : null}>
+        <ConversationTabView
+          tabId={tab.id}
+          conversationId={tab.conversationId}
+          agentType={tab.agentType}
+          workingDir={tab.workingDir ?? folderPath}
+          isActive={active}
+          isVisible={groupVisible && visible}
+          showActiveFlow={multipleVisible && active}
+          reloadSignal={reloadSignal}
+          groupId={groupId}
+        />
+      </ProjectChat.Provider>
     </div>
   )
 }
@@ -5022,7 +5033,9 @@ export function ConversationDetailPanel() {
   )
   const orderedGroupIds = useMemo(() => leafIds(groupLayout), [groupLayout])
   const isSplit = orderedGroupIds.length > 1
-  const desktopSplit = isSplit && !isMobile
+  const projectView = useProjectChat() !== null
+  const singleGroup = isMobile || projectView
+  const desktopSplit = isSplit && !singleGroup
   const activeGroupId = activeTabId
     ? groupOfTab(groupOf, groupLayout, activeTabId)
     : orderedGroupIds[0]
@@ -5051,7 +5064,7 @@ export function ConversationDetailPanel() {
 
   useEffect(() => {
     for (const groupId of orderedGroupIds) {
-      if (isMobile && groupId !== activeGroupId) continue
+      if (projectView || (isMobile && groupId !== activeGroupId)) continue
       if (!tileByGroup[groupId]) continue
       const selected = groupSelection[groupId]
       if ((tabsByGroup.get(groupId)?.length ?? 0) < 2 || !selected) continue
@@ -5065,6 +5078,7 @@ export function ConversationDetailPanel() {
     activeGroupId,
     groupSelection,
     isMobile,
+    projectView,
     orderedGroupIds,
     tabsByGroup,
     tileByGroup,
@@ -5093,7 +5107,7 @@ export function ConversationDetailPanel() {
                 key={groupId}
                 groupId={groupId}
                 rect={
-                  isMobile
+                  singleGroup
                     ? FULL_GROUP_RECT
                     : (groupRects.get(groupId) ?? FULL_GROUP_RECT)
                 }
@@ -5101,10 +5115,10 @@ export function ConversationDetailPanel() {
                 selectedTabId={groupSelection[groupId]}
                 activeTabId={activeTabId}
                 groupVisible={
-                  isConversations && (!isMobile || groupId === activeGroupId)
+                  isConversations && (!singleGroup || groupId === activeGroupId)
                 }
                 showStrip={desktopSplit}
-                tileMode={!!tileByGroup[groupId]}
+                tileMode={!projectView && !!tileByGroup[groupId]}
                 dragOver={dragOverGroupId === groupId}
                 folderPaths={folderPaths}
                 reloadByTabId={reloadByTabId}

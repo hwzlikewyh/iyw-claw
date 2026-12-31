@@ -105,7 +105,11 @@ export function BotGroupHeader(props: HeaderProps) {
   )
 }
 
-function MemberMenu({ group, workspace, onMention }: HeaderProps) {
+export function MemberMenu({
+  group,
+  workspace,
+  onMention,
+}: Pick<HeaderProps, "group" | "workspace" | "onMention">) {
   const t = useTranslations("BotGroups")
   return (
     <DropdownMenu>

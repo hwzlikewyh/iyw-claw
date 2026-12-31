@@ -9,9 +9,9 @@ import { useBotGroups } from "@/contexts/bot-groups-context"
 import { enabledGroupBots, groupMention } from "@/lib/bot-group-mentions"
 import type { BotGroup } from "@/lib/types"
 import type { AppEntry } from "./entries"
-import { updatePreferences } from "./preferences"
+import { useGroupLink } from "./group-link"
 import { useOptionalApps } from "./provider"
-import { EntryIcon } from "./rail"
+import { EntryIcon } from "./entry-icon"
 
 type Insert = (content: ReturnType<typeof groupMention>) => void
 type Props = { group: BotGroup; insert: Insert }
@@ -33,6 +33,7 @@ function LinkPicker({ group }: { group: BotGroup }) {
   const { groups } = useBotGroups()
   const t = useTranslations("WorkbenchApps")
   const links = useGroupEntries()
+  const bind = useGroupLink()
   if (!apps?.scope || !apps.catalog.allowed) return null
   const entry = links.get(group.id)
   const other = new Set(
@@ -44,10 +45,7 @@ function LinkPicker({ group }: { group: BotGroup }) {
   if (!choices.length) return null
   function change(id: string) {
     if (!apps || (id && !choices.some((item) => item.id === id))) return
-    updatePreferences(apps.scope, (draft) => {
-      if (id) draft.groupEntries[group.id] = id
-      else delete draft.groupEntries[group.id]
-    })
+    bind(group, apps.preferences.groupEntries[group.id], id || undefined)
   }
   return (
     <label

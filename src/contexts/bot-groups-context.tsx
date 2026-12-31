@@ -5,11 +5,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react"
+import { useWorkbenchScope } from "@/components/workbench/apps/preferences"
 import { useSidebarContext } from "@/contexts/sidebar-context"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -39,46 +41,70 @@ function readSelection(): Selection {
   }
 }
 
-function useGroupList(enabled: boolean) {
+function useGroupRequest(scope: string) {
+  const request = useRef({ scope, revision: 0 })
+  useLayoutEffect(() => {
+    const active = request.current
+    active.scope = scope
+    return () => {
+      active.scope = ""
+      active.revision++
+    }
+  }, [scope])
+  return request
+}
+
+function useGroupList(scope: string) {
   const [groups, setGroups] = useState<BotGroup[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const request = useRef(0)
+  const request = useGroupRequest(scope)
   const reload = useCallback(async () => {
-    const id = ++request.current
+    if (!scope || request.current.scope !== scope) return
+    const id = ++request.current.revision
     try {
       const next = await listBotGroups()
-      if (id === request.current) {
+      if (id === request.current.revision) {
         setGroups(next)
         setError(null)
       }
     } catch (cause) {
-      if (id === request.current) setError(toErrorMessage(cause))
+      if (id === request.current.revision) setError(toErrorMessage(cause))
     } finally {
-      if (id === request.current) setLoading(false)
+      if (id === request.current.revision) setLoading(false)
     }
-  }, [])
-
+  }, [scope, request])
   useEffect(() => {
-    if (!enabled) return
-    return watchBotGroups("catalog", reload)
-  }, [enabled, reload])
-
-  const updateGroup = useCallback((next: BotGroup) => {
-    request.current++
-    setGroups((prev) =>
-      prev.some((g) => g.id === next.id)
-        ? prev.map((g) => (g.id === next.id ? next : g))
-        : [next, ...prev]
-    )
-  }, [])
+    if (scope) return watchBotGroups("catalog", reload)
+  }, [scope, reload])
+  const updateGroup = useCallback(
+    (next: BotGroup) => {
+      if (!scope || request.current.scope !== scope) return
+      request.current.revision++
+      setGroups((prev) =>
+        prev.some((g) => g.id === next.id)
+          ? prev.map((g) => (g.id === next.id ? next : g))
+          : [next, ...prev]
+      )
+    },
+    [scope, request]
+  )
+  const [owner, setOwner] = useState(scope)
+  if (owner !== scope) {
+    setOwner(scope)
+    setGroups([])
+    setError(null)
+    setLoading(true)
+  }
   return { groups, loading, error, reload, updateGroup }
 }
 
 function useBotNavigation() {
   const visible = useBrandVisibility()
   const enabled = visible("bot-groups")
-  const list = useGroupList(enabled)
+  const account = useWorkbenchScope()
+  const scope = enabled ? account : ""
+  const list = useGroupList(scope)
   const { routeId, setRoute } = useWorkbenchRoute()
   const { isOpen, toggle } = useSidebarContext()
   const mobile = useIsMobile()
@@ -87,6 +113,14 @@ function useBotNavigation() {
   const [deleting, setDeleting] = useState<BotDeleteSelection | null>(null)
   const [editingBot, setEditingBot] = useState<BotProfile | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set())
+  const [owner, setOwner] = useState(scope)
+  if (scope !== owner) {
+    setOwner(scope)
+    setDeleting(null)
+    setDialog(null)
+    setEditingBot(null)
+    setCollapsed(new Set())
+  }
   const group =
     list.groups.find((g) => g.id === selection.groupId) ?? list.groups[0]
   const topic =

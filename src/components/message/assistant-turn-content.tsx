@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useMemo } from "react"
+import { useProjectChat } from "@/components/workbench/apps/project-chat"
 import { useTranslations } from "next-intl"
 import { AgentIcon } from "@/components/agent-icon"
 import { AssistantProcessSurface } from "./assistant-process-surface"
@@ -64,10 +65,11 @@ export const AssistantTurnContent = memo(function AssistantTurnContent(
   const { contentRef, complete } = useSettledTurnCompletion(
     props.isResponseComplete
   )
-  const sections = useMemo(
-    () => buildAssistantTimeline(props.parts, complete),
-    [props.parts, complete]
-  )
+  const quick = useProjectChat()?.quick
+  const sections = useMemo(() => {
+    const items = buildAssistantTimeline(props.parts, complete)
+    return quick ? items.filter((item) => item.retainOnCompletion) : items
+  }, [props.parts, complete, quick])
   const issue = useMemo(
     () => findImageRegistrationIssue(props.parts),
     [props.parts]
@@ -80,7 +82,7 @@ export const AssistantTurnContent = memo(function AssistantTurnContent(
     >
       <div className="conversation-assistant-header">
         <AssistantIdentity agentType={props.agentType} />
-        {props.isLatest && !props.isResponseComplete && (
+        {!quick && props.isLatest && !props.isResponseComplete && (
           <AssistantCurrentActivity
             conversationId={props.conversationId}
             parts={props.parts}
@@ -100,7 +102,7 @@ export const AssistantTurnContent = memo(function AssistantTurnContent(
         live={Boolean(props.isLatest && !props.isResponseComplete)}
       />
       {issue && <ImageArtifactRegistrationNotice state={issue} />}
-      {props.isLatest && (
+      {!quick && props.isLatest && (
         <AssistantMonitorStatus
           parts={props.parts}
           conversationId={props.conversationId}
@@ -113,6 +115,17 @@ export const AssistantTurnContent = memo(function AssistantTurnContent(
 function AssistantTimeline(
   props: AssistantTurnContentProps & { sections: AssistantTimelineSection[] }
 ) {
+  const quick = useProjectChat()?.quick
+  if (quick)
+    return props.sections.map((section, index) => (
+      <AssistantTimelineSectionView
+        key={section.key}
+        {...props}
+        section={section}
+        latest={index === props.sections.length - 1}
+        expanded={false}
+      />
+    ))
   return (
     <AssistantTurnArchive
       sections={props.sections}

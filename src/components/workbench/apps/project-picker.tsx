@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { Loader2 } from "lucide-react"
+import { FolderPlus, Loader2 } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import {
@@ -18,7 +18,9 @@ import { openFileDialog } from "@/lib/platform"
 import { getTransport } from "@/lib/transport"
 import { toErrorMessage } from "@/lib/app-error"
 import { matchingProject, type AppEntry } from "./entries"
-import { createProject } from "./project"
+import { createProject, validProjectName } from "./project"
+import { parentFsPath } from "@/lib/path-utils"
+import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { GoToMarket } from "./settings"
 import { useWorkbenchApps } from "./provider"
 
@@ -58,9 +60,16 @@ function useCreation(
   form: { name: string; setBusy: (busy: boolean) => void }
 ) {
   const { name, setBusy } = form
-  const { scope, openEntry } = useWorkbenchApps()
+  const { scope, openEntry, preferences, entries } = useWorkbenchApps()
   const t = useTranslations("WorkbenchApps")
-  const [parent, setParent] = useState("")
+  const [selectedParent, setParent] = useState("")
+  const recent = [...entries.values()].find(
+    (item) => item.project?.appId === entry.id
+  )
+  const folder = useAppWorkspaceStore((s) =>
+    s.allFolders.find((item) => item.id === recent?.project?.folderId)
+  )
+  const parent = selectedParent || (folder && parentFsPath(folder.path)) || ""
   const { current, run, error } = useProjectOperation(setBusy)
   const pick = () =>
     run(async () => {
@@ -68,17 +77,27 @@ function useCreation(
         directory: true,
         multiple: false,
         title: t("pick"),
+        defaultPath: parent || undefined,
       })
       const path = Array.isArray(paths) ? paths[0] : paths
       if (path && current()) setParent(path)
     })
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const pin = new FormData(event.currentTarget).has("rail")
     void run(async () => {
       const item =
         existing ??
         (await createProject({ scope, entry, parent, name, current }))
-      if (current()) await openEntry(item)
+      if (!current()) return
+      if (
+        pin &&
+        !preferences.pins.some(
+          (p) => p.id === item.id && p.placement === "rail"
+        )
+      )
+        preferences.place(item.id, "rail")
+      await openEntry(item)
     })
   }
   return { parent, error, pick, submit }
@@ -96,7 +115,15 @@ function CreateActions({
   const t = useTranslations("WorkbenchApps")
   const { setDialog } = useWorkbenchApps()
   return (
-    <div className="flex justify-end gap-2 border-t pt-4">
+    <div className="mt-5 flex flex-wrap items-center gap-2 [&_button]:rounded-[9px] [&_button]:px-4 [&_button]:text-[13px]">
+      <label className="mr-auto flex cursor-pointer items-center gap-2 text-[13px]">
+        <input
+          type="checkbox"
+          name="rail"
+          className="size-[15px] accent-primary"
+        />
+        {t("pinAfter")}
+      </label>
       <Button type="button" variant="outline" onClick={() => setDialog(null)}>
         {t("cancel")}
       </Button>
@@ -130,19 +157,19 @@ function ProjectForm({ entry, select, busy, setBusy }: ProjectFormProps) {
     setBusy,
   })
   return (
-    <form onSubmit={submit}>
-      <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <Creators entry={entry} select={select} />
-        <ProjectFields
-          name={name}
-          setName={setName}
-          existing={existing}
-          parent={parent}
-          pick={pick}
-        />
-        <p className="text-xs leading-5 text-muted-foreground">
-          {t(existing ? "same" : "pickHint")}
-        </p>
+    <form onSubmit={submit} className="px-4 py-5 sm:px-6">
+      <fieldset disabled={busy} className="min-w-0">
+        <div className="grid min-w-0 items-center gap-x-3 gap-y-3 text-[13px] sm:grid-cols-[76px_minmax(0,1fr)] sm:gap-y-4">
+          <span>{t("createWith")}</span>
+          <Creators entry={entry} select={select} />
+          <ProjectFields
+            name={name}
+            setName={setName}
+            existing={existing}
+            parent={parent}
+            pick={pick}
+          />
+        </div>
         {error && (
           <p role="alert" className="text-xs break-words text-destructive">
             {error}
@@ -151,7 +178,9 @@ function ProjectForm({ entry, select, busy, setBusy }: ProjectFormProps) {
         <CreateActions
           busy={busy}
           existing={!!existing}
-          disabled={!name.trim() || (!parent && !existing)}
+          disabled={
+            busy || (!existing && (!parent || !validProjectName(name.trim())))
+          }
         />
       </fieldset>
     </form>
@@ -164,7 +193,7 @@ function NoCreators() {
   return (
     catalog.allowed && (
       <div
-        className="flex items-center justify-between gap-3 text-sm text-muted-foreground"
+        className="flex items-center justify-between gap-3 px-6 py-5 text-sm text-muted-foreground"
         role="status"
       >
         {t(
@@ -194,10 +223,13 @@ export function ProjectPicker({ defaultId }: { defaultId?: string }) {
     >
       <DialogContent
         showCloseButton={!locked}
-        className="max-h-[90dvh] max-w-[37rem] gap-5 overflow-y-auto rounded-2xl"
+        className="max-h-[94dvh] max-w-[min(570px,calc(100vw-26px))] gap-0 overflow-y-auto rounded-[18px] p-0 sm:max-w-[570px]"
       >
-        <DialogHeader>
-          <DialogTitle>{t("projectTitle")}</DialogTitle>
+        <DialogHeader className="px-4 pt-5 sm:px-6">
+          <DialogTitle className="flex items-center gap-2.5 text-lg font-semibold">
+            <FolderPlus className="size-[22px] text-primary" />
+            {t("projectTitle")}
+          </DialogTitle>
           <DialogDescription className="sr-only">
             {t("pickHint")}
           </DialogDescription>

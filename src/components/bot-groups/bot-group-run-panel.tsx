@@ -3,6 +3,8 @@
 import { StopCircle } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
+import { TaskLine } from "@/components/workbench/apps/task-line"
+import { useProjectChat } from "@/components/workbench/apps/project-chat"
 import {
   classifyAgentRuntimeError,
   sanitizeAgentRuntimeErrorDetails,
@@ -17,6 +19,7 @@ import type {
 } from "@/lib/types"
 
 interface BotGroupRunPanelProps {
+  onExpand?: () => void
   readOnly?: boolean
   runs: BotGroupRun[]
   snapshots: Record<number, LiveSessionSnapshot>
@@ -42,11 +45,85 @@ interface BotGroupRunPanelProps {
   ) => Promise<void>
 }
 
-export function BotGroupRunPanel(props: BotGroupRunPanelProps) {
+type RunDetails = { run: BotGroupRun; panel: BotGroupRunPanelProps }
+
+function RunSteps({ run, panel }: RunDetails) {
   const t = useTranslations("BotGroups")
+  return (
+    <>
+      <span className="text-xs font-medium">
+        {run.rounds && run.membersPerRound
+          ? t("roundProgress", {
+              current: Math.min(
+                run.rounds,
+                Math.ceil(run.steps.length / run.membersPerRound)
+              ),
+              total: run.rounds,
+            })
+          : t("runInProgress")}
+      </span>
+      {run.steps
+        .filter(
+          (step) => step.status !== "completed" && step.status !== "stopped"
+        )
+        .map((step) => (
+          <StepStatus
+            key={step.id}
+            step={step}
+            snapshot={panel.snapshots[step.id]}
+          />
+        ))}
+    </>
+  )
+}
+
+function RunHeader({
+  run,
+  panel,
+  expand,
+}: RunDetails & { expand?: () => void }) {
+  const t = useTranslations("BotGroups")
+  const stop = () => void panel.onStop(run.id)
+  if (expand)
+    return (
+      <TaskLine
+        activity={run.state}
+        expand={expand}
+        stop={panel.readOnly ? undefined : stop}
+      />
+    )
+  return (
+    <div className="flex items-center justify-between gap-3 px-3 py-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <RunSteps run={run} panel={panel} />
+      </div>
+      <Button
+        disabled={panel.readOnly}
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        title={t("stopRun")}
+        aria-label={t("stopRun")}
+        onClick={stop}
+      >
+        <StopCircle className="size-4" />
+      </Button>
+    </div>
+  )
+}
+
+export function BotGroupRunPanel(props: BotGroupRunPanelProps) {
+  const project = useProjectChat()
+  const expand = props.onExpand ?? (project?.quick ? project.expand : undefined)
   if (props.runs.length === 0 && !props.error) return null
   return (
-    <section className="mx-4 max-h-[32dvh] shrink-0 overflow-y-auto rounded-lg border border-border bg-muted/15">
+    <section
+      className={
+        expand
+          ? "max-h-[32dvh] shrink-0 overflow-y-auto"
+          : "mx-4 max-h-[32dvh] shrink-0 overflow-y-auto rounded-lg border border-border bg-muted/15"
+      }
+    >
       {props.error ? (
         <p role="alert" className="px-3 py-2 text-sm text-destructive">
           {props.error}
@@ -54,44 +131,7 @@ export function BotGroupRunPanel(props: BotGroupRunPanelProps) {
       ) : null}
       {props.runs.map((run) => (
         <div key={run.id} className="border-b border-border last:border-b-0">
-          <div className="flex items-center justify-between gap-3 px-3 py-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-xs font-medium">
-                {run.rounds && run.membersPerRound
-                  ? t("roundProgress", {
-                      current: Math.min(
-                        run.rounds,
-                        Math.ceil(run.steps.length / run.membersPerRound)
-                      ),
-                      total: run.rounds,
-                    })
-                  : t("runInProgress")}
-              </span>
-              {run.steps
-                .filter(
-                  (step) =>
-                    step.status !== "completed" && step.status !== "stopped"
-                )
-                .map((step) => (
-                  <StepStatus
-                    key={step.id}
-                    step={step}
-                    snapshot={props.snapshots[step.id]}
-                  />
-                ))}
-            </div>
-            <Button
-              disabled={props.readOnly}
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title={t("stopRun")}
-              aria-label={t("stopRun")}
-              onClick={() => void props.onStop(run.id)}
-            >
-              <StopCircle className="size-4" />
-            </Button>
-          </div>
+          <RunHeader run={run} panel={props} expand={expand} />
           {run.steps.map((step) => {
             const snapshot = props.snapshots[step.id]
             return snapshot && !props.readOnly ? (

@@ -1,14 +1,37 @@
 "use client"
 
-import type { ComponentProps } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { useTranslations } from "next-intl"
 import { ChatInput } from "@/components/chat/chat-input"
 import { Button } from "@/components/ui/button"
 import type { BotProfile } from "@/lib/types"
 import { BotAvatar } from "./bot-avatar"
-import type { ConversationParticipants } from "./conversation-bots-context"
-import { useDirectProfile, useDirectSend } from "./direct-conversation"
+import {
+  useConversationBots,
+  type ConversationParticipants,
+} from "./conversation-bots-context"
+import { useDirectSend } from "./direct-conversation"
 import { useMemberInput, ConversationBotActivity } from "./member-input"
+
+export function DirectChatIntro({ children }: { children: ReactNode }) {
+  const participants = useConversationBots()
+  const t = useTranslations("WorkbenchApps")
+  if (!participants?.directId) return children
+  const { bot } = participants.direct
+  if (!bot?.enabled) return null
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center gap-2 px-6 pt-14 pb-8 text-center">
+      <BotAvatar
+        index={bot.avatar}
+        className="mb-2 size-14 bg-primary/10 text-3xl"
+      />
+      <h2 className="max-w-full truncate text-xl font-semibold">{bot.name}</h2>
+      <p className="line-clamp-3 text-sm leading-relaxed break-words text-muted-foreground">
+        {bot.description || t("messageBot", { name: bot.name })}
+      </p>
+    </div>
+  )
+}
 
 type Props = {
   input: ComponentProps<typeof ChatInput>
@@ -73,8 +96,7 @@ function DirectEditor({ input, participants, bot }: EditorProps) {
 
 export function DirectConversationInput(props: Props) {
   const t = useTranslations("WorkbenchApps")
-  const { directId, enabled } = props.participants
-  const { bot, loading, retry } = useDirectProfile(directId, enabled)
+  const { bot, loading, retry } = props.participants.direct
   if (bot?.enabled) return <DirectEditor {...props} key={bot.id} bot={bot} />
   return (
     <div

@@ -18,6 +18,11 @@ import { useNavigation } from "./navigation"
 import { useLaunchHome } from "./home"
 import { EntrySettings } from "./settings"
 import { ProjectPicker } from "./project-picker"
+import { usePanelSource } from "./open-projects"
+import { ProjectInputs } from "./project-chat"
+import { ProjectChooser } from "./project-switcher"
+import { ExitProject } from "./exit-project"
+import { ProjectNotes } from "./project-notes"
 
 function useApps() {
   const scope = useWorkbenchScope()
@@ -25,6 +30,7 @@ function useApps() {
   const catalog = useAppCatalog(scope)
   const folders = useAppWorkspaceStore((s) => s.allFolders)
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  const [tools, setTools] = useState<HTMLDivElement | null>(null)
   const visible = useBrandVisibility()
   const projects = useMemo(() => {
     const ids = new Set(
@@ -34,6 +40,8 @@ function useApps() {
   }, [folders, preferences.projects])
   const entries = buildEntries(catalog.apps, projects)
   const nav = useNavigation(scope, entries)
+  const panels = usePanelSource(scope)
+  const { inputs } = panels
   const pinned = (placement: Placement) =>
     preferences.pins.flatMap((pin) => {
       const item = entries.get(pin.id)
@@ -50,7 +58,20 @@ function useApps() {
     entries.get(preferences.home ?? ""),
     (entry) => void nav.openEntry(entry, true)
   )
-  return { ...nav, scope, preferences, entries, catalog, pinned, slot, setSlot }
+  return {
+    ...nav,
+    scope,
+    preferences,
+    entries,
+    catalog,
+    pinned,
+    slot,
+    setSlot,
+    tools,
+    setTools,
+    panels,
+    inputs,
+  }
 }
 
 const Context = createContext<ReturnType<typeof useApps> | null>(null)
@@ -66,15 +87,28 @@ export function useWorkbenchApps() {
 export function WorkbenchAppsProvider({ children }: { children: ReactNode }) {
   const value = useApps()
   const visible = useBrandVisibility()
+  const { dialog, entries } = value
+  const item =
+    dialog && "id" in dialog && dialog.id ? entries.get(dialog.id) : undefined
+  const parent = item?.project && entries.get(item.project.appId)
   return (
     <Context.Provider value={value}>
-      {children}
-      {value.dialog?.kind === "settings" && value.catalog.allowed && (
-        <EntrySettings key={value.scope} />
-      )}
-      {value.dialog?.kind === "project" && visible("projects.add") && (
-        <ProjectPicker key={value.scope} defaultId={value.dialog.id} />
-      )}
+      <ProjectInputs.Provider value={value.inputs}>
+        {children}
+        {dialog?.kind === "choose" && item && <ProjectChooser app={item} />}
+        {dialog?.kind === "exit" && item && parent && (
+          <ExitProject key={value.scope + item.id} entry={item} app={parent} />
+        )}
+        {dialog?.kind === "notes" && item && parent && (
+          <ProjectNotes key={value.scope + item.id} entry={item} />
+        )}
+        {value.dialog?.kind === "settings" && value.catalog.allowed && (
+          <EntrySettings key={value.scope} />
+        )}
+        {value.dialog?.kind === "project" && visible("projects.add") && (
+          <ProjectPicker key={value.scope} defaultId={value.dialog.id} />
+        )}
+      </ProjectInputs.Provider>
     </Context.Provider>
   )
 }

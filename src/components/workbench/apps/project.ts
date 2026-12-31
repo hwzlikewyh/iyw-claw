@@ -20,8 +20,8 @@ import { readPreferences, updatePreferences } from "./preferences"
 const FILM = "film.html"
 const EMPTY_FILM =
   '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=1920, height=1080"><title>OpenFilm</title></head><body></body></html>\n'
-const MAX_LENGTH = 80
-const valid = (name: string) =>
+export const MAX_LENGTH = 80
+export const validProjectName = (name: string) =>
   !!name &&
   name.length <= MAX_LENGTH &&
   !/[<>:"/\\|?*\p{Cc}]|[. ]$/u.test(name) &&
@@ -69,7 +69,7 @@ function existingProject(scope: string, entry: AppEntry, name: string) {
 export async function createProject(input: CreateInput) {
   const { entry, scope, parent } = input
   const name = input.name.trim()
-  if (!valid(name))
+  if (!validProjectName(name))
     throw Error("请填写 1–80 个字符的有效项目名，不能包含路径分隔符或保留名")
   if (!parent || entry.mode !== "project" || entry.project)
     throw Error("请选择插件和项目所在目录")

@@ -82,26 +82,11 @@ function Topic({ workspace, group, topic }: TopicProps) {
         workspace={workspace}
         onMention={(name) => setMention(groupMention(name))}
       />
-      <TopicMessages
-        empty={<GroupWelcome group={group} insert={setMention} />}
+      <GroupTopicMessages
+        group={group}
         runner={runner}
         workspace={workspace}
-        onQuote={(message) =>
-          setMention({
-            text: quoteBotMessage(
-              message,
-              message.botName ??
-                t(
-                  message.senderKind === "user"
-                    ? "you"
-                    : message.senderKind === "bot"
-                      ? "bot"
-                      : "system"
-                )
-            ),
-            append: true,
-          })
-        }
+        insert={setMention}
       />
       <div className="mx-auto w-full max-w-4xl shrink-0 pb-2">
         <BotGroupRunPanel
@@ -133,7 +118,42 @@ function Topic({ workspace, group, topic }: TopicProps) {
   )
 }
 
-function GroupDialogs({ workspace }: { workspace: BotGroupsWorkspace }) {
+export function GroupTopicMessages({
+  runner,
+  workspace,
+  group,
+  insert,
+}: Pick<TopicProps, "workspace" | "group"> & {
+  runner: ReturnType<typeof useBotGroupRunner>
+  insert: (content: ReturnType<typeof groupMention>) => void
+}) {
+  const t = useTranslations("BotGroups")
+  return (
+    <TopicMessages
+      empty={<GroupWelcome group={group} insert={insert} />}
+      runner={runner}
+      workspace={workspace}
+      onQuote={(message) =>
+        insert({
+          text: quoteBotMessage(
+            message,
+            message.botName ??
+              t(
+                message.senderKind === "user"
+                  ? "you"
+                  : message.senderKind === "bot"
+                    ? "bot"
+                    : "system"
+              )
+          ),
+          append: true,
+        })
+      }
+    />
+  )
+}
+
+export function GroupDialogs({ workspace }: { workspace: BotGroupsWorkspace }) {
   const { agents } = useAcpAgents()
   const { dialog, group, setDialog, ready, bots } = workspace
   const close = (open: boolean) => {

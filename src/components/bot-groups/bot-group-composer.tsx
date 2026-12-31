@@ -28,6 +28,8 @@ import { memberPreferences, useBotAgentOptions } from "./bot-group-run-prompt"
 import { botSuggestion } from "./bot-mention-suggestions"
 
 interface ComposerProps {
+  active?: boolean
+  onEphemeralDraftChange?: (pending: boolean) => void
   group: BotGroup
   topicId: number
   runner: ReturnType<typeof useBotGroupRunner>
@@ -255,32 +257,31 @@ export function useBotSubmission({
   }
 }
 
-function MemberInput({
-  bot,
-  group,
-  runner,
-  topicId,
-  saving,
-  mention,
-  onConsumed,
-  rounds,
-  onSent,
-}: ComposerProps & { bot: BotProfile; rounds?: number; onSent: () => void }) {
+function MemberInput(
+  props: ComposerProps & {
+    bot: BotProfile
+    rounds?: number
+    onSent: () => void
+  }
+) {
+  const { bot, group, runner, topicId, rounds, active: visible = true } = props
   const t = useTranslations("BotGroups")
   const options = useBotAgentOptions(bot, topicId)
   const active = runner.activeRuns[0]
-  const blocked = saving || !runner.ready
+  const blocked = !visible || props.saving || !runner.ready
   const submit = useBotSubmission({ group, runner, bot, topicId })
   const send = async (draft: PromptDraft, mode?: string | null) => {
     if (blocked || active) return false
     const sent = await submit(draft, mode, { rounds })
-    if (sent) onSent()
+    if (sent) props.onSent()
     return sent
   }
   return (
     <ChatInput
       {...options}
-      isActive
+      isActive={visible}
+      allowOfflineCompose={visible}
+      onEphemeralDraftChange={props.onEphemeralDraftChange}
       status={active ? "prompting" : blocked ? null : "connected"}
       blockOfflineSend={blocked}
       onSend={send}
@@ -291,8 +292,8 @@ function MemberInput({
       agentType={bot.agentType}
       agentName={getAgentDisplayName(bot.agentType)}
       draftStorageKey={`bot-group-topic:${topicId}`}
-      injectContent={mention}
-      onInjectConsumed={onConsumed}
+      injectContent={props.mention}
+      onInjectConsumed={props.onConsumed}
       placeholder={t("messagePlaceholder")}
     />
   )

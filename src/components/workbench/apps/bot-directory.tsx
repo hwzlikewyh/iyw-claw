@@ -261,6 +261,7 @@ export function BotDirectory() {
       <label className="relative mx-3 mb-2">
         <Search className="absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
         <Input
+          id={bots ? "workbench-bot-search" : undefined}
           type="search"
           value={query}
           aria-label={label}

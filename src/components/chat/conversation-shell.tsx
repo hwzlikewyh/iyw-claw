@@ -50,6 +50,11 @@ import {
 } from "./transcript-selection"
 import { ConversationTaskToolbar } from "./conversation-task-toolbar"
 import {
+  afterAccepted,
+  useProjectChat,
+} from "@/components/workbench/apps/project-chat"
+import { AssistantLine } from "@/components/workbench/apps/task-line"
+import {
   ConversationShareProvider,
   useConversationShare,
 } from "@/components/share/conversation-share-context"
@@ -239,6 +244,7 @@ function ConversationShellContent({
   runtimeConnectionId,
   activityContextKey,
   conversationTitle,
+  canManageChildren,
   onReconnect,
   canResumeOffline,
   status,
@@ -311,6 +317,7 @@ function ConversationShellContent({
 }: ConversationShellProps) {
   const tAcp = useTranslations("Folder.chat.acpConnections")
   const sharing = !!useConversationShare()?.state
+  const project = useProjectChat()
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0">
@@ -329,7 +336,9 @@ function ConversationShellContent({
             ) : undefined
           }
         />
-        <div className="conversation-top-status shrink-0">{topBanner}</div>
+        {!project?.quick && (
+          <div className="conversation-top-status shrink-0">{topBanner}</div>
+        )}
         {!hideInput && (
           <ConversationConnectionAlert
             status={status}
@@ -410,7 +419,7 @@ function ConversationShellContent({
         </div>
 
         <div className={sharing ? "hidden" : "shrink-0"}>
-          {runtimeTasks && (
+          {!project?.quick && runtimeTasks && (
             <div className="conversation-composer-tasks mx-auto w-full max-w-4xl shrink-0 px-4">
               {runtimeTasks}
             </div>
@@ -423,7 +432,18 @@ function ConversationShellContent({
 
           {!hideInput && (
             <div className="mx-auto w-full max-w-4xl">
-              {activityContextKey && (
+              {project && (
+                <AssistantLine
+                  tabId={project.tabId}
+                  expand={project.quick ? project.expand : undefined}
+                  stop={
+                    canManageChildren && status === "prompting"
+                      ? onCancel
+                      : undefined
+                  }
+                />
+              )}
+              {activityContextKey && !project && (
                 <div className="px-4">
                   <ConversationRequestStatus contextKey={activityContextKey} />
                 </div>
@@ -435,7 +455,12 @@ function ConversationShellContent({
                 defaultPath={defaultPath}
                 agentName={agentName}
                 onFocus={onFocus}
-                onSend={onSend}
+                onSend={
+                  project?.quick
+                    ? (draft, mode) =>
+                        afterAccepted(onSend(draft, mode), project.sent)
+                    : onSend
+                }
                 onCancel={onCancel}
                 modes={modes}
                 configOptions={configOptions}
@@ -457,7 +482,15 @@ function ConversationShellContent({
                 showActiveFlow={showActiveFlow}
                 queue={queue}
                 queueActivity={queueActivity}
-                onEnqueue={onEnqueue}
+                onEnqueue={
+                  project?.quick && onEnqueue
+                    ? (draft, mode, behavior) =>
+                        afterAccepted(
+                          onEnqueue(draft, mode, behavior),
+                          project.sent
+                        )
+                    : onEnqueue
+                }
                 onQueueReorder={onQueueReorder}
                 onQueueEdit={onQueueEdit}
                 onQueueDelete={onQueueDelete}

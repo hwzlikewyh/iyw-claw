@@ -1,74 +1,113 @@
 "use client"
 
-import { Check, FolderOpen } from "lucide-react"
+import { useId, useState } from "react"
+import { Check, ChevronDown, ChevronsUpDown, FolderOpen } from "lucide-react"
 import { useTranslations } from "next-intl"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { joinFsPath } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
 import type { AppEntry } from "./entries"
-import { EntryIcon } from "./rail"
+import { EntryIcon } from "./entry-icon"
 import { useWorkbenchApps } from "./provider"
+import { validProjectName, MAX_LENGTH } from "./project"
 
-function Creator({
-  entry,
-  active,
-  choose,
-}: {
-  entry: AppEntry
-  active: boolean
-  choose: () => void
-}) {
+const SEARCH_THRESHOLD = 4
+const field =
+  "flex min-w-0 w-full items-center gap-2.5 rounded-[9px] border border-input bg-background px-3 text-left text-[13px] outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40"
+
+function Creator({ entry }: { entry: AppEntry }) {
   const t = useTranslations("WorkbenchApps")
   return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={choose}
-      className={cn(
-        "relative flex min-w-0 items-center gap-3 rounded-xl border p-3.5 text-left hover:bg-accent/60",
-        active && "border-primary bg-primary/[0.04] ring-1 ring-primary"
-      )}
-    >
+    <>
       <EntryIcon entry={entry} />
-      <span className="min-w-0 space-y-1 pr-3">
-        <strong className="block truncate text-[13px] font-semibold">
-          {entry.label}
-        </strong>
-        <span className="block truncate text-xs text-muted-foreground">
-          {t(entry.app.pluginSlug === "iyw-openfilm" ? "film" : "projectHint")}
-        </span>
+      <span className="truncate font-medium">{entry.label}</span>
+      <span className="truncate text-xs text-muted-foreground max-sm:hidden">
+        {t(entry.app.pluginSlug === "iyw-openfilm" ? "film" : "projectHint")}
       </span>
-      {active && (
-        <Check className="absolute top-2 right-2 size-4 rounded-full bg-primary p-0.5 text-primary-foreground" />
-      )}
-    </button>
+    </>
   )
 }
 
-export function Creators({
-  entry,
-  select,
-}: {
-  entry: AppEntry
-  select: (id: string) => void
-}) {
+type CreatorProps = { entry: AppEntry; select: (id: string) => void }
+function CreatorChoices({ entry, select }: CreatorProps) {
   const t = useTranslations("WorkbenchApps")
   const { catalog } = useWorkbenchApps()
-  const creators = catalog.apps.filter((item) => item.mode === "project")
+  const [query, setQuery] = useState("")
+  const creators = catalog.apps.filter((app) => app.mode === "project")
+  const choices = creators.filter((app) =>
+    app.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  )
   return (
     <>
-      <legend className="mb-3 text-sm font-medium">{t("createWith")}</legend>
-      <div className="grid max-h-44 gap-3 overflow-y-auto p-0.5 sm:grid-cols-2">
-        {creators.map((item) => (
-          <Creator
-            key={item.id}
-            entry={item}
-            active={item.id === entry.id}
-            choose={() => select(item.id)}
-          />
-        ))}
-      </div>
+      {creators.length > SEARCH_THRESHOLD && (
+        <Input
+          type="search"
+          placeholder={t("pluginSearch")}
+          aria-label={t("pluginSearch")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      )}
+      {choices.map((app) => (
+        <button
+          type="button"
+          key={app.id}
+          aria-pressed={entry.id === app.id}
+          className={cn(
+            field,
+            "min-h-12 border-0 aria-pressed:bg-primary/10 aria-pressed:text-primary"
+          )}
+          onClick={() => {
+            select(app.id)
+          }}
+        >
+          <Creator entry={app} />
+          {entry.id === app.id && <Check className="ml-auto size-4 shrink-0" />}
+        </button>
+      ))}
+      {!choices.length && (
+        <p role="status" className="px-2 py-3 text-xs text-muted-foreground">
+          {t("noMatches")}
+        </p>
+      )}
     </>
+  )
+}
+
+export function Creators({ entry, select }: CreatorProps) {
+  const t = useTranslations("WorkbenchApps")
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={cn(field, "h-[53px]")}
+          aria-label={t("pickCreator", { name: entry.label })}
+        >
+          <Creator entry={entry} />
+          <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="max-h-[min(35vh,225px)] w-[var(--radix-popover-trigger-width)] gap-0.5 overflow-y-auto rounded-xl border p-1.5 shadow-lg"
+        aria-label={t("createWith")}
+      >
+        <CreatorChoices
+          entry={entry}
+          select={(id) => {
+            select(id)
+            setOpen(false)
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -79,6 +118,31 @@ type Fields = {
   parent: string
   pick: () => void
 }
+
+function LocationField({
+  id,
+  parent,
+  pick,
+}: Pick<Fields, "parent" | "pick"> & { id: string }) {
+  const t = useTranslations("WorkbenchApps")
+  return (
+    <>
+      <label htmlFor={id + "-dir"}>{t("location")}</label>
+      <button
+        type="button"
+        id={id + "-dir"}
+        title={parent || t("pick")}
+        className={cn(field, "h-[41px]")}
+        onClick={pick}
+      >
+        <FolderOpen className="size-[17px] shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate">{parent || t("pick")}</span>
+        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+      </button>
+    </>
+  )
+}
+
 export function ProjectFields({
   name,
   setName,
@@ -87,34 +151,44 @@ export function ProjectFields({
   pick,
 }: Fields) {
   const t = useTranslations("WorkbenchApps")
+  const id = useId()
+  const trimmed = name.trim()
+  const invalid = !!trimmed && !existing && !validProjectName(trimmed)
+  const path = parent && trimmed && !invalid ? joinFsPath(parent, trimmed) : ""
+  const hint = existing
+    ? t("same")
+    : invalid
+      ? t("badName")
+      : path
+        ? t("createAt", { path })
+        : t("pickHint")
   return (
     <>
-      <label className="grid gap-2 text-sm font-medium">
-        {t("name")}
-        <Input
-          autoFocus
-          required
-          maxLength={80}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="h-10 font-normal"
-          placeholder={t("placeholder")}
-        />
-      </label>
-      {!existing && (
-        <div className="flex items-center gap-3 text-xs">
-          <span
-            className="min-w-0 flex-1 truncate text-muted-foreground"
-            title={parent}
-          >
-            {parent || t("location")}
-          </span>
-          <Button type="button" variant="outline" size="sm" onClick={pick}>
-            <FolderOpen />
-            {t("pick")}
-          </Button>
-        </div>
-      )}
+      <label htmlFor={id}>{t("name")}</label>
+      <Input
+        id={id}
+        autoFocus
+        required
+        maxLength={MAX_LENGTH}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder={t("placeholder")}
+        aria-describedby={id + "-hint"}
+        aria-invalid={invalid}
+        className="h-[41px] rounded-[9px] px-3 text-[13px]"
+      />
+      {!existing && <LocationField id={id} parent={parent} pick={pick} />}
+      <p
+        role="status"
+        id={id + "-hint"}
+        title={hint}
+        className={cn(
+          "-mt-1.5 break-all text-xs leading-[18px] text-muted-foreground sm:col-start-2 sm:-mt-2",
+          invalid && "text-destructive"
+        )}
+      >
+        {hint}
+      </p>
     </>
   )
 }

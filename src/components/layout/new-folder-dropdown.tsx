@@ -1,6 +1,6 @@
 "use client"
 
-import { FolderPlus, Loader2 } from "lucide-react"
+import { ChevronDown, FolderPlus, Loader2, Plus } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { useBrandVisibility } from "@/lib/brand-visibility"
@@ -41,10 +41,17 @@ export function NewFolderDropdown({
     >
       {pending ? (
         <Loader2 className="size-3.5 shrink-0 animate-spin" />
+      ) : showLabel ? (
+        <Plus className="size-4 shrink-0" />
       ) : (
         <FolderPlus className="size-3.5 shrink-0" />
       )}
-      {showLabel && <span>{t("addProject")}</span>}
+      {showLabel && (
+        <>
+          <span>{t("addProject")}</span>
+          <ChevronDown className="ml-auto size-3.5 text-muted-foreground" />
+        </>
+      )}
     </Button>
   )
 }

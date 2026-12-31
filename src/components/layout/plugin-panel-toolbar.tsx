@@ -9,6 +9,8 @@ import {
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { useOptionalApps } from "@/components/workbench/apps/provider"
+import { AppMenu } from "@/components/workbench/apps/app-menu"
 
 export function SyncError({ refresh }: { refresh?: () => void }) {
   const t = useTranslations("PluginPanels")
@@ -26,6 +28,7 @@ export function SyncError({ refresh }: { refresh?: () => void }) {
 }
 
 export function PanelToolbar({
+  visible,
   label,
   fullscreen,
   toggle,
@@ -33,6 +36,7 @@ export function PanelToolbar({
   detach,
   moving,
 }: {
+  visible: boolean
   label: string
   fullscreen: boolean
   toggle: () => void
@@ -41,6 +45,11 @@ export function PanelToolbar({
   moving?: boolean
 }) {
   const t = useTranslations("PluginPanels")
+  const apps = useOptionalApps()
+  if (apps?.full && !fullscreen)
+    return visible ? (
+      <AppMenu toggle={toggle} close={close} detach={detach} moving={moving} />
+    ) : null
   return (
     <div className="flex h-8 shrink-0 items-center justify-between border-b px-2 max-md:h-11">
       <span className="truncate text-xs">{label}</span>

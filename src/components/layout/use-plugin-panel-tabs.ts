@@ -90,7 +90,8 @@ export function usePluginPanelTabs(
   }, [conversations])
   const open = (
     app: PluginPanelChoice,
-    targetConversationId = conversationId
+    targetConversationId = conversationId,
+    requested?: () => boolean
   ) => {
     const busyTarget = targetConversationId ?? "standalone"
     const sourceTabId = useTabStore.getState().activeTabId
@@ -104,6 +105,7 @@ export function usePluginPanelTabs(
       transport,
       lifecycle: lifecycle.current,
       current: () =>
+        (!requested || requested()) &&
         getTransport() === transport &&
         useTabStore.getState().activeTabId === sourceTabId &&
         useTabStore
@@ -135,6 +137,7 @@ export function usePluginPanelTabs(
         ),
       setError,
       commit: (tab) => {
+        if (requested && !requested()) return false
         const state = useTabStore.getState()
         const standaloneStudio =
           tab.kind === "studio-url" && tab.conversationId === null

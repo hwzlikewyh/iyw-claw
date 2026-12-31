@@ -9,11 +9,12 @@ import {
   watchBotGroups,
 } from "@/lib/bot-group-api"
 import { toErrorMessage } from "@/lib/app-error"
-import type { BotGroupReplyMode, BotProfile } from "@/lib/types"
+import type { BotGroup, BotGroupReplyMode, BotProfile } from "@/lib/types"
 
-export function useBotGroupsWorkspace() {
+export function useBotGroupsWorkspace(linked?: BotGroup | null) {
   const navigation = useBotGroups()
-  const { group, updateGroup, reload } = navigation
+  const { updateGroup, reload } = navigation
+  const group = linked === undefined ? navigation.group : linked
   const [bots, setBots] = useState<BotProfile[]>([])
   const [error, setError] = useState<string | null>(null)
   const allFolders = useAppWorkspaceStore((state) => state.folders)
@@ -84,6 +85,8 @@ export function useBotGroupsWorkspace() {
 
   return {
     ...navigation,
+    group: group ?? undefined,
+    topic: linked === undefined ? navigation.topic : linked?.topics[0],
     bots,
     folders,
     ready,

@@ -19,13 +19,16 @@ import { useSidebarAccount } from "./use-sidebar-account"
 import { SidebarAccountActions } from "./sidebar-account-actions"
 import { SidebarAccountDialogs } from "./sidebar-account-dialogs"
 import { NativeShareButton } from "@/components/native-share/native-share-button"
+import type { ReactNode } from "react"
 
 export { normalizeAvatarUrl } from "@/components/account/account-profile-panel"
 
 export function SidebarAccountSettings({
   compact = false,
+  renderSettings,
 }: {
   compact?: boolean
+  renderSettings?: (openSettings: () => void) => ReactNode
 }) {
   const t = useTranslations("SidebarAccount")
   const visible = useBrandVisibility()
@@ -38,6 +41,8 @@ export function SidebarAccountSettings({
           compact && "flex-col"
         )}
       >
+        {compact && <NativeShareButton />}
+        {renderSettings?.(() => void account.settings())}
         <Popover open={account.open} onOpenChange={account.setOpen}>
           <PopoverTrigger asChild>
             <button
@@ -46,20 +51,28 @@ export function SidebarAccountSettings({
               aria-label={t("dialogTitle")}
               className={cn(
                 "flex min-w-0 flex-1 items-center gap-1.5 rounded-md p-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring",
-                compact && "flex-none"
+                compact &&
+                  "relative size-10 flex-none justify-center rounded-xl"
               )}
             >
               <AccountAvatar
                 profile={account.profile}
-                className="size-7 shrink-0"
+                className={compact ? "size-8 shrink-0" : "size-7 shrink-0"}
               />
+              {compact && account.profile?.logged_in && (
+                <span
+                  className="absolute right-0.5 bottom-1 size-2.5 rounded-full border-2 border-background bg-emerald-600"
+                  aria-hidden
+                />
+              )}
               {!compact && <AccountTriggerText account={account} />}
             </button>
           </PopoverTrigger>
           <PopoverContent
-            side="top"
-            align="start"
+            side={compact ? "right" : "top"}
+            align={compact ? "end" : "start"}
             sideOffset={10}
+            collisionPadding={8}
             onCloseAutoFocus={(event) => {
               if (account.dialog !== null) event.preventDefault()
             }}
@@ -89,17 +102,19 @@ export function SidebarAccountSettings({
             )}
           </PopoverContent>
         </Popover>
-        <NativeShareButton />
-        {visible("settings") && (<Button
-          variant="ghost"
-          size="icon"
-          className="size-7 shrink-0 rounded-md text-muted-foreground"
-          title={t("openSettings")}
-          aria-label={t("openSettings")}
-          onClick={() => void account.settings()}
-        >
-          <Settings className="size-3.5" />
-        </Button>)}
+        {!compact && <NativeShareButton />}
+        {!renderSettings && visible("settings") && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0 rounded-md text-muted-foreground"
+            title={t("openSettings")}
+            aria-label={t("openSettings")}
+            onClick={() => void account.settings()}
+          >
+            <Settings className="size-3.5" />
+          </Button>
+        )}
       </div>
       <SidebarAccountDialogs account={account} />
     </>

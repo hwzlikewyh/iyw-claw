@@ -2,9 +2,7 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
-  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -12,16 +10,12 @@ import {
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
 import { toErrorMessage } from "@/lib/app-error"
-import {
-  addConversationBot,
-  getConversationBotGroup,
-  removeBotGroupMember,
-  watchBotGroups,
-} from "@/lib/bot-group-api"
-import type { BotGroup, BotProfile } from "@/lib/types"
+import { addConversationBot, removeBotGroupMember } from "@/lib/bot-group-api"
+import type { BotProfile } from "@/lib/types"
+import { useConversationRoom } from "./use-conversation-room"
 import { useBotGroupRunner } from "./use-bot-group-runner"
 import { ConversationBotDialog } from "./conversation-bot-dialog"
-import { useBoundBotId } from "./direct-conversation"
+import { useBoundBotId, useDirectProfile } from "./direct-conversation"
 
 export interface ConversationBotOptions {
   conversationId: number | null
@@ -38,52 +32,11 @@ type Props = ConversationBotOptions & {
   directId?: number
 }
 
-function useRoom(conversationId: number | null, enabled: boolean) {
-  const [room, setRoom] = useState<BotGroup | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [loadedId, setLoadedId] = useState<number | null>(null)
-  const version = useRef(0)
-  const reload = useCallback(async () => {
-    if (!conversationId || !enabled) return
-    const request = ++version.current
-    try {
-      const result = await getConversationBotGroup(conversationId)
-      if (version.current !== request) return
-      setRoom(result)
-      setLoadedId(conversationId)
-      setError(null)
-    } catch (cause) {
-      if (request === version.current) setError(toErrorMessage(cause))
-    }
-  }, [conversationId, enabled])
-  useEffect(() => {
-    if (!enabled || !conversationId) return
-    const dispose = watchBotGroups("catalog", reload)
-    window.addEventListener("focus", reload)
-    return () => {
-      dispose()
-      window.removeEventListener("focus", reload)
-    }
-  }, [conversationId, enabled, reload])
-  const apply = (next: BotGroup) => {
-    ++version.current
-    setRoom(next)
-    setLoadedId(next.conversationId ?? null)
-    setError(null)
-  }
-  return {
-    room: room?.conversationId === conversationId ? room : null,
-    loading: !!conversationId && loadedId !== conversationId && !error,
-    reload,
-    error,
-    apply,
-  }
-}
-
 function useParticipants(props: Props) {
   const { conversationId, ensureConversation, enabled, visible, readOnly } =
     props
-  const catalog = useRoom(conversationId, enabled && visible)
+  const catalog = useConversationRoom(conversationId, enabled && visible)
+  const direct = useDirectProfile(props.directId, enabled)
   const group = catalog.room
   const topicId = group?.topics[0]?.id ?? null
   const runner = useBotGroupRunner(visible ? topicId : null)
@@ -123,6 +76,7 @@ function useParticipants(props: Props) {
   }
   return {
     ...catalog,
+    direct,
     directId: props.directId,
     enabled,
     ensureConversation,

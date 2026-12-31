@@ -7,15 +7,6 @@ import {
   useRef,
   useState,
 } from "react"
-import {
-  MessageSquareText,
-  MessagesSquare,
-  PanelRightOpen,
-  X,
-} from "lucide-react"
-import { useTranslations } from "next-intl"
-import { Button } from "@/components/ui/button"
-import { useBotGroups } from "@/contexts/bot-groups-context"
 import { useAuxPanelContext } from "@/contexts/aux-panel-context"
 import { onPluginAssistantMessage } from "@/lib/plugin-preparation-events"
 import { prefersPluginWindow } from "@/lib/plugin-panel-window"
@@ -26,7 +17,7 @@ import type {
 import type { Launch } from "./navigation"
 import type { PluginPreparation } from "@/lib/plugin-preparation"
 import { PluginPermissionReview } from "@/components/skills/market/plugin-preparation-details"
-import { useOptionalApps, useWorkbenchApps } from "./provider"
+import { useOptionalApps } from "./provider"
 
 type Panels = ReturnType<typeof usePluginPanels>
 
@@ -118,6 +109,11 @@ function matchesLaunch(launch: Launch | null, app?: PluginPanelTab) {
 export function useWorkbenchPanel(panels: Panels, app?: PluginPanelTab) {
   const apps = useOptionalApps()
   const launch = apps?.launch ?? null
+  const source = apps?.panels
+  useLayoutEffect(() => {
+    source?.publish(panels)
+  }, [source, panels])
+  useLayoutEffect(() => () => source?.publish(null), [source])
   const { isOpen, setOpen } = useAuxPanelContext()
   const { settled, prompt } = useOpenRequest(launch, panels)
   const shown = isOpen && matchesLaunch(launch, app)
@@ -126,91 +122,31 @@ export function useWorkbenchPanel(panels: Panels, app?: PluginPanelTab) {
       apps?.cancel()
       return
     }
+    if (!app && launch && (launch.automatic || launch.entry.mode !== "page")) {
+      apps?.select("work")
+      return
+    }
     if (!app) setOpen(false)
-    if (launch?.automatic && !app) apps?.select("work")
-    else apps?.cancel()
+    apps?.cancel()
   })
   useEffect(() => {
     if (!launch || !settled || shown || panels.busy) return
     leave()
   }, [launch, settled, shown, panels.busy])
-  const showAssistant = apps?.setAssistant
+  const setDock = apps?.setDock
   useEffect(() => {
     if (!shown || !launch || !app || launch.entry.mode === "page") return
-    return onPluginAssistantMessage(app.id, () => showAssistant?.(true))
-  }, [app, shown, launch, showAssistant])
+    return onPluginAssistantMessage(app.id, () =>
+      setDock?.((current) =>
+        current?.kind === "assistant"
+          ? current
+          : { kind: "assistant", wide: false }
+      )
+    )
+  }, [app, shown, launch, setDock])
   return {
     full: apps?.full ?? false,
     waiting: apps?.full && !shown && !settled,
     prompt,
   }
-}
-
-export function AppActions() {
-  const { assistant, setAssistant, cancel, select, launch, preferences } =
-    useWorkbenchApps()
-  const t = useTranslations("WorkbenchApps")
-  const groups = useBotGroups()
-  const linked =
-    launch &&
-    groups.groups.find(
-      (group) => preferences.groupEntries[group.id] === launch.entry.id
-    )
-  return (
-    <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
-      {groups.enabled && (
-        <Button
-          size="sm"
-          variant="ghost"
-          title={t("startGroup")}
-          onClick={() => (linked ? groups.open(linked) : select("groups"))}
-        >
-          <MessagesSquare />
-          <span className="max-lg:sr-only">{t("startGroup")}</span>
-        </Button>
-      )}
-      {launch?.entry.mode !== "page" && (
-        <Button
-          size="sm"
-          variant={assistant ? "secondary" : "ghost"}
-          aria-pressed={assistant}
-          className="aria-pressed:bg-primary/10 aria-pressed:text-primary"
-          onClick={() => setAssistant(!assistant)}
-        >
-          <MessageSquareText />
-          {t("assistant")}
-        </Button>
-      )}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        title={t("toPanel")}
-        aria-label={t("toPanel")}
-        onClick={cancel}
-      >
-        <PanelRightOpen />
-      </Button>
-    </div>
-  )
-}
-
-export function AssistantHeading() {
-  const { launch, setAssistant } = useWorkbenchApps()
-  const t = useTranslations("WorkbenchApps")
-  return (
-    <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3 text-[13px] font-medium">
-      <span className="truncate">
-        {launch?.entry.label} ·{" "}
-        {t(launch?.entry.project ? "assistant" : "single")}
-      </span>
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={t("assistant")}
-        onClick={() => setAssistant(false)}
-      >
-        <X />
-      </Button>
-    </div>
-  )
 }
