@@ -1,4 +1,59 @@
-# 已发布插件的资源与关闭修复
+# 原助理工作台插件制包
+
+从 iyw-claw 根目录执行。脚本只生成作者包。安装、授权、市场上传和发布各自独立。
+市场输入取自同一条目旧版的下载包，先核对 ZIP、全文件摘要与原受众。保留隐藏的
+`.iyw-plugin.json`。上游目录保留原始版本与许可，输出使用独立空目录。
+工作台入口、项目、权限与关闭要求见[工作台规范](../../docs/workbench-capabilities.md)。
+
+## 0.1.460 对应的适配包
+
+| 制包入口 | 输入 | 产物 |
+| --- | --- | --- |
+| `projects.mjs` | 11 个已核对的旧市场包，共用一个父目录，每包按市场名分目录 | 七个 Craft 0.2.6 → 0.2.7，图像编辑、PDFCraft 0.1.0 → 0.1.1，Excalidraw 0.3.7 → 0.3.8，Cowart 0.1.29 → 0.1.31 |
+| `blender.mjs` | Blender 插件 0.5.2 解压后的插件根目录 | iyw-blender 0.5.2，新增工作区只读权限，需按宿主提示授权 |
+| `skills.mjs` | 八个市场技能包、同源上游快照 | Word、Excel、PowerPoint 0.2.10，PDF 工具 0.2.11，Unity 0.1.10，Visualize 0.1.5，插件制作 0.1.8，技能制作 0.1.5 |
+| `skills.mjs` 的 `--guides` 模式 | 配置指南、Godot、Hyper3D Rodin、配图检索、KiCad、飞书、LibTV、旧会话、Tripo、Unreal 的十个旧市场包 | 校对 21 份技能说明与触发描述，沿用原上游、许可与工具契约 |
+| [Office](../office-ports/README.md) | 四种文档上游快照 | 三个文档页面 0.2.10，PDF 页面 0.2.11 |
+| [无限画布](../infinite-canvas/CHANGELOG.md) | 仓库中保留的兼容源码 | 0.1.24，沿用 v0.20.0 存储，移植 v1.1.0 对齐与图标 |
+| `studio/build.mjs` | OpenFilm v0.6.3 与 iyw-openfilm 0.3.12 | 原助理剪辑台 0.6.3，沿用宿主 Studio 启动通道 |
+
+`$packages` 指向旧包父目录，`$snapshots` 包含 `blender/`、`unity/`、`visualize/0.1.2/`
+和 Office 的四个版本目录。Unity 使用上游 0.1.6。页面包最低宿主为已发布的 0.1.460，
+技能包沿用 0.1.363。未来升级时按实测结果选取最低宿主版本。
+
+```powershell
+node plugins/app-compat/projects.mjs "$packages" "$out/projects" 0.1.460
+node plugins/app-compat/blender.mjs "$snapshots/blender" "$out/blender" 0.1.460
+node plugins/app-compat/skills.mjs "$packages" "$snapshots" "$out/skills"
+node plugins/app-compat/skills.mjs "$packages" --guides "$out/skills"
+node plugins/office-ports/build.mjs --cache "$snapshots" --output "$out/office" --min-client-version 0.1.460
+```
+
+七个 Craft 为 CADCraft、DeckCraft、DesignCraft、GridCraft、SoundCraft、VectorCraft 和
+WordCraft。保留原应用键和会话入口。空项目可以打开编辑器，白板可新建、导入或重新打开。
+按项目切换两次并重开，核对已保存内容、草稿接续和后台结果的归属。关闭保存失败时保留页面。
+技能与工具保留原有调用方式。`--guides` 的十包仅允许更新 SKILL.md、来源记录和版本，
+须比对原包全文件清单与摘要，尤其检查 Tripo 连接器、CLI 安装脚本与旧会话脚本。
+旧会话查找使用隔离样本预演，不得向当前原助理数据库写入。社媒线索请按[独立的定向发行流程](../social-leads/README.md)验收。
+
+## 剪辑台
+
+`$original` 使用 [OpenFilm v0.6.3](https://github.com/openfilm/openfilm/tree/42da084c6139ebec6c27dc2ccce3b62ecc484b1b)
+的干净 Git 检出目录。`$copy` 是同一提交的独立源码副本，不能与原目录共用文件或链接。
+在副本里用上游指定的 pnpm 9.15.9 和锁文件安装依赖，构建网页。原始目录始终只读。
+
+```powershell
+node plugins/app-compat/studio/ui.mjs "$original" "$copy"
+pnpm --dir "$copy" --filter 'openfilm...' install --frozen-lockfile --ignore-scripts
+pnpm --dir "$copy" --filter openfilm build:ui
+node plugins/app-compat/studio/build.mjs "$original" "$copy" "$packages/iyw-openfilm" "$out/openfilm" 0.1.460
+```
+
+保留许可、商标说明和会话绑定。运行依赖按文件及 Brotli 块校验后在当前账号的插件数据目录展开。
+正式验收应覆盖旧进程接续、两个项目并行、双目录冲突、跨账号拒绝、缓存损坏拒绝以及影片检查与导出。
+导出需要本机提供浏览器和 ffmpeg。项目历史依赖 Git。详见[使用指南](studio/guide.md)。
+
+## 早期资源与关闭修复
 
 对已按市场文件摘要校验的发布包执行：
 

@@ -27,6 +27,7 @@ function fromProfile(url, platform) {
   const path = url.pathname
   const match = platform === "douyin" ? path.match(/^\/user\/([\w-]+)/u) : path.match(/^\/user\/profile\/([\w-]+)/u)
   const id = match?.[1] || url.searchParams.get("username") || url.searchParams.get("user_id")
+  if (platform === "wechat" && !id) throw Error("链接中缺少视频号标识，请填写以 @finder 结尾的标识")
   if (!id || !topicId(id)) throw Error("未识别到账号标识，请改用完整账号主页、昵称或 @账号标识")
   return id
 }
@@ -55,14 +56,34 @@ function queryFor(recipe, text) {
 
 function accountQuery(query, text) {
   const { platform } = query
-  if (originalLink(text)) return { ...query, target: fromProfile(publicLink(text, platform), platform) }
-  if (text.startsWith("@") && topicId(text.slice(1))) return { ...query, target: text.slice(1) }
-  if (["wechat", "mp"].includes(platform) && /^(?:gh_|wxid_)|@finder$/u.test(text)) return query
+  const link = originalLink(text)
+  const id = link ? fromProfile(publicLink(text, platform), platform) : text.replace(/^@/u, "")
+  if (platform === "wechat") {
+    if (!topicId(id) || !/^[\w.-]+@finder$/u.test(id)) throw Error("请填写以 @finder 结尾的视频号标识，或包含该标识的主页链接")
+    return { ...query, target:id }
+  }
+  if (link) return { ...query, target:id }
+  if (platform === "douyin") {
+    if (/^MS4wLj[A-Za-z0-9_-]{20,94}$/u.test(id)) return { ...query, target:id }
+    return { ...query, action:"resolve" }
+  }
+  if (platform === "xiaohongshu" && /^[a-f0-9]{24}$/iu.test(id)) return { ...query, target:id }
+  if (platform === "mp" && /^(?:gh_|wxid_)[\w.-]+$/u.test(id)) return { ...query, target:id }
+  if (text.startsWith("@") && topicId(id)) return { ...query, target:id }
   return { ...query, action: "resolve" }
 }
 
-// 只在昵称唯一且完全一致时接着读取作品。避免把第一个搜索结果当作目标账号。
+function douyinProfile(payload, query) {
+  const profile = payload?.data?.user_info ?? payload?.user_info
+  const handle = query.target.replace(/^@/u, "")
+  const id = profile && accountKey(profile, "douyin")
+  if (!id || profile.unique_id !== handle) throw Error("未找到匹配的抖音号，请核对号码或粘贴完整主页链接")
+  return { platform:"douyin", action:"account", target:id }
+}
+
+// 抖音号只按号码核对，昵称只接受唯一同名结果。
 function accountResult(payload, query) {
+  if (query.platform === "douyin" && /^@?[\w.-]{1,100}$/u.test(query.target)) return douyinProfile(payload, query)
   const matches = new Set()
   const queue = [payload]
   const visited = new Set()
@@ -85,7 +106,10 @@ function matchesName(row, target) {
 }
 
 function accountKey(row, platform) {
-  if (platform === "douyin") return topicId(row.sec_uid || row.sec_user_id || "")
+  if (platform === "douyin") {
+    const id = /^MS4wLj[\w-]{20,94}$/u.test(row.user_id) ? row.user_id : ""
+    return topicId(row.sec_uid || row.sec_user_id || id)
+  }
   if (platform === "xiaohongshu") return topicId(row.user_id || row.userid || row.userId || "")
   return wechatId(row, platform)
 }

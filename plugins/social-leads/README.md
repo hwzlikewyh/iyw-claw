@@ -13,7 +13,7 @@
 
 - 右上角「模型设置」按当前账号保存选择。可跟随绑定的原会话，也可搜索并指定模型或路由组。设置不改原会话、其他账号或全局模型偏好。未连接宿主时不展示虚构模型。
 - 单次拟回复和采集任务可分别选择模型或组。留空时使用插件默认值。启用自动采集时，宿主将实际选中的模型 ID 或 `route-group:<id>` 绑定到计划。切换默认值不改变已启用计划。要换模型，先暂停，修改后重新确认。
-- 模型目录来自当前账号和 Agent。普通模型需已启用并支持结构化输出。组由 Fusion 按当时组内策略选择实际模型和渠道。确认框展示的是组名和组 ID。所选项停用或不再可用时停止并提示重选，不自动改选其他组。
+- 模型目录来自当前账号和 Agent。普通模型需已启用并支持结构化输出。组由 Fusion 按当时组内策略选择实际模型和渠道。选择器与运行确认仅显示模型名称或路由组名称及图标，缺少图标时显示类别图标。内部标识用于匹配与保存。所选项停用或不再可用时停止并提示重选，不自动改选其他组。
 
 | 操作 | 交给原助理的内容 | 处理方式 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@
 
 ## 采集与定时
 
-- 每组最多 10 个对象。支持关键词、排除词、同名唯一的账号昵称、完整主页、`@账号标识` 和指定原帖 HTTPS 链接。抖音指数用关键词选题。先按平台顺序取前 5、10、20、30 或 50 条，再筛选日期和互动数。指定帖子跳过筛选。缺少日期或统计时可选不限时间、数量填 0。
+- 每组最多 10 个对象。支持关键词、排除词、已知账号主页与指定原帖 HTTPS 链接。抖音号精确校验，昵称仅接受唯一同名结果。视频号需完整 `@finder` 标识，公众号优先用 `gh_` 标识。抖音指数用关键词选题，评论数下限须为 0。先按平台顺序取前 5、10、20、30 或 50 条，再筛选日期和互动数。指定帖子跳过筛选。缺少日期或统计时可选不限时间、数量填 0。
 - 默认只取帖子。可选每帖 20、50、100、200 条主评论或全量。勾选楼中楼后补取可用的子回复，每帖总计最多 1,200 条。昵称解析、帖子、评论及楼中楼分别消耗查询次数。每次最多 200 页，AI 分析最多 100 次，默认上限分别为 30 页、10 次，AI 默认关闭。模型网关可能在格式不受支持时按原规则回退 JSON 模式，分析次数不能直接当作计费请求次数。费用以平台和模型账单为准。
 - 「立即运行一次」只执行用户本次确认的范围。「到点提醒」标记待确认。「自动采集」按确认的范围后台运行。支持每天、周一至周五和从零时起按小时间隔运行。每天最多 12 个不同时间点，绑定本机时区。执行需要原助理定时任务服务运行，无需持续开着插件窗口。
 - 宿主回读和本地任务的绑定记录需一致。组织、账号、插件版本、工作目录、权限、采集范围、模型或排期变化后重新核验。宿主已保存而插件无法写入时先暂停并核对记录。恢复旧版计划前从插件重新确认。
@@ -37,8 +37,9 @@
 
 | 场景 | 网关成员 | 业务参数 | 可用分页字段 |
 | --- | --- | --- | --- |
-| 抖音关键词 | `douyin_search_fetch_video_search_v5` | `keyword` | `offset`、`page`、`search_id`、`backtrace` |
+| 抖音关键词 | `douyin_search_fetch_video_search_v2` | `keyword` | `cursor`、`search_id`、`backtrace` |
 | 抖音指数 | `douyin_index_fetch_item_query` | `query` | 单次结果 |
+| 抖音号 | `douyin_web_handler_user_profile_v2` | `unique_id` | 结果须匹配请求账号 |
 | 抖音昵称 | `douyin_search_fetch_user_search_v2` | `keyword` | 仅核对当前页 |
 | 抖音账号 | `douyin_web_fetch_user_post_videos` | `sec_user_id` | `max_cursor` |
 | 抖音分享链接 | `douyin_web_fetch_one_video_by_share_url` | `share_url` | 单次结果 |
@@ -49,22 +50,23 @@
 | 小红书昵称 | `xiaohongshu_app_v2_search_users` | `keyword` | 仅核对当前页 |
 | 小红书账号 | `xiaohongshu_app_v2_get_user_posted_notes` | `user_id` | `cursor` |
 | 小红书分享链接 | `xiaohongshu_app_v2_get_image_note_detail` | `share_text` | 单次结果 |
-| 小红书原帖 | `xiaohongshu_pgy_get_note_detail` | `note_id` | 单次结果 |
+| 小红书原帖 | `xiaohongshu_app_v2_get_image_note_detail` | `note_id` | 单次结果 |
 | 小红书主评论 | `xiaohongshu_app_v2_get_note_comments` | `note_id` | `cursor`、`index` |
 | 小红书楼中楼 | `xiaohongshu_app_v2_get_note_sub_comments` | `note_id`、`comment_id` | `cursor`、`index` |
-| 视频号关键词 | `wechat_search_v2_fetch_search_videos` | `keyword` | `offset`、`cursor` |
-| 视频号昵称 | `wechat_search_v2_fetch_search` | `keyword` | 仅核对当前页 |
+| 视频号关键词 | `wechat_search_v2_fetch_search_videos` | `keyword` | `cursor` |
 | 视频号账号 | `wechat_channels_v2_fetch_user_videos` | `username` | `last_buffer` |
 | 视频号分享链接 | `wechat_channels_v2_fetch_video_detail` | `share_url` | 单次结果 |
 | 视频号原帖 | `wechat_channels_v2_fetch_video_detail` | `object_id` | 单次结果 |
 | 视频号评论与楼中楼 | `wechat_channels_v2_fetch_video_comments` | `object_id`、`comment_id（楼中楼）` | `last_buffer` |
-| 公众号关键词与昵称 | `wechat_search_v2_fetch_search` | `keyword` | `offset`、`cursor` |
+| 公众号关键词与昵称 | `wechat_search_v2_fetch_search` | `keyword` | `cursor` |
 | 公众号账号 | `wechat_mp_v2_fetch_account_articles` | `username` | `offset` |
 | 公众号原帖 | `wechat_mp_v2_fetch_article_detail` | `url` | 单次结果 |
 | 公众号主评论 | `wechat_mp_v2_fetch_article_comments` | `url` | `buffer` |
 | 公众号楼中楼 | `wechat_mp_v2_fetch_comment_replies` | `url`、`content_id` | `offset` |
 
-公众号搜索复用微信综合搜索，只保留可识别的文章链接。视频号楼中楼使用评论工具的 `comment_id`。昵称重名或无法唯一识别时，请使用主页或账号标识。平台缺少必要字段、评论所属帖子不符或分页停滞时，保留已保存结果。结果不明确时不自动重放，先核对调用记录。
+目录可见只表示可发现工具。真实验证时分开记录各平台的关键词、账号、原帖、主评论和楼中楼，不得用目录、回放或另一个操作的成功代替。失败时先核对该次执行记录。网关已接受的请求可能计费。正式采集还需在宿主核对授权、排期、取消、写入结果与重开。
+
+抖音搜索只读取视频卡片，沿用服务端返回的游标。兼容旧插件的分页格式。微信类工具请求精简响应。公众号搜索复用微信综合搜索，按文章或账号指定类型。文章链接只保留原文识别参数，内嵌回复保留所属主评论。视频号楼中楼使用评论工具的 `comment_id`。昵称重名或无法唯一识别时，请使用主页或账号标识。平台缺少必要字段、评论所属帖子不符或分页停滞时，保留已保存结果。结果不明确时不自动重放，先核对调用记录。
 
 ## 文件兼容与本地数据
 

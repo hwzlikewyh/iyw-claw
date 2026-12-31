@@ -1,9 +1,17 @@
 # 原助理文档插件独立移植
 
+## 工作台与版本
+
+当前制包读取 `documents/0.2.10`、`presentations/0.2.10`、`spreadsheets/0.2.10` 和 `pdf/0.2.11`。传给 `--cache` 的目录应同时包含这些版本目录，或使用 `--plugin` 单独制作。四个页面沿用原市场条目与应用键，最低宿主 0.1.460。只需要文档制作技能时，见[纯技能制包入口](../app-compat/README.md)。
+
+从侧栏或项目首页进入空页面后，由用户选择文件。导入文件按工作区、插件与账号分开，预览视图按会话隔离。关闭时释放当前视图，释放失败时保留页面。验收时分别检查空页面导入、项目文件打开、引用、拒绝读取工作区外文件和关闭失败。Office 文件的真实转换还需要本机满足相关依赖，预览成功不能证明转换可用。
+
+## 从上游快照制包
+
 这是作者制包入口，制品输出在应用构建资源之外。不会预装插件、下载用户组件、连接业务账号或调用生成工具。
 
 ```powershell
-node plugins/office-ports/build.mjs --cache 'C:\Users\iyw\.zcode\cli\plugins\cache\zcode-plugins-official' --output 'D:\projects\iyw\reports\office-plugin-ports-20261106'
+node plugins/office-ports/build.mjs --cache "$snapshots" --output "$out/office" --min-client-version 0.1.460
 ```
 
 可加`--plugin documents|pdf|spreadsheets|presentations`单独制作。上游版本固定，源缓存只读；服务器工作区、main入口和资源声明改为原助理形式，复用现有插件导入器生成清单、工具契约、应用和运行时。
@@ -14,7 +22,7 @@ node plugins/office-ports/build.mjs --cache 'C:\Users\iyw\.zcode\cli\plugins\cac
 
 读取契约在隔离配置目录、空工作区和最小环境的独立进程进行；不复制宿主令牌。许可证、第三方声明、来源摘要和修改说明保留在包内。源视觉验收代理转换为当前代理使用的参考，不注册旧宿主模型或新子代理。
 
-本轮制品为待验收版本。正式上传/发布前仍需真实宿主中的文档导入、预览、引用、导出、平台与安装/授权验证。文件制作所需工具沿既有受管环境准备，不把OfficeCLI或运行时打入市场包。
+正式上传前应核对宿主中的文档导入、预览、引用、导出、平台与安装授权。文件制作所需工具沿既有受管环境准备，不把OfficeCLI或运行时打入市场包。
 
 作者可用`preview.mjs --package <制品目录> --workspace <专用工作区> --data <临时数据目录>`进行本地预览，提供`--open <工作区相对路径>`可读取指定文档。预览仅监听回环地址，使用真实插件服务与现有面板/沙箱组件；正式账号、租约授权与云端流程须在正式宿主中单独验收。结束预览后会关闭自身服务并清理自身临时配置目录，工作区文档保留。
 

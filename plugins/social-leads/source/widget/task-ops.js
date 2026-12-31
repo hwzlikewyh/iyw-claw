@@ -56,6 +56,7 @@ const missingTimes = (schedule) => !["manual", "interval"].includes(schedule.day
 
 function validateEditor(editor) {
   const { recipe, schedule } = editor
+  if (recipe.action === "index" && recipe.minComments) throw Error("指数不提供评论总数，请把「评论至少」改为 0 再运行")
   if (!recipe.targets.length) throw Error("请先添加关键词、账号或帖子链接")
   if (recipe.targets.length > TERM_LIMIT) throw Error("采集对象过多")
   for (const value of recipe.targets) queryFor(recipe, value)
@@ -87,8 +88,8 @@ function finalizeEditor() {
 async function previewPlan(task, once) {
   const recipe = task.recipe
   const when = once ? "手动运行一次" : frequencyText(task.schedule) + " · " + planLabels[task.schedule.mode]
-  const model = hasAI(recipe) ? modelLabel(recipe.model || pluginModel()) : "未启用 AI 分析"
-  const text = `<p><b>${escape(task.keyword)}</b><br>${escape(when)}<br>${escape(model)}</p>${estimate(ui.editor)}
+  const model = hasAI(recipe) ? modelCaption(recipe.model || pluginModel()) : "未启用 AI 分析"
+  const text = `<p><b>${escape(task.keyword)}</b><br>${escape(when)}<br>${model}</p>${estimate(ui.editor)}
     <p class="meta">本机预览已保留草稿。连接原助理并确认后才能访问数据源、运行模型或启用定时任务。</p>`
   await ask(once ? "运行预览" : "定时设置预览", text, "知道了")
 }

@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises"
+import { cp, mkdir, realpath, writeFile } from "node:fs/promises"
 import path from "node:path"
 import {
   readNativeSource,
@@ -15,6 +15,12 @@ await mkdir(output)
 await copyNativeSource(source.root, path.join(output, "source"), [
   source.configPath,
 ])
+// 上游技能通过 ../../scripts 查找预检工具，清单里的技能位于包根 skills/ 下。
+await cp(path.join(source.root, "scripts"), path.join(output, "scripts"), {
+  recursive: true,
+  errorOnExist: true,
+  force: false,
+})
 const result = await buildManifest(
   { ...source, root: await realpath(path.join(output, "source")) },
   output,

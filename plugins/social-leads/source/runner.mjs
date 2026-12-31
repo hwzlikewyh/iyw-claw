@@ -12,7 +12,7 @@ const eligible = (row) => row.text && needsAdvice(row)
 
 export function newCursor(recipe) {
   const list = recipe.targets.map((term) => sequence(targets.queryFor(recipe, term), { requested:term, seen:[] }))
-  return { list, threads:[], replies:[], posts:[], advice:[], warnings:[], read:0, ai:0, added:0, comments:0, high:0 }
+  return { list, threads:[], replies:[], posts:[], advice:[], warnings:[], read:0, ai:0, scanned:0, filtered:0, added:0, comments:0, high:0 }
 }
 
 function fits(post, recipe) {
@@ -63,8 +63,12 @@ function applyPosts(ctx, item, page) {
     if (visited.size >= limit) break
     if (visited.has(post.id)) continue
     visited.add(post.id)
+    cursor.scanned++
     if (fits(post, task.recipe)) addPost(ctx, post)
-    else if (task.recipe.days && !Number.isFinite(Date.parse(post.date))) cursor.missingDate = true
+    else {
+      cursor.filtered++
+      if (task.recipe.days && !Number.isFinite(Date.parse(post.date))) cursor.missingDate = true
+    }
   }
   if (page.next && visited.size < limit && visited.size > item.seen.length) {
     cursor.list.push({ ...item, query:{ ...item.query, next:page.next }, seen:[...visited] })
@@ -205,7 +209,8 @@ function modelStep(ctx) {
 
 export function record(task, status, summary) {
   const { mode, model, ticket, started } = task.running
-  const log = { mode, model, ticket, started, at:Date.now(), status, summary }
+  const { platform, action } = task.recipe
+  const log = { mode, model, ticket, started, at:Date.now(), platform, action, status, summary }
   task.runs = [log, ...(task.runs || [])].slice(0, MAX_LOG)
   task.updated = log.at
   delete task.running
@@ -215,7 +220,12 @@ export function progress(task, cursor) {
   const warning = [...new Set(cursor.warnings)].join(" · ")
   const dates = cursor.missingDate ? " · 无日期的帖子已跳过，可选择不限时间" : ""
   const high = cursor.high && task.recipe.after.notify ? ` · ${cursor.high} 条高意向` : ""
-  const totals = `查询 ${cursor.read} 页，新增 ${cursor.added} 帖、${cursor.comments} 条评论，分析 ${cursor.ai} 次${high}${dates}`
+  const scan = cursor.scanned ? `读取 ${cursor.scanned} 帖，` : ""
+  const filter = cursor.filtered ? `筛掉 ${cursor.filtered} 帖，` : ""
+  const known = cursor.scanned - cursor.filtered - cursor.added
+  const existing = known > 0 ? `已有 ${known} 帖，` : ""
+  const spend = cursor.ai ? `，分析 ${cursor.ai} 次` : ""
+  const totals = `查询 ${cursor.read} 页，${scan}${filter}${existing}新增 ${cursor.added} 帖、${cursor.comments} 条评论${spend}${high}${dates}`
   return warning ? totals + " · " + warning : totals
 }
 
@@ -234,7 +244,9 @@ function nextStep(ctx) {
   const next = cursor.list.shift() || nextRead(ctx)
   if (next && cursor.read < task.recipe.readCap) {
     cursor.current = next
-    return { kind:"read", input:{ ...next.query, requested:next.requested }, cursor }
+    const input = { ...next.query, requested:next.requested }
+    if (input.action === "account" && input.platform === "douyin") input.limit = task.recipe.limit
+    return { kind:"read", input, cursor }
   }
   if (next) {
     cursor.warnings.push("已达平台查询上限")

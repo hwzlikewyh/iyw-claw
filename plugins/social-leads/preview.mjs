@@ -12,7 +12,7 @@ const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 
 const page = source.replace("<head>", "<head>\n" + policy)
   .replace("</head>", `<link rel="icon" href="data:image/svg+xml;base64,${icon}"></head>`)
   .replace("<title>社媒线索</title>", "<title>原助理 · 社媒线索 · 离线预览</title>")
-  .replace("<header>", '<div class="offline"><strong>社媒线索 · 离线预览</strong><span>只保留在当前页面，请在关闭前导出。在线查询需在原助理内授权。</span></div>\n<header>')
+  .replace("<header>", '<div class="offline"><strong>社媒线索 · 离线预览</strong><span>关闭前请导出。在线采集需在原助理内授权。</span></div>\n<header>')
 await mkdir(directory, { recursive: true })
 const path = resolve(directory, "原助理_社媒线索_离线预览.html")
 await writeFile(path, page)

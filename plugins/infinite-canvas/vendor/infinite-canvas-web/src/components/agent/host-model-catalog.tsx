@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import i18n from "@/i18n"
 import { Alert, Button } from "antd"
 import { useTranslation } from "react-i18next"
 import { encodeChannelModel, isIywGatewayBaseUrl, modelOptionsFromChannels, useConfigStore, type ChannelModel, type ModelCapability } from "@/stores/use-config-store"
@@ -16,10 +17,15 @@ async function loadModels(): Promise<ChannelModel[]> {
   const payload = await response.json() as { data?: unknown }
   if (!Array.isArray(payload.data)) throw new Error("hostAgent.modelsFailed")
   const models = new Map<string, ChannelModel>()
+  const counts = { text: 0, image: 0, audio: 0, video: 0 }
   for (const entry of payload.data) {
     if (!entry || typeof entry.id !== "string" || !entry.id.trim()) continue
     const capability = modelCapability(entry)
-    if (capability) models.set(entry.id, { name: entry.id, displayName: typeof entry.display_name === "string" && entry.display_name.trim() ? entry.display_name : entry.id, capability })
+    if (!capability || models.has(entry.id)) continue
+    const label = typeof entry.display_name === "string" ? entry.display_name.trim() : ""
+    const category = i18n.t("settingsPanels.model.capabilities." + capability)
+    const displayName = label && label !== entry.id.trim() ? label : category + " " + (++counts[capability])
+    models.set(entry.id, { name: entry.id, displayName, capability })
   }
   return [...models.values()]
 }
@@ -43,7 +49,7 @@ function applyModels(models: ChannelModel[]): void {
     return model ? encodeChannelModel(host.id, model.name) : ""
   }
   const bridge = window.__IYW_CANVAS_BRIDGE__
-  if (bridge) bridge.modelNames = Object.fromEntries(models.map((model) => [model.name, model.displayName || model.name]))
+  if (bridge) bridge.modelNames = Object.fromEntries(models.map((model) => [model.name, model.displayName || i18n.t("hostAgent.noModel")]))
   setHostModelsReady(true)
   const currentModel = models.find((model) => model.name === bridge?.currentWindow?.modelId && model.capability === "text")
   useConfigStore.setState({ config: { ...current, channels, models: modelOptionsFromChannels(channels),

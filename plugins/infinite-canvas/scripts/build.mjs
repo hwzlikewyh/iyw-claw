@@ -59,11 +59,13 @@ async function bundleWorkbenchScript() {
 async function inlineModelIcons(source) {
   const directory = resolve(root, "vendor/infinite-canvas-web/public/icons")
   let result = source
-  for (const name of ["claude", "deepseek", "gemini", "glm", "grok", "openai"]) {
-    const bytes = await readFile(join(directory, `${name}.svg`))
-    const dataUrl = `data:image/svg+xml;base64,${bytes.toString("base64")}`
-    result = result.replaceAll(JSON.stringify(`/icons/${name}.svg`), JSON.stringify(dataUrl))
+  const icons = ["claude", "deepseek", "gemini", "glm", "grok", "openai", "doubao", "hailuo", "kling", "suno", "vidu"]
+  for (const file of [...icons.map((name) => name + ".svg"), "wan.png"]) {
+    const bytes = await readFile(join(directory, file))
+    const mime = file.endsWith(".svg") ? "image/svg+xml" : "image/png"
+    const path = JSON.stringify("/icons/" + file)
+    if (!result.includes(path)) throw new Error("missing model icon " + file)
+    result = result.replaceAll(path, JSON.stringify("data:" + mime + ";base64," + bytes.toString("base64")))
   }
-  if (/"\/icons\/(claude|deepseek|gemini|glm|grok|openai)\.svg"/.test(result)) throw new Error("model provider icons were not embedded")
   return result
 }

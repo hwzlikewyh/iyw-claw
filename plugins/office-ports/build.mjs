@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url"
 import { prepareFork } from "./fork.mjs"
 
 const PLUGINS = {
-  documents: { version: "0.2.1", title: "Word 文档" },
-  pdf: { version: "0.2.2", title: "PDF 文档" },
-  spreadsheets: { version: "0.2.1", title: "电子表格" },
-  presentations: { version: "0.2.1", title: "演示文稿" },
+  documents: { version: "0.2.10", title: "Word 文档" },
+  pdf: { version: "0.2.11", title: "PDF 文档" },
+  spreadsheets: { version: "0.2.10", title: "电子表格" },
+  presentations: { version: "0.2.10", title: "演示文稿" },
 }
 
 function options(args) {

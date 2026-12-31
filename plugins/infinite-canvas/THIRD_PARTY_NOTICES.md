@@ -10,6 +10,13 @@
 进入本插件源码或制品。本插件发布前仍必须以生产依赖清单和逐文件来源审计为准，不能用
 根许可证覆盖未知或不兼容依赖。
 
+## v1.1.0 兼容改动
+
+拖动吸附、参考线和模型图标适配自 v1.1.0 的 `packages/workbench`，来源为
+`8f53e3604398534558bf799d9eeb67c7b6e80e0e`（MIT，版权归 basketikun）。保留原插件的项目存储和授权范围。
+LobeHub 图标的 MIT 授权和版权声明见随包的 `vendor/infinite-canvas-web/public/icons/LICENSE-lobe-icons.txt`。
+品牌图标用于识别所选模型，不表示相关厂商提供或认可本插件。
+
 ## Provenance audit (2026-11-12)
 
 `upstream.json` 固定了上游 commit 和 MIT 根许可证；构建 verifier 会拒绝缺失或非 MIT 的

@@ -78,11 +78,20 @@ function createStorageDriver(app: CanvasHost, assets: AssetClient) {
     async setItem<T>(this: DriverThis, key: string, value: T): Promise<T> {
       const context = requireContext(this)
       const stored = await encodeValue(value, assets)
+      if (key === "infinite-canvas:canvas_store") await confirmCanvasBase(app, context, { key, value: stored })
       await writeEntry(app, context.name, key, "set", stored)
       context.cache.set(key, stored)
       return value
     },
   }
+}
+
+// 同一工作区的多个窗口共享画布列表。发现其他窗口已提交更新时保留本地编辑。
+async function confirmCanvasBase(app: CanvasHost, context: StoreContext, next: StoredEntry): Promise<void> {
+  const { key, value } = next
+  const current = await callStore(app, { operation: "get", namespace: context.name, key }) as { value: unknown }
+  const previous = context.cache.get(key) ?? null
+  if (current.value !== previous && current.value !== value) throw new Error("Canvas was changed in another window")
 }
 
 function requireContext(driver: DriverThis): StoreContext {

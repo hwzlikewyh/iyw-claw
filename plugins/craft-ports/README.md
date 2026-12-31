@@ -1,7 +1,17 @@
-# 原助理图像编辑器独立移植
+# 原助理 Craft 编辑器
+
+## 工作台项目适配
+
+对已核验的原市场包执行 [projects.mjs](../app-compat/README.md)。七个 Craft 使用 0.2.6 作为输入，图像编辑与 PDFCraft 使用 0.1.0。脚本保留原入口与许可，将会话隔离和草稿接续代码写入新制品。正式页面包以已验证发布的原助理 0.1.460 为最低版本。
+
+- 编辑器使用宿主传入的可信会话，连接与输出按会话隔离。新项目可直接从侧栏打开，切换项目后结果仍归发起项目。
+- 图像编辑和 PDFCraft 的偏好按草稿隔离。首次正式会话可接续原草稿，已有正式数据优先。文档与画布本身仍需显式保存。
+- 分别核验两个项目同时打开、断开其中一个连接、草稿转正和已有正式状态冲突。再核对旧会话入口、关闭保存与失败恢复。
+
+## 图像编辑器独立移植
 
 ```powershell
-node plugins/craft-ports/build.mjs --source 'C:\Users\iyw\.zcode\cli\plugins\cache\zcode-plugins-official\photocraft\0.2.4' --output 'D:\projects\iyw\reports\image-editor-port'
+node plugins/craft-ports/build.mjs --source "$snapshots/photocraft/0.2.4" --output "$out/image-editor"
 ```
 
 仅制作应用构建资源之外的独立候选包，不自动安装/启用、上传或发布。来源固定PhotoCraft插件0.2.4及其记录的源码提交；源缓存只读。完整许可证/第三方声明保留，不删除或压缩成无法访问的声明。

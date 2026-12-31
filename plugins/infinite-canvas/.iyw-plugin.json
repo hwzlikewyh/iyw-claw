@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "name": "infinite-canvas",
-  "version": "0.1.23",
-  "minClientVersion": "0.1.332",
+  "version": "0.1.24",
+  "minClientVersion": "0.1.460",
   "targets": ["iyw-claw"],
   "components": {
     "runtimes": [

@@ -2,7 +2,8 @@ import { applySceneToProject, projectSignature, projectToScene, sceneToProject, 
 import { useEffect } from "react"
 import { App as AntApp } from "antd"
 import { useLocation } from "react-router-dom"
-import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store"
+import i18n from "@/i18n"
+import { flushCanvasStorage, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store"
 import type { AssetClient } from "../../../../../widget/src/asset-client"
 import type { App } from "@modelcontextprotocol/ext-apps"
 
@@ -16,6 +17,20 @@ type SyncReceipt = { canvasId: string; revision: number; projectSignature: strin
 let legacyHydration: Promise<void> | undefined
 let activeController: CanvasSyncController | undefined
 
+export async function flushActiveCanvas(): Promise<void> {
+  const current = activeController
+  try {
+    await flushCanvasStorage()
+    if (current?.projectId && useCanvasStore.getState().openProject(current.projectId)) await current.flush()
+    // 同步时可能收到来自助手的新场景，再等待一次持久化。
+    await flushCanvasStorage()
+    if (current !== activeController) throw syncConflict()
+  } catch (error) {
+    window.dispatchEvent(new Event("iyw-canvas-save-error"))
+    throw error
+  }
+}
+
 export async function flushHostCanvas(projectId: string): Promise<CanvasScene> {
   const controller = activeController
   if (!controller || controller.projectId !== projectId) throw syncConflict()
@@ -26,6 +41,11 @@ export function PluginCanvasBridge() {
   const location = useLocation()
   const { message } = AntApp.useApp()
   const activeProjectId = projectId(location.pathname)
+  useEffect(() => {
+    const failed = () => message.error({ key: "canvas-save-error", content: i18n.t("hostAgent.syncFailed") })
+    window.addEventListener("iyw-canvas-save-error", failed)
+    return () => window.removeEventListener("iyw-canvas-save-error", failed)
+  }, [message])
   useEffect(() => {
     const services = window.__IYW_CANVAS_BRIDGE__
     if (!services) return

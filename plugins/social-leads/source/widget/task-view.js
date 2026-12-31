@@ -31,16 +31,27 @@ function agenda() {
   return `<div class="agenda"><h3>今日计划</h3>${items.join("") || `<p class="meta">${escape(planError || hint)}</p>`}</div>`
 }
 
+function sourceStatus(key, known) {
+  if (previewMode) return ["未连接", ""]
+  const last = liveTasks().flatMap((task) => task.runs || []).filter((run) =>
+    run.mode !== "remind" && run.platform && taskSource(run) === key && sourceActions[run.action]
+  ).sort((a, b) => b.at - a.at)[0]
+  if (!last) return [known ? "已发现工具" : "待核验", ""]
+  const label = sourceActions[last.action] + " · " + (runLabels[last.status] || "待核对")
+  const color = { succeeded:"available", failed:"failure" }[last.status] || ""
+  return [label, color, nextStamp(last.at) + " · " + last.summary]
+}
+
 function sourcePanel() {
   const rows = Object.entries(sourceNames).map(([key, label]) => {
     const known = sourceCatalog.sources.includes(key)
-    const status = previewMode ? "未连接" : known ? "已发现搜索工具" : "待核验"
+    const [status, color, detail] = sourceStatus(key, known)
     return `<div class="row meta"><span class="source-logo ${key}">${icon(key)}</span><span class="grow">${label}</span>
-      <span class="availability ${known ? "available" : ""}">${status}</span></div>`
+      <span class="availability ${color}" title="${escape(detail || status)}">${escape(status)}</span></div>`
   }).join("")
   const hint = sourceCatalog.status === "loading" ? "正在核对账号目录…" : sourceCatalog.error
   return `<div class="row"><h3 class="grow">数据源</h3><button aria-label="核对数据源" data-action="pullSources" ${previewMode ? "disabled" : ""}>${icon("reload")}</button></div>
-    ${rows}<p class="meta">${escape(hint)}</p>`
+    ${rows}<p class="meta">${escape(hint || "显示最近一次采集结果。刷新只核对工具目录，不发起查询。")}</p>`
 }
 
 function refreshSourcePanel() {
@@ -59,7 +70,8 @@ function usage(editor) {
   const { recipe, schedule, input } = editor
   const units = new Set([...recipe.targets, ...splitTerms(input.targets || "")]).size
   const posts = units * (recipe.action === "post" ? 1 : recipe.limit)
-  const PER_SEARCH = 10, PER_PAGE = 20, FULL_SAMPLE = 200
+  const DOUYIN_SEARCH_PAGE = 8, STANDARD_PAGE = 10, PER_PAGE = 20, FULL_SAMPLE = 200
+  const PER_SEARCH = recipe.platform === "douyin" && recipe.action === "search" ? DOUYIN_SEARCH_PAGE : STANDARD_PAGE
   const sampled = recipe.comments === MAX_COMMENTS ? FULL_SAMPLE : recipe.comments
   const lookup = recipe.action === "account" ? units : 0
   const pages = units * Math.ceil((recipe.action === "post" ? 1 : recipe.limit) / PER_SEARCH)
@@ -77,7 +89,7 @@ function estimate(editor) {
   const cells = [["每次平台查询", "约 " + max + " 页"], ["每天查询", daily], ["每次取帖", posts + " 条"],
     ["评论估算", formatCount(posts * sampled) + " 条"], ["每次 AI 分析", ai + " 次"], ["运行日频次", times ? times + " 次" : "手动"]]
   return `<div class="estimate">${cells.map(([title, value]) => `<span>${title}<strong>${value}</strong></span>`).join("")}
-    <small>按搜索每页 10 帖、评论每页 20 条、全量每帖 200 条估算。筛选、去重、楼中楼和平台分页会影响实际用量。到达上限会停止相应步骤。</small></div>`
+    <small>按搜索每页约 8 至 10 帖、评论每页 20 条、全量每帖 200 条估算。筛选、去重、楼中楼和平台分页会影响实际用量。到达上限会停止相应步骤。</small></div>`
 }
 
 function budgetPanel(editor) {
@@ -101,7 +113,7 @@ function knownRuns(task) {
 function runLog(task) {
   const rows = knownRuns(task).map((entry) => `<tr><td>${escape(nextStamp(entry.at))}</td><td>${planLabels[entry.mode]}</td>
     <td class="${escape(entry.status)}">${runLabels[entry.status] || "待核对"}</td><td>${escape(entry.summary)}
-      ${entry.model ? `<small>${escape(modelLabel(entry.model))}</small>` : ""}</td></tr>`).join("")
+      ${entry.model ? `<small>${modelCaption(entry.model)}</small>` : ""}</td></tr>`).join("")
   const empty = '<tr><td colspan="4" class="meta">还没有运行记录</td></tr>'
   const go = task && taskCount(task.id) ? `<button data-task="${escape(task.id)}">查看 ${taskCount(task.id)} 条线索 ${icon("next")}</button>` : ""
   return `<section class="run-log"><div class="row"><h3 class="grow">运行记录</h3>${go}</div>
@@ -113,9 +125,9 @@ function jobHeader(task) {
   const state = task ? planLabel(task) : "手动运行"
   const lock = !canEdit(task)
   const hint = lock ? "暂停并结束运行后可编辑" : HOSTED ? "改动自动保存为草稿" : "仅保存在当前页面"
-  const title = `<input id="task-name" aria-label="任务名称" placeholder="${escape(task?.keyword || "新的采集任务")}" maxlength="${MAX_WORDS}" value="${escape(name)}" ${lock ? "disabled" : ""}>`
-  return `<div class="job-title"><div class="row">${title}<span class="meta">${hint}</span>${taskToggle(task)}</div>
-    <div class="row meta wrap"><span>${escape(state)}</span>${task?.plan?.model ? badge("已绑定 · " + modelLabel(task.plan.model)) : ""}</div></div>`
+  const title = `<input id="task-name" aria-label="任务名称" placeholder="${escape(task?.keyword || "任务名称（选填）")}" maxlength="${MAX_WORDS}" value="${escape(name)}" ${lock ? "disabled" : ""}>`
+  return `<div class="job-title"><div class="row"><h1>任务设置</h1>${title}<span class="meta">${hint}</span>${taskToggle(task)}</div>
+    <div class="row meta wrap"><span>${escape(state)}</span>${task?.plan?.model ? modelCaption(task.plan.model, "已绑定 · ") : ""}</div></div>`
 }
 
 function jobBar(task) {

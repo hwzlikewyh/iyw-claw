@@ -1,0 +1,3 @@
+# 保留打入发布包的上游许可和内嵌图标原始换行。
+vendor/infinite-canvas-web/public/icons/LICENSE-lobe-icons.txt text eol=crlf
+vendor/infinite-canvas-web/public/icons/suno.svg text eol=crlf

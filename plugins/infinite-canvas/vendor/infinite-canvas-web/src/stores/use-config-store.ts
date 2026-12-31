@@ -411,10 +411,12 @@ export function modelOptionName(value: string) {
 
 export function modelOptionLabel(config: AiConfig, value: string) {
     const decoded = decodeChannelModel(value);
-    if (!decoded) return value;
-    const channel = config.channels.find((item) => item.id === decoded.channelId);
-    const name = channel?.models.find((model) => model.name === decoded.model)?.displayName || decoded.model;
-    return channel ? `${name}（${channel.name}）` : name;
+    const channel = decoded ? config.channels.find((item) => item.id === decoded.channelId) : config.channels.find((item) => item.models.some((entry) => entry.name === value));
+    const id = decoded?.model || value;
+    const name = channel?.models.find((model) => model.name === id)?.displayName?.trim();
+    if (channel && isIywGatewayBaseUrl(channel.baseUrl)) return name && name !== id ? name : i18n.t("hostAgent.modelUnavailable");
+    if (!channel && config.channels.some((item) => isIywGatewayBaseUrl(item.baseUrl))) return i18n.t("hostAgent.modelUnavailable");
+    return channel ? (name || id) + "（" + channel.name + "）" : id;
 }
 
 export function modelOptionsFromChannels(channels: ModelChannel[]) {

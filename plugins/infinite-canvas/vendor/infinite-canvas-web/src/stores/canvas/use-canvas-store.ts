@@ -1,3 +1,4 @@
+import localforage from "localforage";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 
@@ -42,8 +43,54 @@ type CanvasStore = {
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
 const CANVAS_STORE_KEY = "infinite-canvas:canvas_store";
 type PersistedCanvasState = Pick<CanvasStore, "projects" | "deletedProjects">;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
+const SAVE_DELAY_MS = 400;
+const VIEWPORT_DELAY_MS = 500;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let viewportTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingViewport: { id: string; viewport: ViewportTransform } | undefined;
+let pendingWrite: StorageValue<CanvasStore> | undefined;
+let saving: Promise<void> | undefined;
 let queuedPersistState: PersistedCanvasState | null = null;
+
+function commitViewport() {
+    clearTimeout(viewportTimer);
+    if (!pendingViewport) return;
+    const { id, viewport } = pendingViewport;
+    pendingViewport = undefined;
+    const store = useCanvasStore.getState();
+    const previous = store.openProject(id)?.viewport;
+    if (!previous || (previous.x === viewport.x && previous.y === viewport.y && previous.k === viewport.k)) return;
+    store.updateProject(id, { viewport });
+}
+
+export function scheduleViewport(id: string, viewport: ViewportTransform) {
+    if (pendingViewport && pendingViewport.id !== id) commitViewport();
+    clearTimeout(viewportTimer);
+    pendingViewport = { id, viewport };
+    viewportTimer = setTimeout(commitViewport, VIEWPORT_DELAY_MS);
+}
+
+async function persistPending() {
+    while (pendingWrite) {
+        const current = pendingWrite;
+        // 只有项目存储确认写入后才能关闭。失败保留待写版本，不能回退到浏览器偏好存储。
+        await localforage.setItem(CANVAS_STORE_KEY, JSON.stringify(current));
+        if (pendingWrite === current) pendingWrite = undefined;
+    }
+}
+
+async function writeCanvas() {
+    clearTimeout(saveTimer);
+    while (pendingWrite || saving) {
+        saving ??= persistPending().finally(() => { saving = undefined; });
+        await saving;
+    }
+}
+
+export async function flushCanvasStorage() {
+    commitViewport();
+    await writeCanvas();
+}
 
 const canvasStorage: PersistStorage<CanvasStore> = {
     getItem: async (name) => {
@@ -53,15 +100,15 @@ const canvasStorage: PersistStorage<CanvasStore> = {
         queuedPersistState = parsed.state as PersistedCanvasState;
         return parsed;
     },
-    setItem: (name, value) => {
+    setItem: (_name, value) => {
         const nextState = value.state as PersistedCanvasState;
         if (queuedPersistState && queuedPersistState.projects === nextState.projects && queuedPersistState.deletedProjects === nextState.deletedProjects) return;
         queuedPersistState = nextState;
-        if (saveTimer) clearTimeout(saveTimer);
+        pendingWrite = value;
+        clearTimeout(saveTimer);
         saveTimer = setTimeout(() => {
-            saveTimer = null;
-            void localForageStorage.setItem(name, JSON.stringify(value));
-        }, 400);
+            void writeCanvas().catch(() => window.dispatchEvent(new Event("iyw-canvas-save-error")));
+        }, SAVE_DELAY_MS);
     },
     removeItem: (name) => localForageStorage.removeItem(name),
 };

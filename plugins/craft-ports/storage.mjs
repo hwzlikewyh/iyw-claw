@@ -1,5 +1,6 @@
 import {
   mkdir,
+  link,
   readFile,
   realpath,
   lstat,
@@ -18,11 +19,27 @@ const EMPTY_STATE = { revision: "", entries: [] }
 
 export function installEditorStorage(server, scope, schema) {
   const queues = new Map()
+  const serialize = async (entry, action) => {
+    const key = entry.state
+    const previous = queues.get(key) ?? Promise.resolve()
+    const next = previous.catch(() => {}).then(action)
+    queues.set(key, next)
+    try {
+      return await next
+    } finally {
+      if (queues.get(key) === next) queues.delete(key)
+    }
+  }
+  scope.onBind(async (entry) => {
+    if (entry.id.startsWith("-")) return
+    if (entry.state.pending || queues.has(entry.state))
+      await serialize(entry, () => persistDraft(entry))
+  })
   const hidden = { ui: { visibility: ["app"] } }
   server.registerTool(
     "_iyw_state_read",
     { inputSchema: {}, annotations: { readOnlyHint: true }, _meta: hidden },
-    async () => reply(await readState(await stateFile(scope.id())))
+    async () => reply(await editorState(scope.current()))
   )
   server.registerTool(
     "_iyw_state_commit",
@@ -43,15 +60,8 @@ export function installEditorStorage(server, scope, schema) {
       _meta: hidden,
     },
     async (input) => {
-      const id = scope.id(),
-        previous = queues.get(id) ?? Promise.resolve()
-      const next = previous.catch(() => {}).then(() => commit(id, input))
-      queues.set(id, next)
-      try {
-        return reply(await next)
-      } finally {
-        if (queues.get(id) === next) queues.delete(id)
-      }
+      const entry = scope.current()
+      return reply(await serialize(entry, () => commit(entry, input)))
     }
   )
 }
@@ -96,9 +106,21 @@ async function readState(file) {
   return value
 }
 
-async function commit(id, input) {
-  const file = await stateFile(id),
-    current = await readState(file)
+async function persistDraft({ id, state }) {
+  if (!state.pending) return
+  const file = await stateFile(id)
+  // 首次绑定只允许新建，不能覆盖已有正式会话的偏好。
+  await replaceFile(file, Buffer.from(JSON.stringify(state.pending)), true)
+  delete state.pending
+}
+
+async function editorState({ id, state }) {
+  if (id.startsWith("-")) return state.pending ?? EMPTY_STATE
+  return readState(await stateFile(id))
+}
+
+async function commit(entry, input) {
+  const current = await editorState(entry)
   if (current.revision !== input.revision)
     throw Error("Editor state changed; reopen the page before retrying")
   const entries = new Map(
@@ -122,11 +144,15 @@ async function commit(id, input) {
     throw Error(
       "Editor preset storage exceeds 24 MiB; reduce the custom preset collection"
     )
-  await replaceFile(file, bytes)
+  if (entry.id.startsWith("-")) entry.state.pending = next
+  else {
+    await replaceFile(await stateFile(entry.id), bytes)
+    delete entry.state.pending
+  }
   return { revision: next.revision }
 }
 
-async function replaceFile(file, bytes) {
+async function replaceFile(file, bytes, createOnly = false) {
   const temporary = path.join(
     path.dirname(file),
     `.pending-${randomUUID()}.json`
@@ -136,7 +162,8 @@ async function replaceFile(file, bytes) {
     await handle.writeFile(bytes)
     await handle.sync()
     await handle.close()
-    await rename(temporary, file)
+    if (createOnly) await link(temporary, file)
+    else await rename(temporary, file)
   } finally {
     await handle.close().catch(() => {})
     await unlink(temporary).catch((error) => {

@@ -2,7 +2,6 @@ const modelInfo = { options: [], current: "", status: "idle", error: "" }
 const followSession = "跟随原会话"
 const pluginModel = () => inbox.settings?.model || ""
 const getChoice = (id) => modelInfo.options.find((item) => item.value === id)
-const modelLabel = (id) => getChoice(id)?.name || id || followSession
 const choiceType = (id) => id.startsWith("route-group:") ? "路由组" : "模型"
 let modelRequest
 
@@ -11,7 +10,7 @@ function modelButton() {
   const name = id ? modelLabel(id) : "模型设置"
   const title = id ? "插件默认" + choiceType(id) + " · " + name : "模型设置 · 跟随原会话"
   return `<button class="model-button" data-action="models" aria-label="模型设置" title="${escape(title)}" ${busy()}>
-    ${icon("sliders")}<span>${escape(name)}</span></button>`
+    ${id ? modelMark(id) : icon("sliders")}<span>${escape(name)}</span></button>`
 }
 
 function fetchModels(force = false) {
@@ -44,15 +43,75 @@ function modelStatus() {
   return `${modelInfo.options.length - groups} 个可用模型 · ${groups} 个路由组`
 }
 
-function modelSelect(id, selected) {
-  const option = (value, name) => `<option value="${escape(value)}" ${selected === value ? "selected" : ""}>${escape(name)}</option>`
-  const sections = [["model", "模型"], ["group", "路由组"]].map(([type, label]) => {
-    const rows = modelInfo.options.filter((item) => item.kind === type).map((item) => option(item.value, item.name))
-    return rows.length ? `<optgroup label="${label}">${rows.join("")}</optgroup>` : ""
-  }).join("")
-  const missing = selected && !getChoice(selected) ? option(selected, "待核对 · " + selected) : ""
-  return `<select id="${id}" aria-label="模型或路由组">${option("", "插件默认 · " + modelLabel(pluginModel()))}${missing}${sections}</select>`
+function modelName(item) {
+  const name = item?.name?.trim()
+  if (name && name !== item.value && !/^route-group:/iu.test(name)) return name
+  return item?.kind === "group" ? "未命名路由组" : "未命名模型"
 }
+
+function modelLabel(id) {
+  if (!id) return followSession
+  const item = getChoice(id)
+  if (item) return modelName(item)
+  return modelInfo.status === "ready" ? "原选择已不可用" : "等待核对模型"
+}
+
+function modelMark(id) {
+  const item = getChoice(id)
+  if (item?.icon && /^data:image\/png;base64,[a-z0-9+/=]+$/iu.test(item.icon)) {
+    return `<img class="model-logo" src="${item.icon}" alt="" width="20" height="20">`
+  }
+  return icon(!id ? "link" : choiceType(id) === "路由组" ? "route" : "chip")
+}
+
+function modelCaption(id, prefix = "") {
+  return `<span class="model-caption">${modelMark(id)}<span>${escape(prefix + modelLabel(id))}</span></span>`
+}
+
+function modelSelect(id, selected) {
+  const label = modelCaption(selected || pluginModel(), selected ? "" : "插件默认 · ")
+  return `<button type="button" id="${id}" value="${escape(selected)}" class="model-select" aria-haspopup="dialog"
+    aria-label="选择模型或路由组" data-picker>${label}${icon("next")}</button>`
+}
+
+function chooseModel(button, value) {
+  const id = button.id
+  button.outerHTML = modelSelect(id, value)
+  const updated = $("#" + id)
+  if (id === "task-model") editField(updated)
+  updated.focus({ preventScroll:true })
+}
+
+async function openPicker(button) {
+  const owner = button.closest("#task-model-panel")
+  await fetchModels()
+  if (!button.isConnected && owner?.isConnected) button = owner.querySelector("[data-picker]")
+  if (!button?.isConnected || button.matches(":disabled") || $(".model-picker")) return
+  const menu = document.createElement("dialog")
+  menu.className = "model-picker"
+  menu.setAttribute("aria-label", "选择模型或路由组")
+  menu.innerHTML = `<div class="row"><label class="search grow">${icon("search")}<input placeholder="搜索模型或路由组" aria-label="搜索模型或路由组"></label>
+    <button type="button" data-close-picker>取消</button></div><div class="model-scroll"></div>`
+  const search = menu.querySelector("input"), list = menu.querySelector(".model-scroll")
+  const render = () => { list.innerHTML = modelRows(clean(search.value), button.value, "all", true) }
+  search.oninput = render
+  menu.onclose = () => menu.remove()
+  menu.onclick = (event) => {
+    const target = event.target.closest("button")
+    if (!target) return
+    menu.close()
+    if (button.isConnected && target.hasAttribute("data-choice")) chooseModel(button, target.dataset.choice)
+  }
+  document.body.append(menu)
+  render()
+  menu.showModal()
+  search.focus({ preventScroll:true })
+}
+
+document.addEventListener("click", ({ target }) => {
+  const button = target.closest("[data-picker]")
+  if (button && !button.matches(":disabled") && !ui.reading) openPicker(button)
+})
 
 const modelKinds = { all:"全部", model:"模型", group:"路由组" }
 
@@ -76,13 +135,14 @@ function setupModelFilter(render) {
   }
 }
 
-function modelRows(query, selected, kind) {
-  const follow = { name: followSession, value: "", detail: modelInfo.current ? modelLabel(modelInfo.current) : "调用时使用原会话选择" }
+function modelRows(query, selected, kind, useDefault = false) {
+  const inherited = useDefault ? pluginModel() : modelInfo.current
+  const follow = { name:useDefault ? "插件默认" : followSession, value:"", detail:inherited ? modelLabel(inherited) : useDefault ? followSession : "" }
   const matches = modelInfo.options.filter((item) => kind === "all" || kind === item.kind)
-    .filter((item) => clean(item.name + " " + item.value).includes(query))
+    .filter((item) => clean(modelName(item)).includes(query))
   const row = (item) => `<button class="model-row" data-choice="${escape(item.value)}" ${picked(item.value === selected)}>
-    ${icon(item.kind === "group" ? "route" : item.value ? "chip" : "link")}<span class="grow"><b>${escape(item.name)}</b>
-    <small>${escape(item.detail || item.value)}</small></span>${item.value === selected ? icon("check") : ""}</button>`
+    ${modelMark(item.value || inherited)}<span class="grow"><b>${escape(modelName(item))}</b>
+    ${item.detail ? `<small>${escape(item.detail)}</small>` : ""}</span>${item.value === selected ? icon("check") : ""}</button>`
   const sections = [["model", "模型"], ["group", "路由组"]].map(([type, label]) => {
     const items = matches.filter((item) => item.kind === type)
     return items.length ? `<h3>${label}</h3>${items.map(row).join("")}` : ""
@@ -116,9 +176,9 @@ async function modelSettings() {
     if (!list.isConnected) return
     const kind = $('#model-filter [aria-pressed=true]').dataset.modelKind
     list.innerHTML = modelRows(clean(search.value), selected, kind)
-    $("#model-value").textContent = "已选 · " + modelLabel(selected)
+    $("#model-value").innerHTML = modelCaption(selected, "已选 · ")
     const missing = selected && !getChoice(selected)
-    $("#model-state").textContent = missing ? "原选择暂不可用，刷新或重选 · " + selected : modelStatus()
+    $("#model-state").textContent = missing && modelInfo.status === "ready" ? "原选择暂不可用，请刷新或重新选择。" : modelStatus()
     $("#confirm").disabled = !!missing
     update.disabled = previewMode || !!modelRequest
   }
@@ -138,6 +198,7 @@ async function modelSettings() {
     render()
   }
   if (!await result) return
+  if (selected && !getChoice(selected)) return
   if (pluginModel() !== selected) {
     inbox.settings = { ...inbox.settings, model: selected }
     changed()

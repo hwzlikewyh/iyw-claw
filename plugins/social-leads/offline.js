@@ -4,7 +4,7 @@ let saved = { revision: 0, tasks: [], posts: [] }
 let backedUp = 0
 
 async function connect() {
-  if (location.hash === "#sources") ui.view = "tasks"
+  if (location.hash !== "#inbox") ui.view = "tasks"
   await reload()
   window.addEventListener("beforeunload", (event) => {
     if (changes === stored && backedUp === inbox.revision) return

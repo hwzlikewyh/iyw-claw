@@ -9,6 +9,15 @@
     "web/src",
     "web/public"
   ],
+  "backports": [
+    {
+      "version": "1.1.0",
+      "commit": "8f53e3604398534558bf799d9eeb67c7b6e80e0e",
+      "license": "MIT",
+      "features": ["canvas alignment guides", "model icon rendering"],
+      "paths": ["packages/workbench/src/lib/canvas/alignment-guides.ts", "packages/workbench/src/components/model-icon.tsx", "packages/workbench/public/icons"]
+    }
+  ],
   "localPatches": [
     "MCP Apps workbench entry and host workspace storage",
     "workspace scene and asset persistence",

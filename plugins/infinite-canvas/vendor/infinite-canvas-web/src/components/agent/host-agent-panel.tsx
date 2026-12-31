@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { Alert, Button, Drawer, Input } from "antd"
 import { useTranslation } from "react-i18next"
 import { useAgentStore } from "@/stores/use-agent-store"
+import { ModelIcon } from "@/components/model-icon"
 import { useHostAgentConnection } from "./use-host-agent-connection"
 import { sendHostCanvasTask } from "./host-agent-send"
 import "./host-agent-text"
@@ -9,6 +10,8 @@ import "./host-agent-text"
 export function HostAgentPanel() {
   const { t } = useTranslation()
   const { reconnect, currentWindow } = useHostAgentConnection()
+  const modelLabel = currentWindow?.modelName && currentWindow.modelName !== currentWindow.modelId
+    ? currentWindow.modelName : window.__IYW_CANVAS_BRIDGE__?.modelNames?.[currentWindow?.modelId || ""]
   const open = useAgentStore((state) => state.panelOpen)
   const close = useAgentStore((state) => state.closePanel)
   const connected = useAgentStore((state) => state.connected)
@@ -28,7 +31,10 @@ export function HostAgentPanel() {
   return <Drawer title={t("hostAgent.name")} open={open} onClose={close} size={400} styles={{ wrapper: { maxWidth: "100vw" } }}>
     <div className="flex flex-col gap-5">
       <p className="text-sm text-stone-600 dark:text-stone-400">{t("hostAgent.description")}</p>
-      {currentWindow ? <p className="text-sm">{t("hostAgent.window", { agent: currentWindow.agentLabel, model: currentWindow.modelName || t("hostAgent.noModel") })}</p> : null}
+      {currentWindow ? <p className="flex items-center gap-2 text-sm">
+        {currentWindow.modelId ? <ModelIcon model={currentWindow.modelId} label={modelLabel} /> : null}
+        {t("hostAgent.window", { agent: currentWindow.agentLabel, model: modelLabel || t("hostAgent.noModel") })}
+      </p> : null}
       <p className="text-sm" role="status">{snapshot ? t("hostAgent.context", { title: snapshot.title, count: snapshot.selectedNodeIds.length }) : t("hostAgent.noCanvas")}</p>
       {connectionError ? <Alert type="error" title={connectionError} action={<Button size="small" onClick={reconnect}>{t("hostAgent.retry")}</Button>} /> : null}
       <label htmlFor="host-agent-prompt" className="text-sm font-medium">{t("hostAgent.prompt")}</label>

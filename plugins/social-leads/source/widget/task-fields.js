@@ -9,21 +9,34 @@ function selectSource(key) {
   const { recipe } = ui.editor
   const original = recipe.platform
   recipe.platform = key === "index" ? "douyin" : key
-  if (original !== recipe.platform && !recipe.filtersEdited) {
-    const douyin = recipe.platform === "douyin"
-    Object.assign(recipe, { days:douyin ? 15 : 0, minLikes:douyin ? 100 : 0, minComments:douyin ? 10 : 0 })
-  }
+  if (original !== recipe.platform) defaultFilters(recipe, recipe.action)
+  if (key === "index" && recipe.action === "index") return
   if (key === "index") switchTarget("index")
   else if (recipe.action === "index") switchTarget("search")
   else saveEditor()
 }
 
+function defaultFilters(recipe, action) {
+  if (recipe.filtersEdited !== false) return
+  const search = recipe.platform === "douyin" && action === "search"
+  Object.assign(recipe, { days:search ? 15 : 0, minLikes:search ? 100 : 0, minComments:search ? 10 : 0 })
+}
+
 function switchTarget(action) {
   const { recipe, input } = ui.editor
+  if (action === recipe.action) return
   const key = (value) => value === "index" ? "search" : value
   const previous = key(recipe.action)
   input[previous] = { targets:recipe.targets, exclude:recipe.exclude, pending:input.targets, exclusions:input.exclude }
   const cache = input[key(action)] || {}
+  defaultFilters(recipe, action)
+  if (action === "index" && recipe.filtersEdited !== false) {
+    input.savedMinComments = recipe.minComments
+    recipe.minComments = 0
+  } else if (recipe.action === "index" && input.savedMinComments != null) {
+    recipe.minComments = input.savedMinComments
+    delete input.savedMinComments
+  }
   recipe.action = action
   recipe.targets = cache.targets || []
   recipe.exclude = cache.exclude || []

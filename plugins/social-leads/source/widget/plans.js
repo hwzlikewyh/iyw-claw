@@ -18,7 +18,7 @@ let syncedPlans = false
 let planError = "", synchronizing = false, pollTimer
 
 function initialRecipe() {
-  return { platform:"douyin", action:"search", targets:[], exclude:[], days:15, minLikes:100, minComments:10,
+  return { platform:"douyin", action:"search", filtersEdited:false, targets:[], exclude:[], days:15, minLikes:100, minComments:10,
     limit:10, comments:0, sub:false, after:{ match:false, preferred:false, replies:false, dedup:true, notify:false },
     model:"", goal:"", reference:"", readCap:30, aiCap:10 }
 }
@@ -84,6 +84,7 @@ function planLabel(task) {
 }
 
 function newCollection() {
+  loadTaskOptions()
   Object.assign(ui, { editing:"", view:"tasks", editor:{ title:"", recipe:initialRecipe(), schedule:timing(), input:{} } })
 }
 
@@ -93,6 +94,12 @@ function editCollection(id) {
   const legacy = { ...initialRecipe(), platform:task.platform, action:task.action || "search", targets:[task.keyword], days:0, minLikes:0, minComments:0 }
   const editor = { title:task.title ?? task.keyword, recipe:structuredClone(task.recipe || legacy),
     schedule:timing(task), input:structuredClone(task.input || {}) }
+  // 旧任务没有标记，沿用用户已保存的筛选值。指数只在重新编辑保存后应用新约束。
+  editor.recipe.filtersEdited ??= !!task.recipe
+  if (editor.recipe.action === "index" && editor.recipe.minComments) {
+    editor.input.savedMinComments = editor.recipe.minComments
+    editor.recipe.minComments = 0
+  }
   Object.assign(ui, { editing:id, editor, view:"tasks" })
 }
 
@@ -129,6 +136,11 @@ async function showTasks() {
   ui.view = "tasks"
   if (previewMode) return
   await refreshInbox()
+  loadTaskOptions()
+}
+
+function loadTaskOptions() {
+  if (previewMode) return
   if (sourceCatalog.status === "idle") void syncSources().then(refreshSourcePanel)
   if (modelInfo.status === "idle") void fetchModels().then(refreshModelField)
 }

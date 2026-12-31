@@ -57,7 +57,8 @@ function endRun(task, request) {
   const stopped = request.operation === "stop" || request.page?.cancelled === true
   if (!stopped && request.operation !== "finish") throw Error("未知采集操作")
   const reason = stopped ? "已停止，已发出的请求可能产生费用" : String(request.page.reason || "未能完成采集").slice(0, 200)
-  const summary = [task.running.summary, reason].filter(Boolean).join(" · ")
+  const progress = task.running.summary?.startsWith("查询 0 页") ? "首个查询未完成" : task.running.summary
+  const summary = [progress, reason].filter(Boolean).join(" · ")
   record(task, stopped ? "cancelled" : "failed", summary)
   return { stopped:true }
 }

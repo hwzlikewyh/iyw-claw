@@ -8,7 +8,7 @@ import { replaceBrandText } from "./wasm-brand.mjs"
 import { adaptEditorBridge } from "./bridge-adapter.mjs"
 import { adaptPanelLifecycle } from "./panel-adapter.mjs"
 
-const VERSION = "0.1.0",
+const VERSION = "0.1.1",
   NAME = "iyw-image-editor",
   TITLE = "图像编辑"
 const digest = (value) => createHash("sha256").update(value).digest("hex")

@@ -1,9 +1,9 @@
 :root {
   color-scheme: light dark;
   --canvas:#fff; --surface:#f3f6fb; --border:#e2e9f6; --ink:#142947;
-  --muted:#617290; --blue:#2656ed; --tint:#eaf1ff; --teal:#04755b; --mint:#e3f7ef;
+  --muted:#556787; --blue:#2656ed; --tint:#eaf1ff; --teal:#04755b; --mint:#e3f7ef;
   --danger:#ac4326; --warn:#fff2e8; --line:#ccdcff;
-  font:14px/1.55 "Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI",system-ui,sans-serif;
+  font:14px/1.55 "Noto Sans SC","Source Han Sans SC",sans-serif;
   color:var(--ink); background:var(--canvas); accent-color:var(--blue);
 }
 @media (prefers-color-scheme:dark) {

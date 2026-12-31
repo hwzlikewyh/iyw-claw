@@ -1,16 +1,16 @@
 import { createInterface } from "node:readline"
 import { html } from "./page.mjs"
+import parser from "./widget/normalize.js"
 import { load, save } from "./storage.mjs"
 import { processCollection } from "./collection.mjs"
 
 const uri = "ui://social-leads/inbox.html"
 const mimeType = "text/html;profile=mcp-app"
 const name = "iyw-social-leads"
-const version = "1.1.1"
+const version = "1.2.0"
 const noArgs = { type: "object", properties: {}, additionalProperties: false }
 const appOnly = { ui: { visibility: ["app"] } }
-const origins = ["p3-byteindex-sign.byteimg.com", "p6-byteindex-sign.byteimg.com", "p9-byteindex-sign.byteimg.com",
-  "p3.douyinpic.com", "p9.douyinpic.com", "sns-webpic-qc.xhscdn.com", "sns-img-qc.xhscdn.com", "mmbiz.qpic.cn"]
+const origins = Array.from(parser.IMAGE_HOSTS)
 const resource = {
   uri, mimeType, name: "社媒线索", title: "社媒线索",
   _meta: { ui: { title: "社媒线索", permissions: { clipboardWrite: {} },

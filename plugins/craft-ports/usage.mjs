@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
-const VERSION = "0.1.0"
+const VERSION = "0.1.1"
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`
 
 export async function writeUsageFiles(output, provenance, config) {

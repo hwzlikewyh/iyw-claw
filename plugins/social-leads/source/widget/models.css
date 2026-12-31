@@ -3,7 +3,18 @@
 .model-button svg { color:var(--blue); }
 .model-intro { margin:7px 0 15px; font-size:13px; }
 #model-list { max-height:36dvh; overflow:auto; padding:4px 1px; margin-top:8px; }
-#model-list h3 { font-size:12px; color:var(--muted); margin:11px 12px 5px; }
+.model-picker { width:min(400px,calc(100% - 24px)); padding:16px; border-radius:16px; }
+.model-picker .search input { min-width:0; width:100%; }
+.model-scroll { max-height:min(56dvh,400px); overflow:auto; margin-top:10px; }
+.model-logo { flex:none; object-fit:contain; border-radius:4px; }
+.model-caption { display:inline-flex; align-items:center; gap:7px; min-width:0; max-width:100%; vertical-align:middle; }
+.model-caption span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.model-caption svg { flex:none; color:var(--muted); }
+.model-select { width:100%; max-width:100%; justify-content:space-between; border:1px solid var(--border); background:var(--canvas); border-radius:9px; padding:8px 10px; }
+.model-select>svg { width:14px; transform:rotate(90deg); color:var(--muted); }
+.model-row svg:last-child { color:var(--blue); }
+.model-row[aria-pressed=true] { background:var(--tint); color:var(--blue); }
+.model-scroll h3,#model-list h3 { font-size:12px; color:var(--muted); margin:11px 12px 5px; }
 .model-row { width:100%; text-align:left; padding:10px; gap:12px; white-space:normal; overflow-wrap:anywhere; }
 .model-row small { display:block; font-size:12px; color:var(--muted); }
 .model-help { background:var(--surface); color:var(--muted); padding:12px; border-radius:10px; font-size:12px; display:flex; gap:10px; margin:10px 0 18px; }
