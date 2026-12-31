@@ -20,6 +20,7 @@ const BACKGROUND_CONTEXT: i64 = 0;
 // 仅允许已知的本地错误反馈到宿主记录，避免泄露第三方响应或插件内部数据。
 fn page_error(error: String) -> String {
     let known = [
+        "未找到匹配的抖音号",
         "未找到唯一同名账号",
         "无法识别该平台的数据结构",
         "未能识别指定帖子的正文",

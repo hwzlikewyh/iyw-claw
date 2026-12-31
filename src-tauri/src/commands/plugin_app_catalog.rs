@@ -91,12 +91,15 @@ fn collect_apps(
     let mut apps = Vec::new();
     let mut seen = BTreeSet::new();
     for plugin in snapshot.plugins.values() {
-        for app in plugin
+        let mut pages: Vec<_> = plugin
             .manifest
             .components
             .iter()
             .filter(|component| component.kind == "app")
-        {
+            .collect();
+        // 同一资源可供多个工具使用，优先采用显式入口，避免把创建、提交等操作当成启动键。
+        pages.sort_by_key(|app| page_priority(&app.key));
+        for app in pages {
             let Some(config) = app.config.as_ref() else {
                 continue;
             };
@@ -128,6 +131,21 @@ fn collect_apps(
         add_openfilm_studio(plugin, &mut apps)?;
     }
     Ok(apps)
+}
+
+fn page_priority(key: &str) -> u8 {
+    if ["workbench-single-", "workbench-page-", "workbench-project-"]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+    {
+        return 0;
+    }
+    match key {
+        "app-excalidraw-open-diagram" | "app-documents-open-document"
+        | "app-presentations-open-document" | "app-pdf-open-document"
+        | "app-spreadsheets-open-document" => 1,
+        _ => 2,
+    }
 }
 
 fn add_openfilm_studio(

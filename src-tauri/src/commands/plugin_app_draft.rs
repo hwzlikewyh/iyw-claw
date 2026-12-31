@@ -13,6 +13,8 @@ pub(crate) struct DraftWorkspace {
     pub agent: AgentType,
     pub conversation_id: Option<i32>,
     account_scope: String,
+    account_key: String,
+    pub workspace_key: String,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +63,45 @@ pub(crate) async fn workspace(
     Ok(value)
 }
 
+// 只向支持草稿的编辑器传递宿主已验证的上下文，首次发送后仍能关联到同一编辑实例。
+pub(crate) fn editor_draft(
+    spec: &crate::plugin_runtime::types::RuntimeLaunchSpec,
+    conversation: i64,
+) -> Option<i32> {
+    if conversation == 0 || !supports_editor_draft(&spec.key.plugin_slug) {
+        return None;
+    }
+    let id = i32::try_from(conversation).ok()?;
+    let account = spec.plugin_data_dir.parent()?.file_name()?.to_str()?;
+    let contexts = workspaces().lock().unwrap_or_else(|p| p.into_inner());
+    let mut matches = contexts.iter().filter(|(key, draft)| {
+        (id == **key || draft.conversation_id == Some(id))
+            && draft.account_key == account
+            && draft.workspace_key == spec.key.workspace_key
+    });
+    let (&key, _) = matches.next()?;
+    matches.next().is_none().then_some(key)
+}
+
+fn supports_editor_draft(slug: &str) -> bool {
+    matches!(
+        slug,
+        "iyw-documents"
+            | "iyw-presentations"
+            | "iyw-spreadsheets"
+            | "iyw-pdf"
+            | "iyw-image-editor"
+            | "iyw-pdfcraft"
+            | "iyw-gridcraft"
+            | "iyw-wordcraft"
+            | "iyw-deckcraft"
+            | "iyw-cadcraft"
+            | "iyw-vectorcraft"
+            | "iyw-soundcraft"
+            | "iyw-designcraft"
+    )
+}
+
 pub async fn draft_core(
     db: &crate::db::AppDatabase,
     request: DraftRequest,
@@ -98,6 +139,10 @@ async fn prepare(
     }
     let scope = crate::commands::mcp_cli_config::account_scope(&db.conn).await?;
     let value = DraftWorkspace {
+        account_key: crate::plugin_runtime::session_env::account_hash(&scope),
+        workspace_key: crate::commands::skill_inventory::workspace_key(Some(
+            &directory.to_string_lossy(),
+        )),
         directory,
         agent,
         account_scope: scope,
@@ -186,7 +231,10 @@ async fn release(db: &crate::db::AppDatabase, id: i32) -> Result<(), AppCommandE
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(&id);
-    tracing::info!(draft_context_id = id, "[plugin-draft] 临时工作区及租约已释放");
+    tracing::info!(
+        draft_context_id = id,
+        "[plugin-draft] 临时工作区及租约已释放"
+    );
     Ok(())
 }
 

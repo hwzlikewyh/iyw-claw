@@ -28,10 +28,9 @@ pub(super) async fn conversation_workspace(
 ) -> Result<PluginAppWorkspace, AppCommandError> {
     if conversation_id < 0 {
         let draft = super::draft_workspace(&db.conn, conversation_id).await?;
-        let path = draft.directory.to_string_lossy();
         return Ok(PluginAppWorkspace {
             agent_type: draft.agent,
-            workspace_key: crate::commands::skill_inventory::workspace_key(Some(&path)),
+            workspace_key: draft.workspace_key,
             workspace_dir: draft.directory,
         });
     }

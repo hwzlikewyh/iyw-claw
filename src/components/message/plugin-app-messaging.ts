@@ -153,7 +153,7 @@ async function routeMessage(
     context.message.method === "tools/call" &&
     params?.name === "iyw_social_read"
   ) {
-    if (!(await confirmSocialRead(context.message.params))) {
+    if (!(await confirmSocialRead(context.iframe,context.message.params))) {
       return unsupported("已取消社媒查询", -32000)
     }
     if (getTransport() !== context.transport || !context.iframe.isConnected) {

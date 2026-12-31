@@ -5,7 +5,7 @@ mod plugin_app_context;
 #[path = "plugin_app_draft.rs"]
 mod plugin_app_draft;
 pub use plugin_app_draft::{draft_core, DraftRequest};
-pub(crate) use plugin_app_draft::workspace as draft_workspace;
+pub(crate) use plugin_app_draft::{editor_draft, workspace as draft_workspace};
 #[path = "plugin_app_messages.rs"]
 mod plugin_app_messages;
 #[path = "plugin_app_open.rs"]

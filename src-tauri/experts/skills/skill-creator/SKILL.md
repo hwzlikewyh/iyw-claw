@@ -15,7 +15,7 @@ routing:
 
 This skill provides guidance for creating effective skills.
 
-For 原助理, follow the [workbench extension guide](../iyw-capability-gateway/references/create-extensions.md). State when the skill applies, when to skip it, which session or project owns the inputs and where results return. Keep the original target when users switch projects. Describe missing permissions and the evidence of success. A skill alone needs no page key. A plugin owns its page and a connector checks its own account and tool permissions.
+For 原助理, follow the [workbench extension guide](../iyw-capability-gateway/references/create-extensions.md). State when the skill applies, when to skip it, which session or project owns the inputs and where results return. Keep the original target when users switch projects. Describe missing permissions and the evidence of success. For a page-backed task, cover opening an empty project, saving, switching projects and resuming after the first message. Use the display name for a model or route group. Never expose internal IDs as labels. Distinguish a listed tool, a live read, a saved result and a scheduled run. Document which checks actually succeeded. A skill alone needs no page key. A plugin owns its page and a connector checks its own account and tool permissions.
 
 ## About Skills
 

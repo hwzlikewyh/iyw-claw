@@ -113,7 +113,7 @@ impl Settings {
         let models = if self.model.is_empty() {
             "不调用模型".into()
         } else {
-            format!("{} 最多分析 {} 次", self.model, self.recipe["aiCap"])
+            format!("AI 最多分析 {} 次", self.recipe["aiCap"])
         };
         format!("{when} 自动采集，每次最多查询 {reads} 页，{models}。可能计费，不发送消息。")
     }
@@ -149,6 +149,9 @@ fn verify_filters(recipe: &Value, count: u64) -> Result<(), &'static str> {
 }
 
 fn verify_post_filters(recipe: &Value) -> Result<(), &'static str> {
+    if recipe["action"] == "index" && recipe["minComments"] != 0 {
+        return Err("指数不提供评论总数，请把评论至少改为 0 后再运行");
+    }
     let metrics = ["minLikes", "minComments"];
     if !metrics
         .iter()

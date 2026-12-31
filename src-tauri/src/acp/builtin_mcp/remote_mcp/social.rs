@@ -1,3 +1,5 @@
+#[path = "social_pages.rs"]
+mod pages;
 #[path = "social_queries.rs"]
 mod queries;
 use super::{RemoteAccount, RemoteContext, RemoteGateway};
@@ -25,6 +27,7 @@ fn schema_accepts(schema: &Value, args: &Map<String, Value>) -> bool {
         |(key, value)| match schema["properties"][key]["type"].as_str() {
             Some("integer" | "number") => value.is_u64(),
             Some("string") => value.is_string(),
+            Some("boolean") => value.is_boolean(),
             _ => false,
         },
     )
@@ -90,10 +93,39 @@ fn page_data(result: rmcp::model::CallToolResult) -> PageResult<Value> {
         })
         .ok_or("社媒工具未返回可识别的数据")?;
     preserve_identifiers(&mut data);
-    if serde_json::to_vec(&data).map_err(|_| UNKNOWN)?.len() > MAX_PAGE_BYTES {
-        return Err("单页结果过大，请缩小查询范围");
-    }
     Ok(data)
+}
+
+// 仅使用网关明示的状态，错误正文可能包含参数、账号或临时链接。
+fn read_failure(result: rmcp::model::CallToolResult, request: &Value, tool: &str) -> &'static str {
+    let failure = page_data(result).unwrap_or_default();
+    let fault = &failure["error"];
+    if fault["code"] == "RESULT_TOO_LARGE" {
+        tracing::warn!(tool, "[workbench] 社媒查询返回结果过大");
+        return "单页结果过大，请缩小查询范围后再运行";
+    }
+    if fault["code"] == "EXECUTION_UNKNOWN" || fault["execution_status"] == "unknown" {
+        tracing::warn!(tool, "[workbench] 社媒查询结果不明，停止本次运行");
+        return UNKNOWN;
+    }
+    let status = failure["status"]
+        .as_u64()
+        .or_else(|| failure["code"].as_u64());
+    tracing::warn!(tool, ?status, "[workbench] 社媒数据源拒绝查询");
+    match status {
+        Some(400) if request["action"] == "resolve" => {
+            "账号查询失败（400），请核对账号或改用完整主页、账号标识"
+        }
+        Some(400) if request["action"] == "search" => {
+            "平台搜索失败（400），请核对关键词，或改用跟踪账号、指定帖子"
+        }
+        Some(400 | 422) => "平台未接受本次请求，请核对账号、原帖链接或分页条件",
+        Some(401 | 403) => "当前账号无权读取该平台，请核对登录和数据源授权",
+        Some(402) => "当前账号的查询额度不足，请核对平台账单",
+        Some(429) => "平台限制了查询频率，请稍后再试",
+        Some(500..=599) => "平台服务暂不可用，请先核对调用记录",
+        _ => "平台未完成查询，请核对调用记录和数据源状态",
+    }
 }
 
 impl RemoteGateway {
@@ -127,10 +159,17 @@ impl RemoteGateway {
             .await
             .map_err(|_| (UNKNOWN, true))?;
         if result.is_error == Some(true) {
-            tracing::warn!(tool = name, "[workbench] 社媒工具返回失败");
-            return Err(("网关未完成查询，请检查平台权限、额度或限流状态", true));
+            return Err((read_failure(result, &request, name), true));
         }
-        let data = page_data(result).map_err(|message| (message, true))?;
+        let mut data = page_data(result).map_err(|message| (message, true))?;
+        pages::adapt_page(&request, &mut data);
+        if serde_json::to_vec(&data)
+            .map_err(|_| (UNKNOWN, true))?
+            .len()
+            > MAX_PAGE_BYTES
+        {
+            return Err(("单页结果过大，请缩小查询范围", true));
+        }
         Ok(json!({"structuredContent": {"data": data, "source": name}, "content": []}))
     }
 

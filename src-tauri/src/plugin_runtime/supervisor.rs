@@ -72,7 +72,8 @@ impl PluginRuntimeSupervisor {
         if !super::policy::authority_current(&spec).await {
             return Err(PluginInvokeError::before_effect("plugin_authority_revoked", "Plugin authorization changed before dispatch"));
         }
-        let call = instance.client.call_tool_scoped(tool_name, arguments, conversation_id);
+        let draft = conversation_id.and_then(|id| crate::commands::plugin_apps::editor_draft(&spec, id));
+        let call = instance.client.call_tool_scoped(tool_name, arguments, (conversation_id, draft));
         let result = tokio::select! {
             _ = cancellation.cancelled() => Err(PluginInvokeError::after_dispatch(
                 "plugin_call_cancelled", "Plugin call was cancelled after dispatch",

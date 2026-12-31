@@ -4,6 +4,7 @@ import { readPluginWindowContext } from "@/lib/plugin-window-context"
 import { getTransport } from "@/lib/transport"
 import { currentPluginWindow } from "./plugin-app-window"
 import { confirmSocialAction } from "./plugin-social-confirm"
+import { displayChoice, type Choice } from "./plugin-social-icons"
 import { unsupported } from "./plugin-app-protocol"
 
 type PluginContext = MessageContext & { iframe: HTMLIFrameElement }
@@ -11,13 +12,6 @@ type Send = (
   context: MessageContext,
   params: unknown
 ) => ReturnType<typeof pluginAppMessage>
-type Choice = { name: string; value: string; kind: "model" | "group" }
-
-function label(choice: Choice) {
-  const prefix = choice.kind === "group" ? "路由组" : "模型"
-  const value = choice.name === choice.value ? "" : `（${choice.value}）`
-  return `${prefix} · ${choice.name}${value}`.replace(/[\p{Cc}\p{Cf}]/gu, " ")
-}
 
 export async function socialCatalog(context: PluginContext, send: Send) {
   const result = await send(context, {
@@ -30,7 +24,11 @@ export async function socialCatalog(context: PluginContext, send: Send) {
     throw Error("插件连接已变化，请重新打开插件")
   const current =
     readPluginWindowContext(context.launch.conversationId)?.modelId ?? ""
-  const { options } = data.structuredContent
+  const options = await Promise.all(
+    data.structuredContent.options.map(displayChoice)
+  )
+  if (getTransport() !== context.transport || !context.iframe.isConnected)
+    throw Error("插件连接已变化，请重新打开插件")
   return {
     ...result,
     result: { content: [], structuredContent: { options, current } },
@@ -60,7 +58,7 @@ export async function resolveSocialModel(
     throw Error("所选模型或路由组不可用，请在插件的模型设置中刷新并重选")
   return {
     id,
-    name: label(choice),
+    display: choice,
     verify() {
       if (getTransport() !== context.transport || !context.iframe.isConnected)
         throw Error("插件连接已变化，请重新确认")
@@ -82,9 +80,28 @@ export async function suggestWithModel(context: PluginContext, send: Send) {
   }
   const { requestedModel, ...material } = params.arguments
   const model = await resolveSocialModel(context, send, requestedModel)
-  const text = `使用${model.name}分析原帖、选中评论和填写的业务资料？\n\n将通过本地网关调用模型，可能消耗模型额度。建议只返回插件，由你选择是否采用。`
-  if (!(await confirmSocialAction(text)))
-    return unsupported("已取消 AI 分析", -32000)
+  const confirmed = await confirmSocialAction(context.iframe, {
+    kind: "analyze",
+    title: "生成回复建议",
+    subtitle: "社媒线索 · 本地模型网关",
+    model: model.display,
+    rows: [
+      [
+        "提交内容",
+        [
+          "原帖",
+          material.comment && "选中评论",
+          (material.goal || material.reference) && "所选业务资料",
+        ]
+          .filter(Boolean)
+          .join("、"),
+      ],
+    ],
+    notice:
+      "本次分析可能消耗模型额度。生成的建议只返回插件，由你选择是否采用。",
+    action: "生成建议",
+  })
+  if (!confirmed) return unsupported("已取消 AI 分析", -32000)
   model.verify()
   return send(context, {
     name: "iyw_social_suggest",

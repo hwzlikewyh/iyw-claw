@@ -8,22 +8,27 @@ impl PluginMcpClient {
         name: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> Result<CallToolResult, PluginInvokeError> {
-        self.call_tool_scoped(name, arguments, None).await
+        self.call_tool_scoped(name, arguments, (None, None)).await
     }
 
     pub async fn call_tool_scoped(
         &self,
         name: String,
         arguments: serde_json::Map<String, serde_json::Value>,
-        conversation_id: Option<i64>,
+        (conversation_id, draft_id): (Option<i64>, Option<i32>),
     ) -> Result<CallToolResult, PluginInvokeError> {
         let mut request = CallToolRequestParams::new(name).with_arguments(arguments);
+        let mut meta = rmcp::model::Meta::new();
+        if let Some(id) = draft_id.filter(|id| *id < 0) {
+            meta.insert("iyw/draftId".into(), serde_json::json!(id.to_string()));
+        }
         if let Some(id) = conversation_id.filter(|id| *id > 0) {
-            let mut meta = rmcp::model::Meta::new();
             meta.insert(
                 "iyw/conversationId".into(),
                 serde_json::json!(id.to_string()),
             );
+        }
+        if !meta.is_empty() {
             request.meta = Some(meta);
         }
         self.peer.call_tool(request).await.map_err(|error| {

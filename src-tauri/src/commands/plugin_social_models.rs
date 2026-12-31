@@ -28,7 +28,16 @@ fn option(id: &str, label: &str, kind: &str) -> Value {
         .filter(|c| !c.is_control())
         .take(MAX_LABEL)
         .collect();
-    let name = if name.is_empty() { id } else { &name };
+    let fallback = if kind == "group" {
+        "未命名路由组"
+    } else {
+        "未命名模型"
+    };
+    let name = if name.is_empty() || name == id {
+        fallback
+    } else {
+        &name
+    };
     json!({"value":id, "name":name, "kind":kind})
 }
 
@@ -53,11 +62,13 @@ fn model(agent: AgentType, item: &Value) -> Option<Value> {
     {
         return None;
     }
-    Some(option(
+    let mut choice = option(
         id,
         item["display_name"].as_str().unwrap_or_default(),
         "model",
-    ))
+    );
+    choice["iconUrl"] = item["icon_url"].clone();
+    Some(choice)
 }
 
 async fn catalog(

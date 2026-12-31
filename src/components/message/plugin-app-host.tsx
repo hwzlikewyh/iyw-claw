@@ -1,14 +1,15 @@
 "use client"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
-import type { PluginAppResourceMeta } from "@/lib/api"
+import type { PluginAppLaunch, PluginAppResourceMeta } from "@/lib/api"
 import {
   buildPluginAppProxyDocument,
-  type PluginAppLaunch,
 } from "@/lib/plugin-app-bridge"
 import type { PluginPanelUpdate } from "@/lib/plugin-panel"
 import { usePluginAppHost } from "./use-plugin-app-host"
 import { usePluginAppDownload } from "./use-plugin-app-download"
+import { SocialConfirmDialog } from "./plugin-social-dialog"
+import { isSocialLeadsSlug, SOCIAL_LEADS_INBOX_KEY } from "@/lib/plugin-panel"
 import { PluginAppDownloadDialog } from "./plugin-app-download-dialog"
 import { Button } from "@/components/ui/button"
 export type { MessageContext } from "./plugin-app-messaging"
@@ -100,6 +101,9 @@ export function PluginAppHost(props: PluginAppHostProps) {
         />
       </div>
       <PluginAppDownloadDialog {...download} />
+      {isSocialLeadsSlug(props.launch.pluginSlug) && props.launch.appKey === SOCIAL_LEADS_INBOX_KEY && (
+        <SocialConfirmDialog frame={iframe} instance={props.launch.instanceId} />
+      )}
     </>
   )
 }

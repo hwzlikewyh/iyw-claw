@@ -3,6 +3,7 @@ import {
   workbenchMode,
   type PluginPanelChoice,
 } from "@/lib/plugin-panel"
+import { legacyPageMode } from "./legacy-pages"
 
 export type Placement = "rail" | "workspace" | "none"
 export type WorkbenchProject = {
@@ -19,14 +20,14 @@ export type AppEntry = {
   project?: WorkbenchProject
 }
 
-// v2 app.key 是稳定标识。旧面板及纯工具继续按原有路径打开。
+// 沿用既有 app key，固定项和项目绑定不依赖名称或版本。
 function entryMode(app: PluginPanelChoice) {
   if (
     app.appKey === OPENFILM_STUDIO_APP_KEY &&
     app.pluginSlug === "iyw-openfilm"
   )
     return "project"
-  return workbenchMode(app.appKey)
+  return workbenchMode(app.appKey) ?? legacyPageMode(app)
 }
 
 export function appEntry(app: PluginPanelChoice): AppEntry | null {
