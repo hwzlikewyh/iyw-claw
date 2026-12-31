@@ -1622,7 +1622,12 @@ function connectionsReducer(
         pendingPermission: hydratedPendingPermission,
         agentInputs: snapshotInputs,
         sessionFailures: mergedSessionFailures,
-        pendingAskQuestion: action.patch.pendingAskQuestion,
+        // 同一提问的快照沿用待答请求，保留切页期间与请求关联的本地草稿。
+        pendingAskQuestion:
+          current.pendingAskQuestion?.question_id ===
+          action.patch.pendingAskQuestion?.question_id
+            ? current.pendingAskQuestion
+            : action.patch.pendingAskQuestion,
         interactiveHtml: action.patch.interactiveHtml,
         pendingChannelConfirmation: action.patch.pendingChannelConfirmation,
         pendingUserMessage: action.patch.pendingUserMessage,
@@ -2396,6 +2401,12 @@ function connectionsReducer(
     case "SET_PENDING_QUESTION": {
       const conn = state.get(action.contextKey)
       if (!conn) return state
+      const pending = conn.pendingQuestion
+      if (
+        pending?.tool_call_id === action.pendingQuestion.tool_call_id &&
+        pending.question === action.pendingQuestion.question
+      )
+        return state
       const next = new Map(state)
       next.set(action.contextKey, {
         ...conn,
@@ -2447,6 +2458,11 @@ function connectionsReducer(
     case "SET_ASK_QUESTION": {
       const conn = state.get(action.contextKey)
       if (!conn) return state
+      if (
+        conn.pendingAskQuestion?.question_id ===
+        action.pendingAskQuestion.question_id
+      )
+        return state
       const next = new Map(state)
       next.set(action.contextKey, {
         ...conn,

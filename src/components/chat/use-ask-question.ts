@@ -1,4 +1,6 @@
-import { useRef, useState } from "react"
+import { useLayoutEffect, useState } from "react"
+import { createStore, useStore, type StoreApi } from "zustand"
+import type { PendingQuestion } from "@/contexts/acp-connections-context"
 import { inputDefaults, answerError } from "@/lib/question-input"
 import type {
   PendingQuestionState,
@@ -21,12 +23,53 @@ export type { QuestionSelection, SeedSelections } from "@/lib/question-answer"
 
 export interface QuestionCardProps {
   question: PendingQuestionState
+  /** 旧版提问每次渲染都会转换为表单，草稿跟随转换前的请求。 */
+  draftOwner?: PendingQuestion
   onAnswer: (questionId: string, answer: QuestionAnswer) => void | Promise<void>
   readOnly?: boolean
   allowSkip?: boolean
   initialSelections?: SeedSelections
   title?: string
   subtitle?: string
+}
+
+interface QuestionDraft {
+  state: SeedSelections
+  active: number
+  layout: "form" | "steps"
+  review: boolean
+  deferred: boolean
+  fieldErrors: Record<string, QuestionErrorKey | "">
+  submitting: boolean
+  error: string | null
+}
+
+// 切页会卸载卡片。只让当前窗口仍在等待回答的请求持有草稿，结束后随请求释放。
+const drafts = new WeakMap<
+  PendingQuestionState | PendingQuestion,
+  StoreApi<QuestionDraft>
+>()
+
+function useQuestionDraft(props: QuestionCardProps) {
+  const owner = props.draftOwner ?? props.question
+  const [store] = useState(() => {
+    const existing = !props.readOnly && drafts.get(owner)
+    if (existing) return existing
+    return createStore<QuestionDraft>(() => ({
+      state: initialState(props.question.questions, props.initialSelections),
+      active: 0,
+      layout: initialLayout(props),
+      review: false,
+      deferred: false,
+      fieldErrors: {},
+      submitting: false,
+      error: null,
+    }))
+  })
+  useLayoutEffect(() => {
+    if (!props.readOnly) drafts.set(owner, store)
+  }, [owner, props.readOnly, store])
+  return store
 }
 
 function initialState(
@@ -42,50 +85,47 @@ function initialState(
 }
 
 export function useAskQuestion(props: QuestionCardProps) {
-  const selection = useQuestionSelection(props)
-  const { state, questions, setActive, setFieldErrors } = selection
-  const [review, setReview] = useState(false)
-  const [deferred, setDeferred] = useState(false)
-  const [layout, setLayout] = useState(() => initialLayout(props))
-  const submission = useQuestionSubmission(props, state)
-  const locked = submission.submitting || !!props.readOnly
+  const store = useQuestionDraft(props)
+  const draft = useStore(store)
+  const { state, active } = draft
+  const questions = visibleQuestions(props.question.questions, state)
+  const locked = draft.submitting || !!props.readOnly
   const answered = questions.filter((question) =>
     hasQuestionAnswer(question, state[question.id])
   ).length
   const validate = (items = questions) => {
-    const errors = Object.fromEntries(
-      items.flatMap((question) => {
-        const error =
-          questionAnswerError(question, state[question.id]) ||
-          (questions.some((item) => item.id === question.ui?.not_before)
-            ? questionDateError(question, state)
-            : null)
-        return error ? [[question.id, error]] : []
-      })
-    )
-    setFieldErrors(errors)
-    const first = questions.findIndex((question) => errors[question.id])
-    if (first >= 0) setActive(first)
+    const fieldErrors = validateQuestions(items, questions, state)
+    const first = questions.findIndex((question) => fieldErrors[question.id])
+    store.setState({ fieldErrors, active: first >= 0 ? first : active })
     return first < 0
   }
+  const update = (
+    id: string,
+    change: (current: QuestionSelection) => QuestionSelection
+  ) => {
+    const { state, fieldErrors, submitting } = store.getState()
+    if (submitting || props.readOnly) return
+    store.setState({
+      state: { ...state, [id]: change(state[id]) },
+      fieldErrors: { ...fieldErrors, [id]: "" },
+    })
+  }
   return {
-    ...selection,
-    layout,
-    setLayout,
-    review,
-    setReview,
-    deferred,
-    setDeferred,
+    ...draft,
+    questions,
+    active: Math.min(active, Math.max(questions.length - 1, 0)),
+    setActive: (active: number) => store.setState({ active }),
+    setLayout: (layout: QuestionDraft["layout"]) => store.setState({ layout }),
+    setReview: (review: boolean) => store.setState({ review }),
+    setDeferred: (deferred: boolean) => store.setState({ deferred }),
     validate,
-    ...submission,
+    run: (declined: boolean) => submitQuestion(props, store, declined),
     locked,
     answered,
-    select: (question: QuestionSpec, label: string) => {
-      if (!locked) selection.select(question, label)
-    },
-    type: (question: QuestionSpec, text: string) => {
-      if (!locked) selection.type(question, text)
-    },
+    select: (question: QuestionSpec, label: string) =>
+      update(question.id, (current) => selectOption(current, question, label)),
+    type: (question: QuestionSpec, text: string) =>
+      update(question.id, (current) => typeAnswer(current, question, text)),
   }
 }
 
@@ -98,49 +138,38 @@ function initialLayout(props: QuestionCardProps): "form" | "steps" {
   )
 }
 
-function useQuestionSelection(props: QuestionCardProps) {
-  const [state, setState] = useState(() =>
-    initialState(props.question.questions, props.initialSelections)
+function validateQuestions(
+  items: QuestionSpec[],
+  questions: QuestionSpec[],
+  state: SeedSelections
+): QuestionDraft["fieldErrors"] {
+  return Object.fromEntries(
+    items.flatMap((question) => {
+      const error =
+        questionAnswerError(question, state[question.id]) ||
+        (questions.some((item) => item.id === question.ui?.not_before)
+          ? questionDateError(question, state)
+          : null)
+      return error ? [[question.id, error]] : []
+    })
   )
-  const [active, setActive] = useState(0)
-  const [fieldErrors, setFieldErrors] = useState<
-    Record<string, QuestionErrorKey | "">
-  >({})
-  const questions = visibleQuestions(props.question.questions, state)
-  const clearError = (id: string) =>
-    setFieldErrors((errors) => ({ ...errors, [id]: "" }))
-  const select = (question: QuestionSpec, label: string) => {
-    clearError(question.id)
-    setState((state) => ({
-      ...state,
-      [question.id]: selectOption(state[question.id], question, label),
-    }))
-  }
-  const type = (question: QuestionSpec, text: string) => {
-    clearError(question.id)
-    setState((state) => ({
-      ...state,
-      [question.id]: {
-        chosen:
-          question.multi_select ||
-          !(question.secret || question.input ? text : text.trim())
-            ? state[question.id].chosen
-            : [],
-        otherText: text,
-      },
-    }))
-  }
+}
+
+function typeAnswer(
+  current: QuestionSelection,
+  question: QuestionSpec,
+  text: string
+): QuestionSelection {
   return {
-    state,
-    questions,
-    active: Math.min(active, Math.max(questions.length - 1, 0)),
-    setActive,
-    fieldErrors,
-    setFieldErrors,
-    select,
-    type,
+    chosen:
+      question.multi_select ||
+      !(question.secret || question.input ? text : text.trim())
+        ? current.chosen
+        : [],
+    otherText: text,
   }
 }
+
 function selectOption(
   current: QuestionSelection,
   question: QuestionSpec,
@@ -154,34 +183,26 @@ function selectOption(
   return { chosen, otherText: question.multi_select ? current.otherText : "" }
 }
 
-function useQuestionSubmission(
+async function submitQuestion(
   props: QuestionCardProps,
-  state: SeedSelections
+  store: StoreApi<QuestionDraft>,
+  declined: boolean
 ) {
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const inFlight = useRef(false)
-  const locked = submitting || !!props.readOnly
-  const run = async (declined: boolean) => {
-    if (inFlight.current || locked) return
-    inFlight.current = true
-    setSubmitting(true)
-    setError(null)
-    try {
-      const answers = declined
-        ? []
-        : buildQuestionAnswers(props.question.questions, state)
-      await props.onAnswer(props.question.question_id, { answers, declined })
-    } catch (error) {
-      setError(
-        props.question.questions.some((question) => question.input)
-          ? answerError(error, "submitError")
-          : "submitError"
-      )
-      setSubmitting(false)
-    } finally {
-      inFlight.current = false
-    }
+  const { submitting, state } = store.getState()
+  if (submitting || props.readOnly) return
+  store.setState({ submitting: true, error: null })
+  try {
+    const answers = declined
+      ? []
+      : buildQuestionAnswers(props.question.questions, state)
+    await props.onAnswer(props.question.question_id, { answers, declined })
+    drafts.delete(props.draftOwner ?? props.question)
+  } catch (error) {
+    store.setState({
+      submitting: false,
+      error: props.question.questions.some((question) => question.input)
+        ? answerError(error, "submitError")
+        : "submitError",
+    })
   }
-  return { submitting, error, run }
 }

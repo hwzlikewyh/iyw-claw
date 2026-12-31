@@ -52,6 +52,7 @@ export function QuestionDialog({ question, onAnswer }: QuestionDialogProps) {
     >
       <AskQuestionCard
         question={pending}
+        draftOwner={question}
         title={t("title")}
         allowSkip={false}
         onAnswer={async (_, answer) => {
