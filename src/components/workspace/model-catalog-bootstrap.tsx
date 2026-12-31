@@ -8,7 +8,7 @@ import {
   getGatewayModels,
   refreshGatewayModels,
 } from "@/lib/gateway-model-catalog"
-import { loadModelAvailability } from "@/lib/model-availability"
+import { useModelAvailability } from "@/lib/model-availability"
 
 export function ModelCatalogBootstrap() {
   const { status, profile } = useIywAccount()
@@ -22,12 +22,12 @@ export function ModelCatalogBootstrap() {
 
 function AuthenticatedModelCatalogBootstrap() {
   const { sortedTypes, fresh, refresh } = useSortedAvailableAgents()
+  // 即使还没有打开会话，也要接收独立设置窗口保存的默认模型。
+  useModelAvailability()
 
   useEffect(() => {
     console.info("[ModelCatalog] Starting workspace catalog preload")
     // 全量目录与默认星河目录并行，不等待环境安装或 Agent 列表扫描。
-    // 停用设置与目录同时就绪：选择器按停用集过滤，晚到会出现先全量后收窄的闪动。
-    void loadModelAvailability()
     void refreshGatewayModels().then(() => getGatewayModels())
     void loadFixedAgentOptions("codex")
     // 登录前的 Agent 扫描可能失败或为空，登录后立即重新确认可用列表。

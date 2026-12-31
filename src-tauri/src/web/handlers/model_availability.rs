@@ -24,5 +24,6 @@ pub async fn set(
     Extension(state): Extension<Arc<AppState>>,
     Json(params): Json<SetParams>,
 ) -> Result<Json<Value>, AppCommandError> {
-    Ok(Json(set_core(&state.db.conn, params.settings).await?))
+    let saved = set_core(&state.db.conn, &state.emitter, params.settings).await?;
+    Ok(Json(saved))
 }

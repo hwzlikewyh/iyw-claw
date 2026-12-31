@@ -9333,6 +9333,10 @@ pub async fn acp_connect(
             return Err(error);
         }
     };
+    let mut preferred_config_values = preferred_config_values.unwrap_or_default();
+    if session_id.is_none() && conversation_id.is_none() && continuation_from_session_id.is_none() {
+        crate::acp::model_catalog::apply_new_chat_default(agent_type, &mut preferred_config_values);
+    }
     if !force_host_restart.unwrap_or(false) {
         let prepared_stage = startup_trace.stage("prepared_session_lookup");
         let request = crate::acp::prepared_session::PrepareSessionRequest {
@@ -9341,7 +9345,7 @@ pub async fn acp_connect(
             session_id: session_id.clone(),
             conversation_id,
             preferred_mode_id: preferred_mode_id.clone(),
-            preferred_config_values: preferred_config_values.clone().unwrap_or_default(),
+            preferred_config_values: preferred_config_values.clone(),
         };
         if let Some(id) = manager
             .claim_prepared_session(&request, window.label())
@@ -9396,7 +9400,7 @@ pub async fn acp_connect(
             window.label().to_string(),
             emitter,
             preferred_mode_id,
-            preferred_config_values.unwrap_or_default(),
+            preferred_config_values,
             force_host_restart.unwrap_or(false),
             continuation_from_session_id,
             continuation_context,
