@@ -22,6 +22,14 @@
 正常桌面实例；Windows 必需的身份包仍由原助理安装、更新和卸载管理。
 主程序使用 `IywAssistant.Desktop` 身份，避免旧 `IywAssistant.ShareTarget` 包的路径或
 应用 ID 阻止新 EXE 的首次启动；新包登记验证后移除属于当前安装的旧分享包。
+
+启动、自定义设置及打开导入窗口都会检查 Windows 分享状态。工作线程在每次检查时
+用 `windows::core::factory` 分别获取当前包和应用的工厂，在对应的 WinRT 会话中释放。
+`RoUninitialize` 后系统可以卸载 `Windows.ApplicationModel.dll`，后续检查不能再使用
+上一次的静态工厂。保留身份、发布者、版本、路径和图标资源校验，失败时沿用只读
+`-CheckOnly`。验收时在同一进程内依次打开设置和聊天记录导入窗口，关闭后再次打开，
+核对状态并确认主窗口仍能响应。参考 [Microsoft RoUninitialize](https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-rouninitialize)。
+
 macOS 扩展位于 `src-tauri/native-share/macos`，仅完成系统文件表示接收和持久交接。
 Tauri 主应用通过 `commands/native_share.rs` 操作本地收件箱，使用本机 transport，
 不会把路径发送到远程服务器。首版只向本机会话交付；远程工作区显示明确提示。

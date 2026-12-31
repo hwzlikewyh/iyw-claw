@@ -1,5 +1,13 @@
 use iyw_share_core::{invalid, Result};
 use std::{path::Path, process::Command, time::Duration};
+use windows::{
+    core::{factory, Interface, Type},
+    ApplicationModel::{AppInfo, IAppInfoStatics, IPackageStatics, Package},
+    Win32::{
+        Foundation::RPC_E_CHANGED_MODE,
+        System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED},
+    },
+};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
@@ -43,14 +51,29 @@ impl Drop for Runtime {
     }
 }
 
+// 短期工作线程退出 WinRT 后，Windows.ApplicationModel.dll 可能卸载。
+// 每次检查在当前 apartment 获取工厂，不跨 RoUninitialize 复用静态 Current 缓存。
+fn current_package() -> windows::core::Result<Package> {
+    let statics = factory::<Package, IPackageStatics>()?;
+    let mut value = std::ptr::null_mut();
+    // SAFETY: 工厂在调用期间有效，按 IPackageStatics::Current 的 ABI 接管成功返回的引用。
+    unsafe {
+        (statics.vtable().Current)(statics.as_raw(), &mut value).ok()?;
+        Type::from_abi(value)
+    }
+}
+
+fn current_app() -> windows::core::Result<AppInfo> {
+    let statics = factory::<AppInfo, IAppInfoStatics>()?;
+    let mut value = std::ptr::null_mut();
+    // SAFETY: IAppInfoStatics::Current 返回 AppInfo，失败时不读取输出，不缓存工厂。
+    unsafe {
+        (statics.vtable().Current)(statics.as_raw(), &mut value).ok()?;
+        Type::from_abi(value)
+    }
+}
+
 fn current_identity(root: &Path) -> std::result::Result<bool, Box<dyn std::error::Error>> {
-    use windows::{
-        ApplicationModel::{AppInfo, Package},
-        Win32::{
-            Foundation::RPC_E_CHANGED_MODE,
-            System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED},
-        },
-    };
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("config.json"))?)?;
     if config["receiver"] != "main" || config["signed"] != true {
@@ -62,7 +85,7 @@ fn current_identity(root: &Path) -> std::result::Result<bool, Box<dyn std::error
         Err(error) if error.code() == RPC_E_CHANGED_MODE => None,
         Err(error) => return Err(error.into()),
     };
-    let package = Package::Current()?;
+    let package = current_package()?;
     let identity = package.Id()?;
     let version = identity.Version()?;
     let actual = format!(
@@ -72,7 +95,7 @@ fn current_identity(root: &Path) -> std::result::Result<bool, Box<dyn std::error
     let app = root.parent().ok_or_else(|| invalid("缺少主程序目录"))?;
     let registered = package.EffectiveExternalPath()?.to_string();
     if identity.FamilyName()?.to_string() != MAIN_FAMILY
-        || AppInfo::Current()?.AppUserModelId()?.to_string() != format!("{MAIN_FAMILY}!Share.Hub")
+        || current_app()?.AppUserModelId()?.to_string() != format!("{MAIN_FAMILY}!Share.Hub")
         || config["publisher"] != identity.Publisher()?.to_string()
         || config["packageVersion"] != actual
         || !package.Status()?.VerifyIsOK()?
@@ -139,8 +162,15 @@ fn verify_resources(source: &Path, app: &Path, installed: &Path) -> Result<bool>
 }
 
 pub fn installed(root: &Path) -> bool {
-    if current_identity(root).unwrap_or(false) {
-        return true;
+    match current_identity(root) {
+        Ok(true) => return true,
+        Ok(false) => {}
+        Err(error) => {
+            let code = error
+                .downcast_ref::<windows::core::Error>()
+                .map(|e| e.code());
+            tracing::debug!(target: "iyw_native_share", ?code, "checking registration via PowerShell after identity lookup failed");
+        }
     }
     use std::process::Stdio;
     let Ok(mut command) = command(root) else {
