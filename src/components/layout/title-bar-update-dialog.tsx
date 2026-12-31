@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { ExternalLink } from "lucide-react"
 import { useTranslations } from "next-intl"
 import { toast } from "sonner"
@@ -22,16 +23,64 @@ import {
   UpdateTaskStatus,
 } from "./title-bar-update-tasks"
 import { UpdateCenter } from "./update-center/center"
-import { appRow, type CenterProps } from "./update-center/model"
+import { Layer } from "./update-center/dialogs"
+import { appRow, versionText, type CenterProps } from "./update-center/model"
 
 const LATEST_RELEASE_URL =
   "https://github.com/hwzlikewyh/iyw-claw/releases/latest"
 
-function AppFeedback({ update, dialog }: CenterProps) {
-  const t = useTranslations("SystemSettings")
+function appContentProps(props: CenterProps, queueActive = false) {
+  const { update, dialog } = props
   const kind =
     dialog.checkErrorKind ?? getLifecycleErrorKind(update.state, dialog.details)
-  const tasks = hasUpdateTaskStatus(update)
+  const tasks =
+    hasUpdateTaskStatus(update) &&
+    (update.state.status !== "error" || kind === "tasks_active")
+  const canChoose =
+    !queueActive &&
+    !dialog.checking &&
+    !dialog.checkErrorKind &&
+    dialog.details.canInstall &&
+    usesTauriUpdater()
+  return { ...props, kind, tasks, canChoose }
+}
+
+type AppContentProps = ReturnType<typeof appContentProps>
+
+function useTaskPrompt(props: CenterProps) {
+  const t = useTranslations("UpdateCenter")
+  const [dismissed, setDismissed] = useState(false)
+  const { update, kind, canChoose } = appContentProps(props)
+  const { version, updatePolicy } = update.state
+  // 恢复进度也会改变 seq，离开本次阻塞状态后才允许再次提示。
+  if (kind !== "tasks_active") {
+    if (dismissed) setDismissed(false)
+    return null
+  }
+  if (
+    !props.open ||
+    !canChoose ||
+    !version ||
+    update.isBusy ||
+    updatePolicy === "required" ||
+    dismissed
+  )
+    return null
+  const close = () => setDismissed(true)
+  return (
+    <Layer
+      title={t("chooseUpdateTime", { version: versionText(version) })}
+      close={close}
+    >
+      <UpdateTaskStatus update={update} />
+      <UpdateTaskActions update={update} onLater={close} />
+    </Layer>
+  )
+}
+
+function AppFeedback(props: AppContentProps) {
+  const t = useTranslations("SystemSettings")
+  const { update, dialog, kind, tasks, canChoose } = props
   if (
     !kind &&
     !tasks &&
@@ -51,6 +100,7 @@ function AppFeedback({ update, dialog }: CenterProps) {
           )}
         </p>
       ) : null}
+      {tasks && canChoose && <UpdateTaskActions update={update} />}
       <UpdateRecoveryNotice update={update} />
     </div>
   )
@@ -83,8 +133,6 @@ function UpdateOptions({ update }: { update: UpdateContextValue }) {
   const t = useTranslations("UpdateCenter")
   const { status, version } = update.state
   if (!usesTauriUpdater() || !version || update.isBusy) return null
-  if (status === "waiting_for_tasks")
-    return <UpdateTaskActions update={update} />
   if (!["ready_to_install", "available", "error"].includes(status)) return null
   return (
     <details className="space-y-3 text-sm">
@@ -96,7 +144,7 @@ function UpdateOptions({ update }: { update: UpdateContextValue }) {
   )
 }
 
-function AppDetails(props: CenterProps) {
+function AppDetails(props: AppContentProps) {
   const t = useTranslations("UpdateCenter")
   const { update, dialog } = props
   const row = appRow(props)
@@ -121,7 +169,9 @@ function AppDetails(props: CenterProps) {
           <ReleaseNotes text={offer.body} version={offer.version} />
         </section>
       )}
-      {offer && dialog.details.canInstall && <UpdateOptions update={update} />}
+      {props.canChoose && !props.tasks && offer && (
+        <UpdateOptions update={update} />
+      )}
     </>
   )
 }
@@ -129,11 +179,17 @@ function AppDetails(props: CenterProps) {
 export function TitleBarUpdateDialog(
   props: CenterProps & { close: () => void }
 ) {
+  const appPrompt = useTaskPrompt(props)
   return (
     <UpdateCenter
       {...props}
-      appDetails={<AppDetails {...props} />}
-      appProgress={<AppFeedback {...props} />}
+      appPrompt={appPrompt}
+      appDetails={(active) => (
+        <AppDetails {...appContentProps(props, active)} />
+      )}
+      appProgress={(active) => (
+        <AppFeedback {...appContentProps(props, active)} />
+      )}
     />
   )
 }
