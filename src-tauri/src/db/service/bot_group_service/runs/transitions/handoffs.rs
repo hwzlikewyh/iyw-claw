@@ -3,10 +3,6 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, Query
 use crate::db::entities::bot_group::run_step;
 use crate::db::error::DbError;
 
-use super::super::{MAX_HANDOFF_DEPTH, MAX_RUN_STEPS};
-
-pub(super) const HANDOFF_LIMIT_REASON: &str = "Bot handoff limit reached";
-
 // 已排队的成员不用重复唤醒。完成过的成员仍可接下一轮。
 pub(super) async fn next_targets(
     conn: &impl ConnectionTrait,
@@ -26,11 +22,6 @@ pub(super) async fn next_targets(
         targets.retain(|id| !queued.iter().any(|item| item.bot_id == *id));
     }
     Ok(targets)
-}
-
-pub(super) fn handoff_limit_reached(step: &run_step::Model, total: usize, targets: &[i32]) -> bool {
-    !targets.is_empty()
-        && (step.handoff_depth >= MAX_HANDOFF_DEPTH || total + targets.len() > MAX_RUN_STEPS)
 }
 
 pub(super) async fn insert_handoff_step<C: ConnectionTrait>(

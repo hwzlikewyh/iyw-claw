@@ -18,9 +18,6 @@ pub use transitions::{
     record_step_progress, resume_step, stop_run,
 };
 
-pub(super) const MAX_HANDOFF_DEPTH: i32 = 24;
-pub(super) const MAX_RUN_STEPS: usize = 64;
-
 pub(super) fn validate_content(content: String) -> Result<String, crate::db::error::DbError> {
     let content = content.trim().to_string();
     if content.is_empty() || content.chars().count() > 20_000 {

@@ -8,7 +8,8 @@ use crate::db::entities::bot_group::{group, run_step};
 use crate::db::error::DbError;
 
 use super::super::audience;
-use super::MAX_RUN_STEPS;
+
+const MAX_PLANNED_REPLIES: usize = 64;
 
 static ROUND_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -32,7 +33,7 @@ impl RoundPlan {
         if unique.len() != plan.members.len()
             || plan.rounds < 2
             || plan.members.len() < 2
-            || plan.total() > MAX_RUN_STEPS
+            || plan.total() > MAX_PLANNED_REPLIES
         {
             return Err(invalid());
         }
@@ -95,7 +96,7 @@ pub(super) async fn for_user(
     if members.len() < 2 {
         return Err(DbError::Validation("BOT_ROUNDS_MEMBERS".into()));
     }
-    if requested < 2 || requested > MAX_RUN_STEPS / members.len() {
+    if requested < 2 || requested > MAX_PLANNED_REPLIES / members.len() {
         return Err(DbError::Validation("BOT_ROUNDS_LIMIT".into()));
     }
     Ok(Some(RoundPlan {

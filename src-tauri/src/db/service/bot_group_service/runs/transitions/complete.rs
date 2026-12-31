@@ -1,7 +1,7 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
+    EntityTrait, IntoActiveModel, QueryFilter, Set,
 };
 
 use crate::db::entities::bot_group::{group, message, profile, run, run_step, topic};
@@ -13,7 +13,7 @@ use super::super::super::{BotGroupMessageInfo, BotGroupRunInfo};
 use super::super::member_session::ensure_member_session;
 use super::super::read::get_run;
 use super::super::RoundPlan;
-use super::handoffs::{handoff_limit_reached, insert_handoff_step};
+use super::handoffs::insert_handoff_step;
 use super::state::{refresh_run_state, update_run_failure};
 
 struct StepContext {
@@ -86,11 +86,6 @@ async fn reply_targets(
     }
     let targets = audience::for_reply(conn, &context.group, output).await?;
     let targets = super::handoffs::next_targets(conn, step, targets).await?;
-    if !targets.is_empty()
-        && handoff_limit_reached(step, count_run_steps(conn, step.run_id).await?, &targets)
-    {
-        return Ok((vec![], Some(super::handoffs::HANDOFF_LIMIT_REASON)));
-    }
     Ok((targets, None))
 }
 
@@ -148,13 +143,6 @@ async fn load_step_context<C: ConnectionTrait>(
         group,
         plan,
     })
-}
-
-async fn count_run_steps<C: ConnectionTrait>(conn: &C, run_id: i32) -> Result<usize, DbError> {
-    Ok(run_step::Entity::find()
-        .filter(run_step::Column::RunId.eq(run_id))
-        .count(conn)
-        .await? as usize)
 }
 
 async fn write_completion<C: ConnectionTrait>(
