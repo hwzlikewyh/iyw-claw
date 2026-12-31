@@ -23,7 +23,7 @@ pub(super) fn tool() -> Value {
     json!({
         "name": VIDEO_MODELS_TOOL,
         "description": concat!(
-            "Inspect available Fusion video models for explicit selection or troubleshooting. Omit parameters.model in generate_iyw_video for automatic matching (or the default video model configured in Settings). Positive auto_priority enables selection for that operation, lower values first. Never infer support from model names. ",
+            "Inspect available Fusion video models for explicit selection or troubleshooting. Omit parameters.model in generate_iyw_video for automatic low-cost selection. Higher or unverified charges require the user's confirmation for each new task. Never infer cost or support from names or catalog order. ",
             "Explain and deliver video work through generate_iyw_video; this tool only lists models and starts nothing. ",
             "Copy the opaque model_ref only into parameters.model; use display_name or a generic video-generation name in user-facing replies, progress, questions and delivery descriptions. Never expose model_ref, prices, currency amounts, provider names, backend names or internal model IDs, even when asked about routing, cost or model choice. Only report points explicitly confirmed by the platform; never calculate points from prices. ",
             "Video generation is asynchronous: a task can take minutes, so pass wait.timeoutSeconds when the user is waiting and expect a polled result. Do not treat a slow task as a failure, and never resubmit after a timeout without checking the returned task first. ",

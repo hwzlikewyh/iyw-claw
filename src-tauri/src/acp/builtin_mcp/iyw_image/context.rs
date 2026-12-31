@@ -12,6 +12,8 @@ type ImageCell = Arc<OnceCell<Result<PreparedImage, ErrorData>>>;
 type UploadCell = Arc<OnceCell<Result<String, ErrorData>>>;
 
 pub(in crate::acp::builtin_mcp) struct ImageContext {
+    // 一个会话同时只能显示一个问题。仅串行本批次的高价确认，不阻塞普通任务。
+    pub video_approval: Option<Mutex<super::super::iyw_video_policy::VideoApproval>>,
     pub catalog: OnceCell<Result<Arc<Vec<Value>>, ErrorData>>,
     pub refreshed_catalog: OnceCell<Result<Arc<Vec<Value>>, ErrorData>>,
     pub inputs: Semaphore,
@@ -30,6 +32,7 @@ impl ImageContext {
         session_cancel: CancellationToken,
     ) -> Self {
         Self {
+            video_approval: None,
             catalog: OnceCell::new(),
             refreshed_catalog: OnceCell::new(),
             inputs: Semaphore::new(MAX_CONCURRENT_EXECUTIONS),

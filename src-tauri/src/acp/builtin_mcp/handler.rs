@@ -170,6 +170,13 @@ impl BuiltinMcpHandler {
             trace.log_error(gateway_error_stage(&error), &error);
             annotate_lookup_error(error, direct_tool)
         })?;
+        let video_approval = || super::iyw_video_policy::VideoApproval {
+            handler: self.clone(),
+            authority: authority.clone(),
+            delivery: delivery.clone(),
+            request_id: json!(context.id),
+            cancel: request_cancel.clone(),
+        };
         match action {
             GatewayAction::Channel(request) => {
                 super::policy::require_call(&authority).await?;
@@ -292,7 +299,7 @@ impl BuiltinMcpHandler {
                 result
             }
             GatewayAction::Image(arguments) => {
-                let result = self.iyw.generate_image(&authority, arguments, request_cancel.clone()).await;
+                let result = self.iyw.generate_image(arguments, video_approval()).await;
                 log_direct_result(&trace, &result);
                 result
             }
@@ -309,7 +316,7 @@ impl BuiltinMcpHandler {
                 let result = tokio::select! {
                     _ = request_cancel.cancelled() => Err(cancelled_error("MCP request cancelled")),
                     _ = authority.cancellation().cancelled() => Err(cancelled_error("MCP authority revoked")),
-                    result = super::iyw_video::generate(&self.iyw, &authority, arguments) => result,
+                    result = super::iyw_video::generate(&self.iyw, video_approval(), arguments) => result,
                 };
                 log_direct_result(&trace, &result);
                 result
@@ -328,7 +335,7 @@ impl BuiltinMcpHandler {
                     biased;
                     _ = request_cancel.cancelled() => Err(super::iyw_fetch::cancelled()),
                     _ = authority.cancellation().cancelled() => Err(super::iyw_fetch::cancelled()),
-                    result = super::iyw_fetch::fetch(&self.iyw, arguments) => result,
+                    result = super::iyw_fetch::fetch(&self.iyw, arguments, video_approval()) => result,
                 };
                 let result = Ok(result.unwrap_or_else(super::iyw_fetch::failure));
                 log_direct_result(&trace, &result);

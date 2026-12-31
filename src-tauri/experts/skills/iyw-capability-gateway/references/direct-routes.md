@@ -11,7 +11,7 @@
 
 ## 视频生成优先路由
 
-视频生成任务优先走本 Skill 的爱原物能力，先读 [电商视频](iyw-api-ecommerce-video.md)。
+视频生成先读 [电商视频](iyw-api-ecommerce-video.md)。默认用低价模型 `modelChannel=4`、`videoModel=low`，普通单图也适用。高价模型每次提交前均由宿主询问用户。未明确同意就停止，不能自动升档、沿用旧授权或换工具重试。
 指定内部模型时，即使单图也用 `fetch_iyw_url` 调 `videoGenerator`，按内部模型示例传 `modelChannel=5` 和 `videoModel=agent`。
 产品演绎、多图、1-3 秒或视频复刻按电商页面示例调用同一接口。普通单图、4-15 秒且 `mode` 为 `normal` 或 `hd` 时用 `generate_iyw_image(type=video)`。
 自动导演/复刻导演只返回脚本，任务查询与历史管理用 fetch；返回任务 ID 不代表已完成视频。

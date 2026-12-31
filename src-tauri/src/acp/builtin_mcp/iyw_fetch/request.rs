@@ -7,6 +7,7 @@ use rmcp::ErrorData;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 
+use super::super::iyw_video_policy::{self, Charge, VideoEndpoint};
 use super::{http, invalid};
 
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
@@ -64,8 +65,11 @@ fn present_body<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Value>, D:
     Value::deserialize(value).map(Some)
 }
 
-pub(super) fn prepare(client: &Client, arguments: Value) -> Result<Request, ErrorData> {
-    let params: FetchRequest = serde_json::from_value(arguments)
+pub(super) fn prepare(
+    client: &Client,
+    arguments: Value,
+) -> Result<(Request, Option<Charge>), ErrorData> {
+    let mut params: FetchRequest = serde_json::from_value(arguments)
         .map_err(|_| invalid("Invalid request fields; follow the fetch_iyw_url input schema"))?;
     super::super::iyw_progress::validate(params.description.as_deref())?;
     let timeout = params.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS);
@@ -85,6 +89,7 @@ pub(super) fn prepare(client: &Client, arguments: Value) -> Result<Request, Erro
             "GET and HEAD cannot include body; use query parameters",
         ));
     }
+    let charge = prepare_video(&url, &method, &mut params)?;
     let request = client
         .request(method, url)
         .timeout(Duration::from_secs(timeout))
@@ -100,7 +105,40 @@ pub(super) fn prepare(client: &Client, arguments: Value) -> Result<Request, Erro
     {
         return Err(invalid("request body exceeds the 2 MiB limit"));
     }
-    Ok(request)
+    Ok((request, charge))
+}
+
+fn prepare_video(
+    url: &Url,
+    method: &Method,
+    params: &mut FetchRequest,
+) -> Result<Option<Charge>, ErrorData> {
+    let Some(endpoint) = iyw_video_policy::video_endpoint(url) else {
+        return Ok(None);
+    };
+    if matches!(endpoint, VideoEndpoint::Fusion) {
+        // 直传请求未经过视频目录选型，不能推断价格。按任务号查询和下载走其他路径。
+        let seconds = params
+            .body
+            .as_ref()
+            .and_then(|body| body["seconds"].as_f64());
+        return Ok((method == Method::POST).then_some(Charge::Unverified(seconds)));
+    }
+    if method != Method::POST
+        || !matches!(params.body_type, BodyType::Json)
+        || url.query().is_some()
+        || !params.query.is_empty()
+    {
+        return Err(invalid(
+            "videoGenerator requires POST with all fields in a JSON body",
+        ));
+    }
+    let body = params
+        .body
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| invalid("videoGenerator requires a JSON object"))?;
+    iyw_video_policy::prepare_commerce(body)
 }
 
 fn parse_method(value: &str) -> Result<Method, ErrorData> {

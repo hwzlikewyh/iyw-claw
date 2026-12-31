@@ -63,8 +63,9 @@ Use only business display names in replies/progress, never currency prices, mode
 names, even when asked about model choice or costs. Only report platform-confirmed points; never convert prices or invent amounts. Describe only execution confirmed by results. See
 [image routing and recovery](iyw-image-tools.md#能力匹配与兜底).
 
-For video generation, prioritize this Skill's `generate_iyw_image` / `fetch_iyw_url`
-routes. Read [the video workflow](iyw-api-ecommerce-video.md) to distinguish the
+For video generation, default to the low-cost model (`modelChannel=4`, `videoModel=low`).
+The host must obtain user confirmation before every premium submission. Stop if unapproved.
+Read [the video workflow](iyw-api-ecommerce-video.md) to distinguish the
 existing single-image tool from the ecommerce page contract. Documented video or
 product-kit wrapper mismatches use fetch with the exact page body; do not invent
 parameters to pass validation or replay uncertain submissions through another tool.

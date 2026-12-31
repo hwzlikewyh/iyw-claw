@@ -2,15 +2,23 @@
 
 视频生成优先走本 Skill 的 `generate_iyw_image` / `fetch_iyw_url`。本篇覆盖内部模型图转视频、产品演绎、参考视频复刻、自动导演、生成进度和历史管理。无需搜索或注册视频 capability_id。商品图片系列见 [商品套图](iyw-api-product-kits.md)。
 
-内部模型依据用户提供的 2026-12-28 `videoGenerator` 请求和创建成功回包，仅确认任务受理。产品演绎、复刻和导演依据《AI工作台接口梳理（电商视频 / 商品套图）》中 `ai.iyw.cn/#/ecommerceVideo` 的 `js/9750.23baca11.js` 调用点，历史查询依据 `getCommerceTasks` 抓包。
+## 模型选择与确认
+
+- 默认使用低价模型，显式传 `modelChannel=4`、`videoModel=low`。普通单图、文生视频、产品演绎、复刻和重新生成都遵守此规则。未指定模型时直接走低价，不额外询问。不要因提示词含“高清”“效果最好”、画面文字多、低价任务失败或历史记录用过高价而自动升级。
+- 仅用户指定中价时用 `modelChannel=4`、`videoModel=wan`。内部模型只在用户指定时使用。低价无法满足要求时，说明限制和可选方案，保留原素材和需求，不擅自改模型或规格。
+- 高价模型（`modelChannel=3` 或 `videoModel=seedance`）每次生成前必须询问用户。宿主会在发送请求前提供本次费用确认，无需重复提问。取消、跳过、超时、无法提问或未明确同意，均停止提交，不能换入口继续。一次确认只适用于当前任务，重新生成和追加任务需再次确认。只查询已有任务不需要确认。
+- 如用户明确选择独立视频工具 `generate_iyw_video`，省略 `parameters.model` 可按可比单价优先低价。仅显式选型时使用 `list_iyw_video_models` 的引用。较高或无法核实的费用需确认。已有任务只传 `parameters.task_id` 续查。
+
+模型档位及提交字段按 AI 工作台 `ecommerceVideo.vue` 的 `submit`、`seedancePayload` 和 `runVideoGenerate` 核对。内部模型另有 2026-12-28 创建成功回包，仅确认任务受理。历史查询依据 `getCommerceTasks` 抓包。
 
 ## 先选调用路径
 
 | 任务 | 现有入口 | 选择依据 |
 | --- | --- | --- |
 | 指定“爱原物内部视频通道”或“内部模型” | `fetch_iyw_url` -> `videoGenerator` | 优先匹配内部模型示例。单图、15 秒也走此路径，使用 `modelChannel=5` 和 `videoModel=agent` |
-| 电商产品演绎、视频复刻、多图或 1-3 秒视频 | `fetch_iyw_url` -> `videoGenerator` | 按下方电商页面请求体传 `modelChannel=4` 和 `scene`，保留全部参考素材 |
-| 符合旧工具契约的普通单图视频 | `generate_iyw_image`，`type:video` | 单图 + prompt，ratio、4-15 秒整数 duration、mode=normal/hd。主机上传图片并等待任务 |
+| 文生视频、自由创作、产品演绎、视频复刻、多图或 1-3 秒视频 | `fetch_iyw_url` -> `videoGenerator` | 默认 `modelChannel=4`、`videoModel=low`，按场景传 `scene`，保留全部参考素材 |
+| 符合旧工具契约的普通单图视频 | `generate_iyw_image`，`type:video` | 单图 + prompt，ratio、4-15 秒整数 duration，低价用 `mode=normal`。`mode=hd` 不能授权升档。若要求高清，先说明低价只支持 720p，不擅自降低画质。主机上传图片并等待任务 |
+| 指定高价的产品演绎或自由创作 | `fetch_iyw_url` -> `videoGenerator` | 高价请求传 `modelChannel=3`、`mode=normal` 或 `hd`、4-15 秒、画幅、提示词和参考素材，页面省略 `videoModel`、`scene` 和 `productStyle`。先等宿主确认，不能用于复刻 |
 | 自动导演、智能复刻提示词 | `fetch_iyw_url` -> `videoAutoDirector` / `videoRemakeDirector` | 返回脚本；页面用 userHint，现有同名图片工具类型仍强制 prompt，未做 prompt -> userHint 映射 |
 | 查询进度、视频历史、删除任务 | `fetch_iyw_url` | 保留真实 taskId；删除需属于用户当前授权 |
 
@@ -63,20 +71,22 @@
 
 创建回包中 `data.prompt` 可能为空字符串，保留提交时的提示词，不因此重发。`data.referenceImage` 是输入图，`data.commerceType="video"` 和 `data.createTime` 可用于核对任务。成片地址从详情中获取。
 
-### 电商页面的产品演绎与视频复刻
+### 电商页面的低价生成、产品演绎与视频复刻
 
-仅此路径使用 `channelName=电商视频` 和 `modelChannel=4`，不传 `videoModel`。
+默认使用以下低价请求体。文生视频和普通自由创作用 `scene=free`，无参考图时传空字符串。产品演绎与复刻按实际任务提供素材。通道 4 省略 `mode`。
 
 | body 字段 | 页面类型与约束 |
 | --- | --- |
-| `duration` | number，1-15 秒，默认 15；旧工具只接受 4-15 的整数 |
-| `ratio` | string，默认 `9:16`；`16:9/9:16/4:3/1:1/3:4/21:9` |
+| `duration` | number，低价自由创作、产品演绎和复刻 1-45 秒，默认 15；旧工具只接受 4-15 的整数 |
+| `ratio` | string，默认 `9:16`；低价支持 `16:9/9:16/4:3/1:1/3:4`，不自动把 `21:9` 换成其他比例 |
 | `reference` | string，产品图 URL；多张用英文逗号连接，最多 9 张，不是 imageUrls 数组 |
 | `prompt` | string，最终提示词最多 4000 字；product 场景包含成片风格说明 |
-| `channelName` | 固定 `电商视频` |
+| `channelName` | `视频生成` |
 | `toolName` | 固定 `video` |
-| `modelChannel` | number，产品演绎和复刻固定 `4` |
-| `scene` | `product`（默认，产品演绎）或 `remake`（复刻视频） |
+| `modelChannel` | number，低价与中价均为 `4` |
+| `videoModel` | string，默认 `low`，仅指定中价时用 `wan` |
+| `resolution` | `720p` |
+| `scene` | `product`（产品演绎）、`free`（自由创作）或 `remake`（复刻视频） |
 | `productStyle` | 仅 product：`talk` 口播带货 / `showcase` 展示型 / `dance` 跳舞种草 / `interact` 互动使用 |
 | `reference_videos` | 仅 remake：参考视频 URL 字符串 |
 | `reference_video_durations` | 仅 remake：实际参考视频时长，秒数字符串；与目标 duration 区分 |
@@ -85,7 +95,7 @@
 
 ```json
 {
-  "description": "生成商品口播视频",
+  "description": "使用低价模型生成商品口播视频",
   "url": "https://gateway.iyw.cn/ai-application/api/commerce/videoGenerator",
   "method": "POST",
   "body": {
@@ -93,9 +103,11 @@
     "ratio": "9:16",
     "reference": "https://example.com/product-a.jpg,https://example.com/product-b.jpg",
     "prompt": "【成片风格：口播带货】成片类型：口播带货。人物面向镜头多段口播卖点，边讲边展示产品；无人物则产品特写+旁白。\n\n替换为用户要求及已确认的商品卖点",
-    "channelName": "电商视频",
+    "channelName": "视频生成",
     "toolName": "video",
     "modelChannel": 4,
+    "videoModel": "low",
+    "resolution": "720p",
     "scene": "product",
     "productStyle": "talk"
   }

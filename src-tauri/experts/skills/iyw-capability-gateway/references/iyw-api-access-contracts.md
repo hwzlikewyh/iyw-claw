@@ -20,7 +20,7 @@
 | microModel/v2/batch 的 models/jsonData / items / prompts | 保留已确认分身 models/jsonData；不按汇总表重写 |
 | checkImage、GetImageSegment、microModel/upscale/variation | 多版 image/imageUrl/imageUrls/taskId 不一致；已实现类型继续使用对应明确契约，其他模式保留检索证据 |
 | commerce g_tools/f_tools、classifyCanvasIntent、watermarkEraser、bleedLine | 已支持补充明确的 toolName+imageUrls、text、target、bleed 变体；不要混用无关操作字段 |
-| `videoGenerator` 的内部模型、产品演绎与复刻、旧单图工具共用一个接口 | 指定内部模型时直接用 fetch，传 `modelChannel=5` 和 `videoModel=agent`。产品演绎和复刻用 `scene`，旧工具 `type=video` 才要求 `mode`。按 [电商视频](iyw-api-ecommerce-video.md) 分别构造请求 |
+| `videoGenerator` 的模型与场景 | 默认低价 `modelChannel=4`、`videoModel=low`。指定内部模型时用 fetch 传 `modelChannel=5`、`videoModel=agent`。旧单图工具的 `mode` 不能代替高价确认。按 [电商视频](iyw-api-ecommerce-video.md) 分别构造请求 |
 | 视频导演旧摘要 prompt，与页面 userHint/videoUrl/style | [电商视频](iyw-api-ecommerce-video.md) 的具体字段表优先；页面导演用 fetch，只返回脚本，不是成片 |
 | generate-kit 旧封装 contentType/modules，与页面 aspectRatio/structure/kitCounts | [商品套图](iyw-api-product-kits.md) 的 smart/custom 请求用 fetch；不填虚构 modules 通过旧工具校验，A+ 仍按适用的专用工具契约调用 |
 | 套图历史主业务前缀与 history 前缀、name/groupId 与 title/groupIds | 页面历史用 `/ai-application/api/productKit/history/{list,update,delete,save-image-version}`，字段按 [商品套图](iyw-api-product-kits.md)；旧主业务前缀摘要不用于回退重放 |

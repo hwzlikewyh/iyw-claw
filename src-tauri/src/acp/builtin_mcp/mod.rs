@@ -31,6 +31,7 @@ mod iyw_image;
 mod iyw_image_models;
 mod iyw_video;
 mod iyw_video_models;
+mod iyw_video_policy;
 mod iyw_image_schema;
 mod iyw_knowledge;
 mod iyw_memory;

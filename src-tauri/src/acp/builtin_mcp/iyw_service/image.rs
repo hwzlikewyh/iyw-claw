@@ -4,34 +4,32 @@ use futures_util::future::BoxFuture;
 use rmcp::ErrorData;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio_util::sync::CancellationToken;
 
-use super::{
-    super::{authority::SessionContext, iyw_image},
-    IywGatewayService,
-};
+use super::{super::iyw_image, IywGatewayService};
 
 impl IywGatewayService {
     pub(in crate::acp::builtin_mcp) fn generate_image<'a>(
         &'a self,
-        authority: &'a SessionContext,
         arguments: Value,
-        request_cancel: CancellationToken,
+        approval: super::super::iyw_video_policy::VideoApproval,
     ) -> BoxFuture<'a, Result<rmcp::model::CallToolResult, ErrorData>> {
         // 在 MCP 边界装箱，避免图片执行状态放大整个工具处理器的栈帧。
         Box::pin(async move {
+            let authority = approval.authority.clone();
             tracing::info!(
                 connection_id = authority.connection_id(),
                 stage = "authorize",
                 "[iyw-image] request started"
             );
             let mut scoped = self.clone();
-            scoped.image_context = Some(Arc::new(iyw_image::context::ImageContext::new(
+            let mut context = iyw_image::context::ImageContext::new(
                 self.image_identity().await?.1,
-                request_cancel,
+                approval.cancel.clone(),
                 authority.cancellation().clone(),
-            )));
-            Box::pin(iyw_image::generate(&scoped, authority, arguments)).await
+            );
+            context.video_approval = Some(tokio::sync::Mutex::new(approval));
+            scoped.image_context = Some(Arc::new(context));
+            Box::pin(iyw_image::generate(&scoped, &authority, arguments)).await
         })
     }
 

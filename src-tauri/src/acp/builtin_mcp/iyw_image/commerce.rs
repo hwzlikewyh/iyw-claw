@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
+use super::super::iyw_video_policy::{self, Charge};
 use super::input::PreparedImage;
 use super::result::{find_task_id, is_layer_operation, layer_result, result_from_value, TERMINAL};
 use super::validation::validate_payload;
@@ -12,7 +13,17 @@ pub(super) async fn generate(
     execution: ImageExecution<'_>,
 ) -> Result<ImageResult, rmcp::ErrorData> {
     let operation = operation_for(execution.kind)?;
-    let payload = prepare_payload(execution.request, execution.kind, execution.images)?;
+    let (payload, charge) = prepare_payload(execution.request, execution.kind, execution.images)?;
+    if let Some(charge) = charge {
+        let approval = service
+            .image_context
+            .as_ref()
+            .and_then(|context| context.video_approval.as_ref())
+            .ok_or_else(iyw_video_policy::not_approved)?
+            .lock()
+            .await;
+        Box::pin(approval.confirm(charge)).await?;
+    }
     let requested_channel = payload.get("modelChannel").cloned();
     tracing::info!(
         image_type = execution.kind,
@@ -51,7 +62,7 @@ fn prepare_payload(
     request: &ImageRequest,
     kind: &str,
     images: &[PreparedImage],
-) -> Result<Map<String, Value>, rmcp::ErrorData> {
+) -> Result<(Map<String, Value>, Option<Charge>), rmcp::ErrorData> {
     operation_for(kind)?;
     let mut payload = request.parameters.clone();
     if is_layer_operation(kind) {
@@ -60,7 +71,12 @@ fn prepare_payload(
     inject_prompt(&mut payload, request.prompt.as_deref());
     inject_images(&mut payload, kind, images);
     validate_payload(kind, &mut payload)?;
-    Ok(payload)
+    let charge = if kind == "video" {
+        iyw_video_policy::prepare_commerce(&mut payload)?
+    } else {
+        None
+    };
+    Ok((payload, charge))
 }
 
 fn validate_layer_inputs(

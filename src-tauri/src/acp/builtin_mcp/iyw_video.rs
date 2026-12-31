@@ -4,10 +4,11 @@ use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
 
-use super::authority::SessionContext;
 use super::iyw_service::IywGatewayService;
+use super::iyw_video_policy::VideoApproval;
 use super::tool_identity::VIDEO_TOOL;
-use crate::acp::model_availability::{self, ModelKind};
+
+mod selection;
 
 const DEFAULT_WAIT_SECONDS: u64 = 600;
 /// 轮询窗口上限。必须比 `deadline::VIDEO_TIMEOUT`（三十分钟）小一个下载余量：
@@ -28,8 +29,8 @@ pub(super) fn tool() -> Value {
     json!({
         "name": VIDEO_TOOL,
         "description": concat!(
-            "Generate a video through Fusion. Video is asynchronous: this tool submits a task, polls it and returns the downloaded file as a conversation artifact. ",
-            "Put the user's video description in prompt directly. parameters.model is optional and must be an opaque model_ref from list_iyw_video_models; omit it to use the default video model configured in Settings, and omit it as well when the user has no preference. Never invent a reference. ",
+            "Generate a video through Fusion. For IYW workbench or ecommerce videos, prefer the gateway Skill's low-cost videoGenerator route. This tool submits an asynchronous Fusion task, polls it and returns the downloaded file as a conversation artifact. ",
+            "Put the user's video description in prompt directly. Omit parameters.model to prefer the lowest comparable per-second rate. Only use an opaque model_ref from list_iyw_video_models for explicit selection. The host asks before a higher or unverified charge, including on retries. If approval is missing, stop. Never switch routes to avoid confirmation. ",
             "Use parameters.seconds for duration and parameters.size for the aspect/frame size only when the user asked for them; unsupported values are rejected by the platform, so do not guess. parameters.input_reference accepts an HTTPS URL for a first-frame or reference image. ",
             "wait.timeoutSeconds bounds the polling window. A slow task is not a failure: report progress honestly and do not resubmit. ",
             "Every result carries task_id, including timeouts, poll failures and download failures. The task may still be running and billable. To continue an existing task call this tool again with parameters.task_id set to that id and nothing else in parameters: that only polls and downloads, it never submits. Never resubmit a new task to 'retry' an existing one, because a second task is billed separately. ",
@@ -51,7 +52,7 @@ pub(super) fn tool() -> Value {
                         "model": {
                             "type": "string",
                             "maxLength": 128,
-                            "description": "Optional opaque model_ref copied from list_iyw_video_models. Omit to use the configured default video model."
+                            "description": "Optional opaque model_ref copied from list_iyw_video_models. Omit for automatic low-cost selection."
                         },
                         "seconds": {
                             "type": "number",
@@ -217,7 +218,7 @@ fn is_task_id(value: &str) -> bool {
 
 pub(super) async fn generate(
     service: &IywGatewayService,
-    authority: &SessionContext,
+    approval: VideoApproval,
     arguments: Value,
 ) -> Result<CallToolResult, ErrorData> {
     let request = parse(arguments)?;
@@ -231,7 +232,7 @@ pub(super) async fn generate(
             (task_id, None)
         }
         None => {
-            let (model, model_name) = resolve_model(service, request.model_ref.as_deref()).await?;
+            let (model, model_name) = selection::resolve(service, &request, &approval).await?;
             let video_id = submit(service, &request, &model, &model_name).await?;
             (video_id, Some(model_name))
         }
@@ -283,7 +284,7 @@ pub(super) async fn generate(
     };
     let path = destination.to_string_lossy().into_owned();
     let delivery = service
-        .deliver(authority, std::slice::from_ref(&path), true, true)
+        .deliver(&approval.authority, std::slice::from_ref(&path), true, true)
         .await;
     tracing::info!(
         target: "builtin_mcp",
@@ -524,100 +525,6 @@ fn unfinished(
         "error": error,
         "guidance": guidance
     }))
-}
-
-/// 解析提交用的模型。顺序：显式 model_ref → 设置页默认视频模型 → 目录第一条。
-///
-/// 设置页的「自动选择」落到目录第一条：Fusion 要求提交体里必须带 model，
-/// 目录顺序就是平台的优先级顺序，和生图的 auto_priority 语义一致。
-async fn resolve_model(
-    service: &IywGatewayService,
-    requested: Option<&str>,
-) -> Result<(String, String), ErrorData> {
-    let catalog = super::iyw_video_models::load_catalog(service).await?;
-    let candidates = catalog
-        .iter()
-        .filter(|model| super::iyw_video_models::supports_video(model))
-        .map(|model| (model, super::iyw_video_models::model_ref(model)))
-        .collect::<Vec<_>>();
-    // 停用是全局的：设置页关掉的模型既不能自动选中，也不能靠一个还没过期的引用提交。
-    let availability = model_availability::current();
-    let models = candidates
-        .iter()
-        .filter(|(model, _)| {
-            !model
-                .get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|id| availability.is_disabled(ModelKind::Video, id))
-        })
-        .map(|(model, reference)| (*model, reference.clone()))
-        .collect::<Vec<_>>();
-    if models.is_empty() {
-        let message = if candidates.is_empty() {
-            "No video model is available for this account. Do not retry with the same request."
-        } else {
-            "Every video model is disabled in Settings. No task was submitted. Report this to the user instead of retrying."
-        };
-        return Err(ErrorData::invalid_request(
-            message,
-            Some(json!({"code": "video_model_unavailable", "execution_status": "not_started"})),
-        ));
-    }
-    let selected = |model: &Value| {
-        (
-            model
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            super::iyw_video_models::display_name(model, &catalog).to_string(),
-        )
-    };
-    if let Some(reference) = requested {
-        if !super::iyw_video_models::is_model_ref(reference) {
-            return Err(invalid(
-                "parameters.model must be an opaque model_ref from list_iyw_video_models, or omitted to use the configured default video model. Raw model IDs and display names are rejected",
-            ));
-        }
-        let enabled_hit = models
-            .iter()
-            .find(|(_, candidate)| candidate.as_deref() == Some(reference))
-            .map(|(model, _)| *model);
-        if let Some(model) = enabled_hit {
-            return Ok(selected(model));
-        }
-        // 引用还在、模型却被停用了：说清楚原因，模型侧才知道该换模型而不是重试。
-        if candidates
-            .iter()
-            .any(|(_, candidate)| candidate.as_deref() == Some(reference))
-        {
-            return Err(invalid(
-                "parameters.model was disabled by the user in Settings. No task was submitted. Select another model_ref from list_iyw_video_models, or omit parameters.model to use the configured default video model",
-            ));
-        }
-        return Err(invalid(
-            "parameters.model is unavailable. Refresh list_iyw_video_models once and select its current model_ref; never use a raw model ID or display name",
-        ));
-    }
-    if let Some(preferred) = availability.effective_default(ModelKind::Video) {
-        let hit = models
-            .iter()
-            .find(|(model, _)| {
-                model
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| id.eq_ignore_ascii_case(preferred.trim()))
-            })
-            .map(|(model, _)| *model);
-        if let Some(model) = hit {
-            return Ok(selected(model));
-        }
-        tracing::warn!(
-            target: "builtin_mcp",
-            "[iyw-video] configured default video model is not in the catalog; falling back to the catalog order"
-        );
-    }
-    Ok(selected(models[0].0))
 }
 
 /// 成品落到本机视频目录，再由交付层登记成会话成果。

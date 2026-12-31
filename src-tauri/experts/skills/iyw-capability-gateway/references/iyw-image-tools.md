@@ -22,7 +22,7 @@
 
 图片生成、编辑和处理优先通过 `generate_iyw_image` 使用平台能力或图片模型；工具契约覆盖任务时不要改用 fetch。仅 [电商视频](iyw-api-ecommerce-video.md) 和 [商品套图](iyw-api-product-kits.md) 明确记录的不匹配或未封装操作用 fetch 调原接口，不为绕过校验虚构参数。任务查询、历史、素材、收藏和其他业务仍走 `fetch_iyw_url`，见 [图片任务管理](iyw-api-image-admin.md)。只读本次 type 对应行和示例；核对来源或契约差异时再读 [图片接口证据](iyw-image-api-source.md)。
 
-视频生成优先使用本 Skill 的 `generate_iyw_image`/`fetch_iyw_url`，按 [视频专篇](iyw-api-ecommerce-video.md) 选择。视频导演返回脚本，生成返回任务，成功后才能交付视频；不要把图片模型目录当成视频模型目录。
+视频生成默认低价，使用高价模型前由宿主逐次询问，未确认就停止。按 [视频专篇](iyw-api-ecommerce-video.md) 选择 `generate_iyw_image` 或 `fetch_iyw_url`。导演返回脚本，生成返回任务，成功后才能交付视频；不要把图片模型目录当成视频模型目录。
 
 无图默认 `generate`，有图默认 `edit`，不先查询模型列表；平台 `variation`、`extend`、`mix` 作为确认失败后的备选。内置 `image-to-3d` 接口已禁用，不调用 `image-to-3d` 或 `commerce/ImageTo3D`，也不通过浏览器或其他封装绕过。此接口限制不禁止编码任务使用 Three.js 创建真实网格和导出 GLB；照片无法确定的细节应标为近似，不能因此拒绝整个 3D 网页或模型任务。
 
@@ -82,7 +82,7 @@
 | `convert` | `commerce/convert` | 单图；`inputFormat/outputFormat`，现有支持 png/jpg/jpeg/webp/gif/bmp |
 | `line-extraction` | `commerce/lineExtraction` | 单图；model 为 realistic/canny，正整数 batch_size，stats.reference |
 | `color-transfer` | `commerce/g_tools_generate_image` | 两图；productImg/styleImg，resolution 为 2K/4K |
-| `video` | `commerce/videoGenerator` | 普通单图 + prompt，必填 ratio、duration 整数 4-15 秒、mode normal/hd。指定内部模型时单图也走 `fetch_iyw_url`。内部模型与多图、1-3 秒、product/remake 的不同请求体见 [电商视频](iyw-api-ecommerce-video.md)，不可只取首图 |
+| `video` | `commerce/videoGenerator` | 普通单图 + prompt，必填 ratio、duration 整数 4-15 秒、mode normal/hd。默认 `modelChannel=4`、`videoModel=low`，画质参数不授权高价。指定内部模型时单图也走 `fetch_iyw_url`。内部模型与多图、1-3 秒、product/remake 的不同请求体见 [电商视频](iyw-api-ecommerce-video.md)，不可只取首图 |
 | `model-scene` / `background` | `commerce/modelScene` | 1-10 图 + prompt；size 比例、resolution standard/4K |
 | `modify` | `commerce/imageModification` | 图片 + prompt；可传非负 strength |
 | `seed-edit` | `commerce/SeedEdit` | 图片 + prompt，融合创款/指令编辑 |
@@ -264,7 +264,7 @@ When Fusion editing is explicitly selected:
 ```
 
 ```json
-{"type":"video","prompt":"镜头从正面缓慢环绕，展示材质高光","images":["https://example.com/product.png"],"parameters":{"ratio":"16:9","duration":8,"mode":"normal"}}
+{"type":"video","prompt":"镜头从正面缓慢环绕，展示材质高光","images":["https://example.com/product.png"],"parameters":{"ratio":"16:9","duration":8,"mode":"normal","modelChannel":4,"videoModel":"low"}}
 ```
 
 商品套图保留旧工具契约；新版 smart/custom 和爆款复刻按 [套图参考](iyw-api-product-kits.md) 用 fetch。AI 试衣仍缺完整提交契约。出血线、色号提取见上表，其参数与旧页面本地处理设置不能混用。

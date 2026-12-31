@@ -40,7 +40,7 @@
 | `/commerce/extraction` | 元素/图案提取 | `imageUrls[]`、`extractionType` |
 | `/commerce/modelScene` | 模特场景图 | `imageUrls[]`、`scene` |
 | `/commerce/watermarkEraser` | 消除水印 | `imageUrls[]`、`target` |
-| `/commerce/videoGenerator` | 图转视频 | 内部模型用单图 `reference` 和 `videoModel=agent`，仅产品演绎和复刻传 `scene`。完整请求见 [电商视频](iyw-api-ecommerce-video.md) |
+| `/commerce/videoGenerator` | 图转视频 | 默认 `modelChannel=4`、`videoModel=low`，高价须逐次确认。指定内部模型用单图 `reference` 和 `videoModel=agent`，省略 `scene`。完整请求见 [电商视频](iyw-api-ecommerce-video.md) |
 | `/commerce/videoAutoDirector` | 视频自动导演 | 页面用 `imageUrls[]/duration/ratio/userHint/style/platform/language`，返回 script |
 | `/commerce/videoRemakeDirector` | 视频重制导演 | 页面用 `videoUrl/imageUrls[]/duration/ratio/userHint`，返回 script |
 | `/commerce/detectImageGrid` | 检测图片网格 | `imageUrls[]` |

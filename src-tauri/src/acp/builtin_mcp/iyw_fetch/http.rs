@@ -51,6 +51,7 @@ pub(super) fn client() -> Result<Client, ErrorData> {
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if !allowed_url(attempt.url())
                 || super::super::iyw_tool_policy::ensure_url_enabled(attempt.url()).is_err()
+                || super::super::iyw_video_policy::video_endpoint(attempt.url()).is_some()
                 || attempt.previous().len() > MAX_REDIRECTS
             {
                 tracing::warn!(target: "builtin_mcp", status = attempt.status().as_u16(),

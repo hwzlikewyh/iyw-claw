@@ -34,7 +34,8 @@ pub(super) fn timeout_for(tool_name: &str, arguments: Option<&Map<String, Value>
         return REMOTE_INVOKE_TIMEOUT;
     }
     if name.ends_with("generate_iyw_image") {
-        return image_timeout(arguments);
+        let timeout = image_timeout(arguments);
+        return with_confirmation(timeout, arguments.is_some_and(has_premium_video));
     }
     if name.ends_with("generate_iyw_video") || name.ends_with("list_iyw_video_models") {
         return video_timeout(name.ends_with("generate_iyw_video"), arguments);
@@ -46,12 +47,61 @@ pub(super) fn timeout_for(tool_name: &str, arguments: Option<&Map<String, Value>
         return CONNECTOR_TIMEOUT;
     }
     if name.ends_with("fetch_iyw_url") {
-        return fetch_timeout(arguments);
+        let timeout = fetch_timeout(arguments);
+        return with_confirmation(timeout, arguments.is_some_and(premium_fetch));
     }
     if name.ends_with("ask_user_question") || name.ends_with("show_interactive_html") {
         return INTERACTION_TIMEOUT;
     }
     DEFAULT_MCP_CALL_TIMEOUT
+}
+
+fn with_confirmation(timeout: Duration, required: bool) -> Duration {
+    if required {
+        timeout.saturating_add(INTERACTION_TIMEOUT)
+    } else {
+        timeout
+    }
+}
+
+fn premium_fetch(args: &Map<String, Value>) -> bool {
+    use super::iyw_video_policy::{premium_request, video_endpoint, VideoEndpoint};
+    let url = args
+        .get("url")
+        .and_then(Value::as_str)
+        .and_then(|raw| reqwest::Url::parse(raw).ok());
+    match url.as_ref().and_then(video_endpoint) {
+        Some(VideoEndpoint::Commerce) => args
+            .get("body")
+            .and_then(Value::as_object)
+            .is_some_and(premium_request),
+        Some(VideoEndpoint::Fusion) => true,
+        None => false,
+    }
+}
+
+fn has_premium_video(args: &Map<String, Value>) -> bool {
+    fn entries<'a>(
+        value: &'a Map<String, Value>,
+        key: &str,
+    ) -> impl Iterator<Item = &'a Map<String, Value>> {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+    }
+    std::iter::once(args)
+        .chain(entries(args, "requests"))
+        .flat_map(|item| std::iter::once(item).chain(entries(item, "fallbacks")))
+        .any(|request| {
+            request.get("type").and_then(Value::as_str) == Some("video")
+                && request
+                    .get("parameters")
+                    .and_then(Value::as_object)
+                    .is_some_and(super::iyw_video_policy::premium_request)
+        })
 }
 
 fn image_timeout(arguments: Option<&Map<String, Value>>) -> Duration {
