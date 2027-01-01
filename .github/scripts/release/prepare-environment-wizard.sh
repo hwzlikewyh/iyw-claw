@@ -8,7 +8,9 @@ tag="${1:-${IYW_CLAW_INSTALLER_TAG:-v0.2.31}}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid installer release tag: $tag" >&2; exit 1; }
 : "${GH_TOKEN:?INSTALLER_REPO_TOKEN is required}"
 command -v gh >/dev/null || { echo "::error::gh is required to download the published installer release"; exit 1; }
-export GH_FORCE_TTY=0 CLICOLOR_FORCE=0 TERM=dumb
+# GH_FORCE_TTY 即使设为 0 也会开启终端输出，颜色转义会破坏 JSON。
+unset GH_FORCE_TTY CLICOLOR_FORCE FORCE_COLOR
+export NO_COLOR=1 CLICOLOR=0 TERM=dumb
 repo=hwzlikewyh/iyw-claw-installer
 
 normalize_arch() {
@@ -36,7 +38,7 @@ release="$(gh release view "$tag" --repo "$repo" --json isDraft,isPrerelease,ass
 # 发布状态与摘要由 GitHub 提供；摘要必须与下载结果一致，签名复核在暂存与打包阶段完成。
 expected="$(node -e '
 const [release, name] = process.argv.slice(1)
-const parsed = JSON.parse(release)
+const parsed = JSON.parse(require("node:util").stripVTControlCharacters(release))
 if (parsed.isDraft || parsed.isPrerelease) { console.error("A published stable installer release is required"); process.exit(1) }
 const assets = parsed.assets.filter((item) => item.name === name)
 if (assets.length !== 1 || !/^sha256:[a-f0-9]{64}$/.test(assets[0].digest ?? "")) { console.error("Installer artifact digest is missing"); process.exit(1) }
