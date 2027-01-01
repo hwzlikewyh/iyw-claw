@@ -17,8 +17,8 @@ if (( ${#missing[@]} )); then
   exit 1
 fi
 
-gh release view v0.2.11 --repo hwzlikewyh/iyw-claw-installer --json isDraft,isPrerelease,assets |
+gh release view v0.2.31 --repo hwzlikewyh/iyw-claw-installer --json isDraft,isPrerelease,assets |
   jq -e '(.isDraft == false and .isPrerelease == false) and
     ([.assets[] | select(.name == "YuanAssistant-Setup-windows.exe" and .state == "uploaded" and
      .size > 0 and (.digest | test("^sha256:[a-f0-9]{64}$")))] | length == 1)' >/dev/null ||
-  { echo "::error::Check INSTALLER_REPO_TOKEN and the published v0.2.11 Windows installer."; exit 1; }
+  { echo "::error::Check INSTALLER_REPO_TOKEN and the published v0.2.31 Windows installer."; exit 1; }

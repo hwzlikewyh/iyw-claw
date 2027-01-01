@@ -4,7 +4,7 @@
 # 因此这里必须取到带 environment 能力的正式发布，否则应用包无法出包。
 set -euo pipefail
 
-tag="${1:-${IYW_CLAW_INSTALLER_TAG:-v0.2.11}}"
+tag="${1:-${IYW_CLAW_INSTALLER_TAG:-v0.2.31}}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid installer release tag: $tag" >&2; exit 1; }
 : "${GH_TOKEN:?INSTALLER_REPO_TOKEN is required}"
 command -v gh >/dev/null || { echo "::error::gh is required to download the published installer release"; exit 1; }

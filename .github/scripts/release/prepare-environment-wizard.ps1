@@ -4,7 +4,7 @@ param([string]$Tag)
 # 因此这里必须取到带 environment 能力的正式发布，否则 Windows 安装包无法出包。
 $ErrorActionPreference='Stop'
 if(-not $Tag){$Tag=$env:IYW_CLAW_INSTALLER_TAG}
-if(-not $Tag){$Tag='v0.2.11'}
+if(-not $Tag){$Tag='v0.2.31'}
 if($Tag -notmatch '^v\d+\.\d+\.\d+$'){throw 'Invalid installer release tag'}
 $env:GH_FORCE_TTY='0';$env:CLICOLOR_FORCE='0';$env:TERM='dumb'
 $releaseJson=gh release view $Tag --repo hwzlikewyh/iyw-claw-installer --json isDraft,isPrerelease,assets

@@ -379,7 +379,7 @@ jobs:
         if: inputs.installer_run_id == ''
         env:
           GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
-        run: ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.11
+        run: ./.release-tools/.github/scripts/release/prepare-direct-installer.ps1 -Tag v0.2.31
       - name: Download signed common candidate installer
         if: inputs.installer_run_id != ''
         uses: actions/download-artifact@v4
