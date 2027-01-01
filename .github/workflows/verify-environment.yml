@@ -23,9 +23,9 @@ permissions:
   actions: read
 
 jobs:
-  native-environment:
+  # 作业级 if 只能读 github、needs、vars 和 inputs，读不到 matrix，所以按平台拆成两个作业。
+  windows-environment:
     name: Environment ${{ matrix.target }}
-    if: ${{ matrix.platform == 'windows' || inputs.installer_build_run != '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -33,26 +33,9 @@ jobs:
       matrix:
         include:
           - runner: windows-2022
-            platform: windows
             arch: x86_64
             target: x86_64-pc-windows-msvc
-          - runner: macos-15-intel
-            platform: macos
-            arch: x86_64
-            target: x86_64-apple-darwin
-          - runner: macos-15
-            platform: macos
-            arch: aarch64
-            target: aarch64-apple-darwin
-          - runner: ubuntu-22.04
-            platform: linux
-            arch: x86_64
-            target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            platform: linux
-            arch: aarch64
-            target: aarch64-unknown-linux-gnu
-    steps:
+    steps: &environment_steps
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source_ref }}
@@ -124,3 +107,26 @@ jobs:
           path: src-tauri/target/environment-acceptance/*.json
           if-no-files-found: warn
           retention-days: 7
+
+  unix-environment:
+    name: Environment ${{ matrix.target }}
+    if: ${{ inputs.installer_build_run != '' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            arch: aarch64
+            target: aarch64-apple-darwin
+          - runner: ubuntu-22.04
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            target: aarch64-unknown-linux-gnu
+    steps: *environment_steps
