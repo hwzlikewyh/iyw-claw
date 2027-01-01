@@ -1,3 +1,4 @@
+import { routeGroupIdFromModel } from "@/lib/route-groups"
 import type { SessionConfigOptionInfo } from "@/lib/types"
 
 export interface SessionConfigSyncCommand {
@@ -30,6 +31,13 @@ function resolveCompatibleValue(
 ): string | null {
   const values = optionValues(liveOption)
   if (values.has(desiredValue)) return desiredValue
+  // 路由组只由前端单独渲染、不进模型目录，原样交给后端校验。
+  if (
+    isModelOption(canonicalOption) &&
+    routeGroupIdFromModel(desiredValue) !== null
+  ) {
+    return desiredValue
+  }
 
   const isThoughtLevel =
     canonicalOption.category === "thought_level" ||
@@ -77,9 +85,15 @@ export function planSessionConfigSync(
 ): SessionConfigSyncCommand[] {
   const pending = canonicalOptions.flatMap((option) => {
     const desiredValue = preferences[option.id]
+    // 路由组就是模型名但不在模型目录里，按目录核验会把它挡下；是否可用由后端
+    // 按路由组快照判定（与 Rust 侧 selectable 一致）。
+    const isRouteGroup =
+      isModelOption(option) &&
+      routeGroupIdFromModel(desiredValue ?? "") !== null
     if (
       !desiredValue ||
-      !option.kind.options.some(({ value }) => value === desiredValue)
+      (!isRouteGroup &&
+        !option.kind.options.some(({ value }) => value === desiredValue))
     ) {
       return []
     }
