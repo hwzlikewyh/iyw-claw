@@ -105,12 +105,12 @@ gh workflow run release-resign-windows.yml -R hwzlikewyh/iyw-claw --ref main -f 
 若原 Release 的 Windows 签名和实际安装均已成功，补建 ARM64 时可将 `signed_run_id` 与 `build_run_id` 同设为原 Release 编号。此方式不允许同时刷新安装向导。仍会重新核验全新安装和升级安装。若原 ARM64 任务在 `macos-15` 未获分配且有 GitHub 明确的未接单注解，补建会在 `macos-15-intel` 上交叉编译相同 ARM64 目标。其他补建仍使用原生执行机。
 macOS 预热编译时限为 240 分钟，ARM64 补建与正式 Release 的任务上限均为 360 分钟。
 
-签名向导作为单独的 `bootstrapper` 制品下载；随后从 Fusion 获取 app payload。
-向导文件不嵌入 NSIS，也不嵌入应用 ZIP。
+直接安装时，客户端先下载已签名的 `bootstrapper`，再由向导从 Fusion 获取应用 ZIP。
+应用 ZIP 不含向导。NSIS 则将同一份向导解压到 `$PLUGINSDIR`，用于环境安装与后续修复。
 正常发布与重新签名流程固定使用已发布的 `v0.2.32` 统一安装器，按发布目标核验安装能力、环境事务和签名。Windows 10/11 安装与 Win7 兼容构建分别核对各自的 NSIS 目标。
 若向导修复了环境安装问题，须以原编译输入重新封装和签名。仅刷新独立向导会让 NSIS 保留旧副本。封装完成后，安装验收会比对 NSIS 内向导和独立向导的摘要。
 
-Tauri 会在封装 NSIS 前把主 EXE 的 `__TAURI_BUNDLE_TYPE_VAR_UNK` 改成 `NSS`。
+Tauri 封装 NSIS 时将主 EXE 内的 `__TAURI_BUNDLE_TYPE_VAR_UNK` 改成 `__TAURI_BUNDLE_TYPE_VAR_NSS`。
 必须启用打包器的 `signCommand` 回调，对改写后的 EXE 签名；仅在 bundle 前签名会得到
 外层安装器签名有效、内层 EXE `HashMismatch` 的错误包。0.1.339 的已签名源文件与
 安装包内 EXE 恰好相差这 3 个字节，本次据此修复；不得通过关闭内层验签绕过。
