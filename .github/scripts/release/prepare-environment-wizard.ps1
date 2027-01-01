@@ -38,5 +38,8 @@ try{
 if($info.environment -ne 1){
     throw "Installer release $Tag predates wizard-owned environment transactions; publish a newer installer release and set IYW_CLAW_INSTALLER_TAG"
 }
+# 全新检出没有被 Git 忽略的暂存目录。以应用工作区为准，发布工具可能单独检出。
+$workspace=if($env:GITHUB_WORKSPACE){$env:GITHUB_WORKSPACE}else{(Get-Location).Path}
+New-Item -ItemType Directory -Force -Path (Join-Path $workspace 'src-tauri/binaries') | Out-Null
 "IYW_UNIFIED_INSTALLER=$file" >> $env:GITHUB_ENV
 "IYW_CLAW_INSTALLER_PATH=$file" >> $env:GITHUB_ENV

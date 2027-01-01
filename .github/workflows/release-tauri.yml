@@ -3,6 +3,8 @@ name: Release Tauri Bundles
 on:
   workflow_call:
     secrets:
+      INSTALLER_REPO_TOKEN:
+        required: true
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD:

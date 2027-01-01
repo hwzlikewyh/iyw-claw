@@ -296,6 +296,7 @@ jobs:
       parallel_worker: true
       build_matrix: '{"include":[{"name":"Linux x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false},{"name":"Linux arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","codegen_units":"64","lto":"off","optional":false}]}'
     secrets:
+      INSTALLER_REPO_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
@@ -315,6 +316,7 @@ jobs:
       parallel_worker: true
       build_matrix: '{"include":[{"name":"macOS arm64","runner":"${{ needs.await-macos-arm64.outputs.runner || ''macos-15'' }}","target":"aarch64-apple-darwin","codegen_units":"64","lto":"off","optional":false}]}'
     secrets: &mac_signing
+      INSTALLER_REPO_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
