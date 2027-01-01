@@ -42,8 +42,13 @@ if (-not $archiveTool -and (Test-Path 'C:/Program Files/7-Zip/7z.exe')) { $archi
 if (-not $archiveTool) { throw 'NSIS archive inspection tool is unavailable' }
 $nsisRoot = Join-Path $testRoot 'nsis-payload'
 [IO.Directory]::CreateDirectory($nsisRoot) | Out-Null
-& $archiveTool x (Join-Path $inputRoot $nsisName) ('-o' + $nsisRoot) iyw-claw.exe -y | Out-Null
+& $archiveTool x (Join-Path $inputRoot $nsisName) ('-o' + $nsisRoot) iyw-claw.exe iyw-claw-installer.exe -r -y | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the signed NSIS package executable' }
+$embedded = @(Get-ChildItem -LiteralPath $nsisRoot -Recurse -File -Filter iyw-claw-installer.exe)
+if ($embedded.Count -ne 1 -or (Get-FileHash -LiteralPath $embedded[0].FullName).Hash -ne (Get-FileHash -LiteralPath $wizard).Hash) {
+    throw 'NSIS must contain the verified standalone environment wizard'
+}
+Write-Output 'PASS embedded and standalone environment wizard match'
 $nsisApp = Get-ChildItem -LiteralPath $nsisRoot -Recurse -File -Filter iyw-claw.exe | Select-Object -First 1
 if (-not $nsisApp) { throw 'Signed NSIS package does not contain the application' }
 $nsisSignature = Get-AuthenticodeSignature -LiteralPath $nsisApp.FullName

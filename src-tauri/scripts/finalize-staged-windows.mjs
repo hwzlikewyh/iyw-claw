@@ -313,6 +313,13 @@ function verifyInstallerWizard() {
   )
   if (!existsSync(wizard))
     fail(`staged install wizard is missing: ${wizard}`)
+  // 校验原暂存包后，重签时也要使用发布流程刚核验过的向导，避免 NSIS 固化旧副本。
+  const installer = process.env.IYW_UNIFIED_INSTALLER
+  if (installer && resolve(installer) !== resolve(wizard)) {
+    copyFileSync(installer, wizard)
+    if (!readFileSync(wizard).equals(readFileSync(installer)))
+      fail("NSIS wizard differs from the verified standalone installer")
+  }
   const result = spawnSync(
     process.execPath,
     [join(TOOL_ROOT, "src-tauri", "scripts", "verify-signatures.mjs"), wizard],
