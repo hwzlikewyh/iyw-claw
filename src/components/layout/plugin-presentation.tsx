@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useEffect, useState } from "react"
+import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import { useIywAccount } from "@/contexts/iyw-account-context"
 import type { ReactNode } from "react"
 import { loadInstalledComposerCatalog } from "@/lib/composer-plugins"
@@ -12,6 +12,7 @@ type Presentation = {
   label: string
   iconUrl: string | null
   kind: "skill" | "expert" | "plugin"
+  updateAvailable: boolean
 }
 const EMPTY_PRESENTATIONS = new Map<string, Presentation>()
 const PresentationContext = createContext(EMPTY_PRESENTATIONS)
@@ -79,6 +80,18 @@ function usePresentationCatalog() {
 
 export const usePluginPresentation = () => useContext(PresentationContext)
 
+export function usePluginUpdateCount() {
+  const items = usePluginPresentation()
+  return useMemo(() => {
+    // 同一记录按 slug 和市场 ID 索引，提醒只统计一次。
+    let count = 0
+    for (const [key, item] of items) {
+      if (key.startsWith("market:") && item.updateAvailable) count++
+    }
+    return count
+  }, [items])
+}
+
 function presentations(
   catalog: Awaited<ReturnType<typeof loadInstalledComposerCatalog>>
 ) {
@@ -88,6 +101,10 @@ function presentations(
       kind: item.packageType,
       label: item.displayName,
       iconUrl: item.iconUrl,
+      updateAvailable:
+        item.packageType === "plugin" &&
+        item.installState === "update_available" &&
+        item.currentVersion.status === "ready",
     }
     items.set(item.slug, display)
     items.set("market:" + item.id, display)

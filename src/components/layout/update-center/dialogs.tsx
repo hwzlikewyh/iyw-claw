@@ -11,7 +11,14 @@ import {
 } from "@/components/ui/dialog"
 import { useRuntimeEnvironment } from "@/lib/runtime-environment"
 import { RuntimeRepairProgress } from "@/components/settings/runtime-environment-status"
-import { groupFor, keyFor, versionText, type Entry, type Group } from "./model"
+import {
+  groupFor,
+  keyFor,
+  marketBlock,
+  versionText,
+  type Entry,
+  type Group,
+} from "./model"
 import { actionLabel, Glyph, useName } from "./rows"
 import css from "./center.module.css"
 
@@ -184,6 +191,27 @@ export function Repair({
     </Layer>
   )
 }
+function ItemNotice({ row }: { row: Entry }) {
+  const t = useTranslations("UpdateCenter")
+  const reason = marketBlock(row)
+  if (reason)
+    return t(`marketBlocked.${reason}`, {
+      minimum: versionText(row.note ?? ""),
+    })
+  if (driverBlocked(row))
+    return t("blockedDriver", {
+      required: row.note ?? "",
+      version: row.version,
+    })
+  return row.status === "review" ? t("marketReview") : t(`status.${row.status}`)
+}
+function driverBlocked(row: Entry) {
+  return (
+    row.status === "incompatible" &&
+    row.kind === "component" &&
+    row.id === "cua-driver"
+  )
+}
 export function Detail({
   row,
   close,
@@ -197,7 +225,7 @@ export function Detail({
 }) {
   const t = useTranslations("UpdateCenter")
   const name = useName()(row)
-  const blocked = row.status === "incompatible"
+  const blocked = driverBlocked(row)
   const target = blocked ? row.note : row.version
   return (
     <Layer
@@ -227,14 +255,7 @@ export function Detail({
       </div>
       {row.kind !== "app" && (
         <p className="text-sm text-muted-foreground">
-          {blocked
-            ? t("blockedDriver", {
-                required: row.note ?? "",
-                version: row.version,
-              })
-            : row.status === "review"
-              ? t("marketReview")
-              : t(`status.${row.status}`)}
+          <ItemNotice row={row} />
         </p>
       )}
       {children}

@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { useTranslations } from "next-intl"
 import type { SkillMarketV2Item } from "@/lib/skill-market"
 import type { SkillMarketSource } from "@/lib/skill-market-source"
 import type { SkillMarketQueryState } from "./use-skill-market"
-import { toErrorMessage } from "@/lib/app-error"
+import {
+  toLocalizedErrorMessage,
+  type AppErrorTranslator,
+} from "@/lib/app-error"
 import {
   marketPage,
   marketPageSize,
@@ -151,6 +155,7 @@ type RequestInput = Pick<
 }
 
 function useCatalogRequest(input: RequestInput) {
+  const translate = useTranslations() as unknown as AppErrorTranslator
   const {
     query,
     source,
@@ -179,7 +184,8 @@ function useCatalogRequest(input: RequestInput) {
             setList,
             setPosition,
           },
-          request
+          request,
+          translate
         ),
       query.q ? SEARCH_DELAY_MS : 0
     )
@@ -188,6 +194,7 @@ function useCatalogRequest(input: RequestInput) {
       ++counter.value
     }
   }, [
+    translate,
     query,
     source,
     metric,
@@ -200,7 +207,11 @@ function useCatalogRequest(input: RequestInput) {
   ])
 }
 
-async function readPage(input: RequestInput, request: number) {
+async function readPage(
+  input: RequestInput,
+  request: number,
+  translate: AppErrorTranslator
+) {
   const { query, source, metric, position, requestRef, setList, setPosition } =
     input
   const counter = requestRef.current
@@ -240,7 +251,7 @@ async function readPage(input: RequestInput, request: number) {
         ...current,
         items: [],
         loading: false,
-        error: toErrorMessage(cause),
+        error: toLocalizedErrorMessage(cause, translate),
       }))
   }
 }

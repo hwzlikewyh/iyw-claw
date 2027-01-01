@@ -209,7 +209,12 @@ pub async fn check_desktop_update(
     let Some(mut update) = desktop_updater(request, reason)?
         .check()
         .await
-        .map_err(updater_error)?
+        .map_err(|error| match error {
+            tauri_plugin_updater::Error::Reqwest(cause) if cause.is_timeout() => {
+                AppCommandError::network("Application update check timed out")
+            }
+            other => updater_error(other),
+        })?
     else {
         return Ok(None);
     };

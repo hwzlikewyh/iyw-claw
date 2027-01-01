@@ -202,6 +202,7 @@ export type AppUpdateErrorKind =
   | "offer_changed"
   | "storage"
   | "source_unreachable"
+  | "check_timeout"
   | "network"
   | "download_failed"
   | "install_failed"
@@ -396,6 +397,7 @@ export function closeAppUpdate(update: AppUpdateInfo): Promise<void> {
 }
 
 const updateFailures: [RegExp, AppUpdateErrorKind][] = [
+  [/application update check timed out/, "check_timeout"],
   [/安装向导已打开|installer already (running|open)/, "installer_open"],
   [
     /installer (exited before accepting|did not start|preparation timed out|protocol mismatch|does not support)/,

@@ -116,6 +116,7 @@ export type UpdateErrorKey =
   | "updateErrors.offerChanged"
   | "updateErrors.storage"
   | "updateErrors.sourceUnavailable"
+  | "updateErrors.checkTimeout"
   | "updateErrors.network"
   | "updateErrors.downloadFailed"
   | "updateErrors.installFailed"
@@ -189,6 +190,8 @@ export function getUpdateErrorKey(
       return "updateErrors.tasksActive"
     case "source_unreachable":
       return "updateErrors.sourceUnavailable"
+    case "check_timeout":
+      return "updateErrors.checkTimeout"
     case "network":
       return "updateErrors.network"
     case "download_failed":

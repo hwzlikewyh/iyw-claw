@@ -1631,6 +1631,7 @@
   },
   "UpdateCenter": {
     "title": "更新中心",
+    "pluginUpdates": "{count} 个插件有新版本",
     "count": "{count} 项可更新",
     "check": "检查更新",
     "tabs": {
@@ -1745,6 +1746,17 @@
     "checking": "正在检查更新…",
     "installFailure": "未能完成操作，请重试。",
     "marketReview": "安装选项或权限需要确认，请在能力市场查看。",
+    "marketMinimum": "原助理 ≥ {minimum}",
+    "marketStatus": {
+      "version": "需升级应用",
+      "platform": "平台不支持",
+      "unknown": "暂不兼容"
+    },
+    "marketBlocked": {
+      "version": "此版本或其依赖需要原助理 {minimum} 或更高版本。请先在概览中检查原助理更新，升级后再检查此项。",
+      "platform": "此版本或其依赖不支持当前系统或处理器。请在能力市场选择兼容版本。",
+      "unknown": "此版本或其依赖与当前环境不兼容。请在能力市场查看版本要求或选择其他版本。"
+    },
     "waitingHint": "还有任务在运行，请在应用详情中选择更新时间。",
     "recommended": "推荐版本",
     "detailsFor": "查看{name}详情",
@@ -1889,6 +1901,7 @@
       "offerChanged": "可用版本或缓存已变化，请重新检查更新。",
       "tasksActive": "仍有任务正在执行，请等待任务完成后更新。",
       "sourceUnavailable": "无法连接更新源，请检查网络或代理设置后重试。",
+      "checkTimeout": "检查更新超时，暂时无法确认是否有新版本。请稍后重试。",
       "network": "网络连接异常，请检查网络或代理设置后重试。",
       "downloadFailed": "下载更新包失败，请稍后重试。",
       "installFailed": "安装更新失败，请关闭应用后重试。",
@@ -8688,6 +8701,9 @@
         "buildFailed": "制品失败"
       },
       "error": "目录加载失败",
+      "timeout": "能力市场响应超时，请稍后重试。",
+      "connection": "无法连接能力市场，请检查网络或代理设置后重试。",
+      "requestFailed": "未能从能力市场取得数据，请稍后重试。",
       "retry": "重试",
       "empty": "没有匹配的技能或插件",
       "emptyHint": "调整搜索或筛选条件后重试。",
@@ -8824,9 +8840,7 @@
       "save": "保存"
     },
     "install": {
-      "platformUnsupported": "此插件或其依赖不支持当前平台 {platform}。请关闭此面板并选择适用版本。",
-      "clientIncompatible": "此插件或其依赖需要更高版本的宿主。请先更新插件运行所在的客户端或服务端，再安装此版本。",
-      "actionChooseVersion": "请选择支持当前平台的版本",
+      "clientMinimum": "此插件或其依赖要求原助理至少为 v{minimum}。如果已满足版本要求，请检查系统平台和依赖是否兼容。",
       "title": "安装计划",
       "resolving": "正在解析安装计划",
       "confirmHint": "将安装 {count} 个依赖，共 {size}。",
@@ -8888,7 +8902,7 @@
         "canceled": "已取消。"
       },
       "platformUnsupported": "此插件或其依赖不支持当前平台 {platform}。请关闭此面板并选择适用版本。",
-      "clientIncompatible": "此插件或其依赖需要更高版本的宿主。请先更新插件运行所在的客户端或服务端，再安装此版本。",
+      "clientIncompatible": "此插件或其依赖与当前环境不兼容。请检查原助理版本和平台要求，或选择其他版本。",
       "actionChooseVersion": "请选择支持当前平台的版本"
     },
     "upload": {

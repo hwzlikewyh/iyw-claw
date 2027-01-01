@@ -31,6 +31,7 @@ import { useBrandVisibility } from "@/lib/brand-visibility"
 import { onTransportChange } from "@/lib/transport"
 import { cn } from "@/lib/utils"
 import { OPEN_APP_UPDATE_EVENT } from "./sidebar-update-event"
+import { usePluginUpdateCount } from "./plugin-presentation"
 
 const BADGE_STATUSES = new Set<AppUpdateState["status"]>([
   "available",
@@ -200,15 +201,21 @@ function TitleBarUpdateControlInner({ update, mobile }: ControlProps) {
     checkedUpdateAvailable,
     open,
   })
-  const showBadge =
+  const appBadge =
     BADGE_STATUSES.has(update.state.status) || checkedUpdateAvailable
+  const pluginCount = usePluginUpdateCount()
+  const visible = useBrandVisibility()
+  const pluginBadge = visible("skills") && pluginCount > 0
   const dialog = { details, ...manualCheck }
-  const targetVersion = showBadge
+  const targetVersion = appBadge
     ? (update.state.version ?? details.availableUpdate?.version)
     : null
-  const label = targetVersion
+  const appLabel = targetVersion
     ? t("foundUpdate", { version: targetVersion })
     : center("title")
+  const label = pluginBadge
+    ? `${appLabel} · ${center("pluginUpdates", { count: pluginCount })}`
+    : appLabel
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -225,7 +232,7 @@ function TitleBarUpdateControlInner({ update, mobile }: ControlProps) {
           aria-busy={active || undefined}
         >
           <UpdateTriggerIcon active={active} mobile={mobile} />
-          {showBadge ? (
+          {appBadge || pluginBadge ? (
             <span
               aria-hidden="true"
               className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-destructive ring-1 ring-background"

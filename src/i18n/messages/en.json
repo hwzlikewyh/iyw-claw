@@ -1631,6 +1631,7 @@
   },
   "UpdateCenter": {
     "title": "Update center",
+    "pluginUpdates": "Plugin updates available ({count})",
     "count": "{count} updates",
     "check": "Check for updates",
     "tabs": {
@@ -1745,6 +1746,17 @@
     "checking": "Checking for updates…",
     "installFailure": "Could not complete the action. Try again.",
     "marketReview": "Review the installation options or permissions in the marketplace.",
+    "marketMinimum": "App ≥ {minimum}",
+    "marketStatus": {
+      "version": "Update app",
+      "platform": "Unsupported",
+      "unknown": "Incompatible"
+    },
+    "marketBlocked": {
+      "version": "This release or a dependency requires app version {minimum} or later. Check for app updates in Overview, then check this item again after upgrading.",
+      "platform": "This release or a dependency does not support your operating system or processor. Choose a compatible release in the marketplace.",
+      "unknown": "This release or a dependency is incompatible with your environment. Check the requirements or choose another release in the marketplace."
+    },
     "waitingHint": "Tasks are running. Open the app details to choose when to update.",
     "recommended": "Recommended version",
     "detailsFor": "View {name} details",
@@ -1889,6 +1901,7 @@
       "offerChanged": "The available release or cached package has changed. Check for updates again.",
       "tasksActive": "Tasks are still running. Wait for them to finish before updating.",
       "sourceUnavailable": "Cannot reach the update source. Check your network or proxy and try again.",
+      "checkTimeout": "The update check timed out. We couldn’t confirm whether a newer version is available. Try again later.",
       "network": "Network connection failed. Check your network or proxy and try again.",
       "downloadFailed": "Failed to download update package. Please try again later.",
       "installFailed": "Failed to install update. Please close the app and try again.",
@@ -8688,6 +8701,9 @@
         "buildFailed": "Artifact failed"
       },
       "error": "Failed to load catalog",
+      "timeout": "The marketplace request timed out. Try again later.",
+      "connection": "Could not connect to the marketplace. Check your network or proxy settings and try again.",
+      "requestFailed": "Could not retrieve marketplace data. Try again later.",
       "retry": "Retry",
       "empty": "No matching skills or plugins",
       "emptyHint": "Adjust the search or filters and try again.",
@@ -8824,9 +8840,7 @@
       "save": "Save"
     },
     "install": {
-      "platformUnsupported": "This plugin or one of its dependencies does not support {platform}. Close this panel and choose a compatible release.",
-      "clientIncompatible": "This plugin or one of its dependencies needs a newer host. Update the client or server where the plugin runs before installing it.",
-      "actionChooseVersion": "Choose a compatible release",
+      "clientMinimum": "This plugin or a dependency requires app version v{minimum} or later. If the app already meets this requirement, check platform and dependency compatibility.",
       "title": "Install plan",
       "resolving": "Resolving install plan",
       "confirmHint": "Installs {count} dependencies, {size} total.",
@@ -8888,7 +8902,7 @@
         "canceled": "Canceled."
       },
       "platformUnsupported": "This plugin or one of its dependencies does not support {platform}. Close this panel and choose a compatible release.",
-      "clientIncompatible": "This plugin or one of its dependencies needs a newer host. Update the client or server where the plugin runs before installing it.",
+      "clientIncompatible": "This plugin or a dependency is incompatible with your environment. Check the app and platform requirements or choose another release.",
       "actionChooseVersion": "Choose a compatible release"
     },
     "upload": {

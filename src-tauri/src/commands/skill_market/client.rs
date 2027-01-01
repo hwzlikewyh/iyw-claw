@@ -75,10 +75,28 @@ pub async fn request(
 }
 
 pub async fn send(builder: RequestBuilder) -> Result<serde_json::Value, AppCommandError> {
-    let response = builder.send().await.map_err(|error| {
-        AppCommandError::network("Skill market request failed").with_detail(error.to_string())
-    })?;
+    let response = builder.send().await.map_err(request_error)?;
     decode_response(response).await
+}
+
+fn request_error(error: reqwest::Error) -> AppCommandError {
+    let (message, key) = if error.is_timeout() {
+        (
+            "Marketplace request timed out",
+            "SkillMarketV2.list.timeout",
+        )
+    } else if error.is_connect() {
+        (
+            "Could not connect to the marketplace",
+            "SkillMarketV2.list.connection",
+        )
+    } else {
+        (
+            "Marketplace request failed",
+            "SkillMarketV2.list.requestFailed",
+        )
+    };
+    AppCommandError::network(message).with_i18n(key, Default::default())
 }
 
 pub(super) async fn decode_response(
@@ -91,8 +109,11 @@ pub(super) async fn decode_response(
         );
     }
     let envelope = response.json::<Envelope>().await.map_err(|error| {
+        if error.is_timeout() || error.is_body() {
+            return request_error(error);
+        }
         AppCommandError::configuration_invalid("Invalid Skill market response")
-            .with_detail(error.to_string())
+            .with_detail(error.without_url().to_string())
     })?;
     if envelope.code != 1 {
         return Err(remote_error(envelope.message, &envelope.data));

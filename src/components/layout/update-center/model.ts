@@ -1,5 +1,7 @@
 import type { UpdateContextValue } from "@/components/providers/update-provider"
+import { isValidSemVer } from "@/components/skills/skill-market-semver"
 import { getAgentDisplayName } from "@/lib/agent-sdk-presentation"
+import { extractAppCommandError } from "@/lib/app-error"
 import { APP_NAME } from "@/lib/brand"
 import { isAgentType } from "@/lib/types"
 import {
@@ -76,10 +78,26 @@ export type Inventory = {
   incomplete: boolean
   device?: Device | null
 }
+export interface Snapshot {
+  rows: Entry[]
+  device?: Device | null
+  preferences?: Preferences
+  checking: boolean
+  failed: Section[]
+  active: string | null
+  errors: Record<string, string>
+}
 export type CenterProps = {
   update: UpdateContextValue
   dialog: UpdateDialogState
   open: boolean
+}
+export const belongs = (row: Entry, section: Section) => {
+  if (section === "environment")
+    return row.kind === "environment" || row.kind === "component"
+  if (section === "agents") return row.kind === "agent"
+  if (section === "market") return row.kind === "skill" || row.kind === "plugin"
+  return row.kind === "connector"
 }
 export const groupFor = (kind: Kind): Group =>
   kind === "skill" || kind === "connector" || kind === "plugin"
@@ -89,6 +107,27 @@ export const canUpdate = (row: Entry) =>
   row.status === "available" ||
   row.status === "downloaded" ||
   (row.kind === "app" && row.status === "failed" && Boolean(row.version))
+const PLATFORM_KEY = "SkillMarketV2.install.platformUnsupported"
+export function marketBlock(row: Entry) {
+  if (row.status !== "incompatible") return null
+  if (row.kind !== "plugin" && row.kind !== "skill") return null
+  if (row.note === PLATFORM_KEY) return "platform"
+  return row.note && isValidSemVer(row.note) ? "version" : "unknown"
+}
+export function operationFailure(row: Entry, error: unknown): Partial<Entry> {
+  if (row.kind === "plugin" || row.kind === "skill") {
+    const details = extractAppCommandError(error)
+    const platform = details?.i18n_key === PLATFORM_KEY
+    if (platform || details?.detail === "SKILL_CLIENT_INCOMPATIBLE") {
+      return {
+        status: "incompatible",
+        canDownload: false,
+        note: platform ? PLATFORM_KEY : details?.i18n_params?.minimum,
+      }
+    }
+  }
+  return { status: "available", canDownload: false }
+}
 export const keyFor = (row: Entry) =>
   JSON.stringify([
     row.kind,
@@ -155,6 +194,7 @@ export function appRow(props: CenterProps, device?: Device | null): Entry {
   const failure = getLifecycleErrorKind(update.state, dialog.details)
   const retryCheck =
     dialog.checkErrorKind ||
+    failure === "check_timeout" ||
     failure === "offer_changed" ||
     (update.state.status === "error" && !dialog.details.canInstall)
   const offer = retryCheck

@@ -7,16 +7,22 @@ import {
 } from "@/lib/transport"
 import { toErrorMessage } from "@/lib/app-error"
 import {
+  notifySkillMarketInstallationsChanged,
+  onSkillMarketInstallationsChanged,
+} from "@/lib/skill-market-installation-events"
+import {
+  belongs,
   canUpdate,
   groupFor,
   keyFor,
+  operationFailure,
   INVENTORY_TTL_MS,
   sections,
   sorted,
-  type Device,
   type Entry,
   type Preferences,
   type Section,
+  type Snapshot,
 } from "./model"
 import {
   installOptional,
@@ -26,15 +32,6 @@ import {
   savePreferences,
 } from "./sources"
 
-interface Snapshot {
-  rows: Entry[]
-  device?: Device | null
-  preferences?: Preferences
-  checking: boolean
-  failed: Section[]
-  active: string | null
-  errors: Record<string, string>
-}
 const INITIAL: Snapshot = {
   rows: [],
   checking: false,
@@ -42,14 +39,6 @@ const INITIAL: Snapshot = {
   active: null,
   errors: {},
 }
-const belongs = (row: Entry, section: Section) => {
-  if (section === "environment")
-    return row.kind === "environment" || row.kind === "component"
-  if (section === "agents") return row.kind === "agent"
-  if (section === "market") return row.kind === "skill" || row.kind === "plugin"
-  return row.kind === "connector"
-}
-
 const PREFETCH_LIMIT = 2
 // 同一宿主共享检查和安装状态，关闭弹窗不会取消已经提交的操作。
 class UpdateController {
@@ -63,7 +52,11 @@ class UpdateController {
   constructor(private transport: Transport) {}
   subscribe = (notify: () => void) => {
     this.listeners.add(notify)
+    const stop = onSkillMarketInstallationsChanged(() => {
+      this.refreshedAt = 0
+    })
     return () => {
+      stop()
       this.listeners.delete(notify)
     }
   }
@@ -177,20 +170,18 @@ class UpdateController {
   }
   private download = async (row: Entry, epoch: number) => {
     const key = keyFor(row)
+    let patch: Partial<Entry>
     try {
       const result = await operate(this.transport, row, true)
-      if (this.current() && epoch === this.epoch && this.state.active !== key)
-        this.replace(
-          row,
-          result === "downloaded"
-            ? { status: "downloaded" }
-            : { canDownload: false }
-        )
-    } catch {
-      // 预下载失败仍保留手动更新入口，实际安装将重新申请票据。
-      if (this.current() && epoch === this.epoch && this.state.active !== key)
-        this.replace(row, { status: "available", canDownload: false })
+      patch =
+        result === "downloaded"
+          ? { status: "downloaded" }
+          : { canDownload: false }
+    } catch (error) {
+      patch = operationFailure(row, error)
     }
+    if (this.current() && epoch === this.epoch && this.state.active !== key)
+      this.replace(row, patch)
   }
   private replace(row: Entry, patch: Partial<Entry>) {
     const key = keyFor(row)
@@ -213,19 +204,20 @@ class UpdateController {
       const outcome = await operate(this.transport, row, false)
       if (!this.current()) return false
       if (groupFor(row.kind) === "extensions") {
-        this.patch({
-          rows: this.state.rows.filter((item) => keyFor(item) !== key),
-        })
+        const rows = this.state.rows.filter((item) => keyFor(item) !== key)
+        this.patch({ rows })
         invalidateAgentSkillsCache()
       } else if (outcome === "pending") this.replace(row, { status: "pending" })
       else this.replace(row, { status: "current", installed: row.version })
       return true
     } catch (error) {
       if (!this.current()) return false
-      this.replace(row, { status: "available", canDownload: false })
-      this.patch({
-        errors: { ...this.state.errors, [key]: toErrorMessage(error) },
-      })
+      const failure = operationFailure(row, error)
+      this.replace(row, failure)
+      if (failure.status !== "incompatible")
+        this.patch({
+          errors: { ...this.state.errors, [key]: toErrorMessage(error) },
+        })
       return false
     }
   }
@@ -237,6 +229,7 @@ class UpdateController {
     if (rows.some((row) => row.kind !== "app" && !current.has(keyFor(row))))
       return false
     let ok = true
+    let pluginsChanged = false
     this.pending = new Set(rows.map(keyFor))
     try {
       for (const row of sorted(rows.filter(canUpdate))) {
@@ -249,13 +242,20 @@ class UpdateController {
         } else if (!(await this.install(row))) {
           ok = false
           if (row.kind === "environment") break
-        }
+        } else if (row.kind === "plugin") pluginsChanged = true
       }
       return ok
     } finally {
       this.pending.clear()
       this.patch({ active: null })
       this.prepare()
+      if (pluginsChanged && this.current()) {
+        try {
+          notifySkillMarketInstallationsChanged()
+        } catch {
+          console.warn("[update-center] plugin refresh notification failed")
+        }
+      }
     }
   }
   optional = async (row: Entry) => {

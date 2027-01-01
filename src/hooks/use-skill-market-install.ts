@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from "react"
 import { useTranslations } from "next-intl"
+import { isValidSemVer } from "@/components/skills/skill-market-semver"
 import { extractAppCommandError, toErrorMessage } from "@/lib/app-error"
 import {
   type SkillMarketInstallErrorCode,
@@ -94,12 +95,20 @@ export function useSkillMarketInstall() {
 function useInstallErrorMessage() {
   const t = useTranslations("SkillMarketV2")
   const displayError = useCallback(
-    (error: unknown) => {
+    (error: unknown, plan?: SkillMarketInstallPlanV2) => {
       const details = extractAppCommandError(error)
-      if (details?.i18n_key === "SkillMarketV2.install.clientIncompatible")
-        return t("install.clientIncompatible", {
-          minimum: details.i18n_params?.minimum || "",
-        })
+      if (details?.i18n_key === "SkillMarketV2.install.clientIncompatible") {
+        const release = plan?.items.find(
+          (item) =>
+            item.skillId === plan.targetSkillId &&
+            item.version === plan.targetVersion
+        )
+        const minimum =
+          details.i18n_params?.minimum || release?.plugin?.minClientVersion
+        return minimum && isValidSemVer(minimum)
+          ? t("install.clientMinimum", { minimum })
+          : t("install.clientIncompatible")
+      }
       return details?.i18n_key === "SkillMarketV2.install.platformUnsupported"
         ? t("install.platformUnsupported", {
             platform: details.i18n_params?.platform || "",
@@ -118,7 +127,7 @@ function useInstallStart({
 }: {
   planRef: RefObject<SkillMarketInstallPlanV2 | null>
   setSession: Dispatch<SetStateAction<SkillMarketInstallSession>>
-  displayError: (error: unknown) => string
+  displayError: (error: unknown, plan?: SkillMarketInstallPlanV2) => string
 }) {
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
@@ -167,7 +176,7 @@ function useInstallStart({
           ...current,
           status: "failed",
           errorCode: installErrorCode(error),
-          errorMessage: displayError(error),
+          errorMessage: displayError(error, plan),
         }))
       } finally {
         active.current = null

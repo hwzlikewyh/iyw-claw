@@ -251,6 +251,16 @@ pub async fn check_updates_core(
     Ok(SkillUpdateCheckResult { items })
 }
 
+async fn market_item(
+    conn: &DatabaseConnection,
+    body: &serde_json::Value,
+) -> Result<SkillMarketItem, AppCommandError> {
+    let builder = client::request(conn, Method::POST, "/skills/detail")
+        .await?
+        .json(body);
+    parse_value(client::send(builder).await?, Some("skill"))
+}
+
 pub async fn detail_core(
     conn: &DatabaseConnection,
     id: String,
@@ -258,11 +268,7 @@ pub async fn detail_core(
 ) -> Result<SkillMarketDetail, AppCommandError> {
     let id_number = parse_id(&id)?;
     let body = serde_json::json!({ "id": id_number, "version": version });
-    let skill_builder = client::request(conn, Method::POST, "/skills/detail")
-        .await?
-        .json(&body);
-    let mut skill: SkillMarketItem =
-        parse_value(client::send(skill_builder).await?, Some("skill"))?;
+    let mut skill = market_item(conn, &body).await?;
     apply_local_install_versions(conn, std::slice::from_mut(&mut skill)).await?;
     let files_builder = client::request(conn, Method::POST, "/skills/files")
         .await?

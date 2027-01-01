@@ -1,3 +1,5 @@
+pub(super) mod compatibility;
+
 use super::plugin_install_context::MarketInstallPlanExecution;
 use super::types::{parse_id, SkillInstallPlan, SkillPackageType};
 use super::{
@@ -29,7 +31,7 @@ async fn installed(conn: &DatabaseConnection) -> Result<HashMap<i64, String>, Ap
 fn target_for(
     candidate: SkillUpdateCandidate,
     local: &HashMap<i64, String>,
-) -> Option<(i64, Target)> {
+) -> Option<(i64, Target, Option<String>)> {
     let id = parse_id(&candidate.id).ok()?;
     let from = local.get(&id)?;
     let version = candidate.current_version?;
@@ -41,18 +43,22 @@ fn target_for(
     } else {
         Kind::Skill
     };
-    Some((
-        id,
-        Target {
-            kind,
-            id: candidate.id,
-            installed: from.clone(),
-            version,
-        },
-    ))
+    let target = Target {
+        kind,
+        id: candidate.id,
+        installed: from.clone(),
+        version,
+    };
+    Some((id, target, candidate.slug))
 }
 
 pub(crate) async fn inventory(conn: &DatabaseConnection) -> Result<Inventory, AppCommandError> {
+    let mut result = collect_inventory(conn).await?;
+    compatibility::annotate(conn, &mut result.items).await;
+    Ok(result)
+}
+
+async fn collect_inventory(conn: &DatabaseConnection) -> Result<Inventory, AppCommandError> {
     let local = installed(conn).await?;
     let inputs = local
         .iter()
@@ -70,12 +76,15 @@ pub(crate) async fn inventory(conn: &DatabaseConnection) -> Result<Inventory, Ap
             .into_iter()
             .filter(|c| c.status == "update_available")
         {
-            let Some((id, target)) = target_for(candidate, &local) else {
+            let Some((id, target, slug)) = target_for(candidate, &local) else {
                 continue;
             };
-            match describe(conn, target).await {
+            match describe(conn, &target).await {
                 Ok(item) => {
                     rows.insert(id, item);
+                }
+                Err(error) if compatibility::blocked(&error) => {
+                    rows.insert(id, compatibility::item(target, slug, &error));
                 }
                 Err(error) => {
                     incomplete = true;
@@ -106,10 +115,10 @@ async fn plan(
     Ok(plan)
 }
 
-async fn describe(conn: &DatabaseConnection, target: Target) -> Result<Item, AppCommandError> {
-    let plan = plan(conn, &target).await?;
+async fn describe(conn: &DatabaseConnection, target: &Target) -> Result<Item, AppCommandError> {
+    let plan = plan(conn, target).await?;
     let root = plan.items.last().ok_or_else(stale)?;
-    let mut row = Item::new(target, root.display_name.clone(), "available");
+    let mut row = Item::new(target.clone(), root.display_name.clone(), "available");
     row.slug = Some(root.slug.clone());
     row.can_download = plan
         .items
@@ -268,12 +277,15 @@ async fn prepare_item(conn: &DatabaseConnection, target: Target, auto_update: bo
         return;
     }
     if let Err(error) = operate(conn, &target, true).await {
+        if compatibility::blocked(&error) {
+            return;
+        }
         tracing::warn!(kind=?target.kind, code=?error.code, "[update-center] market preparation deferred");
     }
 }
 
 pub(crate) async fn prepare_background(conn: &DatabaseConnection) {
-    let Ok(items) = inventory(conn).await else {
+    let Ok(items) = collect_inventory(conn).await else {
         return;
     };
     let pending = items.items.into_iter().filter(|i| i.can_download);

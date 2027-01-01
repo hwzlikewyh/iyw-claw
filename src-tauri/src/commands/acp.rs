@@ -5910,6 +5910,8 @@ pub(crate) fn installed_market_skill_versions() -> HashMap<i64, String> {
     entries
         .filter_map(Result::ok)
         .filter_map(|entry| read_market_skill_marker(&entry.path()))
+        // 插件投影可能来自其他安装目录，插件版本以当前实例的安装记录为准。
+        .filter(|marker| marker.package_type != "plugin")
         .map(|marker| (marker.skill_id, marker.installed_version))
         .collect()
 }

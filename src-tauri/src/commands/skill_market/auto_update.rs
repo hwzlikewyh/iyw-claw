@@ -152,6 +152,7 @@ async fn apply_candidates(db: &AppDatabase, result: SkillUpdateCheckResult) -> P
         };
         match super::updates::operate(&db.conn, &target, false).await {
             Ok(_) => counts.updated += 1,
+            Err(error) if super::updates::compatibility::blocked(&error) => counts.deferred += 1,
             Err(error) => {
                 counts.failed += 1;
                 tracing::warn!(skill_id = %candidate.id, old_version = ?candidate.installed_version, new_version = %version, agent_types = ?targets, error = %error, "[skill-market] automatic Skill update failed");

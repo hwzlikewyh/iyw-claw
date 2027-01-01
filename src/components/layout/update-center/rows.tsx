@@ -24,6 +24,7 @@ import {
   canUpdate,
   deviceLabel,
   keyFor,
+  marketBlock,
   rowName,
   versionText,
   type Entry,
@@ -46,6 +47,8 @@ const componentIcons = {
 export function useName() {
   const t = useTranslations("UpdateCenter")
   return (row: Entry) => {
+    if (!row.name && (row.kind === "plugin" || row.kind === "skill"))
+      return row.slug || t(`tabs.${row.kind}`)
     if (row.kind === "environment" || row.kind === "component") {
       if (Object.prototype.hasOwnProperty.call(componentIcons, row.id))
         return t(`name.${row.id as keyof typeof componentIcons}`)
@@ -83,8 +86,15 @@ export function Glyph({ row }: { row: Entry }) {
     <Icon />
   )
 }
-export function RowStatus({ status }: { status: Entry["status"] }) {
+export function RowStatus({
+  status,
+  row,
+}: {
+  status: Entry["status"]
+  row?: Entry
+}) {
   const t = useTranslations("UpdateCenter")
+  const reason = status === "incompatible" && row && marketBlock(row)
   const check = ["ready", "downloaded", "current"].includes(status)
   const spin = ["installing", "downloading", "checking", "verifying"].includes(
     status
@@ -97,7 +107,7 @@ export function RowStatus({ status }: { status: Entry["status"] }) {
       )}
       {spin && <Loader2 className="animate-spin" />}
       {warn && <CircleAlert className="text-amber-600 dark:text-amber-400" />}
-      {t(`status.${status}`)}
+      {reason ? t(`marketStatus.${reason}`) : t(`status.${status}`)}
     </span>
   )
 }
@@ -123,6 +133,7 @@ function Versions({ row }: { row: Entry }) {
     row.version &&
     row.version !== row.installed &&
     (canUpdate(row) ||
+      marketBlock(row) ||
       [
         "pending",
         "review",
@@ -158,11 +169,13 @@ export function UpdateRow(props: RowProps) {
       ? "installing"
       : row.status
   const hint =
-    row.kind === "app"
-      ? deviceLabel(center.device)
-      : row.kind === "agent" && overview
-        ? t("tabs.agent")
-        : null
+    marketBlock(row) === "version"
+      ? t("marketMinimum", { minimum: versionText(row.note ?? "") })
+      : row.kind === "app"
+        ? deviceLabel(center.device)
+        : row.kind === "agent" && overview
+          ? t("tabs.agent")
+          : null
   return (
     <div
       className={css.row}
@@ -183,7 +196,7 @@ export function UpdateRow(props: RowProps) {
         {hint && <small title={hint}>{hint}</small>}
       </div>
       <Versions row={row} />
-      <RowStatus status={status} />
+      <RowStatus status={status} row={row} />
       <div className={css.action}>
         <Button
           size="sm"

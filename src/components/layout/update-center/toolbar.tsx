@@ -38,8 +38,8 @@ export function Navigation({ rows }: { rows: Entry[] }) {
       {visibleTabs(rows).map((tab) => {
         const items = rows.filter((row) => row.kind === tab)
         const count = items.filter(canUpdate).length
-        const warning = items.some(
-          (row) => row.status === "repair" || row.status === "review"
+        const warning = items.some((row) =>
+          ["repair", "review", "incompatible"].includes(row.status)
         )
         return (
           <Tabs.Trigger value={tab} key={tab}>
