@@ -121,6 +121,12 @@ jobs:
       - uses: ./.github/actions/frontend-cache
         if: hashFiles('.github/actions/frontend-cache/action.yml') != ''
 
+      - name: Prepare environment wizard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.github/scripts/release/prepare-environment-wizard.ps1
+
       - name: Build frontend and stage sidecars
         shell: pwsh
         run: |
@@ -548,7 +554,7 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { throw 'WebView2 bootstrapper download failed' }
               }
             }
-            & ./.signing-tools/src-tauri/scripts/verify-payload-inputs.ps1 -Installer $env:IYW_UNIFIED_INSTALLER -WebView $env:IYW_WEBVIEW2_SETUP -Application 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe' -Helper 'src-tauri/binaries/iyw-environment-x86_64-pc-windows-msvc.exe'
+            & ./.signing-tools/src-tauri/scripts/verify-payload-inputs.ps1 -Installer $env:IYW_UNIFIED_INSTALLER -WebView $env:IYW_WEBVIEW2_SETUP -Application 'src-tauri/target/x86_64-pc-windows-msvc/release/iyw-claw.exe'
           }
           node .signing-tools/.github/scripts/release/repair-windows-assets.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Windows release asset verification or upload failed' }

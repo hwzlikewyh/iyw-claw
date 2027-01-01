@@ -72,7 +72,7 @@ Intel 的 sccache Rust 命中率为 1.61%，缓存写入错误 584 次；错误�
 未指定 `cache-target` 的既有入口和 self-hosted 缓存行为保留。
 
 `build-cache-probe.yml` 现在显示为 **Warm Desktop Build Cache**。main 上依赖、
-补丁、原生 vendor、环境 helper 或缓存实现变化后，会提前构建 Windows x64 和两种
+补丁、原生 vendor、随包向导或缓存实现变化后，会提前构建 Windows x64 和两种
 Mac 目标，也支持手动触发。它使用与发布相同的 Release 参数、features 和编译入口，
 生成实际产物，不只运行 cargo check 或准备元数据；不执行签名和发布。同分支的新
 预热会取消旧预热，主分支产生的缓存供后续发布读取。

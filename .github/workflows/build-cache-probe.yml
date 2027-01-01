@@ -362,6 +362,11 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: node .github/scripts/release/preview-version.mjs
       - run: pnpm install --frozen-lockfile
+      - name: Prepare environment wizard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.github/scripts/release/prepare-environment-wizard.ps1
       - name: Stage sidecars
         if: hashFiles('.github/actions/stage-sidecars/action.yml') != ''
         uses: ./.github/actions/stage-sidecars

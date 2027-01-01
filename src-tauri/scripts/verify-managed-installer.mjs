@@ -11,10 +11,11 @@ const srcTauri = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const environment = join(homedir(), ".iyw-claw")
 const installRoot = join(tmpdir(), `iyw-environment-installer-${randomUUID()}`)
 const currentPath = join(environment, "inventory/environment-current.json")
-const installedHelper = join(installRoot, "app/iyw-environment.exe")
+const repairPath = join(environment, "maintenance/repair.json")
 const reportDir = join(srcTauri, "target/environment-installer-acceptance")
 const report = { checks: [], commands: [] }
 const timeoutMs = 35 * 60 * 1000
+const retired = ["agent-reach", "opencli", "environment-maintainer"]
 
 function execute(file, args, env = process.env) {
   const started = Date.now()
@@ -24,7 +25,7 @@ function execute(file, args, env = process.env) {
   })
   report.commands.push({
     executable: basename(file),
-    action: args[0],
+    action: args.join(" "),
     exitCode: result.status,
     durationMs: Date.now() - started,
   })
@@ -51,13 +52,40 @@ function files(root) {
   return readdirSync(root, { recursive: true }).map((name) => join(root, name))
 }
 
+// 环境事务与后续修复都由安装时登记的常驻向导承担。
+function residentWizard() {
+  assert.ok(existsSync(repairPath), "Environment repair entrypoint is missing")
+  const wizard = JSON.parse(readFileSync(repairPath, "utf8")).installer
+  assert.ok(wizard && existsSync(wizard), `Recorded environment repair wizard is missing: ${wizard}`)
+  return wizard
+}
+
+// diagnose 以退出码区分健康与缺失（10）；两种都说明向导本身可运行。
+function diagnose(wizard) {
+  const result = execute(wizard, ["environment", "diagnose"])
+  assert.ok(
+    [0, 10].includes(result.status),
+    commandDiagnostic(basename(wizard), result)
+  )
+  const line = result.stdout
+    .split(/\r?\n/)
+    .filter((value) => value.trim().startsWith("{"))
+    .pop()
+  assert.ok(line, `diagnose produced no status line: ${result.stdout}`)
+  return JSON.parse(line)
+}
+
 function verifyInstall(installer, sentinels) {
   const args = ["/S", `/D=${installRoot}`]
   success(installer, args)
-  assert.equal(JSON.parse(success(installedHelper, ["diagnose", "--json"])).status, "healthy")
+  const wizard = residentWizard()
+  assert.equal(diagnose(wizard).status, "healthy")
+  assert.ok(!existsSync(join(installRoot, "app/iyw-environment.exe")), "Retired helper must not be installed")
   const before = JSON.parse(readFileSync(currentPath))
-  assert.equal(before.components.length, 8)
-  check("real NSIS fresh installation prepares all eight managed tools")
+  const ids = before.components.map((component) => component.componentId)
+  assert.ok(["node", "git", "uv"].every((id) => ids.includes(id)))
+  assert.ok(!ids.some((id) => retired.includes(id)))
+  check("real NSIS fresh installation prepares the managed tools through the wizard")
   const currentDigest = digest(currentPath)
   const app = join(installRoot, "app/iyw-claw.exe")
   const appDigest = digest(app)
@@ -89,11 +117,10 @@ function uninstall() {
   }
   assert.ok(!existsSync(join(installRoot, "app/iyw-claw.exe")), "Uninstall left the main executable")
   assertCleanInstallState()
-  const independent = files(join(environment, "maintenance"))
-    .find((path) => /[\\/]iyw-environment\.exe$/i.test(path))
-  assert.ok(independent, "Independent repair helper is missing")
-  assert.equal(JSON.parse(success(independent, ["diagnose", "--json"])).status, "healthy")
-  check("independent helper remains usable after removing the main application")
+  // 卸载保留安装根的 installer 目录；受管环境随程序数据一起删除，向导仍须可运行。
+  const status = diagnose(residentWizard()).status
+  console.log(`[installer-acceptance] resident wizard after uninstall reports ${status}`)
+  check("resident wizard remains usable after removing the main application")
 }
 
 function verify() {

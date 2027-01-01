@@ -116,14 +116,31 @@ $installed = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
 $payloadDigest = (Get-FileHash -LiteralPath $payload).Hash.ToLowerInvariant()
 if ($installed.version -ne $env:VERSION -or $installed.sha256 -ne $payloadDigest) { throw 'Direct success receipt does not match selected payload' }
 if (Test-Path -LiteralPath (Join-Path $installRoot 'staging/direct-install.json')) { throw 'Direct install transaction remains uncommitted' }
-$identity = & (Join-Path $installRoot 'app/iyw-environment.exe') --identity | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $identity.installerProtocol -ne 2) { throw 'Direct install did not activate the expected environment helper' }
+$repair = Join-Path $dataRoot 'maintenance/repair.json'
+if (-not (Test-Path -LiteralPath $repair)) { throw 'Direct install did not record the environment repair entrypoint' }
+$resident = (Get-Content -LiteralPath $repair -Raw | ConvertFrom-Json).installer
+if (-not $resident -or -not (Test-Path -LiteralPath $resident)) { throw 'Recorded environment repair wizard is missing' }
+if (Test-Path -LiteralPath (Join-Path $installRoot 'app/iyw-environment.exe')) { throw 'Retired environment helper is still installed' }
 Get-Process -Name iyw-claw -ErrorAction SilentlyContinue | Where-Object Path -eq $entryPoint | ForEach-Object {
     if (-not $_.CloseMainWindow() -or -not $_.WaitForExit(15000)) { $_.Kill(); $_.WaitForExit() }
 }
 if ($Scenario -eq 'Fresh') {
-    & (Join-Path $installRoot 'app/iyw-environment.exe') diagnose --json
-    if ($LASTEXITCODE -ne 0) { throw 'Fresh install environment diagnostic failed' }
+    # 向导是 GUI 子系统程序，直接用 & 调用不会等待退出；必须显式等待并读取退出码。
+    $diagnose = [Diagnostics.ProcessStartInfo]::new($resident, 'environment diagnose')
+    $diagnose.UseShellExecute = $false
+    $diagnose.CreateNoWindow = $true
+    $diagnose.RedirectStandardOutput = $true
+    $diagnose.RedirectStandardError = $true
+    $diagnosis = [Diagnostics.Process]::Start($diagnose)
+    try {
+        if (-not $diagnosis.WaitForExit(120000)) { $diagnosis.Kill($true); throw 'Fresh install environment diagnostic timed out' }
+        $output = $diagnosis.StandardOutput.ReadToEnd()
+        $errors = $diagnosis.StandardError.ReadToEnd()
+        $line = @($output -split "`r?`n" | Where-Object { $_.Trim().StartsWith('{') })[-1]
+        if (-not $line) { throw ('Fresh install environment diagnostic produced no status: ' + $errors) }
+        $status = $line | ConvertFrom-Json
+        if ($diagnosis.ExitCode -ne 0 -or $status.status -ne 'healthy') { throw ('Fresh install environment diagnostic failed: ' + $status.status + ' ' + $errors) }
+    } finally { $diagnosis.Dispose() }
     Write-Output 'PASS: downloaded app payload was directly deployed by the standalone installer'
 } else {
     $sentinel = Join-Path $installRoot 'data/direct-update-sentinel.txt'

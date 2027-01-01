@@ -3,6 +3,7 @@ Var IywClawEnvironmentState
 Var IywClawEnvironmentCode
 Var IywClawEnvironmentWait
 Var IywClawEnvironmentHandle
+Var IywClawEnvironmentWizard
 !define IYW_CLAW_ENVIRONMENT_SOURCE "${__FILEDIR__}"
 !define IYW_CLAW_ENVIRONMENT_POLL_MS 250
 !define IYW_CLAW_ENVIRONMENT_WAIT_POLLS 10000
@@ -14,16 +15,23 @@ Var IywClawEnvironmentHandle
   StrCmp $IywClawInstallerTestMode "1" iyw_environment_background_ready 0
   InitPluginsDir
   SetDetailsPrint none
-  !ifdef IYW_CLAW_ENVIRONMENT_TARGET
-    File /oname=$PLUGINSDIR\iyw-environment.exe "${IYW_CLAW_ENVIRONMENT_SOURCE}\..\binaries\iyw-environment-${IYW_CLAW_ENVIRONMENT_TARGET}.exe"
-  !else if "${ARCH}" == "arm64"
-    File /oname=$PLUGINSDIR\iyw-environment.exe "${IYW_CLAW_ENVIRONMENT_SOURCE}\..\binaries\iyw-environment-aarch64-pc-windows-msvc.exe"
-  !else
-    File /oname=$PLUGINSDIR\iyw-environment.exe "${IYW_CLAW_ENVIRONMENT_SOURCE}\..\binaries\iyw-environment-x86_64-pc-windows-msvc.exe"
-  !endif
+  ; 随包向导是单一 Win32 产物，x64 与 Win7 目标共用。
+  File /oname=$PLUGINSDIR\iyw-claw-installer.exe "${IYW_CLAW_ENVIRONMENT_SOURCE}\..\binaries\iyw-claw-installer-windows.exe"
   File /oname=$PLUGINSDIR\installer-worker.ps1 "${IYW_CLAW_ENVIRONMENT_SOURCE}\installer-worker.ps1"
   File /oname=$PLUGINSDIR\installer-worker-native.cs "${IYW_CLAW_ENVIRONMENT_SOURCE}\installer-worker-native.cs"
   File /oname=$PLUGINSDIR\installer-worker-launch.ps1 "${IYW_CLAW_ENVIRONMENT_SOURCE}\installer-worker-launch.ps1"
+  ; 环境事务与后续修复都交给常驻向导；$PLUGINSDIR 中的副本只是解包来源。
+  ClearErrors
+  CreateDirectory "$IywClawRoot\installer"
+  CopyFiles /SILENT "$PLUGINSDIR\iyw-claw-installer.exe" "$IywClawRoot\installer\iyw-claw-installer.exe"
+  IfErrors 0 iyw_resident_wizard_ready
+  StrCpy $IywClawEnvironmentWizard ""
+  Push "resident wizard copy failed; environment repair needs a reinstall: $IywClawRoot\installer\iyw-claw-installer.exe"
+  Call IywClawAppendInstallerLog
+  Goto iyw_resident_wizard_launch
+  iyw_resident_wizard_ready:
+  StrCpy $IywClawEnvironmentWizard "$IywClawRoot\installer\iyw-claw-installer.exe"
+  iyw_resident_wizard_launch:
   Call IywClawLaunchEnvironmentWorker
   iyw_environment_background_ready:
 !macroend
@@ -43,7 +51,7 @@ Function IywClawLaunchEnvironmentWorker
   Delete "$PLUGINSDIR\environment.commit"
   Delete "$PLUGINSDIR\environment.cancel"
   System::Call 'kernel32::GetCurrentProcessId() i.R0'
-  nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-worker-launch.ps1" -Directory "$PLUGINSDIR" -AppVersion "$IywClawEnvironmentVersion" -InstallerPid $R0 -OriginalBar "$IywClawOriginalProgress" -ProgressBar "$IywClawProgressBar" -StatusText "$IywClawProgressText" -StageText "$IywClawProgressStage"'
+  nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-worker-launch.ps1" -Directory "$PLUGINSDIR" -AppVersion "$IywClawEnvironmentVersion" -InstallerPid $R0 -OriginalBar "$IywClawOriginalProgress" -ProgressBar "$IywClawProgressBar" -StatusText "$IywClawProgressText" -StageText "$IywClawProgressStage" -Wizard "$IywClawEnvironmentWizard"'
   Pop $R0
   Pop $R1
   StrCmp $R0 "0" 0 environment_worker_launch_failed

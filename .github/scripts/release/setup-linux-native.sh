@@ -3,7 +3,8 @@ set -euo pipefail
 
 target="${1:?Expected a native Linux target}"
 packages=(libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-  libssl-dev patchelf xdg-utils desktop-file-utils)
+  libssl-dev patchelf xdg-utils desktop-file-utils
+  xvfb xauth libarchive13 libsodium23)
 if [[ "$target" == aarch64-unknown-linux-gnu ]]; then packages+=(lld); fi
 
 readonly index_timeout=90s download_timeout=150s kill_grace=10s

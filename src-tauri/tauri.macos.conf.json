@@ -1,7 +1,9 @@
 {
   "bundle": {
-    "externalBin": ["binaries/iyw-environment"],
     "targets": ["app", "dmg"],
+    "resources": {
+      "binaries/wizard": "wizard"
+    },
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-",

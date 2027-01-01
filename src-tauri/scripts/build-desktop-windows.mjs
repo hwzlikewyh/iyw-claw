@@ -176,7 +176,6 @@ export function win7WebviewConfig(target) {
   const runtimePath = stageRuntime(directory, version, target)
   return {
     bundle: {
-      externalBin: ["binaries/iyw-environment"],
       windows: {
         minimumWebview2Version: null,
         webviewInstallMode: { type: "fixedRuntime", path: runtimePath },

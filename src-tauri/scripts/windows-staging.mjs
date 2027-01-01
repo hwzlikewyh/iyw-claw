@@ -26,7 +26,8 @@ export function windowsLayout(target) {
     throw new Error(`unsupported Windows staging target: ${target}`)
   }
   const binary = `src-tauri/target/${target}/release/iyw-claw.exe`
-  const helper = `src-tauri/binaries/iyw-environment-${target}.exe`
+  // NSIS 用它执行环境事务并复制为常驻修复入口；单一 Win32 产物覆盖全部 Windows 目标。
+  const wizard = "src-tauri/binaries/iyw-claw-installer-windows.exe"
   const win7 = target.includes("-win7-")
   return {
     arch: target.startsWith("i686-") ? "x86" : "x64",
@@ -41,7 +42,7 @@ export function windowsLayout(target) {
     required: [
       binary,
       ...WORKER_FILES.map((name) => `${WORKER_ROOT}/${name}`),
-      helper,
+      wizard,
     ],
     overlay: null,
   }

@@ -155,7 +155,7 @@ class UpdateController {
       if (this.downloads.size >= PREFETCH_LIMIT) break
       if (row.status !== "available" || !row.canDownload) continue
       const key = keyFor(row)
-      // 安装时只提前准备同批后续项目，环境助手由安装流程独占。
+      // 安装时只提前准备同批后续项目，运行环境由安装流程独占。
       if (this.state.active && !this.pending.has(key)) continue
       const environment = belongs(row, "environment")
       if (environment && (this.state.active || environmentBusy)) continue

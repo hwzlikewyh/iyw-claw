@@ -211,6 +211,12 @@ jobs:
           node scripts/set-version.mjs "$env:TEST_VERSION"
           pnpm build
 
+      - name: Prepare environment wizard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.github/scripts/release/prepare-environment-wizard.ps1
+
       - name: Prepare sidecars
         shell: pwsh
         run: |
@@ -349,6 +355,13 @@ jobs:
         with:
           name: self-hosted-test-frontend-${{ inputs.version }}
           path: out
+
+      # macOS 没有安装期入口，随包向导负责首次启动时的环境准备。
+      - name: Prepare Unix environment wizard
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: bash .github/scripts/release/prepare-environment-wizard.sh
 
       - name: Prepare sidecars
         shell: bash

@@ -1,4 +1,4 @@
-//! 主程序与环境助手共用系统事实，避免安装、修复和更新采用不同的判断。
+//! 主程序使用的系统事实基线。安装向导在 `iyw-claw-installer` 维护自己的一份，变更时需同步核对。
 
 pub const MACOS_BASELINE: &str = "11.0";
 pub const MACOS_LEGACY_BASELINE: &str = "13.5";

@@ -45,9 +45,6 @@ async function record() {
     [installer]: await sha256(setup),
     [payload]: await sha256(archive),
     application: await sha256(join(root, "iyw-claw.exe")),
-    helper: await sha256(
-      join("src-tauri", "binaries", `iyw-environment-${target}.exe`)
-    ),
     runtime: await sha256(
       join("src-tauri", "resources", "xinghe-worker", "runtime.json")
     ),

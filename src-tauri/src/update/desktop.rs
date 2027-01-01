@@ -205,12 +205,6 @@ async fn prepare(
         return Ok(cached.filter(|_| installer_size == 0));
     }
     let complete = cached.is_some() && installer_size == 0;
-    #[cfg(target_os = "windows")]
-    if super::direct_payload::uses_installer(update)
-        && (!complete || matches!(mode, Preparation::Prefetch))
-    {
-        crate::managed_environment::updates::prefetch_release(&update.version);
-    }
     if complete {
         return Ok(cached);
     }

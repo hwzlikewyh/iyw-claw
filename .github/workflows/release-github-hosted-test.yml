@@ -39,6 +39,10 @@ on:
         description: Successful signed brand-installer run for the common PC candidate
         required: false
         type: string
+      environment_installer_run:
+        description: Installer repository build run supplying the macOS/Linux wizard for environment acceptance
+        required: false
+        type: string
       candidate_windows_only:
         description: Repair Windows while other platforms keep their verified artifacts
         required: false
@@ -57,10 +61,6 @@ on:
         type: string
       external_macos_signing:
         description: macOS is compiled and verified by the installer repository Developer ID workflow
-        type: boolean
-        default: false
-      verify_candidate_environment:
-        description: Verify the candidate's bound runtime components after extracting its signed AppImage
         type: boolean
         default: false
 
@@ -124,6 +124,8 @@ jobs:
     with:
       source_ref: ${{ inputs.source_ref }}
       version: ${{ inputs.version }}
+      installer_build_run: ${{ inputs.environment_installer_run }}
+    secrets: inherit
 
   prepare-frontend:
     if: inputs.platforms != 'environment_only' && inputs.platforms != 'installer_only' && inputs.platforms != 'unix_candidate' && inputs.platforms != 'online_brands' && inputs.frontend_run_id == '' && inputs.candidate_repair_run == ''
@@ -229,7 +231,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xvfb xauth libarchive13 libsodium23
 
       - name: Download frontend input
         uses: actions/download-artifact@v4
@@ -242,6 +244,22 @@ jobs:
       - name: Set test version
         shell: bash
         run: node scripts/set-version.mjs "$TEST_VERSION"
+
+      - name: Prepare environment wizard
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.github/scripts/release/prepare-environment-wizard.ps1
+
+      # macOS 与 Linux 没有安装期入口，随包向导负责首次启动时的环境准备。
+      - name: Prepare Unix environment wizard
+        if: ${{ !contains(matrix.target, 'windows') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+          WIZARD_TARGET: ${{ matrix.target }}
+        run: bash .github/scripts/release/prepare-environment-wizard.sh
 
       - name: Stage and verify sidecars
         shell: bash
@@ -354,7 +372,6 @@ jobs:
       source_ref: ${{ inputs.source_ref }}
       release_id: ${{ inputs.candidate_release_id }}
       signing_run: ${{ inputs.installer_run_id }}
-      verify_environment: ${{ inputs.verify_candidate_environment }}
       target: ${{ inputs.installer_artifact_name }}
     secrets: inherit
 

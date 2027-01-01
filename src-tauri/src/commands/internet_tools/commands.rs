@@ -39,7 +39,7 @@ pub async fn internet_tool_uninstall(
 ) -> Result<InternetToolInfo, String> {
     if cfg!(feature = "tauri-runtime") && tool == InternetToolId::AgentReach {
         return Err(
-            "Agent Reach 由安装环境统一管理，请使用 iyw-environment repair 修复".to_string(),
+            "Agent Reach 由安装环境统一管理，请在设置中修复运行环境".to_string(),
         );
     }
     let _guard = bootstrap_lock().lock().await;

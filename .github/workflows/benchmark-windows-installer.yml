@@ -75,6 +75,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare environment wizard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.github/scripts/release/prepare-environment-wizard.ps1
+
       - name: Build shared application input
         shell: pwsh
         run: |

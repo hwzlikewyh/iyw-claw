@@ -40,7 +40,7 @@ export async function stagePayload({ root, output, version, sourceCommit, webvie
   if (existsSync(output)) throw new Error("payload stage must be a new directory")
   const entries = []
   collect(join(root, `src-tauri/target/${TARGET}/release/iyw-claw.exe`), "app/iyw-claw.exe", entries)
-  for (const bin of config.bundle.externalBin) {
+  for (const bin of config.bundle.externalBin ?? []) {
     collect(join(root, "src-tauri", `${bin}-${TARGET}.exe`), `app/${basename(bin)}.exe`, entries)
   }
   for (const [source, destination] of Object.entries(config.bundle.resources)) {
@@ -56,7 +56,7 @@ export async function stagePayload({ root, output, version, sourceCommit, webvie
     total += entry.size
   }
   if (entries.length > MAX_FILES || total > MAX_BYTES) throw new Error("payload exceeds safety limits")
-  for (const required of ["app/iyw-claw.exe", "app/iyw-environment.exe", "app/resources/bundle/index.html", "app/xinghe-resources/runtime.json", "app/native-share/config.json", "app/native-share/register.ps1", "app/native-share/share-resources.ps1", "app/native-share/iywassistant.sharetarget.msix", "app/installer/webview2-setup.exe"])
+  for (const required of ["app/iyw-claw.exe", "app/resources/bundle/index.html", "app/xinghe-resources/runtime.json", "app/native-share/config.json", "app/native-share/register.ps1", "app/native-share/share-resources.ps1", "app/native-share/iywassistant.sharetarget.msix", "app/installer/webview2-setup.exe"])
     if (!names.has(required)) throw new Error(`payload missing ${required}`)
   mkdirSync(output, { recursive: true })
   const files = []

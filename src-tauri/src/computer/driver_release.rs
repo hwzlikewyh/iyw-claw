@@ -1,4 +1,7 @@
-//! 主程序、环境助手和发布检查共用的 cua-driver 清单。升级时同时核对 driver.rs 中的 macOS 签名。
+//! 主程序、安装向导和发布检查共用的 cua-driver 清单。升级时同时核对 driver.rs 中的 macOS 签名。
+//!
+//! 安装向导在 `iyw-claw-installer/src/env_driver.cpp` 里保留同一份固定摘要，
+//! 升级版本或归档时必须一并更新。
 
 /// The pinned release.
 pub const DRIVER_VERSION: &str = "0.87.0";

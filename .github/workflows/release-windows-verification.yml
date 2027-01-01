@@ -101,9 +101,27 @@ jobs:
             Get-Content (Join-Path $root 'logs/environment/last-error.log') -ErrorAction SilentlyContinue
             throw "Real NSIS installation failed: $($process.ExitCode)"
           }
-          $helper = Join-Path $installRoot 'app/iyw-environment.exe'
-          & $helper diagnose --json
-          if ($LASTEXITCODE -ne 0) { throw 'Installed environment integrity check failed' }
+          # 环境事务由安装时登记的常驻向导承担；向导是 GUI 子系统程序，必须显式等待退出。
+          $repair = Join-Path $root 'maintenance/repair.json'
+          if (-not (Test-Path -LiteralPath $repair)) { throw 'Environment repair entrypoint was not recorded' }
+          $wizard = (Get-Content -LiteralPath $repair -Raw | ConvertFrom-Json).installer
+          if (-not $wizard -or -not (Test-Path -LiteralPath $wizard)) { throw "Recorded environment repair wizard is missing: $wizard" }
+          if (Test-Path -LiteralPath (Join-Path $installRoot 'app/iyw-environment.exe')) { throw 'Retired environment helper is still installed' }
+          $diagnose = [Diagnostics.ProcessStartInfo]::new($wizard, 'environment diagnose')
+          $diagnose.UseShellExecute = $false
+          $diagnose.CreateNoWindow = $true
+          $diagnose.RedirectStandardOutput = $true
+          $diagnose.RedirectStandardError = $true
+          $diagnosis = [Diagnostics.Process]::Start($diagnose)
+          try {
+            if (-not $diagnosis.WaitForExit(120000)) { $diagnosis.Kill($true); throw 'Environment diagnostic timed out' }
+            $output = $diagnosis.StandardOutput.ReadToEnd()
+            $errors = $diagnosis.StandardError.ReadToEnd()
+            $line = @($output -split "`r?`n" | Where-Object { $_.Trim().StartsWith('{') })[-1]
+            if (-not $line) { throw ('Environment diagnostic produced no status: ' + $errors) }
+            $status = $line | ConvertFrom-Json
+            if ($diagnosis.ExitCode -ne 0 -or $status.status -ne 'healthy') { throw ('Installed environment integrity check failed: ' + $status.status + ' ' + $errors) }
+          } finally { $diagnosis.Dispose() }
           $snapshot = Get-Content (Join-Path $root 'inventory/environment-current.json') -Raw | ConvertFrom-Json
           if ($snapshot.pcVersion -ne $version) { throw 'Environment version mismatch' }
           foreach ($component in @('node','git','uv')) {

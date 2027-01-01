@@ -6,7 +6,6 @@ on:
       source_ref: {required: true, type: string}
       release_id: {required: true, type: string}
       signing_run: {required: false, type: string}
-      verify_environment: {default: false, type: boolean}
       target: {required: false, type: string}
 env:
   VERSION: ${{ inputs.version }}
@@ -43,6 +42,14 @@ jobs:
           chmod +x "$package"
           cd "$RUNNER_TEMP"
           "$package" --appimage-extract > /dev/null
+          # 环境事务已并入安装向导，应用包内不再携带助手。
+          if [ -e squashfs-root/usr/bin/iyw-environment ]; then echo "::error::retired environment helper is still bundled"; exit 1; fi
+          # 直接运行 AppImage 时没有常驻向导，首次启动的环境准备依赖包内向导。
+          wizard_root="squashfs-root/usr/lib/原助理/wizard"
+          if [[ ! -f "$wizard_root/wizard.json" ]]; then echo "::error::bundled install wizard manifest is missing"; exit 1; fi
+          wizard="$wizard_root/$(jq -r '.executable' "$wizard_root/wizard.json")"
+          if [[ ! -x "$wizard" ]]; then echo "::error::bundled install wizard is not executable: $wizard"; exit 1; fi
+          if find "$wizard_root" -name 'iyw-environment*' -print -quit | grep -q .; then echo "::error::retired environment helper is still bundled"; exit 1; fi
           for brand in iyw yun; do
             root="$RUNNER_TEMP/installed-$brand"
             mkdir -p "$root/config"
@@ -55,23 +62,6 @@ jobs:
             "$root/app/AppRun" --installation-brand | jq -e --arg id "$brand" --arg name "$name" --arg dir "$directory" \
               '.brandId==$id and .displayName==$name and .userDirectory==$dir and .hasLogo and .productKey=="iyw-claw"'
             mv "$root/app" squashfs-root
-          done
-      - name: Verify real bound Linux runtime installation and reuse
-        if: inputs.verify_environment
-        timeout-minutes: 25
-        run: |
-          set -euo pipefail
-          helper="$RUNNER_TEMP/squashfs-root/usr/bin/iyw-environment"
-          for brand in iyw yun; do
-            export IYW_CLAW_BRAND_HOME="$RUNNER_TEMP/environment-$brand"
-            log="$RUNNER_TEMP/environment-$brand.log"
-            "$helper" repair --app-version "$VERSION" --components node,git,uv >"$log" 2>&1 || {
-              sed -E 's#https?://[^ ]+#<redacted-url>#g' "$log" | tail -30
-              exit 1
-            }
-            "$helper" diagnose --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="healthy"'
-            "$helper" repair --app-version "$VERSION" --components node,git,uv >"$log" 2>&1
-            python3 -c 'import json,os,pathlib; p=pathlib.Path(os.environ["IYW_CLAW_BRAND_HOME"])/"inventory/environment-current.json"; d=json.loads(p.read_text()); assert {"node","git","uv"} <= {x["componentId"] for x in d["components"]}'
           done
   macos:
     if: inputs.signing_run != ''
@@ -122,6 +112,12 @@ jobs:
           lipo "${apps[0]}/Contents/MacOS/iyw-claw" -verify_arch "$arch_name"
           requirement='=identifier "app.iywclaw" and anchor apple generic and certificate leaf[subject.OU] = "393H57RCN6"'
           codesign --verify --deep --strict -R "$requirement" "${apps[0]}"
+          # DMG 拖拽安装时没有常驻向导，首次启动的环境准备依赖包内向导；嵌套应用包的签名一并复核。
+          wizard_root="${apps[0]}/Contents/Resources/wizard"
+          if [[ ! -f "$wizard_root/wizard.json" ]]; then echo "::error::bundled install wizard manifest is missing"; exit 1; fi
+          wizard="$wizard_root/$(jq -r '.executable' "$wizard_root/wizard.json")"
+          if [[ ! -x "$wizard" ]]; then echo "::error::bundled install wizard is not executable: $wizard"; exit 1; fi
+          codesign --verify --deep --strict "$(dirname "$(dirname "$(dirname "$wizard")")")"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${apps[0]}/Contents/Info.plist")" = "$VERSION"
           hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/verified-dmg" "$base.dmg"
           trap 'hdiutil detach "$RUNNER_TEMP/verified-dmg"' EXIT

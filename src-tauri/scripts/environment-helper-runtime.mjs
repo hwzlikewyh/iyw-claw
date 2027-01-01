@@ -1,6 +1,7 @@
+// 随包 Rust 可执行文件共用的构建选项与运行时校验。
+// 环境助手移除后，这里只服务电脑执行器（iyw-computer-helper）。
 import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
-import { lstatSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { windowsRuntimeImports } from "./xinghe-worker-binary.mjs"
 import { verifyMacOSDeployment } from "./macos-deployment-verification.mjs"
 import {
@@ -50,7 +51,7 @@ export function verifyEnvironmentRuntime(path, target) {
     const imports = windowsRuntimeImports(bytes, target)
     if (imports.length > 0) {
       throw new Error(
-        `environment helper must use static MSVC runtime: ${path}; imports=${imports.join(", ")}`
+        `bundled helper must use static MSVC runtime: ${path}; imports=${imports.join(", ")}`
       )
     }
     return
@@ -60,7 +61,7 @@ export function verifyEnvironmentRuntime(path, target) {
     const architecture = target.startsWith("aarch64-") ? "arm64" : "x86_64"
     const architectures = execFileSync("lipo", ["-archs", path], { encoding: "utf8" }).trim().split(/\s+/)
     if (!architectures.includes(architecture))
-      throw new Error(`environment helper architecture mismatch: expected ${architecture}`)
+      throw new Error(`bundled helper architecture mismatch: expected ${architecture}`)
     const dependencies = execFileSync("otool", ["-L", path], {
       encoding: "utf8",
     })
@@ -70,54 +71,8 @@ export function verifyEnvironmentRuntime(path, target) {
       .filter((line) => /\/(?:opt\/homebrew|usr\/local\/opt)\//.test(line))
     if (hostLibraries.length > 0) {
       throw new Error(
-        `environment helper must not link Homebrew libraries: ${path}; imports=${hostLibraries.join(" | ")}`
+        `bundled helper must not link Homebrew libraries: ${path}; imports=${hostLibraries.join(" | ")}`
       )
     }
-  }
-}
-
-export function helperFileName(target) {
-  return `iyw-environment-${target}${target.includes("windows") ? ".exe" : ""}`
-}
-
-export function helperExecutableName(target) {
-  return target.includes("windows") ? "iyw-environment.exe" : "iyw-environment"
-}
-
-export function verifyEnvironmentHelper(path, target, version) {
-  const stats = lstatSync(path)
-  if (!stats.isFile() || stats.size === 0)
-    throw new Error(`environment helper must be a non-empty file: ${path}`)
-  const digest = createHash("sha256").update(readFileSync(path)).digest("hex")
-  console.log(
-    `[verify-sidecar-bundle] environment helper: path=${path} version=${version} size=${stats.size} sha256=${digest}`
-  )
-  verifyEnvironmentRuntime(path, target)
-  if (process.platform === "darwin" && process.arch === "x64" && target === "aarch64-apple-darwin") {
-    // Intel 无法执行 ARM64，构建阶段已验证 Mach-O 架构与依赖；留给原生 ARM 验收运行身份。
-    console.log("[verify-sidecar-bundle] ARM64 runtime execution deferred to native macOS verification")
-    return
-  }
-  const output = execFileSync(path, ["--version"], {
-    encoding: "utf8",
-    windowsHide: true,
-  }).trim()
-  if (!/^iyw-environment \d+\.\d+\.\d+$/.test(output))
-    throw new Error(`environment helper returned an invalid version: ${output}`)
-  if (isWin7Target(target)) {
-    const identity = JSON.parse(
-      execFileSync(path, ["--identity"], {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: 10_000,
-      })
-    )
-    if (
-      identity.target !== target ||
-      identity.distributionTarget !== "windows7"
-    )
-      throw new Error(
-        "environment helper was not compiled for the Win7 distribution"
-      )
   }
 }

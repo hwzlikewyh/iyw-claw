@@ -14,9 +14,9 @@ runs:
       env:
         BUILD_TARGET: ${{ inputs.target }}
         NATIVE_INPUTS: >-
-          ${{ hashFiles('src-tauri/environment-core/**', 'src-tauri/vendor/windows-link/**',
+          ${{ hashFiles('src-tauri/vendor/windows-link/**',
           'src-tauri/distribution-platform.rs', 'src-tauri/system-compatibility.rs', 'src-tauri/shared-python.rs',
-          'src-tauri/native-share/macos/*.swift', 'src-tauri/scripts/prepare-environment-helper.mjs',
+          'src-tauri/native-share/macos/*.swift',
           'src-tauri/scripts/environment-helper-runtime.mjs', 'src-tauri/scripts/build-desktop-windows.mjs',
           'src-tauri/scripts/prepare-native-share-macos.mjs', 'src-tauri/scripts/native-component.mjs', '.cargo/**') }}
       run: |

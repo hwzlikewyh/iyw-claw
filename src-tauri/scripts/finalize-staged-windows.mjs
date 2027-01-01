@@ -301,29 +301,31 @@ function verify(installer) {
     fail("final installer Authenticode verification failed")
 }
 
-function signEnvironmentHelper() {
-  const helper = join(
+/**
+ * 随包向导来自安装器仓库的已签名发布，签名机不再重签，只复核签名仍然有效。
+ */
+function verifyInstallerWizard() {
+  const wizard = join(
     ROOT,
     "src-tauri",
     "binaries",
-    `iyw-environment-${TARGET}.exe`
+    "iyw-claw-installer-windows.exe"
   )
+  if (!existsSync(wizard))
+    fail(`staged install wizard is missing: ${wizard}`)
   const result = spawnSync(
     process.execPath,
-    [
-      join(TOOL_ROOT, "src-tauri", "scripts", "sign-staged-windows.mjs"),
-      helper,
-    ],
+    [join(TOOL_ROOT, "src-tauri", "scripts", "verify-signatures.mjs"), wizard],
     {
       cwd: ROOT,
       stdio: "inherit",
       windowsHide: false,
-      timeout: PREFLIGHT_TIMEOUT_MS,
+      timeout: VERIFY_TIMEOUT_MS,
     }
   )
   if (result.error) throw result.error
   if (result.status !== 0)
-    fail(`environment helper signing failed with exit code ${result.status}`)
+    fail(`install wizard signature verification failed with exit code ${result.status}`)
 }
 
 function main() {
@@ -332,7 +334,7 @@ function main() {
   const { version, includesFrontend } = verifyManifest()
   restoreStaging(includesFrontend)
   preflightToken()
-  signEnvironmentHelper()
+  verifyInstallerWizard()
   // 分享身份在主程序签名前写入；最终只交付主 EXE 和签名身份包。
   execFileSync(
     process.execPath,

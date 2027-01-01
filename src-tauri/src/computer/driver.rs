@@ -23,12 +23,13 @@
 //!   satisfies it — which is what the cdhash is for.
 //!
 //! Upgrade the archive and executable digests in driver_release.rs together
-//! with the macOS cdhashes here. The managed environment and update center
-//! only install the release pinned for this application.
+//! with the macOS cdhashes here, and the copy the installer wizard keeps in
+//! `iyw-claw-installer/src/env_driver.cpp`. The managed environment and update
+//! center only install the release pinned for this application.
 
 use crate::acp::error::AcpError;
 
-#[path = "../../environment-core/src/driver_release.rs"]
+#[path = "driver_release.rs"]
 mod release;
 pub use release::{DriverArtifact, DRIVER_ARTIFACTS, DRIVER_COMMAND, DRIVER_VERSION};
 

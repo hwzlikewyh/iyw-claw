@@ -169,7 +169,7 @@ async fn run(
     command: &str,
     components: Option<&str>,
 ) -> Result<(), String> {
-    let mut child = spawn_helper(command, components)?;
+    let mut child = spawn_wizard(command, components)?;
     let stdout = child.stdout.take().ok_or("无法读取修复进度")?;
     let stderr = child.stderr.take().ok_or("无法读取修复错误")?;
     let (progress, detail, status) = tokio::join!(
@@ -184,7 +184,7 @@ async fn run(
             tracing::warn!(
                 task_id = sink.task_id,
                 diagnostic = %detail,
-                "environment repair completed with helper diagnostics"
+                "environment repair completed with wizard diagnostics"
             );
         }
         (sink.on_progress)(&detail);
@@ -195,10 +195,10 @@ async fn run(
     progress.map_err(|error| format!("无法读取环境修复进度：{error}"))
 }
 
-fn spawn_helper(command: &str, components: Option<&str>) -> Result<tokio::process::Child, String> {
-    let helper = super::environment_helper()
-        .ok_or_else(|| "安装目录缺少环境修复程序，请重新安装应用".to_string())?;
-    let mut process = super::updates::command(helper, command)?;
+fn spawn_wizard(command: &str, components: Option<&str>) -> Result<tokio::process::Child, String> {
+    let wizard = super::environment_wizard()
+        .ok_or_else(|| "未找到安装向导，无法修复运行环境，请重新安装应用".to_string())?;
+    let mut process = super::updates::command(wizard, command)?;
     if let Some(components) = components {
         process.args(["--components", components]);
     }
@@ -208,5 +208,5 @@ fn spawn_helper(command: &str, components: Option<&str>) -> Result<tokio::proces
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| format!("无法启动环境修复程序：{error}"))
+        .map_err(|error| format!("无法启动安装向导：{error}"))
 }

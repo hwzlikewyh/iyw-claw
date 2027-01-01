@@ -94,13 +94,13 @@ pnpm build
 pnpm tauri build
 ```
 
-macOS 默认生成 `.app` 和 `.dmg`。构建应用与环境引导程序：
+macOS 默认生成 `.app` 和 `.dmg`。构建应用与随包安装向导：
 
 ```bash
 pnpm tauri:build:prod
 ```
 
-该入口会准备并验证环境引导程序、构建前端和应用。Node/npm、Git、uv、Chromix、agent-browser 及后台选定的可选工具由安装引导从 Fusion 环境计划下载，不内置 Agent SDK 或记忆模型。
+该入口会准备并验证随包安装向导、构建前端和应用。Node/npm、Git、uv、Chromix、agent-browser 及后台选定的可选工具由安装引导从 Fusion 环境计划下载，不内置 Agent SDK 或记忆模型。
 本地无签名环境使用 `pnpm tauri:build:fast` 需要已有 `out/`；完整重新构建可使用
 `pnpm tauri:build:prod --no-sign`。在 Apple Silicon 上构建并验证 Intel 包需要 Rosetta 2，
 通过 `TAURI_TARGET_TRIPLE=x86_64-apple-darwin` 选择 Intel 目标，并预先安装对应 Rust target。
@@ -111,24 +111,35 @@ pnpm tauri:build:prod
 pnpm server:build
 ```
 
-准备桌面应用捆绑的环境引导程序（`iyw-environment`）：
+准备桌面应用捆绑的安装向导：
 
 ```bash
-pnpm tauri:prepare-sidecars
+IYW_CLAW_INSTALLER_PATH=<已签名的安装向导> pnpm tauri:prepare-sidecars
 ```
 
-环境安装完成后在用户目录生成独立修复入口；修复程序复用已校验组件，缺失或损坏时重新下载。GitHub Release 发布前校验当前版本的五个平台环境计划，缺少绑定或制品时阻止发布。
+Windows 暂存为 `iyw-claw-installer-windows.exe`；macOS 暂存整个 `.app`、Linux 暂存可执行文件，
+连同 `wizard.json` 放入 `src-tauri/binaries/wizard/`，随包进入 `Contents/Resources/wizard`
+（Linux 为 `/usr/lib/原助理/wizard`）。
+
+运行环境事务已并入安装向导，应用不再捆绑独立的 `iyw-environment`。`IYW_CLAW_INSTALLER_PATH`
+或 `IYW_UNIFIED_INSTALLER` 未设置时 Windows 打包直接失败；macOS 与 Linux 缺少向导时只提示，
+发布流水线设置 `IYW_CLAW_REQUIRE_BUNDLED_WIZARD=1` 后同样失败。
+环境安装完成后在用户目录生成修复入口，指向安装时登记的常驻向导（macOS 与 Linux 由向导
+安装流程把自身保存到用户目录的 `installer/`，Windows 位于安装根的 `installer/`）；
+修复复用已校验组件，缺失或损坏时重新下载。GitHub Release 发布前校验当前版本的五个平台环境计划，缺少绑定或制品时阻止发布。
 
 macOS 的 `.dmg` 使用拖拽安装；首次进入本地工作区时，若缺少有效的环境清单，应用会显示初始化向导，自动准备运行环境，展示进度并支持失败重试。已有有效环境清单时只做只读检测，组件异常通过运行环境设置页显式修复。
+拖拽安装与直接运行 AppImage 都没有安装期入口，应用在没有常驻向导时回退到包内向导；
+品牌安装的用户目录各自独立，只使用安装时登记的常驻向导，不回退到默认品牌的包内向导。
 
 重复安装先读取当前版本的 Fusion 环境计划，再核对已安装组件的制品身份、目录和必要
 入口文件；匹配的组件直接复用，不重新下载、解压或扫描全部文件，不计算已有组件摘要。
-新装或更新组件仍完整校验，独立修复程序和诊断也保留全量检查。设置页修复只完整校验
+新装或更新组件仍完整校验，修复与诊断也保留全量检查。设置页修复只完整校验
 并恢复检测异常的组件，保留其余健康组件的版本；环境清单缺失或不匹配时恢复完整环境。
 桌面应用启动的 OfficeCLI 和 Agent 设置 `OFFICECLI_SKIP_UPDATE=1`，避免 OfficeCLI 自更新
 替换受管文件而反复触发修复；OfficeCLI 升级通过环境分发完成。普通升级不会主动发现已有
 组件的非入口文件损坏或同大小内容变更。工具运行异常但设置页未显示损坏时，请执行
-用户目录中的独立环境修复入口。校验保持串行、
+用户目录中的环境修复入口。校验保持串行、
 流式读取，不增加并行扫描或文件内容缓存。Agent Reach 中有对应受保护源码的 Python
 字节码缓存允许正常生成或变化；完整检查仍保护源码与无源码字节码。
 

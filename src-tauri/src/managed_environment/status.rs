@@ -44,7 +44,12 @@ pub fn init_status_report() -> ManagedEnvironmentStatusReport {
             value
                 .components
                 .iter()
-                .filter(|component| !matches!(component.component_id.as_str(), "officecli" | "agent-reach" | "opencli"))
+                .filter(|component| {
+                    !matches!(
+                        component.component_id.as_str(),
+                        "officecli" | "agent-reach" | "opencli" | "environment-maintainer"
+                    )
+                })
                 .map(|component| component_status(&root, component))
                 .collect::<Vec<_>>()
         })
@@ -162,7 +167,6 @@ pub(super) fn required_entrypoints(component: &str) -> &'static [&'static str] {
         "officecli" => &["officecli"],
         "open-computer-use" => &["open-computer-use"],
         "cua-driver" => &["cua-driver"],
-        "environment-maintainer" => &["environment-maintainer"],
         _ => &[],
     }
 }

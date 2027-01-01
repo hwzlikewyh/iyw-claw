@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)][string]$AppVersion,
     [Parameter(Mandatory = $true)][int]$InstallerPid,
     [long]$OriginalBar = 0, [long]$ProgressBar = 0, [long]$StatusText = 0,
-    [long]$StageText = 0
+    [long]$StageText = 0,
+    [string]$Wizard = ''
 )
 $ErrorActionPreference = 'Stop'
 $phaseTimeout = [TimeSpan]::FromMinutes(20)
@@ -97,8 +98,8 @@ function Update-Progress {
 }
 
 function Invoke-Phase([string]$Phase, [string]$Transaction = '') {
-    $executable = Join-Path $Directory 'iyw-environment.exe'
-    $arguments = 'install --phase ' + $Phase + ' --app-version ' + $AppVersion + ' --progress-file "' + $progressPath + '"'
+    $executable = if ($Wizard -and (Test-Path -LiteralPath $Wizard)) { $Wizard } else { Join-Path $Directory 'iyw-claw-installer.exe' }
+    $arguments = 'environment install --phase ' + $Phase + ' --app-version ' + $AppVersion + ' --progress-file "' + $progressPath + '"'
     if ($Transaction) { $arguments += ' --transaction-id ' + $Transaction }
     $script:child = [IywInstallerChild]::new($executable, $arguments, $logPath)
     try {

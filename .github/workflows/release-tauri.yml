@@ -204,8 +204,8 @@ jobs:
         run: |
           node -e 'const fs=require("node:fs"),path=require("node:path");const root=path.resolve("src-tauri/target");const target=process.env.BUILD_TARGET;if(!/^[a-z0-9_-]+$/.test(target))throw new Error("invalid target");const output=path.resolve(root,target,"release/bundle");if(!output.startsWith(root+path.sep))throw new Error("bundle path escapes target directory");fs.rmSync(output,{recursive:true,force:true});'
 
-      # Must run BEFORE helper staging so the environment helper and the
-      # Tauri build inherit the same signing configuration.
+      # Must run BEFORE sidecar staging so the bundled wizard and the Tauri
+      # build inherit the same signing configuration.
       # The built-in MCP runs in the main process and has no sidecar binary.
       # Exports via $GITHUB_ENV so the staging and build steps below inherit the
       # configuration without repeating it.
@@ -292,6 +292,22 @@ jobs:
             node src-tauri/scripts/sign-staged-windows.mjs $probe
             if ($LASTEXITCODE -ne 0) { throw 'Hardware signing preflight failed' }
           } finally { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue }
+
+      - name: Prepare environment wizard
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.release-workflow/.github/scripts/release/prepare-environment-wizard.ps1
+
+      # macOS 与 Linux 没有安装期入口，随包向导负责首次启动时的环境准备。
+      - name: Prepare Unix environment wizard
+        if: ${{ !contains(matrix.target, 'windows') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+          WIZARD_TARGET: ${{ matrix.target }}
+        run: bash .release-workflow/.github/scripts/release/prepare-environment-wizard.sh
 
       - name: Stage desktop sidecars
         if: inputs.parallel_worker && runner.environment == 'github-hosted' && hashFiles('.github/actions/stage-sidecars/action.yml') != ''
@@ -579,7 +595,7 @@ jobs:
             src-tauri/target/${{ matrix.target }}/release/iyw-claw.exe
             src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe
             src-tauri/resources/xinghe-worker/*
-            src-tauri/binaries/iyw-environment-${{ matrix.target }}.exe
+            src-tauri/binaries/iyw-claw-installer-windows.exe
           if-no-files-found: error
           retention-days: 1
 

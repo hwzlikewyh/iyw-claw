@@ -166,6 +166,11 @@ jobs:
         run: |
           "RUSTUP_TOOLCHAIN=nightly-2026-04-15" >> $env:GITHUB_ENV
           "CARGO_UNSTABLE_BUILD_STD=std,panic_abort" >> $env:GITHUB_ENV
+      - name: Prepare environment wizard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.release-tools/.github/scripts/release/prepare-environment-wizard.ps1
       - name: Stage sidecars
         if: inputs.parallel_worker && inputs.target == 'x86_64-pc-windows-msvc' && hashFiles('.github/actions/stage-sidecars/action.yml') != ''
         uses: ./.github/actions/stage-sidecars
@@ -436,7 +441,7 @@ jobs:
             src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-bootstrapper.exe
             src-tauri/target/${{ inputs.target }}/release/bundle/direct/iyw-claw_${{ env.RELEASE_VERSION }}_x64-bootstrapper.exe.sig
             src-tauri/resources/xinghe-worker/*
-            src-tauri/binaries/iyw-environment-${{ inputs.target }}.exe
+            src-tauri/binaries/iyw-claw-installer-windows.exe
           compression-level: 1
           if-no-files-found: error
           retention-days: 2

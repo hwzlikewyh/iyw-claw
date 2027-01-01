@@ -10,9 +10,10 @@ Windows 10/11 x64 发布同时保留签名 NSIS、`app_payload_zip` 和 `bootstr
 历史 release 没有载荷时继续使用旧更新路径；存在但格式或身份错误时停止更新。
 macOS、Linux、Win7 和 i686 不选择直接载荷。
 
-载荷由实际签名后的主程序、环境助手、Tauri resources 映射及微软 WebView2 bootstrapper
-组成。独立安装向导只作为 `bootstrapper` 制品下载，不嵌入 NSIS 或 app payload。
-确定性 ZIP 清单固定版本、源码提交、架构、每个文件大小和摘要。主应用和助手沿用原
+载荷由实际签名后的主程序、Tauri resources 映射及微软 WebView2 bootstrapper 组成；
+运行环境事务由独立安装向导承担，不再随载荷分发环境助手。独立安装向导只作为
+`bootstrapper` 制品下载，不嵌入 NSIS 或 app payload。
+确定性 ZIP 清单固定版本、源码提交、架构、每个文件大小和摘要。主应用沿用原
 Authenticode 签名，ZIP/向导使用现有 Tauri Minisign 发布密钥。
 
 安装器在应用目录外按摘要保留已验签的向导副本。客户端优先复用与本次发布摘要匹配的

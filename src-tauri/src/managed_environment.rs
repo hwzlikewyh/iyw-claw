@@ -162,25 +162,60 @@ pub(crate) fn require_tool_entrypoint(name: &str) -> Result<PathBuf, String> {
     status::component_entrypoint(&root, component, name)
 }
 
-fn environment_helper() -> Option<PathBuf> {
-    let file = format!("iyw-environment{}", std::env::consts::EXE_SUFFIX);
-    let mut candidates = std::env::var_os("IYW_CLAW_ENVIRONMENT_HELPER_PATH")
+// 运行环境事务由安装向导承担：显式覆盖优先，其次是安装时登记的常驻向导，最后是随包向导。
+fn environment_wizard() -> Option<PathBuf> {
+    let mut candidates = std::env::var_os("IYW_CLAW_INSTALLER_PATH")
         .map(PathBuf::from)
         .into_iter()
         .collect::<Vec<_>>();
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            candidates.push(directory.join(&file));
-        }
-    }
-    if cfg!(debug_assertions) {
-        candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "binaries/iyw-environment-{}{}",
-            env!("IYW_CLAW_TARGET_TRIPLE"),
-            std::env::consts::EXE_SUFFIX
-        )));
-    }
+    candidates.extend(recorded_wizard());
+    candidates.extend(bundled_wizard());
     candidates.into_iter().find(|path| path.is_file())
+}
+
+// 环境提交时由向导写入 maintenance/repair.json；路径与品牌化安装器文件名无关。
+fn recorded_wizard() -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(location::root().join("maintenance/repair.json")).ok()?;
+    let installer = serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()?
+        .get("installer")?
+        .as_str()?
+        .to_owned();
+    (!installer.is_empty()).then(|| PathBuf::from(installer))
+}
+
+// 随包向导覆盖没有常驻向导的首次启动：DMG 拖拽安装与直接运行 AppImage。
+// 品牌安装的用户目录与默认品牌不同，由各自的常驻向导负责，不能回退到默认品牌的向导。
+fn bundled_wizard() -> Option<PathBuf> {
+    #[cfg(all(feature = "tauri-runtime", any(target_os = "macos", target_os = "linux")))]
+    {
+        if crate::brand::id() != "iyw" {
+            return None;
+        }
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).ok()?;
+        let package = tauri::PackageInfo {
+            name: config["productName"].as_str()?.to_owned(),
+            version: env!("CARGO_PKG_VERSION").parse().ok()?,
+            authors: env!("CARGO_PKG_AUTHORS"),
+            description: env!("CARGO_PKG_DESCRIPTION"),
+            crate_name: env!("CARGO_PKG_NAME"),
+        };
+        let root = tauri::utils::platform::resource_dir(&package, &Default::default())
+            .ok()?
+            .join("wizard");
+        let raw = std::fs::read_to_string(root.join("wizard.json")).ok()?;
+        let executable = serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()?
+            .get("executable")?
+            .as_str()?
+            .to_owned();
+        managed_path(&root, &executable).filter(|path| path.is_file())
+    }
+    #[cfg(not(all(feature = "tauri-runtime", any(target_os = "macos", target_os = "linux"))))]
+    {
+        None
+    }
 }
 
 fn managed_path(root: &Path, relative: &str) -> Option<PathBuf> {

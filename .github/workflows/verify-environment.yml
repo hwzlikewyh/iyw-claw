@@ -1,5 +1,8 @@
 name: Verify Managed Environment
 
+# 环境事务已并入安装向导：这里直接驱动已发布的向导做真实下载、复用与修复验收。
+# Windows 取安装器仓库的正式发布；macOS/Linux 取安装器仓库构建运行的产物，
+# 未提供 installer_build_run 时这两个平台的验收显式跳过。
 on:
   workflow_call:
     inputs:
@@ -9,13 +12,20 @@ on:
       version:
         required: true
         type: string
+      installer_build_run:
+        description: Installer repository build run supplying the macOS/Linux wizard
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   native-environment:
     name: Environment ${{ matrix.target }}
+    if: ${{ matrix.platform == 'windows' || inputs.installer_build_run != '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -23,14 +33,24 @@ jobs:
       matrix:
         include:
           - runner: windows-2022
+            platform: windows
+            arch: x86_64
             target: x86_64-pc-windows-msvc
           - runner: macos-15-intel
+            platform: macos
+            arch: x86_64
             target: x86_64-apple-darwin
           - runner: macos-15
+            platform: macos
+            arch: aarch64
             target: aarch64-apple-darwin
           - runner: ubuntu-22.04
+            platform: linux
+            arch: x86_64
             target: x86_64-unknown-linux-gnu
           - runner: ubuntu-24.04-arm
+            platform: linux
+            arch: aarch64
             target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v4
@@ -40,31 +60,62 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri/environment-core -> ../target/environment-helper
-          shared-key: environment-${{ matrix.target }}
-      - name: Install Linux runtime dependencies
+      - name: Install Linux wizard runtime dependencies
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          sudo apt-get update
-          audio=libasound2
-          if [[ '${{ matrix.runner }}' == 'ubuntu-24.04-arm' ]]; then audio=libasound2t64; fi
-          sudo apt-get install -y libnss3 libatk-bridge2.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libxtst6 liblzma-dev "$audio"
-      - name: Build independent helper
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgtk-3-0 libarchive13 libsodium23 libcurl4 xvfb xauth
+      - name: Prepare Windows environment wizard
+        if: runner.os == 'Windows'
+        shell: pwsh
         env:
-          ENVIRONMENT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.INSTALLER_REPO_TOKEN }}
+        run: ./.github/scripts/release/prepare-environment-wizard.ps1
+      - uses: actions/download-artifact@v4
+        if: runner.os != 'Windows'
+        with:
+          pattern: ${{ runner.os == 'macOS' && 'macos-universal-*' || format('linux-{0}-*', matrix.arch) }}
+          path: ${{ runner.temp }}/environment-wizard-input
+          repository: hwzlikewyh/iyw-claw-installer
+          run-id: ${{ inputs.installer_build_run }}
+          github-token: ${{ github.token }}
+      - name: Prepare Unix environment wizard
+        if: runner.os != 'Windows'
         shell: bash
+        env:
+          WIZARD_ARCH: ${{ matrix.arch }}
         run: |
-          node scripts/set-version.mjs "${ENVIRONMENT_VERSION#v}"
-          node src-tauri/scripts/prepare-environment-helper.mjs '${{ matrix.target }}'
-          node src-tauri/scripts/verify-sidecar-bundle.mjs --target '${{ matrix.target }}'
+          set -euo pipefail
+          input="$RUNNER_TEMP/environment-wizard-input"
+          destination="$RUNNER_TEMP/environment-wizard"
+          mkdir -p "$destination"
+          folder="$(find "$input" -mindepth 1 -maxdepth 1 -type d -name '*-iyw' | head -n 1)"
+          if [[ -z "$folder" ]]; then echo "::error::installer build run has no iyw brand artifact"; exit 1; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            archive="$(find "$folder" -maxdepth 1 -type f -name '*-macos-universal.zip' | head -n 1)"
+            ditto -x -k "$archive" "$destination"
+            wizard="$(find "$destination" -maxdepth 3 -type f -path '*.app/Contents/MacOS/*' | head -n 1)"
+          else
+            archive="$(find "$folder" -maxdepth 1 -type f -name "*-linux-$WIZARD_ARCH.tar.gz" | head -n 1)"
+            tar -xzf "$archive" -C "$destination"
+            wizard="$(find "$destination" -type f -name 'yuan-assistant-installer' | head -n 1)"
+          fi
+          if [[ -z "$wizard" || ! -f "$wizard" ]]; then echo "::error::installer wizard executable was not found"; exit 1; fi
+          chmod +x "$wizard"
+          echo "IYW_CLAW_INSTALLER_PATH=$wizard" >> "$GITHUB_ENV"
+      - name: Set acceptance version
+        shell: bash
+        env:
+          ACCEPTANCE_VERSION: ${{ inputs.version }}
+        run: node scripts/set-version.mjs "${ACCEPTANCE_VERSION#v}"
+      - name: Verify bundled sidecars carry no environment helper
+        shell: bash
+        run: node src-tauri/scripts/verify-sidecar-bundle.mjs --target '${{ matrix.target }}'
       - name: Verify real downloads, reuse and repair
         env:
           ENVIRONMENT_TARGET: ${{ matrix.target }}
-        run: node src-tauri/scripts/verify-managed-environment.mjs
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a node src-tauri/scripts/verify-managed-environment.mjs' || 'node src-tauri/scripts/verify-managed-environment.mjs' }}
       - name: Upload sanitized acceptance report
         if: always()
         uses: actions/upload-artifact@v4

@@ -59,10 +59,6 @@ Function IywClawIsAppComplete
   Call IywClawIsNonEmptyFile
   Pop $1
   StrCmp $1 "1" 0 app_complete_done
-  Push "$0\iyw-environment.exe"
-  Call IywClawIsNonEmptyFile
-  Pop $1
-  StrCmp $1 "1" 0 app_complete_done
 
   app_complete_success:
     StrCpy $IywClawAppCheckError ""

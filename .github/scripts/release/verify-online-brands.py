@@ -36,12 +36,12 @@ def paths(brand, name):
     data = HOME / (".iyw-claw" if brand == "iyw" else ".iyw-claw-" + brand)
     if IS_WINDOWS:
         root = Path(os.environ["LOCALAPPDATA"]) / name
-        return root, root / "app/iyw-claw.exe", root / "app/iyw-environment.exe", data
+        return root, root / "app/iyw-claw.exe", data
     if IS_MAC:
         root = HOME / "Applications" / (name + ".app")
-        return root, root / "Contents/MacOS/iyw-claw", root / "Contents/MacOS/iyw-environment", data
+        return root, root / "Contents/MacOS/iyw-claw", data
     root = HOME / ".local/share" / ("iyw-claw" if brand == "iyw" else "iyw-claw-" + brand)
-    return root, root / "app/usr/bin/iyw-claw", root / "app/usr/bin/iyw-environment", data
+    return root, root / "app/usr/bin/iyw-claw", data
 
 
 def wizard(brand, name):
@@ -168,7 +168,7 @@ def wait_installed(process, root, executable, data, prior_stages, started):
     raise RuntimeError("Installation did not finish within 35 minutes")
 
 
-def verify_brand(brand, name, root, exe, helper, data):
+def verify_brand(brand, name, root, exe, data):
     identity = json.loads(command([str(exe), "--installation-brand"], timeout=30))
     assert identity["brandId"] == brand and identity["displayName"] == name
     assert identity["productKey"] == "iyw-claw" and identity["hasLogo"]
@@ -180,8 +180,13 @@ def verify_brand(brand, name, root, exe, helper, data):
     assert snapshot["pcVersion"] == VERSION
     components = {item["componentId"] for item in snapshot["components"]}
     assert {"node", "git", "uv"} <= components
+    assert not (components & {"agent-reach", "opencli", "environment-maintainer"})
+    # 环境事务与后续修复都由安装时登记的常驻向导承担；各平台都要能独立复核已提交清单。
+    repair = json.loads((data / "maintenance/repair.json").read_text(encoding="utf-8-sig"))
+    resident = Path(repair["installer"])
+    assert resident.is_file(), "Recorded environment repair wizard is missing"
     env = dict(os.environ, IYW_CLAW_BRAND_HOME=str(data))
-    diagnosis = json.loads(command([str(helper), "diagnose", "--json"], timeout=120, env=env))
+    diagnosis = json.loads(command([str(resident), "environment", "diagnose"], timeout=120, env=env))
     assert diagnosis["status"] == "healthy"
     if not IS_MAC and not IS_WINDOWS:
         launcher = HOME / ".local/share/applications" / (identity["identifier"] + ".desktop")
@@ -191,7 +196,7 @@ def verify_brand(brand, name, root, exe, helper, data):
 
 
 def install_brand(brand, name):
-    root, exe, helper, data = paths(brand, name)
+    root, exe, data = paths(brand, name)
     assert not root.exists() and not data.exists(), "Acceptance requires an empty CI profile"
     installer = wizard(brand, name)
     markers = []
@@ -201,7 +206,7 @@ def install_brand(brand, name):
         process, output = start_install(installer, repeated)
         try:
             wait_installed(process, root, exe, data, prior_stages, started)
-            verify_brand(brand, name, root, exe, helper, data)
+            verify_brand(brand, name, root, exe, data)
         finally:
             if process.poll() is None:
                 process.terminate()

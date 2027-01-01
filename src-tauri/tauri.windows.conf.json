@@ -3,7 +3,6 @@
     "deep-link": { "desktop": { "schemes": [] } }
   },
   "bundle": {
-    "externalBin": ["binaries/iyw-environment"],
     "resources": {
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../LICENSE": "LICENSE"

@@ -54,7 +54,7 @@ pub(super) fn install(
         )));
     }
     let incoming = stage.path().join("squashfs-root");
-    for entry in ["AppRun", "usr/bin/iyw-claw", "usr/bin/iyw-environment"] {
+    for entry in ["AppRun", "usr/bin/iyw-claw"] {
         if !incoming.join(entry).is_file() {
             return Err(io::Error::other(format!("更新包缺少 {entry}")));
         }

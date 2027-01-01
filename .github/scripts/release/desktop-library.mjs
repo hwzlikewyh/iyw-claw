@@ -30,15 +30,13 @@ const buildEntry = /^iyw-claw-[a-f0-9]+$/
 const libraryFile =
   /^(libiyw_claw_lib-[a-f0-9]+\.(rlib|rmeta)|iyw_claw_lib-[a-f0-9]+\.d)$/
 
-// 版本、Tauri 配置、能力声明、内置资源、辅助程序和后端源码都参与校验。
-// out/ 由最终二进制独立嵌入，不能进入主库归档。
+// 版本、Tauri 配置、能力声明、内置资源和后端源码都参与校验。
+// out/ 由最终二进制独立嵌入，不能进入主库归档。随包向导只参与打包，不进入主库归档。
 function backendInputs() {
   const files = command("git", ["ls-files", "-z", "--", "src-tauri"])
     .split("\0")
     .filter(Boolean)
     .sort()
-  const ext = target.includes("windows") ? ".exe" : ""
-  files.push(`src-tauri/binaries/iyw-environment-${target}${ext}`)
   return files
 }
 

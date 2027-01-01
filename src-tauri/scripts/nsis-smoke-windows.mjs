@@ -73,7 +73,6 @@ function listBlockedProcesses() {
   return names.filter(
     (name) =>
       name === "iyw-claw.exe" ||
-      name === "iyw-environment.exe" ||
       (name.startsWith("iyw-claw-mcp") && name.endsWith(".exe"))
   )
 }

@@ -197,8 +197,8 @@ public sealed class IywInstallerChild : IDisposable {
         lock (gate) {
             if (disposed) return;
             log.WriteLine(args.Data);
-            if (args.Data.StartsWith("iyw-environment: ", StringComparison.Ordinal))
-                FailureMessage = args.Data.Substring("iyw-environment: ".Length);
+            if (args.Data.StartsWith("environment: ", StringComparison.Ordinal))
+                FailureMessage = args.Data.Substring("environment: ".Length);
         }
     }
     public void WriteDiagnostic(string message) {

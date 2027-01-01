@@ -8,7 +8,7 @@ try {
         throw 'Application backup is not a regular directory.'
     }
     # Only known package entries may be removed; preserve unknown content.
-    $files = @('iyw-claw.exe', 'iyw-environment.exe', 'uninstall.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'resources.pri')
+    $files = @('iyw-claw.exe', 'uninstall.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'resources.pri')
     # Shell registration writes one resources.scale-<percent>.pri per display scale.
     $scaledResourcePattern = 'resources.scale-*.pri'
     $directories = @('resources', 'environment', 'xinghe-resources', 'native-share', 'installer', 'Assets')

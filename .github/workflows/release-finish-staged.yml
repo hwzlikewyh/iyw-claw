@@ -146,8 +146,8 @@ jobs:
             New-Item -ItemType Directory -Force -Path $directory | Out-Null
             Copy-Item -Path (Join-Path $expanded "$directory/*") -Destination $directory -Recurse -Force
           }
-          node src-tauri/scripts/sign-staged-windows.mjs "src-tauri/binaries/iyw-environment-$env:BUILD_TARGET.exe"
-          if ($LASTEXITCODE -ne 0) { throw 'Environment helper signing failed' }
+          node src-tauri/scripts/verify-signatures.mjs "src-tauri/binaries/iyw-claw-installer-windows.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled install wizard signature verification failed' }
           $targetRoot = "src-tauri/target/$env:BUILD_TARGET/release"
           New-Item -ItemType Directory -Force -Path $targetRoot | Out-Null
           Copy-Item -LiteralPath (Join-Path $expanded "$targetRoot/iyw-claw.exe") -Destination (Join-Path $targetRoot 'iyw-claw.exe') -Force
@@ -169,18 +169,19 @@ jobs:
           TAURI_SKIP_SIDECAR_SIGNATURE_CHECK: "true"
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($directory in @('out', 'src-tauri/resources/xinghe-worker')) {
+          foreach ($directory in @('out', 'src-tauri/resources/xinghe-worker', 'src-tauri/binaries')) {
             if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory -Recurse -Force }
             New-Item -ItemType Directory -Force -Path $directory | Out-Null
           }
           Copy-Item -Path (Join-Path $env:STAGING_INPUT 'out/*') -Destination out -Recurse -Force
           New-Item -ItemType Directory -Force -Path src-tauri/resources/xinghe-worker | Out-Null
           Copy-Item -Path (Join-Path $env:STAGING_INPUT 'src-tauri/resources/xinghe-worker/*') -Destination src-tauri/resources/xinghe-worker -Force
+          Copy-Item -Path (Join-Path $env:STAGING_INPUT 'src-tauri/binaries/*') -Destination src-tauri/binaries -Recurse -Force
           $targetRoot = "src-tauri/target/$env:BUILD_TARGET/release"
           New-Item -ItemType Directory -Force -Path $targetRoot | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:STAGING_INPUT "$targetRoot/iyw-claw.exe") -Destination (Join-Path $targetRoot 'iyw-claw.exe') -Force
-          node src-tauri/scripts/sign-staged-windows.mjs "src-tauri/binaries/iyw-environment-$env:BUILD_TARGET.exe"
-          if ($LASTEXITCODE -ne 0) { throw 'Environment helper signing failed' }
+          node src-tauri/scripts/verify-signatures.mjs "src-tauri/binaries/iyw-claw-installer-windows.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled install wizard signature verification failed' }
           $configuration = (node src-tauri/scripts/prepare-signing-config.mjs).Trim()
           if ($LASTEXITCODE -ne 0) { throw 'Signing configuration failed' }
           $updaterConfig = Join-Path $env:RUNNER_TEMP 'finish-no-updater.json'
@@ -235,7 +236,7 @@ jobs:
             src-tauri/target/${{ matrix.target }}/release/iyw-claw.exe
             src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*_${{ matrix.arch }}-setup.exe
             src-tauri/resources/xinghe-worker/*
-            src-tauri/binaries/iyw-environment-${{ matrix.target }}.exe
+            src-tauri/binaries/iyw-claw-installer-windows.exe
           if-no-files-found: error
           retention-days: 2
 
@@ -269,7 +270,7 @@ jobs:
           archives=("$bundle"/*.app.tar.gz)
           test "${#archives[@]}" -eq 1
           tar -xzf "${archives[0]}" -C "$bundle"
-          node src-tauri/scripts/verify-sidecar-bundle.mjs --target x86_64-apple-darwin --installed-app "$bundle"
+          IYW_CLAW_REQUIRE_BUNDLED_WIZARD=1 node src-tauri/scripts/verify-sidecar-bundle.mjs --target x86_64-apple-darwin --installed-app "$bundle"
 
   publish:
     needs: [verify-windows, verify-macos]

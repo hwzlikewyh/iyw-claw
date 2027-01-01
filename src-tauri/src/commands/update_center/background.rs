@@ -26,7 +26,7 @@ pub(crate) fn schedule(app: &tauri::AppHandle) {
                 continue;
             };
             let pending = inventory.items.into_iter().filter(|row| row.can_download);
-            // 环境助手使用独占写锁，多个环境任务仍按序提交。
+            // 安装向导的环境操作使用独占写锁，多个环境任务仍按序提交。
             let limit = if matches!(section, Section::Environment) {
                 1
             } else {

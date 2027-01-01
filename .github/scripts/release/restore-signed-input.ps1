@@ -38,6 +38,5 @@ try {
     }
     # 只恢复验收所需的固定文件，目标路径不取自压缩包。
     Restore-VerifiedEntry 'app/iyw-claw.exe' "src-tauri/target/$target/release/iyw-claw.exe" $record.hashes.application
-    Restore-VerifiedEntry 'app/iyw-environment.exe' "src-tauri/binaries/iyw-environment-$target.exe" $record.hashes.helper
     Restore-VerifiedEntry 'app/xinghe-resources/runtime.json' 'src-tauri/resources/xinghe-worker/runtime.json' $record.hashes.runtime
 } finally { $zip.Dispose() }

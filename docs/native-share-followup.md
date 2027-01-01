@@ -24,7 +24,7 @@
 
 - GitHub main `01864533` 比内网 main `08afe57a` 多一个 v0.1.325 版本提交。复用原任务工作树并快进到 GitHub main。
 - 本机已安装应用 `D:\software\原助理\app` 的 `native-share` 只有 `.gitkeep`；当前用户没有 `IywAssistant.ShareTarget` 注册。正式发布中缺失接收程序及身份包，不能靠修改分享菜单名称解决。
-- Windows staged finalizer 仅恢复环境 helper、worker 和主程序，没有准备或恢复分享组件。
+- Windows staged finalizer 仅恢复随包向导、worker 和主程序，没有准备或恢复分享组件。
 - 上游固定提交为 `3d181a2cc29a9e0b2534f2c36df4ea8d918c0d32`。Windows 当前清单使用 SupportsAnyFileType、StorageItems/Text/URI/Bitmap，与原助理声明相同。上游较早的 `.zip`、可见 AppListEntry、中性名称实验均没有可靠解决所有机器的菜单显示，不照搬失效实验。
 - 上游接收器在注册后验证进程的包名和 AUMID；当前实现只检查存在任意包身份，且安装脚本注册后没有再验证。
 - macOS 上游通过 AppKit Share Extension 接收用户主动分享的 ZIP，再本地持久化；不读取聊天数据库。

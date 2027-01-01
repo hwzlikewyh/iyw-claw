@@ -51,12 +51,18 @@ async function restore() {
   if (!/Machine:\s+AArch64/.test(header)) throw new Error("DEB binary architecture mismatch")
   copyFileSync(binary, join(releaseDir, "iyw-claw"))
   chmodSync(join(releaseDir, "iyw-claw"), 0o755)
-  mkdirSync("src-tauri/binaries", { recursive: true })
-  copyFileSync(join(extracted, "usr/bin/iyw-environment"), `src-tauri/binaries/iyw-environment-${target}`)
   const lib = join(extracted, "usr/lib")
   const roots = readdirSync(lib).map(name => join(lib, name)).filter(path => existsSync(join(path, "resources/bundle")))
   if (roots.length !== 1) throw new Error("DEB resources root is ambiguous")
-  for (const [source, bundled] of Object.entries(config.bundle.resources)) {
+  // 重打包只使用原包内的资源：基础配置与 Linux 平台配置声明的资源都按原路径恢复。
+  const platform = existsSync("src-tauri/tauri.linux.conf.json")
+    ? JSON.parse(readFileSync("src-tauri/tauri.linux.conf.json", "utf8"))
+    : {}
+  const staged = {
+    ...config.bundle.resources,
+    ...platform.bundle?.resources,
+  }
+  for (const [source, bundled] of Object.entries(staged)) {
     const destination = resolve("src-tauri", source)
     if (!destination.startsWith(`${resolve(".")}${sep}`)) throw new Error("resource destination escapes workspace")
     cpSync(join(roots[0], bundled), destination, { recursive: true })

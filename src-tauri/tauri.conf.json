@@ -20,7 +20,6 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
-    "externalBin": ["binaries/iyw-environment"],
     "targets": "nsis",
     "publisher": "厦门市虹约产品设计有限公司",
     "copyright": "Copyright (c) 厦门市虹约产品设计有限公司",
@@ -34,7 +33,6 @@
     "resources": {
       "../out/index.html": "resources/bundle/index.html",
       "resources/xinghe-worker": "xinghe-resources",
-      "resources/environment": "environment",
       "native-share/resources/": "native-share/"
     },
     "windows": {

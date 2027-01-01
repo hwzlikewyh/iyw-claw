@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
-// 发布检查读取主程序和环境助手编译使用的版本与归档摘要。
+// 发布检查读取主程序和安装向导使用的版本与归档摘要。
 const source = readFileSync(
-  new URL("../environment-core/src/driver_release.rs", import.meta.url),
+  new URL("../src/computer/driver_release.rs", import.meta.url),
   "utf8"
 )
 const version = source.match(/const DRIVER_VERSION: &str = "([^"]+)"/)?.[1]
