@@ -14,8 +14,8 @@ import { minimumClientVersion } from "../../../src-tauri/experts/skills/plugin-c
 import { packStudio } from "./pack.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
-const sourceCommit = "42da084c6139ebec6c27dc2ccce3b62ecc484b1b"
-const version = "0.6.3"
+const sourceCommit = "ac2db1e1910bd7066c45641f7ca7911e53d52171"
+const version = "0.6.4"
 const read = (path) => readFileSync(path, "utf8")
 const json = (path) => JSON.parse(read(path))
 const output = (file, body) => {
@@ -40,7 +40,7 @@ function prepare(src, work, old) {
     encoding: "utf8",
     windowsHide: true,
   }).trim()
-  if (commit !== sourceCommit) throw Error("Use the exact v0.6.3 source tree")
+  if (commit !== sourceCommit) throw Error("Use the exact v0.6.4 source tree")
   execFileSync(
     "git",
     [
@@ -166,7 +166,7 @@ function files(ctx) {
 function build([source, ui, baseline, parent, minimum]) {
   if (!minimum)
     throw Error(
-      "build.mjs <v0.6.3-checkout> <built-checkout> <iyw-openfilm-0.3.12> <new-parent> <min-client-version>"
+      "build.mjs <v0.6.4-checkout> <built-checkout> <iyw-openfilm-0.3.12> <new-parent> <min-client-version>"
     )
   const minClientVersion = minimumClientVersion(minimum)
   const ctx = prepare(...[source, ui, baseline].map((p) => realpathSync(p)))

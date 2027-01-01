@@ -49,7 +49,7 @@ function side(s) {
   const cards =
     "{studioHost ? null : <DesktopCard />}\n        <NewsCard />\n        <VersionCard />"
   const credit =
-    '<div className="px-3 py-2 text-[12px] text-[var(--text-muted)]">{language.startsWith("zh") ? "原助理剪辑台" : "IYW Editor"}<div className="mt-1 text-[11px]">OpenFilm 0.6.3</div></div>'
+    '<div className="px-3 py-2 text-[12px] text-[var(--text-muted)]">{language.startsWith("zh") ? "原助理剪辑台" : "IYW Editor"}<div className="mt-1 text-[11px]">OpenFilm 0.6.4</div></div>'
   return replaceOnce(s, cards, credit)
 }
 

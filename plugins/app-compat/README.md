@@ -5,7 +5,31 @@
 `.iyw-plugin.json`。上游目录保留原始版本与许可，输出使用独立空目录。
 工作台入口、项目、权限与关闭要求见[工作台规范](../../docs/workbench-capabilities.md)。
 
-## 0.1.460 对应的适配包
+## 0.1.461 同期市场版本
+
+本轮公开发行 14 个项目插件、4 个独立页面和 18 个技能与工具插件。剪辑台从 0.6.3
+同步至 OpenFilm 0.6.4，使用下方的剪辑台制包流程。社媒线索沿用独立的组织发行流程。
+
+其余 35 个插件基于各自上一市场版补充使用说明，修订号加一。项目和页面最低宿主仍为
+0.1.460，技能和工具仍为 0.1.363。复核时按市场条目标识匹配，只允许以下两处文件变动。
+
+1. `.iyw-plugin.json` 只改 `version`，沿用绑定、权限、组件和最低宿主版本。
+2. 13 个项目和 4 个页面在 `IYW_COMPAT_CHANGES.md` 开头补充保存、重开与版本说明。
+   18 个技能和工具在 `PROVENANCE.json` 同步发行版本，用 `distributionUpdate`
+   记录上一版、上一版 ZIP 的 SHA-256、最低宿主和使用提示，保持上游版本不变。
+
+| 入口 | 已发布的市场版本 |
+| --- | --- |
+| 项目 | 剪辑台 0.6.4、无限画布 0.1.25、Cowart 0.1.32、Blender 0.5.3、Excalidraw 0.3.10、图像编辑与 PDF 编辑 0.1.2、七个 Craft 0.2.8 |
+| 独立页面 | Word、演示文稿、电子表格 0.2.11，PDF 0.2.12 |
+| 会话技能 | Word、Excel、PowerPoint 制作 0.2.11，PDF 工具 0.2.12，Unity 0.1.11，可视化和技能制作 0.1.6，插件制作 0.1.9 |
+| 其他技能与工具 | 配置指南 0.3.5，Godot 0.4.7，Rodin 与 Unreal 0.1.8，配图检索 0.1.6，KiCad 0.6.7，飞书与 Tripo 0.1.9，LibTV 0.2.6，旧会话恢复 0.1.7 |
+
+发布后重新下载 ZIP，比对摘要、文件清单和逐文件摘要。检查更新时上一版应返回
+`update_available`，新版应返回 `up_to_date`。核对本机安装版本时另查安装记录，
+下载到缓存后还需完成安装和必要的授权。
+
+## 工作台适配基线与剪辑台
 
 | 制包入口 | 输入 | 产物 |
 | --- | --- | --- |
@@ -15,7 +39,7 @@
 | `skills.mjs` 的 `--guides` 模式 | 配置指南、Godot、Hyper3D Rodin、配图检索、KiCad、飞书、LibTV、旧会话、Tripo、Unreal 的十个旧市场包 | 校对 21 份技能说明与触发描述，沿用原上游、许可与工具契约 |
 | [Office](../office-ports/README.md) | 四种文档上游快照 | 三个文档页面 0.2.10，PDF 页面 0.2.11 |
 | [无限画布](../infinite-canvas/CHANGELOG.md) | 仓库中保留的兼容源码 | 0.1.24，沿用 v0.20.0 存储，移植 v1.1.0 对齐与图标 |
-| `studio/build.mjs` | OpenFilm v0.6.3 与 iyw-openfilm 0.3.12 | 原助理剪辑台 0.6.3，沿用宿主 Studio 启动通道 |
+| `studio/build.mjs` | OpenFilm v0.6.4 与 iyw-openfilm 0.3.12 | 原助理剪辑台 0.6.4，沿用宿主 Studio 启动通道 |
 
 `$packages` 指向旧包父目录，`$snapshots` 包含 `blender/`、`unity/`、`visualize/0.1.2/`
 和 Office 的四个版本目录。Unity 使用上游 0.1.6。页面包最低宿主为已发布的 0.1.460，
@@ -40,13 +64,13 @@ WordCraft。保留原应用键和会话入口。空项目可以打开编辑器�
 
 ## 剪辑台
 
-`$original` 使用 [OpenFilm v0.6.3](https://github.com/openfilm/openfilm/tree/42da084c6139ebec6c27dc2ccce3b62ecc484b1b)
+`$original` 使用 [OpenFilm v0.6.4](https://github.com/openfilm/openfilm/tree/ac2db1e1910bd7066c45641f7ca7911e53d52171)
 的干净 Git 检出目录。`$copy` 是同一提交的独立源码副本，不能与原目录共用文件或链接。
 在副本里用上游指定的 pnpm 9.15.9 和锁文件安装依赖，构建网页。原始目录始终只读。
 
 ```powershell
 node plugins/app-compat/studio/ui.mjs "$original" "$copy"
-pnpm --dir "$copy" --filter 'openfilm...' install --frozen-lockfile --ignore-scripts
+pnpm --dir "$copy" --filter 'openfilm...' --filter './plugins/*' install --frozen-lockfile --ignore-scripts
 pnpm --dir "$copy" --filter openfilm build:ui
 node plugins/app-compat/studio/build.mjs "$original" "$copy" "$packages/iyw-openfilm" "$out/openfilm" 0.1.460
 ```
