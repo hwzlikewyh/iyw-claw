@@ -31,6 +31,7 @@ const repairs = {
     "0.3.11",
     repairBoardContext,
     "仅在宿主支持时同步当前画板上下文，避免打开、编辑和保存时出现协议错误。可引用选区或整张画板，编辑问题并确认后发送。修复重命名和导出按钮无响应。",
+    { read: ["**"], write: ["**/*.excalidraw", "**/*.png", "**/*.svg"] },
   ],
   "cowart@0.1.32": [
     "0.1.33",
@@ -75,7 +76,13 @@ await lstat(output).then(
   }
 )
 await cp(source, output, { recursive: true, errorOnExist: true, force: false })
-const [version, patch, changes] = repair
+const [version, patch, changes, workspace] = repair
+if (workspace) {
+  const previous = manifest.permissions.workspace
+  if (previous.read.length || previous.write.length)
+    throw Error("Project file permissions changed. Review the input package.")
+  manifest.permissions.workspace = workspace
+}
 await patch(output, version)
 manifest.version = version
 manifest.minClientVersion ||= "0.1.363"
@@ -88,7 +95,10 @@ const previous = changes ? "\n" + (await readFile(history, "utf8")) : ""
 const summary =
   changes ??
   "修复插件资源访问与关闭兼容，保留既有权限、依赖、许可证和市场身份。"
-await writeFile(history, `# ${version}\n\n${summary}\n${previous}`)
+const review = workspace
+  ? " 补充当前项目内的文件读写声明。请先保存工作，再到能力市场核对权限并确认更新。"
+  : ""
+await writeFile(history, `# ${version}\n\n${summary}${review}\n${previous}`)
 console.log(
   JSON.stringify({
     name: manifest.name,

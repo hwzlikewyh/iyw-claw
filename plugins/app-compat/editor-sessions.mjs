@@ -260,6 +260,13 @@ export const editorRepairs = Object.fromEntries(
       name === "soundcraft"
         ? "音频工程保存后按实际 .scraftz 路径重开，另存同名文件时需明确允许替换。"
         : ""
-    return [`iyw-${name}@${from}`, [version, repairEditor, summary + sound]]
+    // 七个旧编辑器从当前项目任意相对路径打开、导入和另存，沿用图像与 PDF 编辑器的声明。
+    const workspace = craft.includes(name)
+      ? { read: ["**"], write: ["**"] }
+      : undefined
+    return [
+      `iyw-${name}@${from}`,
+      [version, repairEditor, summary + sound, workspace],
+    ]
   })
 )

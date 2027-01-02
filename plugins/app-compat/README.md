@@ -26,7 +26,9 @@ node src-tauri/experts/skills/plugin-creator/scripts/validate_plugin_preparation
 
 候选目录保留原历史、市场身份、上游许可和最低客户端声明。Office 也可用[对应上游快照](../office-ports/README.md)重制，除历史说明外逐文件比对。校验清单和资源摘要后再走宿主授权、打开、操作、关闭、重开，用实际文件内容判断成功。服务启动或页面握手只能确认对应阶段。
 
-白板和七个 Craft 的旧包有项目文件工具，但 `permissions.workspace` 的读写列表为空。候选不扩大授权。发布前逐个核对文件用途、最小声明、权限摘要和重新授权流程。插件运行时仍需校验实际目标属于当前项目。不得把已有项目绑定视作新权限。
+白板 0.3.11 与七个 Craft 0.2.9 补齐旧包为空的 `permissions.workspace`。白板按项目内相对路径读取画板数据，只写入 .excalidraw、PNG 和 SVG。七个编辑器与图像及 PDF 编辑器一致，在当前项目内按用户选择的路径打开、导入、保存和导出。运行时仍需校验目标属于当前项目。制包时若旧声明已变则停止核对。权限摘要变化后由用户在能力市场核对并确认更新，不能沿用固定项或项目绑定代为授权。
+
+Cowart 正式发行前按 Fusion 的 `docs/cowart-plugin-import.md` 确认 tldraw 生产许可、域名和密钥配置。保留界面中的许可提示。
 
 ## 0.1.461 同期市场版本
 
