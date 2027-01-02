@@ -14,7 +14,7 @@ function request(method, params) {
     const timeout = setTimeout(() => {
       pending.delete(id)
       reject(Error("未收到宿主确认，请检查结果后再操作"))
-    }, REQUEST_MS)
+    }, params?.name === "iyw_social_read" ? READ_REQUEST_MS : REQUEST_MS)
     pending.set(id, { resolve, reject, timeout })
     post({ method, params, id })
   })
@@ -54,7 +54,7 @@ window.addEventListener("message", ({ source, data }) => {
 async function connect() {
   if (window.parent === window) throw Error("请在原助理中打开插件，连接授权后再读取线索。")
   const host = await request("ui/initialize", {
-    protocolVersion: "2026-01-26", appInfo: { name: "iyw-social-leads", version: "1.2.0" },
+    protocolVersion: "2026-01-26", appInfo: { name: "iyw-social-leads", version: "1.2.1" },
     appCapabilities: {},
   })
   previewMode = host?.hostInfo?.name === "social-leads-studio"

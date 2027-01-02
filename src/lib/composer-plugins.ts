@@ -5,7 +5,10 @@ import type {
   AgentType,
   SkillInventorySnapshot,
 } from "@/lib/types"
-import type { SkillMarketV2Item } from "@/lib/skill-market"
+import {
+  getInstalledMarketInfo,
+  type SkillMarketV2Item,
+} from "@/lib/skill-market"
 import { getSkillMarketSource } from "@/lib/skill-market-source"
 import { isRetiredPluginSlug, readInstalledPlugins } from "@/lib/plugin-panel"
 
@@ -46,44 +49,7 @@ export function inventoryPluginChoices(
   agentType: AgentType
 ): ComposerPluginChoice[] {
   const groups = new Map<string, ComposerPluginChoice>()
-  for (const skill of data.inventory.skills) {
-    const observation = skill.observations.find(
-      (item) =>
-        item.pluginSlug &&
-        item.marketSkillId &&
-        !isRetiredPluginSlug(item.pluginSlug)
-    )
-    if (!observation?.pluginSlug || !observation.marketSkillId) continue
-    const id = observation.marketSkillId
-    const group = groups.get(id) ?? {
-      id,
-      slug: observation.pluginSlug,
-      label: pluginDisplayName(observation.pluginSlug, observation.pluginSlug),
-      version: observation.installedVersion ?? "",
-      skills: [],
-      blocked: false,
-    }
-    const entry = data.agent.skills.find(
-      (item) => item.id === skill.skillId && item.scope === skill.scope
-    )
-    const state = skill.agentStates.find((item) => item.agentType === agentType)
-    const usable =
-      entry?.enabled && state?.effectiveEnabled && state.actualEnabled
-    group.blocked ||= Boolean(
-      !usable ||
-      skill.conflict ||
-      skill.duplicate ||
-      skill.staleMarketRecord ||
-      !skill.pluginAvailable
-    )
-    if (entry && !group.skills.some((item) => item.id === entry.id)) {
-      group.skills.push({
-        ...entry,
-        name: observation.pluginComponentKey || entry.name,
-      })
-    }
-    groups.set(id, group)
-  }
+  // 安装目录已经过当前账号与组织校验。不能由残留的技能目录重新创建插件入口。
   for (const app of data.apps) {
     if (isRetiredPluginSlug(app.pluginSlug) || groups.has(app.pluginId))
       continue
@@ -96,6 +62,40 @@ export function inventoryPluginChoices(
       blocked: app.state === "unavailable",
     })
   }
+  for (const skill of data.inventory.skills) {
+    const observation = skill.observations.find(
+      (item) =>
+        item.pluginSlug &&
+        item.marketSkillId &&
+        !isRetiredPluginSlug(item.pluginSlug)
+    )
+    if (!observation?.pluginSlug || !observation.marketSkillId) continue
+    const id = observation.marketSkillId
+    const group = groups.get(id)
+    if (!group || group.slug !== observation.pluginSlug) continue
+    const entry = data.agent.skills.find((item) => {
+      if (item.id !== skill.skillId || item.scope !== skill.scope) return false
+      const source = getInstalledMarketInfo(item)
+      return source.marketId === id && source.version === group.version
+    })
+    const state = skill.agentStates.find((item) => item.agentType === agentType)
+    const usable =
+      entry?.enabled && state?.effectiveEnabled && state.actualEnabled
+    group.blocked ||= Boolean(
+      !usable ||
+      observation.installedVersion !== group.version ||
+      skill.conflict ||
+      skill.duplicate ||
+      skill.staleMarketRecord ||
+      !skill.pluginAvailable
+    )
+    if (entry && !group.skills.some((item) => item.id === entry.id)) {
+      group.skills.push({
+        ...entry,
+        name: observation.pluginComponentKey || entry.name,
+      })
+    }
+  }
   return [...groups.values()]
 }
 
@@ -107,12 +107,9 @@ export function enrichPluginChoices(
   for (const item of catalog) {
     if (item.packageType !== "plugin" || !item.installedVersion) continue
     const existing = choices.get(item.id)
-    if (existing) {
-      if (existing.slug === item.slug) {
-        existing.label = pluginDisplayName(item.slug, item.displayName)
-        existing.iconUrl = item.iconUrl
-      }
-      continue
+    if (existing?.slug === item.slug) {
+      existing.label = pluginDisplayName(item.slug, item.displayName)
+      existing.iconUrl = item.iconUrl
     }
   }
   return [...choices.values()].sort((left, right) =>

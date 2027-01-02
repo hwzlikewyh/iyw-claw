@@ -3,6 +3,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 
+use super::model_gateway::{internal_chat, route_selection::RouteSelection};
 use crate::app_error::AppCommandError;
 
 const MAX_ERROR_DETAIL_CHARS: usize = 240;
@@ -33,8 +34,30 @@ pub(crate) async fn call_structured(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| request_error(operation, "HTTP client build failed", error))?;
+    structured_with(config, request, Target::Http(client)).await
+}
+
+enum Target {
+    Http(reqwest::Client),
+    Local(RouteSelection),
+}
+
+pub(crate) async fn call_structured_on_channel(
+    config: &ModelGatewayChatConfig,
+    request: StructuredChatRequest<'_>,
+    selection: RouteSelection,
+) -> Result<String, AppCommandError> {
+    structured_with(config, request, Target::Local(selection)).await
+}
+
+async fn structured_with(
+    config: &ModelGatewayChatConfig,
+    request: StructuredChatRequest<'_>,
+    target: Target,
+) -> Result<String, AppCommandError> {
+    let operation = request.operation;
     let mut payload = structured_payload(config, &request);
-    let result = send_structured(&client, config, (&payload, operation)).await;
+    let result = send_structured(&target, config, (&payload, operation)).await;
     if result.as_ref().err().is_some_and(schema_format_unavailable) {
         tracing::warn!(
             operation,
@@ -45,7 +68,7 @@ pub(crate) async fn call_structured(
             "{}\nReturn only one JSON object matching this schema, without Markdown fences:\n{}",
             request.system_prompt, request.json_schema["schema"]
         ));
-        return send_structured(&client, config, (&payload, operation)).await;
+        return send_structured(&target, config, (&payload, operation)).await;
     }
     result
 }
@@ -67,23 +90,29 @@ fn structured_payload(
 }
 
 async fn send_structured(
-    client: &reqwest::Client,
+    target: &Target,
     config: &ModelGatewayChatConfig,
     (payload, operation): (&Value, &str),
 ) -> Result<String, AppCommandError> {
-    let response = client
-        .post(&config.api_url)
-        .bearer_auth(&config.api_key)
-        .header("token", &config.api_key)
-        .json(payload)
-        .send()
-        .await
-        .map_err(|error| request_error(operation, "request failed", error))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|error| request_error(operation, "response read failed", error))?;
+    let (status, body) = match target {
+        Target::Local(selection) => internal_chat::send(config, payload, selection).await?,
+        Target::Http(client) => {
+            let response = client
+                .post(&config.api_url)
+                .bearer_auth(&config.api_key)
+                .header("token", &config.api_key)
+                .json(payload)
+                .send()
+                .await
+                .map_err(|error| request_error(operation, "request failed", error))?;
+            let status = response.status();
+            let body = response
+                .text()
+                .await
+                .map_err(|error| request_error(operation, "response read failed", error))?;
+            (status, body)
+        }
+    };
     let result = if status.is_success() {
         response_content(operation, &body)
     } else {

@@ -33,6 +33,8 @@ pub(super) struct Binding {
     pub query: String,
     pub revision: String,
     pub model: String,
+    #[serde(default, rename = "modelChannel")]
+    pub model_channel: String,
     pub slots: Vec<String>,
     pub agent: String,
 }
@@ -60,6 +62,7 @@ fn binding(
         query: signature(&settings.recipe),
         revision: uuid::Uuid::new_v4().to_string(),
         model: settings.model.clone(),
+        model_channel: settings.model_channel.clone(),
         agent: agent.as_wire().into_owned(),
         slots: Vec::new(),
     })
@@ -70,6 +73,7 @@ pub(super) fn plan(info: &AutomationInfo) -> Value {
     json!({ "task":binding["task"], "id":info.id, "mode":binding["mode"], "cron":info.cron,
         "revision":binding["revision"], "timezone":info.timezone, "enabled":info.enabled,
         "slots":binding["slots"], "model":binding["model"], "agent":info.agent_type,
+        "modelChannel":binding["modelChannel"].as_str().unwrap_or_default(),
         "next":info.next_run_at, "last":info.last_run_at, "status":info.last_run_status })
 }
 
@@ -133,7 +137,8 @@ impl AutomationEngine {
             .map_err(|_| CHANGED)?;
         let mut own = rows.iter().filter(|row| owned(row, instance, scope));
         if operation == "list" {
-            return Ok(json!({"plans":own.map(plan).collect::<Vec<_>>()}));
+            return Ok(json!({"plans":own.map(plan).collect::<Vec<_>>(),
+                "maxConcurrency":super::social_batch::MAX_PARALLEL}));
         }
         let current = own.find(|row| row.config[KEY]["task"] == params["task"]);
         if let Some(row) = current {

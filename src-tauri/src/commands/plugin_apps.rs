@@ -73,53 +73,53 @@ pub async fn message_core(
     ) {
         return Ok(plugin_error_response(error));
     }
-    if let Err(error) =
-        plugin_app_tools::authorize_app_message(db, &request.instance_id, &request.method).await
-    {
-        return Ok(plugin_error_response(error));
+    let reply = dispatch_app_action(
+        (db, router, manager),
+        (&request.instance_id, &request.method),
+        params,
+    )
+    .await;
+    apps.observe_reply((&request.instance_id, &request.nonce), &request.method, &reply);
+    match reply {
+        Ok(result) => Ok(PluginAppMessageResponse {
+            accepted: true,
+            result,
+            error: None,
+        }),
+        Err(error) => Ok(plugin_error_response(error)),
     }
-    let result = if request.method == "tools/call" {
-        let result = if plugin_app_social::handles(&params["name"]) {
-            plugin_app_social::dispatch((db, manager), &request.instance_id, params).await
-        } else {
-            plugin_app_tools::route_app_tool(db, router, &request.instance_id, params).await
-        };
-        match result {
-            Ok(result) => Some(result),
-            Err(error) => return Ok(plugin_error_response(error)),
+}
+
+async fn dispatch_app_action(
+    (db, router, manager): (
+        &crate::db::AppDatabase,
+        &crate::plugin_runtime::router::PluginRouter,
+        &crate::acp::manager::ConnectionManager,
+    ),
+    (instance, method): (&str, &str),
+    params: serde_json::Value,
+) -> Result<Option<serde_json::Value>, crate::plugin_runtime::types::PluginInvokeError> {
+    plugin_app_tools::authorize_app_message(db, instance, method).await?;
+    let result = match method {
+        "tools/call" if plugin_app_social::handles(&params["name"]) => {
+            plugin_app_social::dispatch((db, manager), instance, params).await?
         }
-    } else if request.method == "resources/list" {
-        match plugin_app_resources::route_app_resources(db, &request.instance_id).await {
-            Ok(result) => Some(result),
-            Err(error) => return Ok(plugin_error_response(error)),
+        "tools/call" => plugin_app_tools::route_app_tool(db, router, instance, params).await?,
+        "resources/list" => plugin_app_resources::route_app_resources(db, instance).await?,
+        "resources/read" => {
+            plugin_app_resources::route_app_resource(db, router, instance, params).await?
         }
-    } else if request.method == "resources/read" {
-        match plugin_app_resources::route_app_resource(db, router, &request.instance_id, params)
-            .await
-        {
-            Ok(result) => Some(result),
-            Err(error) => return Ok(plugin_error_response(error)),
+        "ui/iyw/authorize-message" => {
+            plugin_app_messages::validate_app_message(&params)?;
+            serde_json::json!({})
         }
-    } else if request.method == "ui/iyw/authorize-message" {
-        if let Err(error) = plugin_app_messages::validate_app_message(&params) {
-            return Ok(plugin_error_response(error));
+        "ui/message" => {
+            plugin_app_messages::send_app_message(db, manager, instance, params).await?;
+            serde_json::json!({})
         }
-        Some(serde_json::json!({}))
-    } else if request.method == "ui/message" {
-        if let Err(error) =
-            plugin_app_messages::send_app_message(db, manager, &request.instance_id, params).await
-        {
-            return Ok(plugin_error_response(error));
-        }
-        Some(serde_json::json!({}))
-    } else {
-        None
+        _ => return Ok(None),
     };
-    Ok(PluginAppMessageResponse {
-        accepted: true,
-        result,
-        error: None,
-    })
+    Ok(Some(result))
 }
 
 fn plugin_error_response(

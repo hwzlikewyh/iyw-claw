@@ -26,6 +26,8 @@ pub(super) struct Settings {
     pub mode: String,
     pub recipe: Value,
     pub model: String,
+    #[serde(default, rename = "modelChannel")]
+    pub model_channel: String,
     pub days: String,
     pub times: Vec<String>,
     pub every: u8,
@@ -91,10 +93,10 @@ impl Settings {
         }
         let budget = Budget::new(&self.recipe)?;
         if budget.ai > 0 && self.mode != "remind" {
-            plugin_social_models::require(db, context, &self.model)
+            plugin_social_models::require(db, context, (&self.model, &self.model_channel))
                 .await
-                .map_err(|_| "请刷新并重新选择当前账号可用的模型或路由组")?;
-        } else if !self.model.is_empty() {
+                .map_err(|_| "请刷新并重新选择当前账号可用的模型、渠道或路由组")?;
+        } else if !self.model.is_empty() || !self.model_channel.is_empty() {
             return Err(INVALID);
         }
         Ok(())
@@ -120,6 +122,7 @@ impl Settings {
 }
 
 fn verify_recipe(recipe: &Value) -> Result<(), &'static str> {
+    super::social_batch::parallelism(recipe)?;
     let platform = recipe["platform"].as_str().ok_or(INVALID)?;
     let action = recipe["action"].as_str().ok_or(INVALID)?;
     if !matches!(platform, "douyin" | "xiaohongshu" | "wechat" | "mp")
@@ -243,7 +246,7 @@ impl Budget {
         &mut self,
         (binding, recipe): (&Binding, &Value),
         input: &mut Value,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         if self.ai == 0 || binding.model.is_empty() || input["channel"] != "reply" {
             return Err(INVALID.into());
         }
@@ -256,8 +259,10 @@ impl Budget {
         if input["comment"] != "" && recipe["after"]["replies"] != true {
             return Err(INVALID.into());
         }
+        let first = recipe["aiCap"] == self.ai;
         self.ai -= 1;
         input["model"] = Value::String(binding.model.clone());
-        Ok(())
+        input["modelChannel"] = Value::String(binding.model_channel.clone());
+        Ok(first)
     }
 }

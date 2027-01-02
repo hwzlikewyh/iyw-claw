@@ -30,6 +30,7 @@ pub(crate) mod file_upload;
 mod forward;
 mod headers;
 mod image_fallback;
+pub(crate) mod internal_chat;
 mod json_image;
 mod json_scan;
 mod json_string;
@@ -37,6 +38,7 @@ mod limits;
 mod media;
 mod media_string;
 mod model_body;
+pub(crate) mod model_channels;
 mod reference_access;
 mod retry;
 mod retry_progress;
@@ -59,9 +61,14 @@ pub(crate) use auth::AccountScope;
 pub(crate) use edit::upload_edit_body;
 pub(crate) use token_count::catalog_refreshed;
 
-static ACTIVE_BASE: OnceLock<RwLock<Option<String>>> = OnceLock::new();
+struct ActiveGateway {
+    base: String,
+    runtime: std::sync::Weak<Runtime>,
+}
 
-fn active_base() -> &'static RwLock<Option<String>> {
+static ACTIVE_BASE: OnceLock<RwLock<Option<ActiveGateway>>> = OnceLock::new();
+
+fn active_base() -> &'static RwLock<Option<ActiveGateway>> {
     ACTIVE_BASE.get_or_init(|| RwLock::new(None))
 }
 
@@ -70,7 +77,7 @@ pub(crate) fn base_url(anthropic: bool) -> Option<String> {
         .read()
         .ok()?
         .as_ref()
-        .map(|base| target::model_base(base, anthropic))
+        .map(|active| target::model_base(&active.base, anthropic))
 }
 
 pub(crate) fn endpoint(path: &str) -> Option<String> {
@@ -78,7 +85,7 @@ pub(crate) fn endpoint(path: &str) -> Option<String> {
         .read()
         .ok()?
         .as_ref()
-        .map(|base| format!("{base}/v1/{}", path.trim_start_matches('/')))
+        .map(|active| format!("{}/v1/{}", active.base, path.trim_start_matches('/')))
 }
 
 pub(crate) struct ModelGateway {
@@ -128,7 +135,11 @@ impl ModelGateway {
         let base = format!("http://{authority}{prefix}");
         *active_base()
             .write()
-            .map_err(|_| io::Error::other("Local gateway state unavailable"))? = Some(base.clone());
+            .map_err(|_| io::Error::other("Local gateway state unavailable"))? =
+            Some(ActiveGateway {
+                base: base.clone(),
+                runtime: Arc::downgrade(&runtime),
+            });
         diagnostics::ready(&runtime);
         let task = tokio::spawn(serve(tcp, runtime));
         Ok(Self {
@@ -141,7 +152,10 @@ impl ModelGateway {
     pub fn stop(&self) {
         self.shutdown.cancel();
         if let Ok(mut active) = active_base().write() {
-            if active.as_deref() == Some(&self.base) {
+            if active
+                .as_ref()
+                .is_some_and(|gateway| gateway.base == self.base)
+            {
                 *active = None;
             }
         }

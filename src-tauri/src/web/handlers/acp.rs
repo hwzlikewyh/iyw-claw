@@ -350,12 +350,12 @@ pub struct AcpReadAgentSkillParams {
 }
 
 pub async fn acp_read_agent_skill(
+    Extension(state): Extension<Arc<AppState>>,
     Json(params): Json<AcpReadAgentSkillParams>,
 ) -> Result<Json<AgentSkillContent>, AppCommandError> {
-    let result = acp_commands::acp_read_agent_skill(
-        params.agent_type,
-        params.scope,
-        params.skill_id,
+    let result = acp_commands::acp_read_agent_skill_core(
+        &state.db.conn,
+        (params.agent_type, params.scope, params.skill_id),
         params.workspace_path,
     )
     .await

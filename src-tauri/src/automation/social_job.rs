@@ -40,6 +40,11 @@ fn page_error(error: String) -> String {
     STORE_FAILED.to_string()
 }
 
+pub(super) struct Outcome {
+    pub summary: String,
+    pub partial: bool,
+}
+
 pub(super) struct Job {
     pub binding: Binding,
     agent: AgentType,
@@ -51,7 +56,8 @@ pub(super) struct Job {
 impl Job {
     pub fn manual(binding: Binding) -> Result<Self, String> {
         let agent = parse_agent_type(&binding.agent)?;
-        let plan = json!({"mode":"once", "model":binding.model});
+        let plan =
+            json!({"mode":"once", "model":binding.model, "modelChannel":binding.model_channel});
         Ok(Self {
             agent,
             plan,
@@ -143,91 +149,145 @@ impl Job {
     }
 
     pub async fn begin(&self, engine: &AutomationEngine) -> Result<Value, String> {
-        let scope = self.verify(engine).await?;
+        self.verify(engine).await?;
         let state = self.call("inspect", json!({})).await?;
         if signature(&state["recipe"]) != self.binding.query {
             return Err(INVALID.into());
         }
         Budget::new(&state["recipe"])?;
-        if self.scheduled.is_some() && !self.binding.model.is_empty() {
-            plugin_social_models::require(&engine.db, (self.agent, &scope), &self.binding.model)
-                .await
-                .map_err(|error| error.message)?;
-        }
         self.verify(engine).await?;
         let mode = if self.binding.mode == "remind" {
             "remind"
         } else {
             "begin"
         };
-        let step = self.call(mode, json!({"recipe":state["recipe"]})).await?;
+        let width = super::social_batch::parallelism(&state["recipe"])?;
+        let step = self
+            .call(
+                mode,
+                json!({"recipe":state["recipe"],"readBatchSize":width}),
+            )
+            .await?;
         Ok(json!({"recipe": state["recipe"], "step":step}))
     }
 
-    async fn dispatch(
+    pub(super) async fn active_scope(
         &self,
-        (engine, budget): (&AutomationEngine, &mut Budget),
-        (recipe, step): (&Value, &Value),
-    ) -> Result<Value, String> {
+        engine: &AutomationEngine,
+        recipe: &Value,
+    ) -> Result<String, String> {
         let scope = self.verify(engine).await?;
         let active = self.call("inspect", json!({})).await?;
         if active["ticket"] != self.ticket || active["recipe"] != *recipe {
             return Err(STOPPED.into());
         }
-        let mut input = step["input"].clone();
-        match step["kind"].as_str() {
-            Some("read") => {
-                budget.allow_read(recipe, &input)?;
-                engine.collect_one_page(input, &scope).await
-            }
-            Some("ai") => {
-                budget.allow_model((&self.binding, recipe), &mut input)?;
-                let response =
-                    plugin_social_suggestions::analyze(&engine.db, (self.agent, &scope), input)
-                        .await
-                        .map_err(|err| err.message)?;
-                Ok(response["structuredContent"].clone())
-            }
-            _ => Err(INVALID.into()),
-        }
+        Ok(scope)
     }
 
-    async fn pages(&self, engine: &AutomationEngine, mut state: Value) -> Result<String, String> {
+    pub(super) async fn commit_page(
+        &self,
+        engine: &AutomationEngine,
+        (recipe, cursor, page): (&Value, Value, Value),
+    ) -> Result<Value, String> {
+        self.verify(engine).await?;
+        let page = json!({"recipe":recipe, "cursor":cursor, "result":page});
+        self.call("step", page).await.map_err(page_error)
+    }
+
+    async fn dispatch(
+        &self,
+        (engine, budget): (&AutomationEngine, &mut Budget),
+        (recipe, mut step): (&Value, Value),
+    ) -> Result<Value, String> {
+        if step["kind"] == "batch" {
+            return self.read_batch((engine, budget), (recipe, step)).await;
+        }
+        let scope = self.active_scope(engine, recipe).await?;
+        let mut input = step["input"].take();
+        let page = match step["kind"].as_str() {
+            Some("read") => {
+                budget.allow_read(recipe, &input)?;
+                engine.collect_one_page(input, &scope).await?
+            }
+            Some("ai") => {
+                let first = budget.allow_model((&self.binding, recipe), &mut input)?;
+                // 平台结果已逐页落盘。定时任务只在首次分析前校验所选渠道，不可用时不改走其他模型。
+                if first && self.scheduled.is_some() {
+                    let selected = (
+                        self.binding.model.as_str(),
+                        self.binding.model_channel.as_str(),
+                    );
+                    plugin_social_models::require(&engine.db, (self.agent, &scope), selected)
+                        .await
+                        .map_err(|error| error.message)?;
+                    self.verify(engine).await?;
+                }
+                let supports_issues = step["cursor"]["width"].is_u64();
+                match plugin_social_suggestions::analyze(&engine.db, (self.agent, &scope), input)
+                    .await
+                {
+                    Ok(mut response) => response["structuredContent"].take(),
+                    Err(err) if supports_issues && err.code == "social_model_invalid" => {
+                        json!({"issue": err.message})
+                    }
+                    Err(err) => return Err(err.message),
+                }
+            }
+            _ => return Err(INVALID.into()),
+        };
+        self.commit_page(engine, (recipe, step["cursor"].take(), page))
+            .await
+    }
+
+    async fn pages(&self, engine: &AutomationEngine, mut state: Value) -> Result<Value, String> {
         let recipe = state["recipe"].take();
         let mut step = state["step"].take();
         let mut budget = Budget::new(&recipe)?;
         while step["kind"] != "done" {
-            let page = self
-                .dispatch((engine, &mut budget), (&recipe, &step))
-                .await?;
-            self.verify(engine).await?;
             step = self
-                .call(
-                    "step",
-                    json!({"recipe":recipe,"cursor":step["cursor"],"result":page}),
-                )
-                .await
-                .map_err(page_error)?;
+                .dispatch((engine, &mut budget), (&recipe, step))
+                .await?;
         }
-        let summary = step["summary"].as_str().ok_or(INVALID)?;
-        if step["partial"] == true {
-            return Err(summary.into());
-        }
-        Ok(summary.into())
+        Ok(step)
     }
 
-    pub async fn execute(&self, engine: &AutomationEngine, state: Value) -> Result<String, String> {
+    pub async fn execute(
+        &self,
+        engine: &AutomationEngine,
+        state: Value,
+    ) -> Result<Outcome, String> {
         let result = self.pages(engine, state).await;
-        if let Err(error) = &result {
-            if self.scope(engine).await.is_ok() {
-                let _ = self
-                    .call(
-                        "finish",
-                        json!({"reason":error,"cancelled":error == STOPPED}),
-                    )
-                    .await;
+        let step = match result {
+            Ok(step) => step,
+            Err(error) => return self.interrupted(engine, error).await,
+        };
+        // done 已原子写入运行记录，部分完成不再二次调用 finish。
+        let summary = step["summary"].as_str().ok_or(INVALID)?.to_owned();
+        if step["status"] == "failed" {
+            return Err(summary);
+        }
+        Ok(Outcome {
+            summary,
+            partial: step["partial"] == true,
+        })
+    }
+
+    async fn interrupted(
+        &self,
+        engine: &AutomationEngine,
+        error: String,
+    ) -> Result<Outcome, String> {
+        self.scope(engine).await?;
+        let args = json!({"reason":error,"cancelled":error == STOPPED});
+        if let Ok(record) = self.call("finish", args).await {
+            if record["status"] == "partial" && error != STOPPED {
+                let summary = record["summary"].as_str().ok_or(INVALID)?.to_owned();
+                return Ok(Outcome {
+                    summary,
+                    partial: true,
+                });
             }
         }
-        result
+        Err(error)
     }
 }

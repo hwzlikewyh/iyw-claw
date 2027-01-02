@@ -1,5 +1,8 @@
 use super::{plugin_app_context::load_workspace, plugin_app_tools::plugin_error};
-use crate::acp::{model_availability, model_catalog, model_gateway::route_groups};
+use crate::acp::{
+    model_availability, model_catalog,
+    model_gateway::{model_channels, route_groups},
+};
 use crate::commands::{iyw_account, mcp_cli_config};
 use crate::db::{entities::plugin_app_instance::Model as Instance, AppDatabase};
 use crate::models::AgentType;
@@ -51,7 +54,7 @@ pub(crate) fn active(agent: AgentType, id: &str) -> bool {
             .is_some_and(|snapshot| snapshot.capabilities.structured_output)
 }
 
-fn model(agent: AgentType, item: &Value) -> Option<Value> {
+fn model(agent: AgentType, item: &Value, payload: &Value) -> Option<Value> {
     let id = item["id"].as_str()?.trim();
     if id.is_empty()
         || id.len() > MAX_ID
@@ -68,6 +71,7 @@ fn model(agent: AgentType, item: &Value) -> Option<Value> {
         "model",
     );
     choice["iconUrl"] = item["icon_url"].clone();
+    choice["channels"] = Value::Array(model_channels::options(payload, id));
     Some(choice)
 }
 
@@ -88,7 +92,7 @@ async fn catalog(
         .ok_or_else(|| invalid("模型目录格式无效"))?;
     let mut options = entries
         .iter()
-        .filter_map(|item| model(agent, item))
+        .filter_map(|item| model(agent, item, &payload))
         .collect::<Vec<_>>();
     // 仅使用同一次账号请求下发的组，服务端漏发字段时不能沿用进程中上个账号的组。
     options.extend(
@@ -113,16 +117,21 @@ pub(super) async fn list(
 pub(crate) async fn require(
     db: &AppDatabase,
     context: (AgentType, &str),
-    model: &str,
+    (model, channel): (&str, &str),
 ) -> Result<(), PluginInvokeError> {
-    if !catalog(db, context)
-        .await?
+    let options = catalog(db, context).await?;
+    let choice = options
         .iter()
-        .any(|entry| entry["value"] == model)
+        .find(|entry| entry["value"] == model)
+        .ok_or_else(|| invalid("所选模型不支持结构化输出、已停用或路由组不可用，请刷新后重选"))?;
+    if !channel.is_empty()
+        && !choice["channels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["id"] == channel)
     {
-        return Err(invalid(
-            "所选模型不支持结构化输出、已停用或路由组不可用，请刷新后重选",
-        ));
+        return Err(invalid("所选模型渠道不可用，请刷新并重新选择渠道"));
     }
     Ok(())
 }

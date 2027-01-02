@@ -8,7 +8,7 @@ let modelRequest
 function modelButton() {
   const id = pluginModel()
   const name = id ? modelLabel(id) : "模型设置"
-  const title = id ? "插件默认" + choiceType(id) + " · " + name : "模型设置 · 跟随原会话"
+  const title = id ? "插件默认" + choiceType(id) + " · " + name + " · " + channelLabel(id, pluginChannel()) : "模型设置 · 跟随原会话"
   return `<button class="model-button" data-action="models" aria-label="模型设置" title="${escape(title)}" ${busy()}>
     ${id ? modelMark(id) : icon("sliders")}<span>${escape(name)}</span></button>`
 }
@@ -64,8 +64,9 @@ function modelMark(id) {
   return icon(!id ? "link" : choiceType(id) === "路由组" ? "route" : "chip")
 }
 
-function modelCaption(id, prefix = "") {
-  return `<span class="model-caption">${modelMark(id)}<span>${escape(prefix + modelLabel(id))}</span></span>`
+function modelCaption(id, prefix = "", channel = "") {
+  const suffix = channel ? " · " + channelLabel(id, channel) : ""
+  return `<span class="model-caption">${modelMark(id)}<span>${escape(prefix + modelLabel(id) + suffix)}</span></span>`
 }
 
 function modelSelect(id, selected) {
@@ -75,11 +76,17 @@ function modelSelect(id, selected) {
 }
 
 function chooseModel(button, value) {
+  if (button.value === value) return
   const id = button.id
   button.outerHTML = modelSelect(id, value)
   const updated = $("#" + id)
-  if (id === "task-model") editField(updated)
-  updated.focus({ preventScroll:true })
+  if (id === "task-model") {
+    editField(updated)
+    refreshModelField()
+  } else {
+    $("#single-route").innerHTML = channelField("single", value, "")
+  }
+  $("#" + id).focus({ preventScroll:true })
 }
 
 async function openPicker(button) {
@@ -156,7 +163,7 @@ function modelDialog() {
     <div class="row"><label class="search grow">${icon("search")}<input id="model-query" placeholder="搜索模型或路由组" aria-label="搜索模型或路由组"></label>
     <button class="outline" id="refresh-models" ${previewMode ? "disabled" : ""}>${icon("reload")} 刷新</button></div>
     <div id="model-filter" class="row">${segment("model-kind", modelKinds, "all")}<span id="model-value" class="meta"></span></div>
-    <div id="model-list"></div><p role="status" id="model-state" class="meta"></p>
+    <div id="model-list"></div><div id="default-route"></div><p role="status" id="model-state" class="meta"></p>
     <div class="model-help">${icon("route")}<div><b>路由组</b> 由原助理按组内策略选择模型和渠道。组不可用时会停止并提示你重选。</div></div>`
 }
 
@@ -169,7 +176,7 @@ function restoreModelLabel() {
 }
 
 async function modelSettings() {
-  let selected = pluginModel()
+  let selected = pluginModel(), channel = pluginChannel()
   const result = ask("插件默认模型", modelDialog(), "保存设置")
   const list = $("#model-list"), search = $("#model-query"), update = $("#refresh-models")
   const render = () => {
@@ -177,9 +184,10 @@ async function modelSettings() {
     const kind = $('#model-filter [aria-pressed=true]').dataset.modelKind
     list.innerHTML = modelRows(clean(search.value), selected, kind)
     $("#model-value").innerHTML = modelCaption(selected, "已选 · ")
-    const missing = selected && !getChoice(selected)
-    $("#model-state").textContent = missing && modelInfo.status === "ready" ? "原选择暂不可用，请刷新或重新选择。" : modelStatus()
-    $("#confirm").disabled = !!missing
+    $("#default-route").innerHTML = channelField("default", selected, channel)
+    const missing = channelProblem(selected, channel)
+    $("#model-state").textContent = modelStatus()
+    $("#confirm").disabled = !!missing || (!!selected && !!modelRequest)
     update.disabled = previewMode || !!modelRequest
   }
   const refresh = () => {
@@ -194,15 +202,21 @@ async function modelSettings() {
   list.onclick = (event) => {
     const button = event.target.closest("[data-choice]")
     if (!button) return
+    if (button.dataset.choice !== selected) channel = ""
     selected = button.dataset.choice
     render()
   }
+  $("#default-route").onchange = ({ target }) => {
+    channel = target.value
+    render()
+    $("#default-channel")?.focus({ preventScroll:true })
+  }
   if (!await result) return
-  if (selected && !getChoice(selected)) return
-  if (pluginModel() !== selected) {
-    inbox.settings = { ...inbox.settings, model: selected }
+  if (channelProblem(selected, channel)) return
+  if (pluginModel() !== selected || pluginChannel() !== channel) {
+    inbox.settings = { ...inbox.settings, model:selected, modelChannel:channel }
     changed()
     await flush()
   }
-  notify("插件默认 · " + modelLabel(selected))
+  notify("插件默认 · " + modelLabel(selected) + " · " + channelLabel(selected, channel))
 }

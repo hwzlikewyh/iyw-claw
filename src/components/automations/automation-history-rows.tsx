@@ -45,6 +45,7 @@ export function AutomationHistoryRows({
             <div className="flex flex-wrap items-center gap-3">
               <AutomationStatus
                 status={run.status}
+                stopReason={run.stop_reason}
                 retry={run.trigger === "retry"}
               />
               <span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">
@@ -121,6 +122,7 @@ export function AutomationHistoryRows({
               <td>
                 <AutomationStatus
                   status={run.status}
+                  stopReason={run.stop_reason}
                   retry={run.trigger === "retry"}
                 />
               </td>

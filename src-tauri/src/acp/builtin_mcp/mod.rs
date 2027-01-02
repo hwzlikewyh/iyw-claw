@@ -48,6 +48,7 @@ mod policy;
 mod readiness;
 mod receipt;
 mod remote_mcp;
+pub(crate) mod social_error;
 mod result;
 mod search_params;
 mod runtime;

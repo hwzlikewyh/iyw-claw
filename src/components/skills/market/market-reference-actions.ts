@@ -6,15 +6,22 @@ import {
   loadComposerPluginInventory,
   type ComposerPluginChoice,
 } from "@/lib/composer-plugins"
-import { preparePluginSkills, preparePluginUse } from "@/lib/plugin-use"
-import type { SkillMarketV2Item } from "@/lib/skill-market"
+import {
+  activateInventorySkill,
+  preparePluginSkills,
+  preparePluginUse,
+} from "@/lib/plugin-use"
+import {
+  getInstalledMarketInfo,
+  type SkillMarketV2Item,
+} from "@/lib/skill-market"
+import { readInstalledPlugins } from "@/lib/plugin-panel"
 import type { PluginPreparation } from "@/lib/plugin-preparation"
 import type {
   AgentSkillItem,
   AgentSkillsListResult,
   AgentType,
   LogicalSkillInventoryItem,
-  SkillActivationSetResult,
   SkillInventorySnapshot,
 } from "@/lib/types"
 import type { Transport } from "@/lib/transport"
@@ -64,8 +71,15 @@ export async function createSkillReference(
     { workspacePath: input.workspacePath }
   )
   const skill = findInventorySkill(snapshot, target)
-  if (!skill) throw new Error(`Installed Skill "${target.label}" was not found`)
-  await enableSkillForAgent(skill, snapshot, input)
+  if (!skill) throw new Error("找不到所选技能，请检查安装记录和来源")
+  const source = skill.observations.find(
+    (item) => item.marketSkillId === target.marketSkillId
+  )
+  if (source?.pluginSlug) await requireAvailablePlugin(input.transport, source)
+  await activateInventorySkill(skill, input, {
+    transport: input.transport,
+    revision: snapshot.revision,
+  })
 
   const listed = await input.transport.call<AgentSkillsListResult>(
     "acp_list_agent_skills",
@@ -75,66 +89,51 @@ export async function createSkillReference(
       includeDisabled: true,
     }
   )
-  if (!listed.supported) throw new Error("This Agent cannot use Skills")
+  if (!listed.supported) throw new Error("当前助手不支持技能")
   const agentSkill = listed.skills.find(
     (item) => item.id === skill.skillId && item.scope === skill.scope
   )
   if (!agentSkill?.enabled)
-    throw new Error(`Skill "${target.label}" is not enabled for this Agent`)
+    throw new Error("所选技能尚未在当前助手启用，请检查依赖")
+  const installed = getInstalledMarketInfo(agentSkill)
+  if (
+    target.marketSkillId &&
+    (installed.marketId !== target.marketSkillId ||
+      installed.version !== source?.installedVersion)
+  )
+    throw new Error("所选技能的来源或版本已更新，请重新选择")
   return skillToReference(agentSkill, input.agentType === "codex" ? "$" : "/")
+}
+
+async function requireAvailablePlugin(
+  transport: Transport,
+  source: LogicalSkillInventoryItem["observations"][number]
+) {
+  const apps = await readInstalledPlugins(transport)
+  const available = apps.some(
+    (app) =>
+      app.pluginId === source.marketSkillId &&
+      app.pluginSlug === source.pluginSlug &&
+      app.version === source.installedVersion &&
+      app.state !== "unavailable"
+  )
+  if (!available) throw new Error("当前插件不可用，请检查安装、所属组织和授权")
 }
 
 function findInventorySkill(
   snapshot: SkillInventorySnapshot,
   target: Extract<MarketReferenceTarget, { kind: "skill" }>
 ): LogicalSkillInventoryItem | undefined {
-  const marketMatch = target.marketSkillId
-    ? snapshot.skills.find((skill) =>
+  // 一个插件的多个组件共用市场编号，单独引用技能时必须匹配用户点选的组件。
+  return snapshot.skills.find(
+    (skill) =>
+      skill.skillId === target.skillId &&
+      (!target.scope || skill.scope === target.scope) &&
+      (!target.marketSkillId ||
         skill.observations.some(
-          (observation) => observation.marketSkillId === target.marketSkillId
-        )
-      )
-    : undefined
-  return (
-    marketMatch ??
-    snapshot.skills.find(
-      (skill) =>
-        skill.skillId === target.skillId &&
-        (!target.scope || skill.scope === target.scope)
-    )
+          (item) => item.marketSkillId === target.marketSkillId
+        ))
   )
-}
-
-async function enableSkillForAgent(
-  skill: LogicalSkillInventoryItem,
-  snapshot: SkillInventorySnapshot,
-  input: {
-    agentType: AgentType
-    workspacePath: string | null
-    transport: Transport
-  }
-): Promise<void> {
-  const state = skill.agentStates.find(
-    (item) => item.agentType === input.agentType
-  )
-  if (state?.actualEnabled) return
-  const result = await input.transport.call<SkillActivationSetResult>(
-    "skill_activation_set",
-    {
-      request: {
-        skillId: skill.skillId,
-        scope: skill.scope,
-        workspacePath: input.workspacePath,
-        agentType: input.agentType,
-        enabled: true,
-        expectedRevision: snapshot.revision,
-        syncMode: null,
-      },
-    }
-  )
-  if (result.error) throw new Error(result.error)
-  if (!result.actualEnabled)
-    throw new Error(`Could not enable Skill "${skill.name}" for this Agent`)
 }
 
 export async function prepareMarketPluginReference(

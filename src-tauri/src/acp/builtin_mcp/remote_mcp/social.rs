@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 const UNAVAILABLE: &str = "当前账号没有对应社媒工具或目录暂不可用，请检查授权后重试";
 const CHANGED: &str = "社媒工具参数或账号已变化，请重新查询";
-const UNKNOWN: &str = "社媒查询未返回确定结果，请查看调用记录，不会自动重试";
+use super::super::social_error::{FORMAT, SIZE, UNKNOWN};
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const JS_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -75,57 +75,55 @@ fn preserve_identifiers(data: &mut Value) {
     }
 }
 
-fn page_data(result: rmcp::model::CallToolResult) -> PageResult<Value> {
+fn body(value: Value) -> Option<Value> {
+    match value {
+        Value::String(text) => parse_text(&text).filter(substantive),
+        value if substantive(&value) => Some(value),
+        _ => None,
+    }
+}
+
+fn substantive(value: &Value) -> bool {
+    // 远程客户端会追加独立回执，只有 _meta 的对象不是业务页。
+    value.is_array()
+        || value
+            .as_object()
+            .is_some_and(|fields| fields.keys().any(|key| key != "_meta"))
+}
+
+fn page_data(
+    result: rmcp::model::CallToolResult,
+    request: &Value,
+    tool: &str,
+) -> PageResult<Value> {
+    let directory = result
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("directory_execution"))
+        .unwrap_or(&Value::Null);
     let mut data = result
         .structured_content
-        .and_then(|value| match value {
-            Value::String(text) => parse_text(&text),
-            Value::Object(ref fields) if fields.is_empty() => None,
-            Value::Object(_) | Value::Array(_) => Some(value),
-            _ => None,
-        })
+        .and_then(body)
         .or_else(|| {
             result
                 .content
                 .iter()
                 .filter_map(|c| c.as_text())
-                .find_map(|c| parse_text(&c.text))
+                .find_map(|c| parse_text(&c.text).filter(substantive))
         })
-        .ok_or("社媒工具未返回可识别的数据")?;
+        .unwrap_or_default();
+    let rejected = result.is_error == Some(true);
+    if let Some(reason) = super::super::social_error::failure(request, &data, (directory, rejected))
+    {
+        tracing::warn!(tool, rejected, reason, "[workbench] 社媒查询未完成");
+        return Err(reason);
+    }
+    if data.is_null() {
+        tracing::warn!(tool, "[workbench] 社媒查询没有可识别的数据页");
+        return Err(FORMAT);
+    }
     preserve_identifiers(&mut data);
     Ok(data)
-}
-
-// 仅使用网关明示的状态，错误正文可能包含参数、账号或临时链接。
-fn read_failure(result: rmcp::model::CallToolResult, request: &Value, tool: &str) -> &'static str {
-    let failure = page_data(result).unwrap_or_default();
-    let fault = &failure["error"];
-    if fault["code"] == "RESULT_TOO_LARGE" {
-        tracing::warn!(tool, "[workbench] 社媒查询返回结果过大");
-        return "单页结果过大，请缩小查询范围后再运行";
-    }
-    if fault["code"] == "EXECUTION_UNKNOWN" || fault["execution_status"] == "unknown" {
-        tracing::warn!(tool, "[workbench] 社媒查询结果不明，停止本次运行");
-        return UNKNOWN;
-    }
-    let status = failure["status"]
-        .as_u64()
-        .or_else(|| failure["code"].as_u64());
-    tracing::warn!(tool, ?status, "[workbench] 社媒数据源拒绝查询");
-    match status {
-        Some(400) if request["action"] == "resolve" => {
-            "账号查询失败（400），请核对账号或改用完整主页、账号标识"
-        }
-        Some(400) if request["action"] == "search" => {
-            "平台搜索失败（400），请核对关键词，或改用跟踪账号、指定帖子"
-        }
-        Some(400 | 422) => "平台未接受本次请求，请核对账号、原帖链接或分页条件",
-        Some(401 | 403) => "当前账号无权读取该平台，请核对登录和数据源授权",
-        Some(402) => "当前账号的查询额度不足，请核对平台账单",
-        Some(429) => "平台限制了查询频率，请稍后再试",
-        Some(500..=599) => "平台服务暂不可用，请先核对调用记录",
-        _ => "平台未完成查询，请核对调用记录和数据源状态",
-    }
 }
 
 impl RemoteGateway {
@@ -158,17 +156,14 @@ impl RemoteGateway {
         self.require_social_scope(scope)
             .await
             .map_err(|_| (UNKNOWN, true))?;
-        if result.is_error == Some(true) {
-            return Err((read_failure(result, &request, name), true));
-        }
-        let mut data = page_data(result).map_err(|message| (message, true))?;
+        let mut data = page_data(result, &request, name).map_err(|message| (message, true))?;
         pages::adapt_page(&request, &mut data);
         if serde_json::to_vec(&data)
             .map_err(|_| (UNKNOWN, true))?
             .len()
             > MAX_PAGE_BYTES
         {
-            return Err(("单页结果过大，请缩小查询范围", true));
+            return Err((SIZE, true));
         }
         Ok(json!({"structuredContent": {"data": data, "source": name}, "content": []}))
     }

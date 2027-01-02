@@ -12,9 +12,9 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { useWorkbenchRoute } from "@/contexts/workbench-route-context"
-import { useBrandVisibility } from "@/lib/brand-visibility"
 import { notifySkillMarketInstallationsChanged } from "@/lib/skill-market-installation-events"
 import { useWorkbenchApps } from "./provider"
+import { UpdateRow, useFilteredEntries } from "./shortcut-choices"
 import { EntryIcon } from "./entry-icon"
 import type { AppEntry } from "./entries"
 
@@ -132,32 +132,12 @@ function AddFilter({ query, setQuery, project, setProject }: FilterProps) {
   )
 }
 
-function useFilteredEntries(query: string, project: boolean) {
-  const t = useTranslations("WorkbenchApps")
-  const apps = useWorkbenchApps()
-  const create = useBrandVisibility()("projects.add")
-  const q = query.trim().toLocaleLowerCase()
-  const items = [...apps.entries.values()].filter((entry) => {
-    if (!create && entry.mode === "project" && !entry.project) return false
-    if (!q) return project === !!entry.project
-    return [entry.label, entry.app.label, t(entry.mode)].some((text) =>
-      text.toLocaleLowerCase().includes(q)
-    )
-  })
-  const showCreate =
-    create &&
-    !q &&
-    project &&
-    apps.catalog.apps.some((entry) => entry.mode === "project")
-  return { items, showCreate, q }
-}
-
 function AddList({ close }: { close: () => void }) {
   const t = useTranslations("WorkbenchApps")
   const apps = useWorkbenchApps()
   const [project, setProject] = useState(false)
   const [query, setQuery] = useState("")
-  const { items, showCreate, q } = useFilteredEntries(query, project)
+  const { items, updates, showCreate, q } = useFilteredEntries(query, project)
   if (apps.catalog.loading) return <p role="status">{t("loading")}</p>
   if (apps.catalog.failed)
     return (
@@ -177,7 +157,15 @@ function AddList({ close }: { close: () => void }) {
         {items.map((entry) => (
           <AddRow entry={entry} key={entry.id} />
         ))}
-        {!items.length && (
+        {updates.map(({ app, minimum }) => (
+          <UpdateRow
+            key={app.pluginId + app.appKey}
+            app={app}
+            minimum={minimum}
+            close={close}
+          />
+        ))}
+        {!items.length && !updates.length && (
           <p
             role="status"
             className="p-4 text-center text-[13px] text-muted-foreground"

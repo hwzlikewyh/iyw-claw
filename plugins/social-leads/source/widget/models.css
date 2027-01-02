@@ -1,3 +1,16 @@
+.channel-field { position:relative; min-width:0; }
+.channel-field .route-fixed { display:block; padding:8px 11px; background:var(--surface); color:var(--ink); border-radius:8px; border:1px solid transparent; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.channel-field .failure { color:var(--danger); }
+.channel-field small { display:block; margin-top:4px; font-size:12px; }
+#default-route { margin:12px 0; padding-top:12px; border-top:1px solid var(--border); }
+#single-route { margin-bottom:15px; }
+#task-model-panel .model-field { display:grid; align-items:start; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:12px; }
+#task-model-panel [data-action="pullModels"] { align-self:start; margin-top:25px; }
+#task-model-panel .model-select { min-height:39px; }
+@media (max-width:960px) {
+  #task-model-panel .model-field { grid-template-columns:1fr; gap:8px; }
+  #task-model-panel [data-action="pullModels"] { margin-top:0; justify-self:start; }
+}
 .model-button { margin-right:8px; max-width:175px; color:var(--muted); }
 .model-button span { overflow:hidden; text-overflow:ellipsis; }
 .model-button svg { color:var(--blue); }

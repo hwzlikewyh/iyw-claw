@@ -1,6 +1,6 @@
 function commentPicker(rows, index) {
   const options = rows.map((row, i) => {
-    const label = [row.sent ? "✓" : "", i + 1, row.nick, row.text].filter(Boolean).join(" · ").slice(0, 85)
+    const label = [row.sent ? "已标记发出" : "", i + 1, row.nick, row.text].filter(Boolean).join(" · ").slice(0, 85)
     return `<option value="${escape(row.id)}" ${i === index ? "selected" : ""}>${escape(label)}</option>`
   }).join("")
   return `<label class="picker meta">${index < 0 ? "原帖" : "评论 " + (index + 1) + " / " + rows.length}<span>⌄</span>

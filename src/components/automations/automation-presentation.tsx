@@ -8,6 +8,7 @@ const statusKeys = {
   running: "statusRunning",
   succeeded: "statusSucceeded",
   failed: "statusFailed",
+  partial: "statusPartial",
   cancelled: "statusCancelled",
   skipped: "statusSkipped",
 } as const
@@ -15,18 +16,23 @@ const statusStyles: Record<string, string> = {
   running: "text-primary",
   succeeded: "text-emerald-600 dark:text-emerald-400",
   failed: "text-destructive",
+  partial: "text-amber-700 dark:text-amber-400",
   cancelled: "text-muted-foreground",
   skipped: "text-muted-foreground",
 }
 
 export function AutomationStatus({
-  status,
+  status: outcome,
+  stopReason,
   retry = false,
 }: {
   status: string | null
+  stopReason?: string | null
   retry?: boolean
 }) {
   const t = useTranslations("Automations")
+  const status =
+    outcome === "succeeded" && stopReason === "partial" ? "partial" : outcome
   const key =
     retry && status === "succeeded"
       ? "retrySucceeded"
@@ -36,7 +42,7 @@ export function AutomationStatus({
   const Icon =
     status === "running"
       ? Loader2
-      : status === "failed"
+      : status === "failed" || status === "partial"
         ? CircleAlert
         : status === "succeeded"
           ? Check

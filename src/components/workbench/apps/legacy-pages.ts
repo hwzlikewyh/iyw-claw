@@ -63,63 +63,69 @@ const pages = [
     "iyw-gridcraft",
     "app-gridcraft-open-editor",
     "project",
-    "0.0.0",
+    "0.2.7",
   ],
   [
     "381740545978556416",
     "iyw-wordcraft",
     "app-wordcraft-open-editor",
     "project",
-    "0.0.0",
+    "0.2.7",
   ],
   [
     "381740594032697344",
     "iyw-deckcraft",
     "app-deckcraft-open-editor",
     "project",
-    "0.0.0",
+    "0.2.7",
   ],
   [
     "381740650362200064",
     "iyw-designcraft",
     "app-designcraft-open-editor",
     "project",
-    "0.0.0",
+    "0.2.7",
   ],
   [
     "381740702749057024",
     "iyw-cadcraft",
     "app-cadcraft-open-editor",
     "project",
-    "0.0.0",
+    "0.2.7",
   ],
   [
     "381740743098261504",
     "iyw-soundcraft",
     "app-soundcraft-open-editor",
     "project",
-    "0.0.0",
+    "0.2.7",
   ],
   [
     "381740783330025472",
     "iyw-vectorcraft",
     "app-vectorcraft-open-editor",
     "project",
-    "0.0.0",
+    "0.2.7",
   ],
 ] as const
 
-export function legacyPageMode(app: PluginPanelChoice) {
-  const page = pages.find(
+function legacyPage(app: PluginPanelChoice) {
+  if (!isValidSemVer(app.version)) return
+  return pages.find(
     ([id, slug, key]) =>
       id === app.pluginId && slug === app.pluginSlug && key === app.appKey
   )
-  // 旧版本需要聊天的工具结果或正式会话。市场和会话入口仍然可用。
-  if (
-    !page ||
-    !isValidSemVer(app.version) ||
-    compareSemVer(app.version, page[4]) < 0
-  )
-    return null
-  return page[3]
+}
+
+export function legacyPageMode(app: PluginPanelChoice) {
+  const page = legacyPage(app)
+  return page && compareSemVer(app.version, page[4]) >= 0 ? page[3] : null
+}
+
+// 只给已获准的旧版入口提示更新。保留会话和市场用法，不把提示当成可启动的页面。
+export function legacyPageUpdate(app: PluginPanelChoice) {
+  if (!["context_required", "available"].includes(app.state)) return
+  const page = legacyPage(app)
+  if (!page || compareSemVer(app.version, page[4]) >= 0) return
+  return { app, mode: page[3], minimum: page[4] }
 }

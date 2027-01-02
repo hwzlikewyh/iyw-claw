@@ -37,7 +37,7 @@ function mergeValue(key, values) {
   if (sameValue(base, local)) return fresh
   if (sameValue(base, fresh) || sameValue(local, fresh)) return local
   if (key === "updated" && values.every(Number.isSafeInteger)) return Math.max(local, fresh)
-  if (["plan", "recipe", "schedule", "running"].includes(key)) return conflict()
+  if (["plan", "recipe", "schedule", "running", "recovery"].includes(key)) return conflict()
   if (values.every(recordValue)) return mergeObject(values)
   if (["comments", "tasks", "posts"].includes(key) && values.every(entityList)) return mergeRows(values)
   return conflict()

@@ -173,7 +173,7 @@ async fn finish_open(
             ))
         });
     }
-    tracing::info!(conversation_id = request.conversation_id, plugin = %request.plugin_slug, "Plugin sidebar app opened");
+    tracing::info!(conversation_id = request.conversation_id, plugin = %request.plugin_slug, version = %request.expected_version, app = %request.app_key, "Plugin sidebar resource loaded");
     result
 }
 fn invalid(message: &str) -> AppCommandError {

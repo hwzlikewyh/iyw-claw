@@ -1,6 +1,7 @@
 mod activation;
 mod group;
 mod operations;
+mod plugin_sources;
 mod resolver;
 mod scan;
 mod types;
@@ -16,6 +17,7 @@ use crate::db::service::{app_metadata_service, skill_activation_policy_service};
 
 pub use activation::skill_activation_set_core;
 pub use operations::{skill_reconcile_core, skill_take_over_core};
+pub(crate) use plugin_sources::installed_skills_present;
 pub use types::{
     LogicalSkillInventoryItem, SkillActivationApplyStatus, SkillActivationSetRequest,
     SkillActivationSetResult, SkillAgentDescriptionBudget, SkillAgentState,
@@ -329,6 +331,16 @@ fn inventory_revision(skills: &[LogicalSkillInventoryItem]) -> String {
         hasher.update([u8::from(skill.plugin_available)]);
         for observation in &skill.observations {
             hasher.update(observation.canonical_path.as_bytes());
+            // 同目录、同正文也可能已换版本或来源，旧回执不能启用新包的技能。
+            for marker in [
+                &observation.plugin_slug,
+                &observation.plugin_component_key,
+                &observation.market_skill_id,
+                &observation.installed_version,
+            ] {
+                hasher.update(marker.as_deref().unwrap_or_default().as_bytes());
+                hasher.update([0]);
+            }
             hasher.update(
                 observation
                     .content_tree_hash
@@ -342,6 +354,10 @@ fn inventory_revision(skills: &[LogicalSkillInventoryItem]) -> String {
             hasher.update([state.requested_enabled.map(u8::from).unwrap_or(2)]);
             hasher.update([u8::from(state.effective_enabled)]);
             hasher.update([u8::from(state.actual_enabled)]);
+            for reason in &state.blocked_reasons {
+                hasher.update(reason.as_bytes());
+                hasher.update([0]);
+            }
         }
     }
     format!("{:x}", hasher.finalize())

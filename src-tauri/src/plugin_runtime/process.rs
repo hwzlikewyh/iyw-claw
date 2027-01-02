@@ -18,15 +18,19 @@ pub(super) fn spawn(spec: &RuntimeLaunchSpec) -> Result<SpawnedPluginProcess, Pl
         PluginInvokeError::before_effect("plugin_data_unavailable", error.to_string())
     })?;
     let workspace = canonical_directory(&spec.workspace_dir, "workspace")?;
+    let kind = spec.runtime_kind.as_str();
+    let root = child_path(kind, &root)?;
+    let workspace = child_path(kind, &workspace)?;
+    let data = child_path(kind, &spec.plugin_data_dir)?;
     let mut command = crate::process::tokio_command(&program);
     command.env_clear();
-    apply_minimal_environment(&mut command, &root, &spec.plugin_data_dir, &workspace);
-    apply_native_environment(&mut command, spec, &program)?;
+    apply_minimal_environment(&mut command, (&root, &data, &workspace));
+    apply_native_environment(&mut command, spec, (&program, &data))?;
     apply_plugin_parameters(&mut command, spec)?;
-    apply_account_environment(&mut command, &spec.plugin_data_dir)?;
+    apply_account_environment(&mut command, &data)?;
     command.current_dir(&workspace);
     if spec.runtime_kind != "binary" {
-        command.arg(script_entrypoint(&spec.runtime_kind, &entrypoint)?);
+        command.arg(child_path(kind, &entrypoint)?);
     }
     command
         .stdin(Stdio::piped())
@@ -57,7 +61,7 @@ fn apply_plugin_parameters(command: &mut tokio::process::Command, spec: &Runtime
 fn apply_native_environment(
     command: &mut tokio::process::Command,
     spec: &RuntimeLaunchSpec,
-    program: &Path,
+    (program, data): (&Path, &Path),
 ) -> Result<(), PluginInvokeError> {
     let Some(options) = super::native_compat::options(spec)? else {
         return Ok(());
@@ -68,7 +72,7 @@ fn apply_native_environment(
         }
     }
     for key in &options.data_dir_env_vars {
-        command.env(key, &spec.plugin_data_dir);
+        command.env(key, data);
     }
     let paths = program.parent().into_iter().map(Path::to_path_buf).chain(
         std::env::var_os("PATH")
@@ -137,12 +141,12 @@ fn runtime_program(kind: &str, entrypoint: &Path) -> Result<PathBuf, PluginInvok
     canonical_file(&path, path.parent().unwrap_or(Path::new(".")), "runtime")
 }
 
-fn script_entrypoint(kind: &str, entrypoint: &Path) -> Result<PathBuf, PluginInvokeError> {
+fn child_path(kind: &str, path: &Path) -> Result<PathBuf, PluginInvokeError> {
     #[cfg(windows)]
     if kind == "node" {
         use std::path::{Component, Prefix};
 
-        let mut parts = entrypoint.components();
+        let mut parts = path.components();
         let mut argument = match parts.next() {
             Some(Component::Prefix(prefix)) => match prefix.kind() {
                 Prefix::VerbatimDisk(drive) => PathBuf::from(format!("{}:", char::from(drive))),
@@ -153,24 +157,24 @@ fn script_entrypoint(kind: &str, entrypoint: &Path) -> Result<PathBuf, PluginInv
                     root.push(share);
                     PathBuf::from(root)
                 }
-                _ => return Ok(entrypoint.to_path_buf()),
+                _ => return Ok(path.to_path_buf()),
             },
-            _ => return Ok(entrypoint.to_path_buf()),
+            _ => return Ok(path.to_path_buf()),
         };
         for part in parts {
             argument.push(part.as_os_str());
         }
-        // Node 的主入口解析不接受扩展路径；转换后仍须指向已经校验的同一文件。
-        if std::fs::canonicalize(&argument).ok().as_deref() != Some(entrypoint) {
+        // Node 24.20 的 realpathSync 也会将扩展路径的盘符误当目录。转换后须回到同一目标。
+        if std::fs::canonicalize(&argument).ok().as_deref() != Some(path) {
             return Err(PluginInvokeError::before_effect(
                 "plugin_path_invalid",
-                "Node entrypoint cannot be represented without changing its target",
+                "Node path cannot be represented without changing its target",
             ));
         }
         return Ok(argument);
     }
     let _ = kind;
-    Ok(entrypoint.to_path_buf())
+    Ok(path.to_path_buf())
 }
 
 fn canonical_directory(path: &Path, label: &str) -> Result<PathBuf, PluginInvokeError> {
@@ -202,9 +206,7 @@ fn canonical_file(path: &Path, root: &Path, label: &str) -> Result<PathBuf, Plug
 
 fn apply_minimal_environment(
     command: &mut tokio::process::Command,
-    plugin_root: &Path,
-    data_root: &Path,
-    workspace: &Path,
+    (plugin_root, data_root, workspace): (&Path, &Path, &Path),
 ) {
     command
         .env("LANG", "C.UTF-8")

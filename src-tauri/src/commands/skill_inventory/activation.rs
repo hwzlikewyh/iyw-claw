@@ -22,6 +22,8 @@ pub async fn skill_activation_set_core(
             "project Skill activation requires a workspace path",
         ));
     }
+    // 安装、换版和其他窗口的启用操作不能插入清单校验与回读之间。
+    let _operation = crate::plugin_runtime::registry::lock_mutation().await;
     let before = skill_inventory_list_core(conn, request.workspace_path.as_deref()).await?;
     validate_request(&request, &before)?;
     let policy_workspace_key = match request.scope {

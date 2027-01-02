@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+mod diagnostics;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -31,6 +33,7 @@ struct Lease {
     launch: PluginAppLaunch,
     nonce: String,
     expires_at: Instant,
+    reported: BTreeSet<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -70,6 +73,7 @@ impl PluginAppRegistry {
                     launch: launch.clone(),
                     nonce,
                     expires_at: Instant::now() + LEASE_TTL,
+                    reported: BTreeSet::new(),
                 },
             );
         Ok(launch)

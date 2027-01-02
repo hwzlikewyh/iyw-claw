@@ -6902,7 +6902,7 @@ pub(crate) fn shared_skill_mutation_guard() -> std::sync::MutexGuard<'static, ()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn shared_skill_publish_enabled(source: &Path, skill_id: &str) -> Result<bool, AcpError> {
+pub(crate) fn shared_skill_publish_enabled(source: &Path, skill_id: &str) -> Result<bool, AcpError> {
     // Missing state means enabled so manually added and pre-v1 central skills
     // are repaired automatically. Disable/delete paths persist `false` first.
     let path = shared_skill_publish_state_path(source);
@@ -8966,17 +8966,13 @@ async fn build_runtime_env_for_launch(
             .map_err(AcpError::protocol)?;
         timing.next("mcp_projection");
         let native = super::mcp::project_xinghe_preferences(&db.conn, &native).await?;
-        let disabled_skill_ids = match requested_global_skill_states(&db.conn, agent_type).await {
-            Ok(states) => states
-                .into_iter()
-                .filter(|(_, enabled)| !*enabled)
-                .map(|(skill_id, _)| skill_id)
-                .collect::<Vec<_>>(),
-            Err(error) => {
-                tracing::warn!(%error, "[ACP] failed to resolve Xinghe Skill activation state");
-                Vec::new()
-            }
-        };
+        // 中央目录直接交给星河。读取策略失败时不能用空的禁用列表启动。
+        let disabled_skill_ids = requested_global_skill_states(&db.conn, agent_type)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "[ACP] 无法核对星河技能启用状态"))?
+            .into_iter()
+            .filter_map(|(skill_id, enabled)| (!enabled).then_some(skill_id))
+            .collect::<Vec<_>>();
         crate::acp::xinghe_runtime_config::project(
             &mut runtime_env,
             &native,
@@ -12238,11 +12234,21 @@ async fn acp_list_agent_skills_legacy(
     })
 }
 
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
 pub async fn acp_read_agent_skill(
     agent_type: AgentType,
     scope: AgentSkillScope,
     skill_id: String,
+    workspace_path: Option<String>,
+    db: State<'_, AppDatabase>,
+) -> Result<AgentSkillContent, AcpError> {
+    acp_read_agent_skill_core(&db.conn, (agent_type, scope, skill_id), workspace_path).await
+}
+
+pub async fn acp_read_agent_skill_core(
+    conn: &sea_orm::DatabaseConnection,
+    (agent_type, scope, skill_id): (AgentType, AgentSkillScope, String),
     workspace_path: Option<String>,
 ) -> Result<AgentSkillContent, AcpError> {
     let Some(spec) = skill_storage_spec(agent_type) else {
@@ -12253,7 +12259,11 @@ pub async fn acp_read_agent_skill(
     let id = validate_skill_id(&skill_id)?;
 
     if scope == AgentSkillScope::Global {
-        if let Ok(skill) = build_shared_skill_item_for_agent(agent_type, id.clone()) {
+        if let Ok(mut skill) = build_shared_skill_item_for_agent(agent_type, id.clone()) {
+            if agent_type == AgentType::Codex {
+                skill.enabled = central_skill_enabled(conn, &skill.id, workspace_path.as_deref()).await?;
+                skill.copy_mode = false;
+            }
             let content_path = skill_content_path(skill.layout, Path::new(&skill.path));
             let content = fs::read_to_string(&content_path)
                 .map_err(|e| AcpError::protocol(format!("failed to read skill content: {e}")))?;
@@ -12270,6 +12280,19 @@ pub async fn acp_read_agent_skill(
     let content = fs::read_to_string(&content_path)
         .map_err(|e| AcpError::protocol(format!("failed to read skill content: {e}")))?;
     Ok(AgentSkillContent { skill, content })
+}
+
+// 星河详情和列表使用同一份投放结果，不能再按旧链接是否存在判断。
+async fn central_skill_enabled(
+    conn: &sea_orm::DatabaseConnection,
+    id: &str,
+    workspace: Option<&str>,
+) -> Result<bool, AcpError> {
+    let snapshot = crate::commands::skill_inventory::skill_inventory_list_core(conn, workspace).await?;
+    Ok(snapshot.skills.iter()
+        .find(|item| item.scope == AgentSkillScope::Global && item.skill_id == id)
+        .and_then(|item| item.agent_states.iter().find(|s| s.agent_type == AgentType::Codex))
+        .is_some_and(|state| state.actual_enabled && state.effective_enabled))
 }
 
 pub async fn acp_take_over_agent_skill_core(
@@ -12648,7 +12671,7 @@ pub async fn acp_set_agent_skill_enabled_core(
         return Err(AcpError::protocol(error));
     }
     Ok(
-        acp_read_agent_skill(agent_type, scope, skill_id, workspace_path)
+        acp_read_agent_skill_core(conn, (agent_type, scope, skill_id), workspace_path)
             .await?
             .skill,
     )

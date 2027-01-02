@@ -3,9 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::acp::error::AcpError;
-use crate::acp::skill_tree_hash::{
-    cached_skill_inventory_hash, hash_skill_path_before_description_repair,
-};
+use crate::acp::skill_tree_hash::cached_skill_inventory_hash;
 use crate::acp::types::{AgentSkillItem, AgentSkillScope};
 use crate::commands::acp::{
     build_skill_item, disabled_skills_dir, read_market_skill_marker, scoped_skill_dirs,
@@ -158,7 +156,7 @@ fn push_source_location(
     };
     let mut item = build_skill_item(id, scope, layout, path.clone(), enabled);
     set_shared_skill_read_only(&mut item);
-    output.push(raw_location(scan_dir, &path, item));
+    output.push(location::central_location(scan_dir, &path, item));
 }
 
 fn merge_aliases(raw: Vec<RawLocation>) -> Vec<SkillObservation> {
@@ -181,16 +179,8 @@ fn merge_aliases(raw: Vec<RawLocation>) -> Vec<SkillObservation> {
         let market = read_market_skill_marker(&location.canonical_path);
         let ownership = classify_ownership(&location.item, &path_key, &central, market.as_ref());
         let hash = cached_skill_inventory_hash(location.item.layout, &location.canonical_path);
-        let market_content_matches = market.as_ref().and_then(|marker| {
-            hash.as_ref().ok().map(|value| {
-                value.eq_ignore_ascii_case(&marker.content_sha256)
-                    || hash_skill_path_before_description_repair(
-                        location.item.layout,
-                        &location.canonical_path,
-                    )
-                    .is_some_and(|original| original.eq_ignore_ascii_case(&marker.content_sha256))
-            })
-        });
+        let market_content_matches =
+            location::market_matches(&location, market.as_ref(), hash.as_ref().ok());
         by_path.insert(
             key,
             SkillObservation {
@@ -288,7 +278,7 @@ fn canonical_key(path: &Path) -> String {
     }
 }
 
-fn display_path(path: &Path) -> String {
+pub(super) fn display_path(path: &Path) -> String {
     path.to_string_lossy()
         .trim_start_matches(r"\\?\")
         .replace('\\', "/")

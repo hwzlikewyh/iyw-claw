@@ -37,7 +37,11 @@ export function AutomationRelatedRun({
             {dateTime(run.started_at || run.created_at, locale)}
           </DialogDescription>
         </DialogHeader>
-        <AutomationStatus status={run.status} retry={run.trigger === "retry"} />
+        <AutomationStatus
+          status={run.status}
+          stopReason={run.stop_reason}
+          retry={run.trigger === "retry"}
+        />
         <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
           {run.error
             ? errorMessage(run.error)

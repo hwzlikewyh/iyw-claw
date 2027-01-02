@@ -1,6 +1,17 @@
 import type { SocialModel } from "./plugin-social-confirm"
 
-export type Choice = SocialModel & { value: string; iconUrl?: string }
+export type ModelChannel = {
+  id: string
+  name: string
+  status: "ok" | "warn"
+  multiplier: number | null
+  latencyMs: number | null
+}
+export type Choice = SocialModel & {
+  value: string
+  iconUrl?: string
+  channels?: ModelChannel[]
+}
 const ICON_SIZE = 48
 const ICON_LIMIT = 256 * 1024
 const MAX_BRANDS = 32
@@ -62,6 +73,7 @@ export async function displayChoice({
   value,
   name,
   iconUrl,
+  channels,
 }: Choice): Promise<Choice> {
   const clean = name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim()
   const fallback = kind === "group" ? "未命名路由组" : "未命名模型"
@@ -70,5 +82,6 @@ export async function displayChoice({
     kind,
     name: clean && clean !== value ? clean : fallback,
     icon: kind === "model" ? await iconFor(iconUrl) : undefined,
+    channels: kind === "model" ? (channels ?? []) : undefined,
   }
 }

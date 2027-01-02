@@ -1,6 +1,6 @@
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 
-use super::error::GatewayError;
+use super::{error::GatewayError, Runtime};
 
 const MAX_AUTH_TOKEN_BYTES: usize = 8192;
 
@@ -16,6 +16,36 @@ const HOP_HEADERS: &[&str] = &[
     "upgrade",
     "content-length",
 ];
+
+pub(super) fn authenticate(
+    runtime: &Runtime,
+    headers: &axum::http::HeaderMap,
+) -> Result<(), GatewayError> {
+    let host = headers.get("host").and_then(|value| value.to_str().ok());
+    if host != Some(runtime.authority.as_str()) || headers.contains_key("origin") {
+        return Err(GatewayError {
+            status: StatusCode::FORBIDDEN,
+            code: "local_gateway_forbidden",
+            message: "Local gateway authority is invalid",
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn rewritable(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+        })
+        && !headers
+            .get("content-encoding")
+            .is_some_and(|value| value != "identity")
+}
 
 pub(super) fn filtered(headers: &HeaderMap) -> HeaderMap {
     let mut result = headers.clone();

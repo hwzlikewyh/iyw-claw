@@ -921,6 +921,9 @@
     }
   },
   "WorkbenchApps": {
+    "requiredVersion": "Installed {version} · Sidebar requires {minimum} or later",
+    "viewUpdates": "Updates",
+    "updateNamed": "Open the update center for {name}",
     "work": "Work",
     "bots": "Bots",
     "groups": "Groups",
@@ -7682,6 +7685,7 @@
     "deleteDescription": "This removes the automation and its schedule. Run history is kept.",
     "statusRunning": "Running",
     "statusSucceeded": "Succeeded",
+    "statusPartial": "Partially completed",
     "statusFailed": "Failed",
     "statusCancelled": "Cancelled",
     "statusSkipped": "Skipped",

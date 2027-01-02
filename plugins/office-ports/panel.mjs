@@ -1,16 +1,17 @@
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { addOfficeTeardown } from "../app-compat/patches.mjs"
+import { guardOfficePanel } from "../app-compat/office-reports.mjs"
+import { adaptOfficeSelection } from "../app-compat/optional-context.mjs"
 
 export async function adaptPanel(fork) {
   const directory = path.join(fork, "dist/ui")
   const panelFile = path.join(directory, "panel.html")
   await writeFile(
     panelFile,
-    addOfficeTeardown(await readFile(panelFile, "utf8")).replaceAll(
-      '"zcode/surface"',
-      '"iyw/surface"'
-    )
+    guardOfficePanel(
+      addOfficeTeardown(await readFile(panelFile, "utf8"))
+    ).replaceAll('"zcode/surface"', '"iyw/surface"')
   )
   const indexFile = path.join(directory, "assets.json")
   const index = JSON.parse(await readFile(indexFile, "utf8"))
@@ -26,7 +27,7 @@ export async function adaptPanel(fork) {
       '( $& && window.__officeHost?.capabilities?.experimental?.["iyw/surface"]?.kind!=="panel")'
     )
     script = script.replaceAll('"zcode/surface"', '"iyw/surface"')
-    script = adaptRendering(script)
+    script = adaptOfficeSelection(adaptRendering(script))
     await writeFile(scriptPath, script)
     bytes += Buffer.byteLength(script)
   }

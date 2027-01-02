@@ -42,7 +42,7 @@ function hasModelId(id: unknown): id is string {
 export async function resolveSocialModel(
   context: PluginContext,
   send: Send,
-  requested: unknown
+  { requestedModel: requested, requestedChannel }: Record<string, unknown>
 ) {
   const active = requested ? null : currentPluginWindow(context)
   const id = requested || active?.modelId
@@ -56,9 +56,24 @@ export async function resolveSocialModel(
   )
   if (!choice)
     throw Error("所选模型或路由组不可用，请在插件的模型设置中刷新并重选")
+  const channel = requestedChannel ?? ""
+  if (typeof channel !== "string" || (channel && !requested))
+    throw Error("请选择模型后再指定渠道")
+  const selected = choice.channels?.find((item) => item.id === channel)
+  if (channel && (!selected || choice.kind === "group"))
+    throw Error("该模型渠道已不可用，请刷新并重新选择")
+  const multiplier = selected?.multiplier
+  const rate = multiplier == null ? "" : ` · ${multiplier}×`
+  const channelLabel =
+    choice.kind === "group"
+      ? "按组内策略选择"
+      : selected
+        ? selected.name + rate
+        : "自动选择"
   return {
     id,
-    display: choice,
+    channel,
+    display: { ...choice, channelLabel },
     verify() {
       if (getTransport() !== context.transport || !context.iframe.isConnected)
         throw Error("插件连接已变化，请重新确认")
@@ -78,8 +93,11 @@ export async function suggestWithModel(context: PluginContext, send: Send) {
   const params = context.message.params as {
     arguments: Record<string, unknown>
   }
-  const { requestedModel, ...material } = params.arguments
-  const model = await resolveSocialModel(context, send, requestedModel)
+  const { requestedModel, requestedChannel, ...material } = params.arguments
+  const model = await resolveSocialModel(context, send, {
+    requestedModel,
+    requestedChannel,
+  })
   const confirmed = await confirmSocialAction(context.iframe, {
     kind: "analyze",
     title: "生成回复建议",
@@ -105,6 +123,6 @@ export async function suggestWithModel(context: PluginContext, send: Send) {
   model.verify()
   return send(context, {
     name: "iyw_social_suggest",
-    arguments: { ...material, model: model.id },
+    arguments: { ...material, model: model.id, modelChannel: model.channel },
   })
 }

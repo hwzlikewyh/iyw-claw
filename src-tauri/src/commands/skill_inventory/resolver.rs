@@ -1,10 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use sea_orm::DatabaseConnection;
 
 use crate::acp::error::AcpError;
-use crate::db::service::plugin_installation_service;
 use crate::models::agent::AgentType;
 
 use super::types::{LogicalSkillInventoryItem, SkillAgentState};
@@ -13,49 +11,17 @@ pub(super) async fn apply_effective_states(
     conn: &DatabaseConnection,
     skills: &mut [LogicalSkillInventoryItem],
 ) -> Result<(), AcpError> {
-    apply_plugin_availability(conn, skills).await?;
+    super::plugin_sources::apply_plugin_availability(conn, skills).await?;
     reset_agent_states(skills);
     let agents = observed_agents(skills);
     let dependencies = dependency_ids(skills);
     for agent_type in agents {
         resolve_agent(skills, agent_type, &dependencies);
     }
+    let central = super::scan::display_path(&crate::commands::acp::shared_skills_dir());
     for skill in skills {
+        super::group::sync_central_reader(skill, &central);
         skill.agent_states.sort_by_key(|state| state.agent_type);
-    }
-    Ok(())
-}
-
-async fn apply_plugin_availability(
-    conn: &DatabaseConnection,
-    skills: &mut [LogicalSkillInventoryItem],
-) -> Result<(), AcpError> {
-    crate::plugin_runtime::registry::reconcile_global(conn).await
-        .map_err(|error| AcpError::protocol(error.to_string()))?;
-    let runtime = crate::plugin_runtime::registry::global_snapshot();
-    let installations = plugin_installation_service::list_installations(conn)
-        .await
-        .map_err(|error| AcpError::protocol(error.to_string()))?;
-    let available = installations
-        .into_iter()
-        .filter(|value| matches!(value.status.as_str(), "installed" | "degraded"))
-        .filter(|value| Path::new(&value.install_root).is_dir())
-        .filter(|value| runtime.as_ref().map_or(value.schema_version < 2, |snapshot|
-            snapshot.plugins.get(&value.slug).is_some_and(|plugin|plugin.version == value.version && plugin.available)))
-        .filter(|value|serde_json::from_str::<crate::commands::skill_market::SkillPluginManifest>(&value.manifest_json)
-            .is_ok_and(|manifest|crate::commands::skill_market::plugin_platforms::supported_current(&manifest.platforms)))
-        .map(|value| value.slug)
-        .collect::<BTreeSet<_>>();
-    for skill in skills {
-        let primary = super::group::primary_observations(&skill.observations);
-        let plugin_slugs = primary
-            .iter()
-            .filter_map(|value| value.plugin_slug.as_ref())
-            .collect::<BTreeSet<_>>();
-        skill.plugin_available = plugin_slugs
-            .iter()
-            .all(|plugin_slug| available.contains(*plugin_slug));
-        skill.stale_market_record |= !plugin_slugs.is_empty() && !skill.plugin_available;
     }
     Ok(())
 }
@@ -64,7 +30,6 @@ fn reset_agent_states(skills: &mut [LogicalSkillInventoryItem]) {
     for state in skills.iter_mut().flat_map(|skill| &mut skill.agent_states) {
         state.effective_enabled = false;
         state.required_by.clear();
-        state.blocked_reasons.clear();
     }
 }
 
@@ -106,9 +71,10 @@ fn resolve_agent(
         if blockers.is_empty() {
             enable_closure(skills, agent_type, root_index, &root_id, &closure);
         } else {
-            state_mut(&mut skills[root_index], agent_type)
-                .blocked_reasons
-                .extend(blockers);
+            let state = state_mut(&mut skills[root_index], agent_type);
+            for reason in blockers {
+                push_unique(&mut state.blocked_reasons, reason);
+            }
         }
     }
 }
@@ -179,7 +145,9 @@ fn collect_closure(
 }
 
 fn blocked_reason(skill: &LogicalSkillInventoryItem, agent_type: AgentType) -> Option<String> {
-    if !agent_eligible(skill, agent_type) {
+    if let Some(reason) = state(skill, agent_type).and_then(|s| s.blocked_reasons.first()) {
+        Some(reason.clone())
+    } else if !agent_eligible(skill, agent_type) {
         Some(format!("agent_ineligible:{agent_type}"))
     } else if skill.conflict {
         Some(format!("conflict:{}", skill.skill_id))

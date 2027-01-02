@@ -921,6 +921,9 @@
     }
   },
   "WorkbenchApps": {
+    "requiredVersion": "已装 {version}，侧栏需 {minimum} 或更高版本",
+    "viewUpdates": "去更新",
+    "updateNamed": "打开更新中心，更新「{name}」",
     "work": "工作",
     "bots": "Bot",
     "groups": "群聊",
@@ -7682,6 +7685,7 @@
     "deleteDescription": "这将删除该自动化及其计划。运行历史会保留。",
     "statusRunning": "运行中",
     "statusSucceeded": "成功",
+    "statusPartial": "部分完成",
     "statusFailed": "失败",
     "statusCancelled": "已取消",
     "statusSkipped": "已跳过",

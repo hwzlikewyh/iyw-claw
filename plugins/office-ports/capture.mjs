@@ -7,6 +7,7 @@ import {
 import { buildManifest } from "../../src-tauri/experts/skills/plugin-creator/scripts/native-plugin/manifest.mjs"
 import { packageStats } from "../../src-tauri/experts/skills/plugin-creator/scripts/native-plugin/package.mjs"
 import { inspectPackage } from "./inspect.mjs"
+import { officeRelease } from "../app-compat/optional-context.mjs"
 
 const stage = await realpath(process.argv[2])
 const source = await readNativeSource(path.join(stage, "author"))
@@ -29,6 +30,7 @@ const result = await buildManifest(
 const manifestPath = path.join(output, ".iyw-plugin.json")
 const { readFile } = await import("node:fs/promises")
 const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
+manifest.version = officeRelease(manifest.name)
 // 工具读取用户明确选取的当前工作区文档；由原授权流程确认该范围。
 manifest.permissions.workspace.read = ["**"]
 manifest.permissions.workspace.write = [".iyw/plugin-imports/**"]
@@ -43,5 +45,10 @@ manifest.platforms = [
 await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 const inspection = await inspectPackage(output)
 console.log(
-  JSON.stringify({ ...result, ...(await packageStats(output)), inspection })
+  JSON.stringify({
+    ...result,
+    version: manifest.version,
+    ...(await packageStats(output)),
+    inspection,
+  })
 )

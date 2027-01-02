@@ -119,7 +119,10 @@ function refreshModelField() {
 }
 
 function taskModelField(recipe) {
-  return `<div class="row wrap model-field">${toField("生成模型或路由组", modelSelect("task-model", recipe.model))}
+  const plan = activePlan(currentTask())
+  const bound = plan?.enabled && plan.model ? plan : recipe
+  return `<div class="row wrap model-field">${toField("生成模型或路由组", modelSelect("task-model", bound.model))}
+    ${channelField("task", bound.model, bound.modelChannel)}
     <button class="outline" data-action="pullModels" ${previewMode ? "disabled" : ""}>${icon("reload")} 从原助理刷新</button></div>
     <p class="hint">${escape(modelStatus())}</p>`
 }

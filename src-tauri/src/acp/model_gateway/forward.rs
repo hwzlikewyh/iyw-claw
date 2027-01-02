@@ -1,3 +1,4 @@
+pub(super) use super::headers::rewritable;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -25,13 +26,21 @@ pub(super) async fn handle(
     socket: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
     request: Request,
 ) -> Response {
+    respond(runtime, socket.ok(), request).await
+}
+
+pub(super) async fn respond(
+    runtime: Arc<Runtime>,
+    socket: Option<WebSocketUpgrade>,
+    request: Request,
+) -> Response {
     let span = super::diagnostics::request_span(&runtime, request.method());
     async move {
         tracing::info!(target: "model_gateway", phase = "received", "local model request received");
         let stop = runtime.shutdown.clone();
         let result = tokio::select! {
             _ = stop.cancelled() => Err(GatewayError::unavailable("Local model gateway is stopping")),
-            result = dispatch(runtime, socket.ok(), request) => result,
+            result = dispatch(runtime, socket, request) => result,
         };
         match result {
             Ok(response) => response,
@@ -48,7 +57,7 @@ async fn dispatch(
     request: Request,
 ) -> Result<Response, GatewayError> {
     let (parts, body) = request.into_parts();
-    authenticate(&runtime, &parts.headers)?;
+    headers::authenticate(&runtime, &parts.headers)?;
     let path = parts
         .uri
         .path()
@@ -86,18 +95,6 @@ async fn dispatch(
         (path, token, target, permit, binding),
     )
     .await
-}
-
-fn authenticate(runtime: &Runtime, headers: &axum::http::HeaderMap) -> Result<(), GatewayError> {
-    let host = headers.get("host").and_then(|value| value.to_str().ok());
-    if host != Some(runtime.authority.as_str()) || headers.contains_key("origin") {
-        return Err(GatewayError {
-            status: StatusCode::FORBIDDEN,
-            code: "local_gateway_forbidden",
-            message: "Local gateway authority is invalid",
-        });
-    }
-    Ok(())
 }
 
 async fn forward_http(
@@ -168,7 +165,10 @@ async fn forward_http(
     };
     let final_bytes = body.len();
     let mut forwarded_headers = headers::filtered(&parts.headers);
-    super::route_selection::current().apply(&mut forwarded_headers);
+    // 只有进程内调用能附加经过核验的请求级渠道。外部传来的渠道头仍由 filtered 丢弃。
+    parts.extensions.remove::<super::route_selection::RouteSelection>()
+        .unwrap_or_else(super::route_selection::current)
+        .apply(&mut forwarded_headers);
     let request = CloudRequest {
         client: &runtime.client,
         method: parts.method,
@@ -258,21 +258,6 @@ fn log_forwarded(bytes: (u64, u64), started: Instant, status: u16) {
 fn reports_turn_model(path: &str) -> bool {
     let path = path.strip_prefix("/anthropic").unwrap_or(path);
     matches!(path, "/v1/responses" | "/v1/chat/completions" | "/v1/messages")
-}
-
-pub(super) fn rewritable(headers: &axum::http::HeaderMap) -> bool {
-    headers
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
-        })
-        && !headers
-            .get("content-encoding")
-            .is_some_and(|value| value != "identity")
 }
 
 fn stream_response(

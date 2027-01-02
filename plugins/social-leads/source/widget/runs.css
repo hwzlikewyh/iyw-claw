@@ -1,0 +1,33 @@
+.parallel-note { flex-basis:100%; color:var(--muted); line-height:1.65; }
+.run-log .run-item { margin-top:10px; padding:15px 17px; border:1px solid var(--border); border-radius:10px; overflow-wrap:anywhere; }
+.run-status { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; }
+.run-status::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; }
+.run-status.running { color:var(--blue); }
+.run-status.cancelled,.run-status.skipped { color:var(--muted); }
+.run-data { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin:10px 0 3px; font-variant-numeric:tabular-nums; }
+.run-data strong { font-size:16px; font-weight:600; }
+.run-metrics { display:flex; flex-wrap:wrap; gap:2px 12px; }
+.run-metrics span { white-space:nowrap; }
+.run-log summary { cursor:pointer; font-size:13px; color:var(--muted); padding:6px 0; }
+.run-log summary:hover { color:var(--blue); }
+.run-log summary:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+.run-issues { border-top:1px solid var(--border); margin-top:11px; padding-top:5px; }
+.run-issues ul { list-style:none; margin:0; padding:0; }
+.run-issues li { display:flex; align-items:center; gap:12px; padding:7px 0; }
+.run-issues li+li { border-top:1px solid var(--border); }
+.run-issues li b { display:block; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.run-issues li button { flex:none; }
+.run-issues p { margin:4px 0 0; }
+.run-issues .recovered { color:var(--teal); font-size:13px; }
+.run-history { padding-top:7px; }
+.run-history article.run-item { margin:0; border:0; border-radius:0; border-bottom:1px solid var(--border); }
+.run-history .run-data { font-size:13px; }
+.run-history .run-data strong { font-size:14px; }
+.collections .partial { color:#905600; }
+@media (prefers-color-scheme:dark) { .collections .partial { color:#ffd07e; } }
+@media (max-width:600px) {
+  .run-log .run-item { padding:12px; }
+  .run-issues li { flex-wrap:wrap; gap:6px; }
+  .run-issues li .grow { flex-basis:100%; }
+  .run-issues li b { white-space:normal; }
+}

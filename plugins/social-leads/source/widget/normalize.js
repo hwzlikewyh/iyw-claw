@@ -163,16 +163,7 @@ function commentRows(rows, target) {
   return comments
 }
 
-function checkResponse(data) {
-  const failure = [data.isError, data.error, data.http_error, data.unauthorized, data.rate_limited]
-  if (data.success === false || failure.some(Boolean)) {
-    throw Error("平台未完成本次查询，请检查授权与额度")
-  }
-  const searchOk = data.code === 1000 && data.success === true && data.ok === true && data.status === 200
-  if (!searchOk && [data.code, data.status_code].some((v) => v != null && !["0", "200"].includes(String(v)))) {
-    throw Error("平台未完成本次查询，请核对平台调用记录")
-  }
-}
+const checkResponse = typeof module !== "undefined" ? require("./response.js") : checkPlatformResponse
 
 function unwrap(raw, keys) {
   const queue = [raw]

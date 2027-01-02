@@ -45,6 +45,8 @@ use crate::web::event_bridge::{
     emit_event, AutomationChange, EventEmitter, AUTOMATION_CHANGED_EVENT,
 };
 
+#[path = "social_batch.rs"]
+mod social_batch;
 #[path = "social_execution.rs"]
 mod social_execution;
 #[path = "social_job.rs"]

@@ -11,6 +11,10 @@ const activePlan = (task) => plans.get(task?.id)
 const currentTask = () => taskById(ui.editing)
 const hasAI = (recipe) => recipe.after.match || recipe.after.replies
 const MAX_TIMES = 12
+const MAX_CONCURRENCY = 8
+const DEFAULT_CONCURRENCY = 3
+let maxConcurrency = 1
+const resultColor = (run) => ({ succeeded:"available", failed:"failure", partial:"partial" }[displayStatus(run)] || "")
 const HOURS = 24
 const SYNC_MS = 4500
 const IDLE_SYNC_MS = 45_000
@@ -20,7 +24,7 @@ let planError = "", synchronizing = false, pollTimer
 function initialRecipe() {
   return { platform:"douyin", action:"search", filtersEdited:false, targets:[], exclude:[], days:15, minLikes:100, minComments:10,
     limit:10, comments:0, sub:false, after:{ match:false, preferred:false, replies:false, dedup:true, notify:false },
-    model:"", goal:"", reference:"", readCap:30, aiCap:10 }
+    model:"", goal:"", reference:"", readCap:30, aiCap:10, concurrency:DEFAULT_CONCURRENCY }
 }
 
 function timing(task) {
@@ -75,6 +79,7 @@ function bindingHint(task, plan) {
 function planLabel(task) {
   if (task.source === "import") return "文件导入"
   const plan = activePlan(task)
+  if (recovering(task)) return "正在补采单页"
   if (task.running) return "执行中 · " + task.running.summary
   const binding = bindingHint(task, plan)
   if (binding) return binding
@@ -104,11 +109,12 @@ function editCollection(id) {
 }
 
 async function syncPlans() {
-  if (previewMode || !liveTasks().length) { plans.clear(); return }
+  if (previewMode) { plans.clear(); maxConcurrency = MAX_CONCURRENCY; return }
   try {
     const result = await tool("iyw_social_schedule", { operation:"list" })
     plans.clear()
     for (const plan of result.plans) plans.set(plan.task, plan)
+    maxConcurrency = Number.isInteger(result.maxConcurrency) ? Math.max(1, Math.min(result.maxConcurrency, MAX_CONCURRENCY)) : 1
     syncedPlans = true
     planError = ""
   } catch (error) {
@@ -154,10 +160,12 @@ async function openCollection(id) {
 function scheduleRefresh() {
   clearTimeout(pollTimer)
   if (previewMode || document.hidden) return
+  if (ui.view === "tasks" && ui.recoveryDeadline <= Date.now() && !busySync()) draw()
   const tasks = liveTasks()
-  const running = tasks.some((task) => task.running)
-  if (!running && !tasks.some((task) => task.plan || activePlan(task)?.enabled)) return
-  pollTimer = setTimeout(refreshOnFocus, running ? SYNC_MS : IDLE_SYNC_MS)
+  const running = tasks.some((task) => task.running || recovering(task))
+  const waiting = ui.view === "tasks" && Number.isFinite(ui.recoveryDeadline)
+  if (!running && !waiting && !tasks.some((task) => task.plan || activePlan(task)?.enabled)) return
+  pollTimer = setTimeout(refreshOnFocus, running || waiting ? SYNC_MS : IDLE_SYNC_MS)
 }
 
 function updateState(next) {
@@ -196,9 +204,9 @@ async function readUpdates() {
   if (changes !== mark || busySync()) return
   const newer = next.revision > inbox.revision
   if (newer) updateState(next)
-  const before = JSON.stringify([...plans, planError])
+  const before = JSON.stringify([...plans, planError, maxConcurrency])
   if (ui.view === "tasks" && !liveTasks().some((row) => row.running)) await syncPlans()
-  if (newer || before !== JSON.stringify([...plans, planError])) draw()
+  if (newer || before !== JSON.stringify([...plans, planError, maxConcurrency])) draw()
 }
 
 async function refreshOnFocus() {

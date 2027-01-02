@@ -2,23 +2,41 @@
 
 import { useEffect, useState } from "react"
 import { appEntry, type AppEntry } from "./entries"
+import { legacyPageUpdate } from "./legacy-pages"
 import { getTransport } from "@/lib/transport"
-import { isRetiredPluginSlug, readPluginPanels } from "@/lib/plugin-panel"
+import {
+  isRetiredPluginSlug,
+  readPluginPanels,
+  type PluginPanelChoice,
+} from "@/lib/plugin-panel"
 import { onSkillMarketInstallationsChanged } from "@/lib/skill-market-installation-events"
 import { onPluginPreparation } from "@/lib/plugin-preparation-events"
 import { useBrandVisibility } from "@/lib/brand-visibility"
 import { usePluginPresentation } from "@/components/layout/plugin-presentation"
 
-type Catalog = { scope: string; items: AppEntry[]; failed: boolean }
+type Catalog = {
+  scope: string
+  items: AppEntry[]
+  updates: NonNullable<ReturnType<typeof legacyPageUpdate>>[]
+  failed: boolean
+}
 const REVALIDATE_MS = 4 * 60 * 1000
 const EMPTY: AppEntry[] = []
 
 async function loadCatalog() {
   const choices = await readPluginPanels(null)
-  return choices.flatMap((choice) => {
+  const items: AppEntry[] = []
+  const updates: Catalog["updates"] = []
+  for (const choice of choices) {
+    if (isRetiredPluginSlug(choice.pluginSlug)) continue
     const entry = appEntry(choice)
-    return entry && !isRetiredPluginSlug(choice.pluginSlug) ? [entry] : []
-  })
+    if (entry) items.push(entry)
+    else {
+      const update = legacyPageUpdate(choice)
+      if (update) updates.push(update)
+    }
+  }
+  return { items, updates }
 }
 
 function watchCatalog(scope: string, change: (value: Catalog) => void) {
@@ -30,11 +48,11 @@ function watchCatalog(scope: string, change: (value: Catalog) => void) {
     const current = () =>
       alive && request === revision && transport === getTransport()
     try {
-      const items = await loadCatalog()
-      if (current()) change({ scope, items, failed: false })
+      const catalog = await loadCatalog()
+      if (current()) change({ scope, ...catalog, failed: false })
     } catch {
       if (!current()) return
-      change({ scope, items: EMPTY, failed: true })
+      change({ scope, items: EMPTY, updates: [], failed: true })
       console.warn("[workbench] could not refresh authorized app catalog")
     }
   }
@@ -64,16 +82,25 @@ export function useAppCatalog(key: string) {
   const [result, setResult] = useState<Catalog>()
   useEffect(() => (scope ? watchCatalog(scope, setResult) : undefined), [scope])
   const ready = result?.scope === scope
+  const labelFor = (app: PluginPanelChoice) =>
+    app.label === app.pluginSlug
+      ? (metadata.get(app.pluginSlug)?.label ?? app.label)
+      : app.label
   const apps = ready
     ? result.items.map((item) => {
-        const presentation = metadata.get(item.app.pluginSlug)
-        return presentation && item.app.label === item.app.pluginSlug
-          ? { ...item, label: presentation.label }
-          : item
+        const label = labelFor(item.app)
+        return label === item.label ? item : { ...item, label }
       })
     : EMPTY
+  const updates = ready
+    ? result.updates.map((item) => ({
+        ...item,
+        app: { ...item.app, label: labelFor(item.app) },
+      }))
+    : []
   return {
     apps,
+    updates,
     loading: !!scope && !ready,
     failed: ready && result.failed,
     allowed: !!scope,

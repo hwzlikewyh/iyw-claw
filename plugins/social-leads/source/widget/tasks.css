@@ -107,15 +107,8 @@
 dialog .estimate { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .run-log { margin:4px 0 22px; }
 .run-log button { color:var(--blue); }
-.run-log table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
-.run-log th,.run-log td { text-align:left; border-bottom:1px solid var(--border); padding:9px; vertical-align:top; }
-.run-log th { font-weight:500; color:var(--muted); background:var(--surface); }
-.run-log th:first-child { width:130px; }
-.run-log th:nth-child(2),.run-log th:nth-child(3) { width:78px; }
-.run-log td:last-child { overflow-wrap:anywhere; }
-.run-log small { display:block; color:var(--muted); }
 .run-log .succeeded { color:var(--teal); }
-.run-log .failed,.run-log .partial,.job-list .failure,.erase { color:var(--danger); }
+.run-log .failed,.job-list .failure,.erase { color:var(--danger); }
 .job-bar { position:sticky; bottom:0; border-top:1px solid var(--border); background:var(--canvas); padding:13px 0; box-shadow:0 -6px 12px var(--canvas); z-index:1; }
 @media(max-width:1120px){
   .collections { grid-template-columns:283px minmax(0,1fr); }
@@ -149,9 +142,6 @@ dialog .estimate { grid-template-columns:repeat(3,minmax(0,1fr)); }
   .target-modes button { padding:9px 2px; font-size:13px; gap:5px; }
   .target-modes button svg { width:15px; height:15px; }
   .comment-limits .job-field { width:100%; }
-  .run-log th,.run-log td { padding:6px 4px; }
-  .run-log th:first-child { width:74px; }
-  .run-log th:nth-child(2),.run-log th:nth-child(3) { width:47px; }
   .job-bar .grow { display:none; }
   .job-bar button { flex:1 1 auto; }
   .budget h3 { flex-basis:100%; }

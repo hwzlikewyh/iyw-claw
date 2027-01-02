@@ -1,4 +1,4 @@
-use super::social_job::{Job, STOPPED};
+use super::social_job::{Job, Outcome, STOPPED};
 use super::social_schedule::{fingerprint, Binding};
 use super::{automation_service, AutomationEngine, AutomationInfo, AutomationRunStatus};
 use crate::commands::{plugin_apps::plugin_app_social, skill_inventory};
@@ -56,11 +56,14 @@ impl AutomationEngine {
         Ok(page["structuredContent"].take())
     }
 
-    async fn run_bound_task(&self, task: &AutomationInfo, run_id: i32) -> Result<String, String> {
+    async fn run_bound_task(&self, task: &AutomationInfo, run_id: i32) -> Result<Outcome, String> {
         let job = Job::scheduled(task, run_id)?;
         let state = job.begin(self).await?;
         if job.binding.mode == "remind" {
-            return Ok("已在社媒线索标记待查询，未调用平台。请打开插件确认本次查询。".into());
+            return Ok(Outcome {
+                summary: "已在社媒线索标记待查询，未调用平台。请打开插件确认本次查询。".into(),
+                partial: false,
+            });
         }
         job.execute(self, state).await
     }
@@ -76,8 +79,12 @@ impl AutomationEngine {
         let result = json!({"ticket":job.ticket});
         tokio::spawn(async move {
             let _guard = guard;
-            if job.execute(&engine, state).await.is_err() {
-                tracing::warn!("[plugin-app] 手动采集未全部完成，请核对插件运行记录");
+            match job.execute(&engine, state).await {
+                Ok(outcome) => {
+                    tracing::info!(partial = outcome.partial, "[plugin-app] 手动采集已结算")
+                }
+                Err(error) if error == STOPPED => tracing::info!("[plugin-app] 手动采集已停止"),
+                Err(_) => tracing::warn!("[plugin-app] 手动采集未完成，请核对插件运行记录"),
             }
         });
         Ok(result)
@@ -104,15 +111,25 @@ impl AutomationEngine {
             run_id = run.id,
             "[automation] 执行插件采集计划"
         );
-        let (status, reason, error, summary, label) = match self.run_bound_task(task, run.id).await
-        {
-            Ok(text) => (
-                AutomationRunStatus::Succeeded,
-                Some("completed".into()),
-                None,
-                Some(text),
-                "succeeded",
-            ),
+        let result = self.run_bound_task(task, run.id).await;
+        let (status, reason, error, summary, label) = match result {
+            Ok(Outcome { summary, partial }) => {
+                let reason = if partial { "partial" } else { "completed" };
+                let label = if partial { "partial" } else { "succeeded" };
+                tracing::info!(
+                    id = task.id,
+                    run_id = run.id,
+                    partial,
+                    "[automation] 插件采集已结算"
+                );
+                (
+                    AutomationRunStatus::Succeeded,
+                    Some(reason.into()),
+                    None,
+                    Some(summary),
+                    label,
+                )
+            }
             Err(error) if error == STOPPED => (
                 AutomationRunStatus::Cancelled,
                 Some("stopped".into()),

@@ -89,6 +89,14 @@ function Scope({ prompt }: { prompt: SocialPrompt }) {
             <dd className="flex min-w-0 justify-end">
               <ModelRow model={model} />
             </dd>
+            {model.channelLabel && (
+              <>
+                <dt className="text-muted-foreground">模型渠道</dt>
+                <dd className="text-right tabular-nums wrap-anywhere">
+                  {model.channelLabel}
+                </dd>
+              </>
+            )}
           </>
         )}
       </dl>

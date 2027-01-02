@@ -14,6 +14,7 @@ function analysisPrompt(input) {
   const comment = input.comment ? `<p><b>评论</b>${escape(input.comment)}</p>` : ""
   return `<p>${target}</p><div class="material"><p><b>原帖</b>${escape(input.post)}</p>${comment}</div>
     <label class="goal">本次模型或路由组 ${modelSelect("single-model", "")}</label>
+    <div id="single-route">${channelField("single", "", "")}</div>
     <label class="goal">业务说明 <span class="meta">选填，仅本次使用</span>
     <textarea id="goal" rows="3" maxlength="${GOAL_LIMIT}" placeholder="例如介绍我们的服务，先了解对方的出口目的地"></textarea></label>
     ${referencePanel()}
@@ -32,11 +33,11 @@ async function analyzeLead() {
   if (!await ask("AI 拟回复", analysisPrompt(input) + hint, previewMode ? "知道了" : "生成建议")) return
   const goal = $("#goal").value.trim()
   const reference = $("#single-reference").value.trim()
-  const requestedModel = $("#single-model").value || pluginModel()
   if (previewMode) return
+  const route = requestedRoute($("#single-model").value, $("#single-channel")?.value)
   await readPage(async () => {
     verify()
-    const guide = guideFor(await tool("iyw_social_suggest", { ...input, goal, requestedModel, reference }))
+    const guide = guideFor(await tool("iyw_social_suggest", { ...input, goal, ...route, reference }))
     if (guide?.sugs.length !== AI_COUNT) throw Error("建议不完整，请检查模型。已保留原稿。")
     verify()
     const row = draftOwner()

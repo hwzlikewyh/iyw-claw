@@ -1,6 +1,7 @@
 const PLAN_RESERVE = 4096
 const planUnknown = (task) => !!task?.plan && (!syncedPlans || !!planError)
-const canEdit = (task) => !task?.running && !activePlan(task)?.enabled && !planUnknown(task)
+const recovering = (task) => task?.recovery?.until > Date.now()
+const canEdit = (task) => !task?.running && !recovering(task) && !activePlan(task)?.enabled && !planUnknown(task)
 function taskTitle({ title, recipe, input }) {
   const first = recipe.targets[0] || splitTerms(input.targets || "")[0] || "新的采集任务"
   const subject = originalLink(first) ? sourceActions[recipe.action] : first
@@ -14,8 +15,10 @@ function saveEditor(editor = ui.editor) {
   if (!canEdit(old)) throw Error("请先暂停任务并等本次运行结束")
   if (!old && inbox.tasks.length >= MAX_TASKS) throw Error("任务已满，请先整理历史任务")
   const { recipe, title, schedule, input } = structuredClone(editor)
+  if (!old || (syncedPlans && !planError)) recipe.concurrency = Math.min(recipe.concurrency || 1, maxConcurrency)
   const task = { ...old, id:old?.id || taskId(), source:"local", updated:Date.now(), title, keyword:taskTitle(editor),
     platform:recipe.platform, action:recipe.action, recipe, schedule, input, next:null }
+  delete task.recovery
   const tasks = old ? inbox.tasks.map((item) => item === old ? task : item) : [task, ...inbox.tasks]
   commitPage({ tasks })
   ui.editor = editor
@@ -69,8 +72,10 @@ function planSettings(task, once) {
   const { recipe, schedule } = task
   const plan = activePlan(task)
   const mode = once ? "once" : schedule.mode
+  const selected = plan?.enabled && plan.model ? plan : recipe
+  const route = hasAI(recipe) && mode !== "remind" ? requestedRoute(selected.model, selected.modelChannel) : {}
   return { task:task.id, title:task.keyword, ...schedule, mode, recipe, timezone:zone,
-    id:plan?.id, revision:plan?.revision, requestedModel:recipe.model || pluginModel() }
+    id:plan?.id, revision:plan?.revision, ...route }
 }
 
 function finalizeEditor() {
@@ -88,14 +93,14 @@ function finalizeEditor() {
 async function previewPlan(task, once) {
   const recipe = task.recipe
   const when = once ? "手动运行一次" : frequencyText(task.schedule) + " · " + planLabels[task.schedule.mode]
-  const model = hasAI(recipe) ? modelCaption(recipe.model || pluginModel()) : "未启用 AI 分析"
+  const model = hasAI(recipe) ? modelCaption(recipe.model || pluginModel(), "", recipe.model ? recipe.modelChannel : pluginChannel()) : "未启用 AI 分析"
   const text = `<p><b>${escape(task.keyword)}</b><br>${escape(when)}<br>${model}</p>${estimate(ui.editor)}
     <p class="meta">本机预览已保留草稿。连接原助理并确认后才能访问数据源、运行模型或启用定时任务。</p>`
   await ask(once ? "运行预览" : "定时设置预览", text, "知道了")
 }
 
 function notReady() {
-  return ui.reading || ui.loading || currentTask()?.running
+  return ui.reading || ui.loading || currentTask()?.running || recovering(currentTask())
 }
 
 async function submitCollection(once) {
@@ -160,6 +165,7 @@ async function planAction(task, operation) {
 
 async function togglePlan(id) {
   const task = taskById(id)
+  if (recovering(task)) throw Error("正在补采单页，请等待补采结束")
   if (activePlan(task)?.enabled) {
     await planAction(task, "pause")
     return notify("已暂停定时任务")

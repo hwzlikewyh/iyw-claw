@@ -112,7 +112,7 @@ fn preparation_issues(
     dependencies: &crate::plugin_runtime::dependencies::DependencyReport,
 ) -> Vec<String> {
     let mut issues = dependencies.issues.clone();
-    if !plugin.available {
+    if !plugin.available || !crate::commands::skill_inventory::installed_skills_present(plugin) {
         issues.push("plugin_unavailable".into());
     }
     if plugin.manifest.components.iter().any(|item| item.kind == "connector") && workspace

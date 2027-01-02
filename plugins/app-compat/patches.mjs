@@ -11,12 +11,7 @@ function appendScript(html, script) {
   return replaceOnce(html, "</body>", `<script>${script}</script>\n</body>`)
 }
 
-export function addOfficeTeardown(html) {
-  return appendScript(
-    html,
-    `
-// 关闭前释放当前预览会话；协议错误交给宿主处理。
-window.__officeHost.app.onteardown = async () => {
+export const officeTeardown = `window.__officeHost.app.onteardown = async () => {
   const host = window.__officeHost;
   const result = await host.app.callServerTool({
     name: "release_view", arguments: { viewId: host.viewId }
@@ -24,6 +19,13 @@ window.__officeHost.app.onteardown = async () => {
   if (result.isError) throw Error("Could not release the document preview");
   return {};
 };`
+
+export function addOfficeTeardown(html) {
+  return appendScript(
+    html,
+    `
+// 关闭前释放当前预览会话；协议错误交给宿主处理。
+${officeTeardown}`
   )
 }
 
@@ -78,6 +80,29 @@ async function updateScriptBytes(root) {
   )
   index.scriptBytes = scripts.reduce((total, bytes) => total + bytes.length, 0)
   await writeFile(file, JSON.stringify(index))
+}
+
+// 0.1.25 仅更新了发行清单。保留已验证的构建内容，只同步界面和握手的版本。
+export async function syncInfiniteCanvasVersion(root, version) {
+  const widget = path.join(root, "widget/dist/infinite-canvas-widget.html")
+  const runtime = path.join(root, "runtime/dist/infinite-canvas-mcp.mjs")
+  const display = replaceOnce(
+    await readFile(widget, "utf8"),
+    'bIr="0.1.24"',
+    `bIr="${version}"`
+  )
+  const app = replaceOnce(
+    display,
+    'name:"Infinite Canvas",version:"0.1.24"',
+    `name:"Infinite Canvas",version:"${version}"`
+  )
+  const server = replaceOnce(
+    await readFile(runtime, "utf8"),
+    'name: "infinite-canvas", version: "0.1.24"',
+    `name: "infinite-canvas", version: "${version}"`
+  )
+  await writeFile(widget, app)
+  await writeFile(runtime, server)
 }
 
 export async function repairInfiniteCanvas(root) {

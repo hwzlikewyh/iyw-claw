@@ -687,6 +687,12 @@ pub async fn settle_run(
     let conversation_id = run.conversation_id;
     let mut rm = run.into_active_model();
     rm.ended_at = Set(Some(now));
+    // 运行表沿用原终态，列表摘要与运行明细均标明已保存部分结果。
+    let display_status = if status == AutomationRunStatus::Succeeded && stop_reason.as_deref() == Some("partial") {
+        "partial"
+    } else {
+        run_status_str(&status)
+    };
     rm.stop_reason = Set(stop_reason);
     rm.error = Set(error);
     rm.summary = Set(summary);
@@ -700,7 +706,7 @@ pub async fn settle_run(
         let prev_unseen = auto.unseen_failures;
         let mut am = auto.into_active_model();
         am.last_run_at = Set(Some(now));
-        am.last_run_status = Set(Some(run_status_str(&status).to_string()));
+        am.last_run_status = Set(Some(display_status.to_string()));
         am.last_run_conversation_id = Set(conversation_id);
         if status == AutomationRunStatus::Failed {
             am.unseen_failures = Set(prev_unseen + 1);

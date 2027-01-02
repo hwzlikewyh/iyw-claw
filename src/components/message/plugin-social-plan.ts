@@ -4,6 +4,7 @@ import type { MessageContext } from "./plugin-app-messaging"
 import {
   confirmSocialAction,
   labels,
+  shortTarget,
   type SocialPrompt,
   type SocialModel,
 } from "./plugin-social-confirm"
@@ -19,6 +20,7 @@ type Plan = {
   every: number
   timezone: string
   requestedModel?: string
+  requestedChannel?: string
   recipe: {
     platform: keyof typeof labels
     action: string
@@ -31,6 +33,7 @@ type Plan = {
     comments: number
     sub: boolean
     readCap: number
+    concurrency?: number
     aiCap: number
     goal: string
     reference: string
@@ -85,10 +88,7 @@ function estimatedReads(recipe: Plan["recipe"]) {
       ? DOUYIN_SEARCH_PAGE
       : ESTIMATED_PER_PAGE
   const pages = Math.ceil(posts / batch) + Number(recipe.action === "account")
-  return Math.min(
-    recipe.readCap,
-    count * (pages + posts * Math.ceil(sample / COMMENTS_PER_PAGE))
-  )
+  return count * (pages + posts * Math.ceil(sample / COMMENTS_PER_PAGE))
 }
 
 function filterRows(recipe: Plan["recipe"]): [string, string][] {
@@ -119,7 +119,16 @@ function scopeRows(plan: Plan, model?: SocialModel): [string, string][] {
     ["采集范围", range],
     ...filterRows(recipe),
     ["评论", comments ? commentText : "不读取"],
-    ["平台查询", `预计 ${estimatedReads(recipe)} 页 · 每次上限 ${readCap} 页`],
+    [
+      "平台查询",
+      `基础约 ${estimatedReads(recipe)} 页${sub ? "，楼中楼另计" : ""} · 上限 ${readCap} 页`,
+    ],
+    [
+      "评论并发",
+      comments
+        ? `最多 ${recipe.concurrency ?? 1} 路 · 同一串按序读取`
+        : "不读取",
+    ],
     ["AI 分析", model ? `每次最多 ${aiCap} 次` : "未启用"],
   ]
 }
@@ -133,13 +142,6 @@ function usageNotice(plan: Plan, model?: SocialModel) {
     (goal || reference ? "和所选业务资料" : "")
   const ai = model ? `通过本地网关将${data}交给模型分析。` : ""
   return ai + "按实际用量计费，达到上限停止。不会向平台发送消息。"
-}
-
-function shortTarget(value: string) {
-  const text = value.replace(/[\p{Cc}\p{Cf}]/gu, " ")
-  return text.startsWith("https://")
-    ? text.split(/[?#]/)[0].slice(0, 100)
-    : text.slice(0, 100)
 }
 
 function confirmation(
@@ -218,15 +220,25 @@ async function authorizePlan(
   operation: string,
   settings: Plan
 ) {
-  const { requestedModel, ...rest } = settings
+  const { requestedModel, requestedChannel, ...rest } = settings
   const model = includesModel(settings)
-    ? await resolveSocialModel(context, send, requestedModel)
+    ? await resolveSocialModel(context, send, {
+        requestedModel,
+        requestedChannel,
+      })
     : null
   const message = confirmation(settings, model?.display)
   if (!message || !(await confirmSocialAction(context.iframe, message)))
     return null
   model?.verify()
-  return { operation, settings: { ...rest, model: model?.id ?? "" } }
+  return {
+    operation,
+    settings: {
+      ...rest,
+      model: model?.id ?? "",
+      modelChannel: model?.channel ?? "",
+    },
+  }
 }
 
 export async function socialPlan(context: Frame, send: Send) {

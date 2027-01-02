@@ -1,4 +1,4 @@
-const numericFields = new Set(["days", "limit", "comments", "minLikes", "minComments", "readCap", "aiCap"])
+const numericFields = new Set(["days", "limit", "comments", "minLikes", "minComments", "readCap", "aiCap", "concurrency"])
 const MAX_FILTER = 99_999_999
 const KEY_IDS = { targets:"keyword", exclude:"exclusion" }
 const sourceActions = { search:"关键词", account:"跟踪账号", post:"指定帖子", index:"指数选题" }
@@ -78,7 +78,7 @@ function editField(target) {
   else if (target.id === "task-name") editor.title = target.value
   else if (target.id === "new-time") editor.input.time = target.value
   else if (target.id === "interval-hours") editor.schedule.every = Number(target.value)
-  else if (target.id === "task-model") editor.recipe.model = target.value
+  else if (target.id === "task-model") Object.assign(editor.recipe, { model:target.value, modelChannel:"" })
   else if (key) updateRecipe(key, target.value)
   else return false
   saveEditor()
@@ -133,7 +133,7 @@ document.addEventListener("change", ({ target }) => {
 
 function taskEvents() {
   return {
-    source:selectSource, kind:switchTarget, rmTag:discardTag, togglePlan, stopRun,
+    source:selectSource, kind:switchTarget, rmTag:discardTag, togglePlan, stopRun, recoverPage,
     commitTerm:settleTags, after:updateAfter,
     cadence:(key) => { ui.editor.schedule.days = key; saveEditor() },
     execution:(mode) => { ui.editor.schedule.mode = mode; saveEditor() },

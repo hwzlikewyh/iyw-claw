@@ -31,9 +31,15 @@ pub(super) fn group_logical_skills(
             .or_default()
             .push(observation);
     }
+    let central = crate::commands::acp::shared_skills_dir();
+    let root = super::scan::display_path(&central);
     grouped
         .into_iter()
-        .map(|(_, values)| build_logical(values))
+        .map(|(_, values)| {
+            let mut skill = build_logical(values);
+            init_central_reader(&mut skill, &root);
+            skill
+        })
         .collect()
 }
 
@@ -136,6 +142,70 @@ pub(super) fn primary_observations(observations: &[SkillObservation]) -> Vec<&Sk
     } else {
         managed
     }
+}
+
+fn central_source<'a>(
+    skill: &'a LogicalSkillInventoryItem,
+    central: &str,
+) -> Option<&'a SkillObservation> {
+    if skill.scope != crate::acp::types::AgentSkillScope::Global {
+        return None;
+    }
+    primary_observations(&skill.observations)
+        .into_iter()
+        .find(|item| {
+            item.locations.iter().any(|location| {
+                location.root == central
+                    && location.projection_source.is_none()
+                    && location.agent_types.contains(&AgentType::Codex)
+            })
+        })
+}
+
+// 旧链接不能覆盖中央源的默认开关。损坏的发布标记仅阻止本技能及依赖它的技能。
+fn init_central_reader(skill: &mut LogicalSkillInventoryItem, central: &str) {
+    let Some(source) = central_source(skill, central) else {
+        return;
+    };
+    let targeted = source
+        .locations
+        .iter()
+        .any(|loc| loc.root == central && loc.enabled);
+    let path = std::path::Path::new(central).join(&skill.skill_id);
+    let published = crate::commands::acp::shared_skill_publish_enabled(&path, &skill.skill_id);
+    let Some(state) = skill
+        .agent_states
+        .iter_mut()
+        .find(|s| s.agent_type == AgentType::Codex)
+    else {
+        return;
+    };
+    state.actual_enabled = match published {
+        Ok(enabled) => targeted && enabled,
+        Err(_) => {
+            state
+                .blocked_reasons
+                .push(format!("invalid_publish_state:{}", skill.skill_id));
+            false
+        }
+    };
+}
+
+// 直读目录的禁用清单由最终策略生成。其他目录仍核验物理投放。
+pub(super) fn sync_central_reader(skill: &mut LogicalSkillInventoryItem, central: &str) {
+    let Some(source) = central_source(skill, central) else {
+        return;
+    };
+    let readable = source.content_tree_hash.is_some();
+    let Some(state) = skill
+        .agent_states
+        .iter_mut()
+        .find(|s| s.agent_type == AgentType::Codex)
+    else {
+        return;
+    };
+    // 此处表示下次读取技能目录时可用，不代表已经在运行的会话热重载完成。
+    state.actual_enabled = readable && state.effective_enabled;
 }
 
 fn collect_agent_states(observations: &[&SkillObservation]) -> Vec<SkillAgentState> {

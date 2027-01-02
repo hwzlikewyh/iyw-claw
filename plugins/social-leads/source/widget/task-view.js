@@ -1,4 +1,4 @@
-const toggleBlocked = (task, enabled) => (task?.running && !enabled) || planUnknown(task)
+const toggleBlocked = (task, enabled) => (task?.running && !enabled) || recovering(task) || planUnknown(task)
 function taskToggle(task) {
   const enabled = !!activePlan(task)?.enabled
   const title = enabled ? "暂停定时任务" : "启用定时任务"
@@ -10,13 +10,13 @@ function taskToggle(task) {
 function taskRow(task) {
   const source = task.source === "import" ? "导入" : sourceNames[taskSource(task)]
   const run = task.runs?.[0]
-  const last = run ? nextStamp(run.at) + " · " + (runLabels[run.status] || "") + " · " + run.summary : "还没跑过"
+  const last = run ? nextStamp(run.at) + " · " + (runLabels[displayStatus(run)] || "") + " · " + run.summary : "还没跑过"
   const info = task.source === "import" ? taskCount(task.id) + " 帖 · " + nextStamp(task.updated) : last
   return `<div class="task-item ${ui.editing === task.id ? "chosen" : ""}">
     <button class="task-row" data-edit-task="${escape(task.id)}" ${picked(ui.editing === task.id)}>
     <span class="row"><small>${source}</small><b class="grow">${escape(task.keyword)}</b></span>
     <span class="meta">${escape(planLabel(task))}</span>
-    <span class="meta ${run?.status === "failed" ? "failure" : ""}" title="${escape(info)}">${escape(info)}</span>
+    <span class="meta ${resultColor(run)}" title="${escape(info)}">${escape(info)}</span>
     ${task.due ? badge("待确认") : ""}</button>${taskToggle(task)}</div>`
 }
 
@@ -37,8 +37,8 @@ function sourceStatus(key, known) {
     run.mode !== "remind" && run.platform && taskSource(run) === key && sourceActions[run.action]
   ).sort((a, b) => b.at - a.at)[0]
   if (!last) return [known ? "已发现工具" : "待核验", ""]
-  const label = sourceActions[last.action] + " · " + (runLabels[last.status] || "待核对")
-  const color = { succeeded:"available", failed:"failure" }[last.status] || ""
+  const label = sourceActions[last.action] + " · " + (runLabels[displayStatus(last)] || "待核对")
+  const color = resultColor(last)
   return [label, color, nextStamp(last.at) + " · " + last.summary]
 }
 
@@ -76,64 +76,53 @@ function usage(editor) {
   const lookup = recipe.action === "account" ? units : 0
   const pages = units * Math.ceil((recipe.action === "post" ? 1 : recipe.limit) / PER_SEARCH)
   const reads = pages + lookup + posts * Math.ceil(sampled / PER_PAGE)
-  const max = Math.min(reads, recipe.readCap)
   const ai = posts * (Number(recipe.after.match) + Number(recipe.after.replies) * sampled)
   const times = schedule.days === "interval" ? HOURS / schedule.every : schedule.times.length
-  return { posts, sampled, max, ai:Math.min(ai, recipe.aiCap), times:schedule.days === "manual" ? 0 : times }
+  return { posts, sampled, reads, ai:Math.min(ai, recipe.aiCap), times:schedule.days === "manual" ? 0 : times }
 }
 
 function estimate(editor) {
-  const { posts, sampled, max, ai, times } = usage(editor)
+  const { posts, sampled, reads, ai, times } = usage(editor)
   const auto = times && editor.schedule.mode === "collect"
-  const daily = auto ? max * times + " 页" : times ? "仅提醒" : "手动"
-  const cells = [["每次平台查询", "约 " + max + " 页"], ["每天查询", daily], ["每次取帖", posts + " 条"],
+  const daily = auto ? editor.recipe.readCap * times + " 页" : times ? "仅提醒" : "手动"
+  const cells = [["基础查询", "约 " + reads + " 页"], ["每天上限", daily], ["每次取帖", posts + " 条"],
     ["评论估算", formatCount(posts * sampled) + " 条"], ["每次 AI 分析", ai + " 次"], ["运行日频次", times ? times + " 次" : "手动"]]
   return `<div class="estimate">${cells.map(([title, value]) => `<span>${title}<strong>${value}</strong></span>`).join("")}
-    <small>按搜索每页约 8 至 10 帖、评论每页 20 条、全量每帖 200 条估算。筛选、去重、楼中楼和平台分页会影响实际用量。到达上限会停止相应步骤。</small></div>`
+    <small>${reads > editor.recipe.readCap ? '<b class="partial">预计超出单次上限，部分内容可能取不到。</b>' : ""}按搜索每页约 8 至 10 帖、评论每页 20 条估算，全量按每帖 200 条估算。楼中楼另计，实际用量受筛选和分页影响。达到上限即停。</small></div>`
+}
+
+function parallelField(recipe) {
+  if (!recipe.comments) return ""
+  if (!previewMode && !syncedPlans && !planError) return '<span class="meta">正在核对并发设置…</span>'
+  if (planError) return '<span class="meta">暂时无法核对并发设置，请先同步</span>'
+  if (maxConcurrency < 2) return '<span class="meta">当前宿主按顺序采集，升级后可调整并发</span>'
+  const options = Array.from({ length:maxConcurrency }, (_, i) => [i+1, i ? (i+1) + " 路" : "串行"])
+  const field = `<select data-field="concurrency">${optionsOf(options, recipe.concurrency || 1)}</select>`
+  return toField(previewMode ? "评论并发（仅预览）" : "评论并发", field) + '<small class="parallel-note">不同帖子或评论串可同时查询，同一串按页读取。并发不增加上限，频繁限流时请调低。</small>'
 }
 
 function budgetPanel(editor) {
   const pages = choiceField("每次平台查询上限", "readCap", countOptions([10, 30, 50, 100, 200], " 页"))
   const ai = hasAI(editor.recipe) ? choiceField("每次 AI 分析上限", "aiCap", countOptions([5, 10, 20, 50, 100], " 次")) : ""
-  return `<section class="budget"><div class="row wrap"><h3 class="grow">用量估算</h3>${pages}${ai}</div>
+  return `<section class="budget"><div class="row wrap"><h3 class="grow">用量估算</h3>${pages}${ai}${parallelField(editor.recipe)}</div>
     <div id="estimate">${estimate(editor)}</div></section>`
-}
-
-function knownRuns(task) {
-  const running = task?.running
-  const records = [...(task?.runs || [])]
-  if (running) records.unshift({ ...running, at:running.started, status:"running" })
-  const plan = activePlan(task)
-  if (plan?.last && !records.some((row) => new Date(plan.last).valueOf() <= row.at)) {
-    records.unshift({ at:plan.last, mode:plan.mode, status:plan.status, summary:"详情见原助理定时任务" })
-  }
-  return records
-}
-
-function runLog(task) {
-  const rows = knownRuns(task).map((entry) => `<tr><td>${escape(nextStamp(entry.at))}</td><td>${planLabels[entry.mode]}</td>
-    <td class="${escape(entry.status)}">${runLabels[entry.status] || "待核对"}</td><td>${escape(entry.summary)}
-      ${entry.model ? `<small>${modelCaption(entry.model)}</small>` : ""}</td></tr>`).join("")
-  const empty = '<tr><td colspan="4" class="meta">还没有运行记录</td></tr>'
-  const go = task && taskCount(task.id) ? `<button data-task="${escape(task.id)}">查看 ${taskCount(task.id)} 条线索 ${icon("next")}</button>` : ""
-  return `<section class="run-log"><div class="row"><h3 class="grow">运行记录</h3>${go}</div>
-    <table><thead><tr><th>时间</th><th>方式</th><th>结果</th><th>说明</th></tr></thead><tbody>${rows || empty}</tbody></table></section>`
 }
 
 function jobHeader(task) {
   const name = ui.editor.title
   const state = task ? planLabel(task) : "手动运行"
   const lock = !canEdit(task)
-  const hint = lock ? "暂停并结束运行后可编辑" : HOSTED ? "改动自动保存为草稿" : "仅保存在当前页面"
+  const hint = recovering(task) ? "补采结束后可编辑" : lock ? "暂停并结束运行后可编辑" : HOSTED ? "改动自动保存为草稿" : "仅保存在当前页面"
   const title = `<input id="task-name" aria-label="任务名称" placeholder="${escape(task?.keyword || "任务名称（选填）")}" maxlength="${MAX_WORDS}" value="${escape(name)}" ${lock ? "disabled" : ""}>`
   return `<div class="job-title"><div class="row"><h1>任务设置</h1>${title}<span class="meta">${hint}</span>${taskToggle(task)}</div>
-    <div class="row meta wrap"><span>${escape(state)}</span>${task?.plan?.model ? modelCaption(task.plan.model, "已绑定 · ") : ""}</div></div>`
+    <div class="row meta wrap"><span>${escape(state)}</span>${task?.plan?.model ? modelCaption(task.plan.model, "已绑定 · ", task.plan.modelChannel) : ""}</div></div>`
 }
 
 function jobBar(task) {
   const id = escape(task?.id)
   const on = activePlan(task)?.enabled
   const scheduled = ui.editor.schedule.days !== "manual"
+  if (recovering(task)) return '<div class="job-bar row"><span class="meta grow">正在补采单页</span><button data-action="sync" class="outline">同步进度</button></div>'
   if (planUnknown(task)) return `<div class="job-bar row"><span class="meta grow">定时任务待同步</span><button data-action="sync" class="outline">重新同步</button></div>`
   const remove = canEdit(task) ? `<button class="erase" data-erase="${id}" ${task ? "" : "hidden"}>删除任务</button>` : ""
   const save = on ? `<button data-toggle-plan="${id}" class="outline">暂停定时</button>` : '<button data-action="storeTask">保存草稿</button>'
@@ -171,6 +160,7 @@ function refreshTaskSummary() {
 }
 
 function tasksView() {
+  ui.recoveryDeadline = Math.min(...liveTasks().filter(recovering).map((row) => row.recovery.until))
   if (!ui.editor) newCollection()
   const task = currentTask()
   const edit = task?.source === "import" ? importedTask(task) :

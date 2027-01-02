@@ -61,6 +61,8 @@ function validateSettings(settings) {
   if (settings == null) return
   const model = settings.model ?? ""
   if (!isText(model) || model.length > 256 || /[\p{Cc}\p{Cf}]/u.test(model)) throw Error("模型设置无效")
+  const channel = settings.modelChannel ?? ""
+  if (!isText(channel) || (channel && (!model || model.startsWith("route-group:") || !/^[1-9]\d{0,18}$/u.test(channel)))) throw Error("模型渠道设置无效")
   if (settings.library && !Array.isArray(settings.library)) throw Error("参考资料格式无效")
 }
 

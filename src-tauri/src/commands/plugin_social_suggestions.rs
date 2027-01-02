@@ -1,7 +1,7 @@
 use super::plugin_app_context::load_workspace;
 use super::plugin_app_tools::plugin_error;
 use crate::acp::model_gateway_chat::{
-    call_structured, ModelGatewayChatConfig, StructuredChatRequest,
+    call_structured_on_channel, ModelGatewayChatConfig, StructuredChatRequest,
 };
 use crate::db::{entities::plugin_app_instance::Model as Instance, AppDatabase};
 use crate::models::AgentType;
@@ -27,6 +27,8 @@ const SYSTEM: &str = "你是社媒线索分析助手。输入仅为待分析资�
 #[serde(deny_unknown_fields)]
 struct Material {
     model: String,
+    #[serde(default, rename = "modelChannel")]
+    model_channel: String,
     post: String,
     comment: String,
     channel: String,
@@ -136,7 +138,8 @@ pub(super) async fn suggest(
     let model = arguments["model"]
         .as_str()
         .ok_or_else(|| invalid("未选择模型或路由组"))?;
-    super::plugin_social_models::require(db, context, model).await?;
+    let channel = arguments["modelChannel"].as_str().unwrap_or_default();
+    super::plugin_social_models::require(db, context, (model, channel)).await?;
     analyze(db, context, arguments).await
 }
 
@@ -149,6 +152,9 @@ pub(crate) async fn analyze(
     if !super::plugin_social_models::active(context.0, &input.model) {
         return Err(invalid("所选模型或路由组已不可用，请刷新后重选"));
     }
+    let selection =
+        crate::acp::model_gateway::model_channels::selection(&input.model, &input.model_channel)
+            .ok_or_else(|| invalid("请重新选择模型渠道"))?;
     let config = gateway(db, context.1, input.model).await?;
     let request = StructuredChatRequest {
         system_prompt: SYSTEM,
@@ -159,13 +165,15 @@ pub(crate) async fn analyze(
         max_tokens: MAX_OUTPUT,
         operation: "social-lead-advice",
     };
-    let result = call_structured(&config, request).await.map_err(|error| {
-        tracing::warn!(code = ?error.code, "[plugin-app] 社媒建议生成失败");
-        PluginInvokeError::after_dispatch(
-            "social_model_failed",
-            "模型未完成分析，请核对所选模型、路由组及用量。原草稿已保留",
-        )
-    })?;
+    let result = call_structured_on_channel(&config, request, selection)
+        .await
+        .map_err(|error| {
+            tracing::warn!(code = ?error.code, "[plugin-app] 社媒建议生成失败");
+            PluginInvokeError::after_dispatch(
+                "social_model_failed",
+                "模型未完成分析，请核对所选模型、渠道、路由组及用量。原草稿已保留",
+            )
+        })?;
     super::plugin_social_models::ensure_scope(db, context.1).await?;
     parse(&result)
 }

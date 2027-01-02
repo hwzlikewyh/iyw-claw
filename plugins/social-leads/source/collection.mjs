@@ -1,7 +1,8 @@
 
 import { isDeepStrictEqual } from "node:util"
 import { load, save } from "./storage.mjs"
-import { newCursor, record, advanceRun } from "./runner.mjs"
+import { newCursor, advanceRun } from "./runner.mjs"
+import { interrupt, record } from "./run-report.mjs"
 
 const EXPIRES = 15 * 60_000
 const STOPPED = "采集已停止或已在其他窗口更新，请同步后重试"
@@ -20,18 +21,21 @@ function checkedTask(state, request) {
 function verifyRange(task, request) {
   if (request.plan.mode !== "once") {
     const bound = task.plan
+    if ((bound?.modelChannel || "") !== (request.plan.modelChannel || "")) throw Error(STALE)
     if (!bound || SAME_PLAN.some((key) => !isDeepStrictEqual(bound[key], request.plan[key]))) throw Error(STALE)
   }
   if (request.operation !== "inspect" && !isDeepStrictEqual(request.page.recipe, task.recipe)) throw Error(STALE)
 }
 
 function start(state, task, request) {
+  if (task.recovery?.until > Date.now()) throw Error("该任务正在补采单页，请等待本次补采结束")
+  delete task.recovery
   if (task.running) {
     if (Date.now() - task.running.updated < EXPIRES) throw Error("上一次采集尚未结束，请稍后再试")
-    record(task, "failed", "运行中断，请核对已写入的数据与调用记录")
+    interrupt(task, "运行中断，请核对已写入的数据与调用记录")
   }
-  const { mode, model } = request.plan
-  task.running = { ticket:request.ticket, mode, model, started:Date.now(), updated:Date.now() }
+  const { mode, model, modelChannel } = request.plan
+  task.running = { ticket:request.ticket, mode, model, modelChannel, started:Date.now(), updated:Date.now() }
   task.due = mode === "remind"
   if (task.due) {
     if (request.operation !== "remind") throw Error(STALE)
@@ -39,7 +43,7 @@ function start(state, task, request) {
     return { due:true }
   }
   if (request.operation !== "begin") throw Error(STALE)
-  return advanceRun({ task, state, cursor:newCursor(task.recipe) })
+  return advanceRun({ task, state, cursor:newCursor(task.recipe, request.page.readBatchSize) })
 }
 
 function processStep(state, request) {
@@ -57,10 +61,9 @@ function endRun(task, request) {
   const stopped = request.operation === "stop" || request.page?.cancelled === true
   if (!stopped && request.operation !== "finish") throw Error("未知采集操作")
   const reason = stopped ? "已停止，已发出的请求可能产生费用" : String(request.page.reason || "未能完成采集").slice(0, 200)
-  const progress = task.running.summary?.startsWith("查询 0 页") ? "首个查询未完成" : task.running.summary
-  const summary = [progress, reason].filter(Boolean).join(" · ")
-  record(task, stopped ? "cancelled" : "failed", summary)
-  return { stopped:true }
+  interrupt(task, reason, stopped)
+  const { status, summary } = task.runs[0]
+  return { stopped:true, status, summary }
 }
 
 // 冲突只重做已取得结果的本地合并，不能重试外部计费请求。
